@@ -1067,10 +1067,9 @@ code {
     --chat-inline-height: 44px;
   }
 }
-.chat-scroll:has(+ .composer-wrap) {
-  mask-image: linear-gradient(to bottom, black calc(100% - 28px), transparent);
-}
+.chat-scroll:has(+ .composer-wrap) { --bottom-fade: 28px; }
 .chat-scroll {
+  mask-image: linear-gradient(to bottom, transparent, black 16px, black calc(100% - var(--bottom-fade, 0px)), transparent);
   scrollbar-gutter: stable both-edges;
   scroll-padding-bottom: var(--overlay-height, 0px);
   flex: 1;

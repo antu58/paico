@@ -22,7 +22,7 @@
 - [自动] `TestBotAvatarWritesAndSequentialAllocation`、`TestEllaCreatePaiInOwnerTurn`、`TestOrdinaryPaiCreatesAfterApproval`、`TestPaiBootstrapAndCleanup`：首派、手建与 `pais.create` 省略头像持久化立体成片，保留顺序、历史别名、删除复用及显式头像，初始化失败重试后成片不变。
 - [自动] `TestAvatarSeedAssetsAndPermissions` 与 `TestRetiredAvatarsAreReadOnly` 验证头像文件私有鉴权、越权拦截及历史预设只读保护。
 - [自动] `packages/flat-avatars/verify-assets.mjs`、`TestAvatarCatalogReadinessAndPool` 核对 32 款 E 机位立体成片、20 个旧别名、服务端种子和客户端副本一致，拒绝旧平面图。
-- [自动] `SoftAvatarTests/testHeaderMotionStreamEnd`、`TopicsTests/testHeaderMotion` 验证标题头像按当前派派汇总。回复取消、失败和完成均应结束思考，旧结束事件不影响新轮，独立设备作业继续显示工作。
+- [自动] `SoftAvatarTests/testHeaderMotionStreamEnd`、`TopicsTests/testHeaderMotion` 验证标题头像按当前派派汇总。回复取消、失败和完成均应结束思考，旧结束事件不影响新轮，设备作业只在运行条显示，不能维持工作动画。
 - [自动] `SoftAvatarTests/testMissingPresetPNGsUseMatchingBundledThumbnail`、`SoftAvatarCatalogTest` 和 `npm --prefix apps/web test -- src/App.test.tsx -t "legacy coral"` 验证两种尺寸失效仍能恢复对应立体预设。
 - [人工必核] 混排 mascot:design、mascot:product、旧别名、空值、缺参数和自定义耳机。预置旧文件缓存，检查冷启、重连、断网、资源失败、编辑取消与历史引用。列表、聊天、任务、搜索、详情、选择与通知同色同饰品，用户照片、上传图和品牌不变。
 - [人工必核] 在隔离双设备环境下确认工作台与节点列表全程由独立 SSE 驱动、无前端 `setInterval` 轮询；同号第二节点两轮上下线后四次增量完整无闪烁。
@@ -34,11 +34,10 @@
 
 ## 聊天顶栏的派派形象
 
-- [自动] `npm --prefix apps/web test -- PaiMotion` 回放历史珊瑚、芒果及自定义工作态，九套无损图集每帧可覆盖桌面 93×62 的三倍像素，眼睛与电脑保留原色。
+- [自动] `npm --prefix apps/web test -- PaiMotion` 验证三份原始透明动画和九份无损工作图集。每张图集含 48 帧 288×192 图像。伞盖和触手共用同一颜色与中性明暗公式，保留白眼、电脑和饰品原色。
 - [人工必核] Electron 1291×872、2 倍屏同帧原图及 1:1 裁切核对细节和整窗中点，另查 1 倍与高密度、深浅主题、切话题、隐藏、离线、减少动态与实播节奏。
-
-- [自动] `npm --prefix apps/web test -- PaiMotion` 核验共享透明 WebP 资源可读、打盹单轮时长与体积上限。会话跨话题执行优先于思考，账号与派派隔离，切话题不重播，打盹可立即打断。
-- [自动] `npm --prefix apps/web test -- PaiMotion` 核验执行与协作先于所属话题到达时仍展示本派派工作状态。已明确属于其他账号或其他派派的会话不得参与，单独等待决定不触发。
+- [自动] `PaiMotion.test.tsx`、`TopicsTests/testHeaderMotion` 与 `PaiMotionTest` 核对同派派各话题。协作、公开工具步骤与本派派后台轮次优先，首个正文前思考，首字或同轮设备派发后退出思考。单独的设备排队、运行、等决定、待收回执与已删除或归属不符的会话均不触发工作。
+- [实拍复核] `tests/chat/ui/topics.audit.cjs`、`HostSetupTests/testPortraitActivity`、`ThinkingTimeUiTest#headerMotion` 在 Chrome、Electron、iPhone、iPad 和 Android 手机的深浅主题中，检查艾拉思考、工作与空闲打盹。其他颜色和饰品在首字前保留成片，工作时伞盖和触手同色，派出设备后立刻恢复原照。滚动时上缘渐隐、首条与末条完整可点。
 - [人工必核] 对照默认派派与不同颜色、饰品、角度的头像，切换账号、离线与回前台，确认只在形象可用且可见时播放，低性能、减少动态效果与解码失败时仍能辨认本派派。
 - [人工必核] 大屏从非首页或聊天草稿打开通知和我的，一级点空白退出，二级点空白保持，返回恢复页面、侧栏、选中话题、滚动与草稿。切换二级项目不重复移动，处理待办直达原卡。核对深浅色、中英文、大字、窄分屏及设备、模型、派派详情的操作与确认。
 

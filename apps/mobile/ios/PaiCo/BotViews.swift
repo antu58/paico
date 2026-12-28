@@ -476,10 +476,12 @@ struct BotChat: View {
         }
         .navigationTitle(showsConversationToolbar ? headerTitle : "")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(showsConversationToolbar ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
             if showsConversationToolbar {
                 ToolbarItem(placement: .principal) {
-                    ChatPortrait(bot: bot, paused: detailsSheet || runningTask != nil || photo != nil, size: 42)
+                    ChatPortrait(bot: bot, paused: obscured || detailsSheet || runningTask != nil || photo != nil ||
+                                 camera || showPhotos || importing, size: 42)
                 }
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -1046,6 +1048,11 @@ struct BotChat: View {
                                               end: { bottomScroll.endUserScroll(session.id, legacyMomentum: $0, scroll: scroll) }))
             .scrollDismissesKeyboard(.interactively)
             .id(timelineOrigin)
+            .clipped()
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [SkiffTheme.canvas, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 20).allowsHitTesting(false)
+            }
             .overlay(alignment: .bottom) {
                 LinearGradient(colors: [.clear, SkiffTheme.canvas], startPoint: .top, endPoint: .bottom)
                     .frame(height: 24).allowsHitTesting(false)

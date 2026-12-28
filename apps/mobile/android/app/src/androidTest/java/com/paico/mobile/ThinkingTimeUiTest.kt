@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
@@ -90,7 +91,16 @@ class ThinkingTimeUiTest {
     @Test fun headerMotion() {
         val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
         val fixture = PreviewEndpoint(false)
-        var worker = false
+        var collaboration = false
+        var device = false
+        var thinking = false
+        var captureBlack by mutableStateOf(false)
+        var black by mutableStateOf("")
+        var dark by mutableStateOf(false)
+        val lines = listOf("周末想去看展，顺便逛一下附近的书店。", "先去市美术馆看水彩展，午饭后沿河散步，最后到书店休息。",
+            "美术馆几点开门？", "周六上午九点开门。建议从南门入馆，二层是常设展，三层是临时展厅。",
+            "把上午的安排再放慢一点。", "那就十点出发，先看水彩展。午餐可以选河边的小店，书店放在下午三点。")
+        val history = List(24) { Message(if (it % 2 == 0) "user" else "assistant", lines[it % lines.size], "plan-$it") }
         val original = defaultEllaPhoto()
         check(original.startsWith("jelly:"))
         var avatar = original
@@ -99,18 +109,32 @@ class ThinkingTimeUiTest {
                 fixture.request(path, method, body).also { result ->
                     if (path.substringBefore('?') == "/api/v1/workspace") {
                         result.asJsonObject.rows("bots").first { it.str("id") == "secretary" }.addProperty("avatar", avatar)
+                        val jobs = if (!device) emptyList() else listOf(Worker("visit", "secretary", "整理周末参观计划",
+                            "running", "demo-mac", "codex", session_id = "main"))
+                        result.asJsonObject.add("workers", gson.toJsonTree(jobs))
                         val main = Conversation("main", "secretary", isMain = true, beforeCursor = "",
-                            messages = listOf(Message("user", "核对清单", "request"), Message("assistant", "清单已更新。", "reply")))
+                            messages = history, runtimeActivity = RuntimeActivity(device, false, jobs.size, 0, 0, 0))
                         val other = Conversation("other", "secretary", "会议记录", beforeCursor = "",
-                            runtimeActivity = RuntimeActivity(worker, false, if (worker) 1 else 0, 0, 0, 0))
+                            runtimeActivity = RuntimeActivity(collaboration || thinking, thinking,
+                                0, if (collaboration) 1 else 0, 0, 0))
                         result.asJsonObject.add("sessions", gson.toJsonTree(listOf(main.wire(), other.wire())))
                     }
                 }
         }
-        compose.setContent { LinearTheme(false) { AuthStateContent(model) } }
+        compose.setContent {
+            SideEffect {
+                val window = compose.activity.window
+                WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark
+            }
+            LinearTheme(dark) {
+                AuthStateContent(model)
+                if (captureBlack) MemberAvatarEditor(model, checkNotNull(model.workspace.secretary),
+                    onDraft = { black = it }) { captureBlack = false }
+            }
+        }
         compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(endpoint) } }
         compose.waitUntil(10_000) { model.preview && !model.busy }
-        compose.runOnIdle { model.openChat("secretary", "main") }
+        compose.runOnIdle { model.changeLanguage(Language.zh); model.openChat("secretary", "main") }
         fun await(clip: String, shot: String = clip) {
             compose.waitUntil(6_000) { compose.onAllNodesWithTag("pai-motion-$clip").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("pai-motion-$clip").assertIsDisplayed()
@@ -124,9 +148,11 @@ class ThinkingTimeUiTest {
             captureUxScreenshot("motion-$phase")
         }
         idle("before")
-        compose.runOnIdle { worker = true; model.refresh() }
+        compose.runOnIdle { device = true; model.refresh() }
+        idle("dispatched")
+        compose.runOnIdle { collaboration = true; model.refresh() }
         await("Work", "active")
-        compose.runOnIdle { worker = false; model.refresh() }
+        compose.runOnIdle { collaboration = false; model.refresh() }
         idle("after")
         compose.mainClock.advanceTimeBy(60_100)
         await("Nap")
@@ -139,7 +165,16 @@ class ThinkingTimeUiTest {
         val node = compose.onNodeWithTag("pai-motion-Ponder").fetchSemanticsNode().id
         compose.runOnIdle { model.openChat("secretary", "other") }
         assertEquals(node, compose.onNodeWithTag("pai-motion-Ponder").fetchSemanticsNode().id)
-        compose.runOnIdle { worker = true; model.refresh() }
+        compose.runOnIdle {
+            model.receiveLiveStream(WorkspaceEvent("2", "chat.stream.delta", "other",
+                json("session_id" to "other", "bot_id" to "secretary", "turn_id" to "reply", "seq" to 1, "delta" to "已")))
+        }
+        compose.onNodeWithTag("pai-motion-Ponder").assertDoesNotExist()
+        compose.runOnIdle {
+            model.receiveLiveStream(WorkspaceEvent("3", "chat.stream.end", "other",
+                json("session_id" to "other", "bot_id" to "secretary", "turn_id" to "reply", "seq" to 2, "status" to "completed")))
+        }
+        compose.runOnIdle { collaboration = true; model.refresh() }
         await("Work")
         compose.runOnIdle { model.setActive(false) }
         compose.onNodeWithTag("pai-motion-Work").assertDoesNotExist()
@@ -152,19 +187,19 @@ class ThinkingTimeUiTest {
         compose.onNodeWithTag("pai-header").assertIsDisplayed()
         await("Work", "legacy-lion")
         for (preset in listOf("product", "design")) {
-            compose.runOnIdle { worker = false; avatar = "mascot:$preset"; model.refresh() }
+            compose.runOnIdle { collaboration = false; avatar = "mascot:$preset"; model.refresh() }
             idle("legacy-$preset")
-            compose.runOnIdle { worker = true; model.refresh() }
+            compose.runOnIdle { collaboration = true; model.refresh() }
             await("Work", "legacy-$preset-working")
         }
 
         val custom = defaultPhoto("mascot:panda")
         check(custom.startsWith("jelly:1:388DE4:1:"))
-        compose.runOnIdle { worker = false; avatar = custom; model.refresh() }
+        compose.runOnIdle { collaboration = false; avatar = custom; model.refresh() }
         compose.waitUntil(6_000) { !model.busy && model.workspace.secretary?.avatarId == custom }
         compose.runOnIdle { model.openChat("secretary", "main") }
         idle("headphones-before")
-        compose.runOnIdle { worker = true; model.refresh() }
+        compose.runOnIdle { collaboration = true; model.refresh() }
         await("Work", "headphones-active")
         val header = compose.onNodeWithTag("pai-motion-Work")
         val instance = header.fetchSemanticsNode().id
@@ -175,8 +210,62 @@ class ThinkingTimeUiTest {
         compose.runOnIdle { model.openChat("secretary", "other") }
         assertEquals(instance, header.fetchSemanticsNode().id)
         captureUxScreenshot("motion-headphones-topic")
-        compose.runOnIdle { worker = false; model.refresh() }
+        compose.runOnIdle { collaboration = false; model.refresh() }
         idle("headphones-after")
+        compose.runOnIdle { model.openChat("secretary", "main") }
+        fun scrollToFade() {
+            val historyNode = compose.onNodeWithTag("chat-history")
+            historyNode.performScrollToIndex(11)
+            historyNode.performSemanticsAction(SemanticsActions.ScrollBy) {
+                it(0f, with(compose.density) { 22.dp.toPx() })
+            }
+        }
+        compose.runOnIdle { captureBlack = true }
+        compose.awaitJellyEditor()
+        compose.editorScript("""
+            window.ellaOpen('jelly:1:000000:7:-3300:-1600:', 'zh', true).then(() => {
+              document.getElementById('capture').click()
+              document.getElementById('save').click()
+            })
+        """.trimIndent())
+        compose.waitUntil(10_000) { !captureBlack && black.startsWith("jelly:1:000000:7:") }
+        for (id in listOf("ella", "visual-orange", "panda", "lion", "rabbit", "black")) {
+            fun capture(clip: String) {
+                if (clip == "work" || id == "ella" && (clip == "ponder" || clip == "nap")) {
+                    val tag = "pai-motion-" + clip.replaceFirstChar { it.uppercase() }
+                    compose.waitUntil(10_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithTag(tag).assertIsDisplayed()
+                    // AnimatedImageDrawable uses the real clock, including nap's initial hold.
+                    if (clip == "nap") android.os.SystemClock.sleep(3_500) else compose.mainClock.advanceTimeBy(1_300)
+                } else {
+                    for (name in PaiMotion.entries) compose.onNodeWithTag("pai-motion-$name").assertDoesNotExist()
+                }
+                for (night in listOf(false, true)) {
+                    compose.runOnIdle { dark = night }
+                    compose.waitForIdle()
+                    captureUxScreenshot("${if (night) "dark" else "light"}-$id-$clip")
+                }
+            }
+            compose.runOnIdle {
+                avatar = if (id == "black") black else defaultPhoto("mascot:$id")
+                thinking = true
+                device = false
+                model.refresh()
+            }
+            compose.waitUntil(6_000) { !model.busy && model.workspace.secretary?.avatarId == avatar }
+            capture("ponder")
+            compose.runOnIdle { thinking = false; collaboration = true; model.refresh() }
+            capture("work")
+            compose.runOnIdle { collaboration = false; device = true; model.refresh() }
+            compose.waitUntil(6_000) { !model.busy && compose.onAllNodesWithTag("pai-motion-Work").fetchSemanticsNodes().isEmpty() }
+            capture("dispatched")
+            scrollToFade()
+            capture("scroll")
+            if (id == "ella") {
+                compose.mainClock.advanceTimeBy(60_100)
+                capture("nap")
+            }
+        }
     }
 
     @Test fun waitingForReply() {

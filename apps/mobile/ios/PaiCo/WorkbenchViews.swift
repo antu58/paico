@@ -1564,7 +1564,8 @@ struct ChatPortrait: View {
 
     var body: some View {
         let enabled = phase == .active && !paused && !reduced && !lowPower &&
-            state.paiPresence(bot)?.offline != true
+            !state.showsGlobalSearch && !state.showsNotificationCenter && state.newRecord == nil &&
+            state.titleEdit == nil && state.paiPresence(bot)?.offline != true
         let motion = enabled ? bot.animation(for: state.headerMotion(for: bot.id)) : nil
         ChatPortraitPlayback(bot: bot, size: size, motion: motion)
             .id(motion).id(bot.id).id(state.workspace.account?.user_id).id(state.draftGeneration)
@@ -1586,7 +1587,8 @@ private struct ChatPortraitPlayback: View {
     @State private var frame: CGImage?
 
     var body: some View {
-        Group {
+        // Keep the task on one container when the first frame replaces the still.
+        ZStack {
             if let frame {
                 Image(decorative: frame, scale: 1).resizable().scaledToFit()
             } else {

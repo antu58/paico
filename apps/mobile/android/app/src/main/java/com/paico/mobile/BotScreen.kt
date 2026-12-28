@@ -51,6 +51,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -204,7 +206,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                 if (conversationVisible) {
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         Column(Modifier.then(if (wide) Modifier.testTag("session-tab-bar").padding(top = 8.dp) else Modifier)) {
-                            ChatHeader(model, bot, conversation, wide,
+                            ChatHeader(model, bot, conversation, wide, paused = overlay || model.canvasWindow != null,
                                 back = if (!wide) ::backToList else if (showMemberList || overlay) null else ({
                                     if (pinned) {
                                         if (!roomForList) detailsMemberId = ""
@@ -535,7 +537,7 @@ internal fun sessionTitle(model: AppModel, s: Conversation) = when {
 }
 
 @Composable
-private fun ChatHeader(model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, back: (() -> Unit)?, onDetails: (() -> Unit)?) {
+private fun ChatHeader(model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, paused: Boolean, back: (() -> Unit)?, onDetails: (() -> Unit)?) {
     val source = conversation?.let { sourceLabel(model, it) }
     CenterAlignedTopAppBar(
         modifier = Modifier.testTag("page-top-bar"),
@@ -547,7 +549,7 @@ private fun ChatHeader(model: AppModel, member: Bot, conversation: Conversation?
         ),
         title = {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                PaiHeaderAvatar(model, member)
+                PaiHeaderAvatar(model, member, paused)
                 source?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = linear.muted) }
             }
         },
@@ -700,8 +702,16 @@ private fun Chat(
             if (messages.isEmpty() && unlinkedWorkers.isEmpty() && local.isEmpty()) {
                 RiverEmpty(model, River.Call, model.t("开启新对话", "Start a conversation"), Modifier.fillMaxSize().testTag("chat-history-empty"))
             } else {
+                val canvas = linear.canvas
                 LazyColumn(
-                    Modifier.fillMaxSize().testTag("chat-history").padding(top = if (wide) 8.dp else 0.dp),
+                    Modifier.fillMaxSize().testTag("chat-history").drawWithCache {
+                        val height = if (wide) 20.dp.toPx() else 16.dp.toPx()
+                        val gradient = Brush.verticalGradient(listOf(canvas, canvas.copy(alpha = 0f)), endY = height)
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(gradient, size = size.copy(height = height))
+                        }
+                    }.padding(top = if (wide) 8.dp else 0.dp),
                     state = list,
                     contentPadding = PaddingValues(
                         start = if (wide) 24.dp else 14.dp, end = if (wide) 24.dp else 14.dp,

@@ -11,28 +11,46 @@ class PaiMotionTest {
     private val work = idle.copy(id = "work", runtimeActivity = activity.copy(running_workers = 1))
 
     @Test fun allTopicsButOnlyTheCurrentPaiAndOwner() {
-        fun motion(vararg rows: Conversation) = paiMotion("pai", "me", rows.toList(), Workspace()) { false }
+        fun motion(vararg rows: Conversation) = paiMotion("pai", "me", rows.toList(), Workspace())
         assertNull(motion(idle.copy(runtimeActivity = activity), work.copy(botId = "other"), work.copy(userId = "other")))
         assertEquals(PaiMotion.Ponder, motion(turn))
         assertEquals(PaiMotion.Ponder, motion(idle.copy(runtimeActivity = activity.copy(active_turn = true))))
-        assertEquals(PaiMotion.Work, motion(turn, work))
-        assertEquals(PaiMotion.Work, motion(work, turn))
+        assertEquals(PaiMotion.Ponder, motion(turn, work))
+        assertEquals(PaiMotion.Ponder, motion(work, turn))
         assertEquals(PaiMotion.Work, motion(idle.copy(runtimeActivity = activity.copy(active_collaborations = 1))))
         assertNull(motion(idle))
     }
 
     @Test fun streamAndWorkspaceExecutionDoNotNeedAnOpenTab() {
         val worker = Worker("worker", "pai", "job", "running", "node", "agent", session_id = idle.id)
-        fun motion(worker: Worker) = paiMotion("pai", "me", listOf(idle), Workspace(workers = listOf(worker))) { true }
-        assertEquals(PaiMotion.Work, motion(worker))
+        val entry = LiveChatStreams.Entry(LiveChatStream(idle.id, "pai", "t", 0, ""))
+        fun motion(worker: Worker) = paiMotion("pai", "me", listOf(idle), Workspace(workers = listOf(worker))) { LiveChatStreams(mapOf(idle.id to entry)) }
+        assertEquals(PaiMotion.Ponder, motion(worker))
         assertEquals(PaiMotion.Ponder, motion(worker.copy(status = "waiting_user")))
         assertEquals(PaiMotion.Ponder, motion(worker.copy(bot_id = "other")))
     }
 
-    @Test fun queuedDeviceCountsAsWorkButWaitingAloneDoesNot() {
+    @Test fun firstBodyAndDispatchCloseThinkingEvenBeforeTheSessionSettles() {
+        val stream = LiveChatStream(turn.id, "pai", "t", 0, "")
+        fun motion(entry: LiveChatStreams.Entry, chat: Conversation = turn) =
+            paiMotion("pai", "me", listOf(chat), Workspace()) { LiveChatStreams(mapOf(chat.id to entry)) }
+        val start = LiveChatStreams.Entry(stream)
+        assertEquals(PaiMotion.Ponder, motion(start))
+        assertNull(motion(start.copy(stream = stream.copy(text = "字"), showedBody = true)))
+        assertNull(motion(start.copy(showedBody = true)))
+        assertNull(motion(start.copy(ended = true)))
+        val retired = LiveChatStreams(mapOf(turn.id to start)).retire(turn.id)
+        assertNull(paiMotion("pai", "me", listOf(turn), Workspace()) { retired })
+        val request = json("kind" to "request", "to_kind" to "device", "status" to "running").decode<HandoffCard>()
+        val sent = Message("assistant", "", "d", task_card = request, activityTurnId = "t")
+        assertNull(motion(start, turn.copy(messages = listOf(sent))))
+        assertEquals(PaiMotion.Ponder, motion(start.copy(stream = stream.copy(turnId = "receipt")), turn.copy(messages = listOf(sent))))
+    }
+
+    @Test fun dispatchedDeviceNeverAnimatesPai() {
         val worker = Worker("w", "pai", "job", "queued", "node", "agent", session_id = "unloaded")
-        fun motion(worker: Worker) = paiMotion("pai", "me", listOf(idle), Workspace(workers = listOf(worker))) { false }
-        assertEquals(PaiMotion.Work, motion(worker))
+        fun motion(worker: Worker) = paiMotion("pai", "me", listOf(idle), Workspace(workers = listOf(worker)))
+        assertNull(motion(worker))
         assertNull(motion(worker.copy(status = "waiting_user")))
         assertNull(motion(worker.copy(bot_id = "other")))
     }
@@ -40,7 +58,7 @@ class PaiMotionTest {
     @Test fun targetCollaborationCanPrecedeItsSessionButCannotCrossAccounts() {
         val incoming = BotCollaboration("c", "Review", "running", "pai", "origin", "unloaded")
         fun motion(order: BotCollaboration, row: Conversation = turn) =
-            paiMotion("pai", "me", listOf(row), Workspace(collaborations = listOf(order))) { false }
+            paiMotion("pai", "me", listOf(row), Workspace(collaborations = listOf(order)))
         for (state in listOf("running", "queued")) {
             val order = incoming.copy(status = state, expect_reply = false)
             assertEquals(PaiMotion.Work, motion(order))
@@ -57,21 +75,21 @@ class PaiMotionTest {
     @Test fun knownWaitingWorkersAreNotActiveExecution() {
         val paused = Worker("w", "pai", "job", "waiting_user", "node", "engine", session_id = work.id)
         val state = Workspace(workers = listOf(paused))
-        fun motion(row: Conversation) = paiMotion("pai", "me", listOf(row), state) { false }
+        fun motion(row: Conversation) = paiMotion("pai", "me", listOf(row), state)
         assertNull(motion(work))
         assertEquals(PaiMotion.Ponder, motion(work.copy(activeTurnId = "reply")))
-        assertEquals(PaiMotion.Work, motion(work.copy(runtimeActivity = activity.copy(running_workers = 2))))
+        assertNull(motion(work.copy(runtimeActivity = activity.copy(running_workers = 2))))
         assertNull(motion(work.copy(deletingAt = "now")))
     }
 
     @Test fun activeDeviceMustBelongToCurrentOwner() {
         val worker = Worker("w", "pai", "job", "running", "node", "agent", session_id = idle.id)
-        assertNull(paiMotion("pai", "me", listOf(idle.copy(userId = "other")), Workspace(workers = listOf(worker))) { false })
+        assertNull(paiMotion("pai", "me", listOf(idle.copy(userId = "other")), Workspace(workers = listOf(worker))))
     }
 
     @Test fun senderAndWorkerOwnershipSurvivePartialSnapshots() {
         fun motion(snapshot: JsonObject, vararg rows: Conversation) =
-            paiMotion("pai", "me", rows.toList(), mergeWorkspace(Workspace(), snapshot)) { false }
+            paiMotion("pai", "me", rows.toList(), mergeWorkspace(Workspace(), snapshot))
         fun order(from: String, expect: Boolean = true) = json("collaborations" to listOf(
             json("id" to "order", "status" to "running", "from_bot_id" to from, "to_bot_id" to "other",
                 "origin_session_id" to idle.id, "target_session_id" to "remote", "expect_reply" to expect)))
@@ -84,20 +102,37 @@ class PaiMotionTest {
             "bot_id" to "pai", "status" to "running", "session_id" to "unknown")))))
     }
 
-    @Test fun lastConcurrentWorkerWinsOverCancellationAndHistory() {
+    @Test fun deviceProgressDoesNotOverrideAnIndependentTurn() {
         val first = Worker("w", "pai", "job", "running", "node", "agent", session_id = idle.id)
         val second = first.copy(id = "other", session_id = "unloaded")
         fun snapshot(vararg workers: Worker) = json("workers" to workers.toList())
-        fun motion(state: Workspace, vararg rows: Conversation) = paiMotion("pai", "me", rows.toList(), state) { false }
+        fun motion(state: Workspace, vararg rows: Conversation) = paiMotion("pai", "me", rows.toList(), state)
         val start = mergeWorkspace(Workspace(), snapshot(first, second), full = true)
-        assertEquals(PaiMotion.Work, motion(start, idle, turn))
+        assertEquals(PaiMotion.Ponder, motion(start, idle, turn))
         val cancelled = first.copy(status = "canceled")
         val live = mergeWorkspace(start, snapshot(second, cancelled))
-        assertEquals(PaiMotion.Work, motion(live, idle, turn))
-        assertEquals(PaiMotion.Work, motion(mergeWorkspace(Workspace(), snapshot(cancelled, second), full = true), idle))
+        assertEquals(PaiMotion.Ponder, motion(live, idle, turn))
+        assertNull(motion(mergeWorkspace(Workspace(), snapshot(cancelled, second), full = true), idle))
         val done = mergeWorkspace(live, snapshot(cancelled, second.copy(status = "succeeded")))
         assertEquals(PaiMotion.Ponder, motion(done, turn))
         assertNull(motion(done, idle))
+    }
+
+    @Test fun publicToolAndBackgroundTurnUseWorkOnlyWhileActive() {
+        val step = Message("assistant", "检索中", "step", activityTurnId = "t")
+        val schedule = ScheduledTask("s", executor_bot_id = "pai", running_at = "now")
+        fun motion(chat: Conversation, state: Workspace = Workspace()) =
+            paiMotion("pai", "me", listOf(chat), state)
+        assertEquals(PaiMotion.Work, motion(turn.copy(messages = listOf(step))))
+        val summary = turn.copy(turnRevision = 7)
+        assertEquals(PaiMotion.Ponder, motion(summary))
+        val loaded = summary.copy(beforeCursor = "")
+        assertEquals(PaiMotion.Work, motion(loaded))
+        assertEquals(PaiMotion.Ponder, motion(loaded.copy(messages = listOf(Message("user", "你好", "ask", turnId = "t")))))
+        assertEquals(PaiMotion.Ponder, motion(turn.copy(messages = listOf(step.copy(activityTurnId = "old")))))
+        assertNull(motion(idle.copy(messages = listOf(step))))
+        assertEquals(PaiMotion.Work, motion(idle, Workspace(schedules = listOf(schedule))))
+        assertNull(motion(idle, Workspace(schedules = listOf(schedule.copy(executor_bot_id = "peer")))))
     }
 
     @Test fun recolorOnlyBodyKeepingAlphaAndHighlights() {

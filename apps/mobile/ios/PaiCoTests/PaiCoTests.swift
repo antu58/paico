@@ -1686,32 +1686,7 @@ final class PaiCoTests: XCTestCase {
     @MainActor func testJellyWebKitCaptureAndProfileReadback() async throws {
         // Exercise the actual bundled renderer and bridge, then use the resulting
         // token for a complete PATCH / workspace readback on a synthetic account.
-        let shot = expectation(description: "WebKit frozen portrait")
-        var token: String?
-        let editor = JellyAvatarEditor(avatar: "mascot:narwhal", chinese: false, ella: false, save: {
-            token = $0
-            shot.fulfill()
-            return true
-        }, cancel: { XCTFail("Unexpected cancel") }, fallback: { XCTFail("Renderer failed") })
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        let bridge = editor.makeCoordinator()
-        config.userContentController.add(bridge, name: "ella")
-        config.userContentController.addUserScript(WKUserScript(source: """
-            const originalOpen = window.ellaOpen;
-            window.ellaOpen = async (...args) => {
-                await originalOpen(...args);
-                document.getElementById('capture').click();
-                document.getElementById('save').click();
-            };
-            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 760), configuration: config)
-        view.navigationDelegate = bridge
-        defer { JellyAvatarEditor.dismantleUIView(view, coordinator: bridge) }
-        let url = try XCTUnwrap(Bundle.main.url(forResource: "editor", withExtension: "html"))
-        view.loadHTMLString(try String(contentsOf: url, encoding: .utf8), baseURL: nil)
-        await fulfillment(of: [shot], timeout: 15)
-        let photo = try XCTUnwrap(token)
+        let photo = try await captureJellyPhoto("mascot:narwhal")
         XCTAssertTrue(photo.hasPrefix("jelly:1:388DE4:8:-3300:-1600:"))
         let png = try XCTUnwrap(Data(base64Encoded: String(photo.split(separator: ":").last ?? "")))
         // WebKit canvas exports may include EXIF. Only RGBA pixel chunks can be synced.
@@ -9561,6 +9536,35 @@ final class LiveGatewayTests: XCTestCase {
 }
 
 extension XCTestCase {
+    @MainActor func captureJellyPhoto(_ initial: String) async throws -> String {
+        let shot = expectation(description: "WebKit frozen portrait")
+        var token: String?
+        let editor = JellyAvatarEditor(avatar: initial, chinese: false, ella: false, save: {
+            token = $0
+            shot.fulfill()
+            return true
+        }, cancel: { XCTFail("Unexpected cancel") }, fallback: { XCTFail("Renderer failed") })
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let bridge = editor.makeCoordinator()
+        config.userContentController.add(bridge, name: "ella")
+        config.userContentController.addUserScript(WKUserScript(source: """
+            const originalOpen = window.ellaOpen;
+            window.ellaOpen = async (...args) => {
+                await originalOpen(...args);
+                document.getElementById('capture').click();
+                document.getElementById('save').click();
+            };
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 760), configuration: config)
+        view.navigationDelegate = bridge
+        defer { JellyAvatarEditor.dismantleUIView(view, coordinator: bridge) }
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "editor", withExtension: "html"))
+        view.loadHTMLString(try String(contentsOf: url, encoding: .utf8), baseURL: nil)
+        await fulfillment(of: [shot], timeout: 15)
+        return try XCTUnwrap(token)
+    }
+
     func streamEvent(_ kind: String, _ seq: Int, delta: String? = nil, text: String? = nil, turn: String = "turn", status: String? = nil, bot: String = "b") throws -> WorkspaceEvent {
         var payload: [String: Any] = ["session_id": "s", "bot_id": bot, "turn_id": turn, "seq": seq]
         if let delta { payload["delta"] = delta }
@@ -12127,7 +12131,7 @@ final class SoftAvatarTests: XCTestCase {
             await app.receiveWorkspaceEvent(try event("start", status, 0))
             XCTAssertEqual(app.headerMotion(for: bot.id), .ponder)
             await app.receiveWorkspaceEvent(try event("delta", status, 1, delta: "reply"))
-            XCTAssertEqual(app.headerMotion(for: bot.id), .ponder)
+            XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
             await app.receiveWorkspaceEvent(try event("end", status, 2, status: status))
             XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
         }
@@ -12137,7 +12141,7 @@ final class SoftAvatarTests: XCTestCase {
         app.workspace.workers = [.init(id: "job", bot_id: bot.id, task: "", status: "running", node_id: "n",
                                        engine: "", log_summary: "", session_id: id)]
         await app.receiveWorkspaceEvent(try event("end", "next", 1, status: "failed"))
-        XCTAssertEqual(app.headerMotion(for: bot.id), .work)
+        XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
         app.workspace.workers.removeAll()
         XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
     }

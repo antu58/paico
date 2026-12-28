@@ -186,6 +186,8 @@ async function signIn(page,account) {
 async function verify(page,shot) {
   const loc=selector=>page.locator(selector);
   const msg=id=>loc("#message-"+id);
+  const header=clip=>clip ? loc('.pai-motion [data-motion="'+clip+'"]').waitFor()
+    : loc(".pai-motion [data-motion]").waitFor({state:"detached"});
   if(action==="media") {
     const files=await page.evaluate(()=>["teal","orange","indigo"].map((color,i)=>{
       const canvas=document.createElement("canvas");
@@ -345,6 +347,7 @@ async function verify(page,shot) {
   if (action==="steps") {
     const dots=loc(".stream-thinking"),stop=loc(".stop-response");
     await dots.waitFor();
+    await header("ponder");
     const first=t("项目里有两个目录。","The project has two folders.");
     const second=t("两个目录都包含测试。","Both folders contain tests.");
     for (const [id,body] of [["step1",first],["step2",second]]) {
@@ -353,11 +356,13 @@ async function verify(page,shot) {
       await msg(id).filter({hasText:body}).waitFor();
       assert.equal(await dots.count(),0);
       await stop.waitFor();
+      await header("work");
       await shot(id);
     }
     const answer=t("检查完成。","Review complete.");
     emit("chat.stream.delta",{seq:1,delta:answer});
     await loc("[data-live-stream] .markdown").filter({hasText:answer}).waitFor();
+    await header();
     messages.push(row("final","assistant",answer,{turn_id:"dispatch",reply_to_message_id:"mine"}));
     chat.active_turn_id=null;
     chat.status="idle";
@@ -373,6 +378,7 @@ async function verify(page,shot) {
     await page.waitForFunction(()=>document.fonts.status==="loaded");
     const before=await dots.boundingBox();
     emit("chat.stream.start",{seq:0});
+    await header("ponder");
     await shot("before");
     assert.equal(await timer.isVisible(),false);
     await timer.filter({hasText:t("已思考 3 秒","Thinking · 3s")}).waitFor();
@@ -385,6 +391,7 @@ async function verify(page,shot) {
     emit("chat.stream.delta",{seq:1,delta});
     await loc("[data-live-stream] .markdown").filter({hasText:delta}).waitFor();
     assert.equal(await dots.count()+await timer.count(),0);
+    await header();
     return shot("first");
   }
   if (action==="device") {
@@ -393,6 +400,7 @@ async function verify(page,shot) {
     const work=loc(".composer-overlay [data-kind=device]");
     await dots.waitFor();
     await stop.waitFor();
+    await header("ponder");
     await shot("thinking");
     for (const id of ["one","two"]) {
       workers.push({id,session_id:"chat",bot_id:chat.bot_id,node_id:device.node_id,task:mine.content,status:"running",engine:"codex"});
@@ -404,6 +412,7 @@ async function verify(page,shot) {
     assert.equal(await loc(".handoff-card").count(),2);
     assert.equal(await bubble.count(),0);
     await stop.waitFor();
+    await header();
     await shot("parallel");
     function finish(index) {
       workers[index].status=index?"succeeded":"canceled";
@@ -443,10 +452,12 @@ async function verify(page,shot) {
     chat.active_turn_id="wake";
     emit("chat.stream.start",{seq:0});
     await dots.waitFor();
+    await header("ponder");
     await shot("wake");
     const reply=t("检查完毕。","Review complete.");
     emit("chat.stream.delta",{seq:1,delta:reply});
     await bubble.filter({hasText:reply}).waitFor();
+    await header();
     await shot("reply");
     messages.push(row("final","assistant",reply,{turn_id:"wake"}));
     chat.active_turn_id=null;
@@ -748,17 +759,9 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
       localStorage.setItem("skiff.theme",theme);
       localStorage.setItem("skiff.language",lang);
     },{theme,lang});
-    if(action==="thinking") {
-      const png=require("node:fs").readFileSync(resolve(__dirname,"../../../../packages/jelly-avatar/first-pai.png"),"base64");
-      avatar=await page.evaluate(async png=>{
-        const image=new Image();
-        image.src="data:image/png;base64,"+png;
-        await image.decode();
-        const canvas=document.createElement("canvas");
-        canvas.width=canvas.height=128;
-        canvas.getContext("2d").drawImage(image,0,0,128,128);
-        return "jelly:1:6068DE:0:3300:1600:"+canvas.toDataURL().split(",")[1];
-      },png);
+    if(["thinking","steps","device"].includes(action)) {
+      avatar=require("../../../../server/assets/default-photos.json")["mascot:ella"];
+      await page.emulateMedia({reducedMotion:"no-preference"});
     }
     await signIn(page,"one");
     await page.reload();

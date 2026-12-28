@@ -1198,8 +1198,7 @@ struct Workbench: View {
         VStack(spacing: 0) {
             ZStack {
                 if let activeBot, !settingUp {
-                    ChatPortrait(bot: activeBot, paused: focus != nil || standaloneDetail || state.showsGlobalSearch ||
-                                 state.showsNotificationCenter || state.newRecord != nil || state.titleEdit != nil)
+                    ChatPortrait(bot: activeBot, paused: focus != nil || standaloneDetail)
                 }
                 HStack {
                     if !sidebarOpen { sidebarToggle }

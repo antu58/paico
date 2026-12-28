@@ -4,37 +4,46 @@ import ponder from "../../../../packages/jelly-avatar/motion/ponder.webp";
 import work from "../../../../packages/jelly-avatar/motion/work.webp";
 import { paiPortrait } from "../api/avatars";
 import type { Bot, Session, Workspace } from "../api/models";
-import { isActiveWorker } from "../api/sessions";
+import { persistedTurn, visibleChat, type LiveChats } from "../api/chatStreams";
 import { Avatar } from "./ui";
 
 const clips = {nap, ponder, work};
 type Clip = keyof typeof clips;
 
-function activity(sessions: Session[], state: Workspace, bot: string) {
+function activity(sessions: Session[], state: Workspace, bot: string, streams?: LiveChats) {
   const owner = state.account?.user_id;
   const owns = (s:Session) => s.bot_id === bot && (!s.user_id || s.user_id === owner) && !s.deleting_at;
-  let thinking = false;
-  for (const s of sessions) {
-    if (!owns(s)) continue;
-    const a = s.runtime_activity;
-    if (s.background_running || a?.active_collaborations) return "work";
-    // The server count also includes devices waiting for the owner to decide.
-    if (a?.running_workers) {
-      const waiting = state.workers.filter(w => w.session_id === s.session_id && w.status === "waiting_user").length;
-      if (a.running_workers > waiting) return "work";
-    }
-    if (a?.active_turn || s.active_turn_id || s.replying) thinking = true;
-  }
-  // A workspace event can arrive before the topic directory contains its session.
+  // A collaboration can precede hydration of its topic. A known mismatch always wins.
   const accepts = (id?: string | null) => !id || ![state.sessions,sessions].some(rows=>rows.some(s=>s.session_id===id && !owns(s)));
-  if (state.workers.some(w=>w.bot_id===bot && isActiveWorker(w.status) && accepts(w.session_id)) ||
+  if (state.schedules.some(s=>s.running_at && s.executor_bot_id===bot && (!s.user_id || s.user_id===owner) && accepts(s.session_id)) ||
       state.collaborations?.some(c=>(c.status==="queued" || c.status==="running") &&
         ((c.to_bot_id===bot && accepts(c.target_session_id)) ||
          (c.from_bot_id===bot && c.expect_reply!==false && accepts(c.origin_session_id))))) return "work";
+  let thinking = false;
+  for (const s of sessions) {
+    if (!owns(s)) continue;
+    if (s.runtime_activity?.active_collaborations) return "work";
+    const live = streams && visibleChat(streams,s);
+    const turn = live && !live.ended ? live.turn_id : s.active_turn_id;
+    const last = streams?.get(s.session_id);
+    if (!turn) {
+      if (!live && (s.runtime_activity?.active_turn || s.replying)) thinking = true;
+      continue;
+    }
+    if ((last?.turn_id===turn && last.ended) || last?.retired?.includes(turn) || persistedTurn(s,{turn_id:turn})) continue;
+    const steps = s.messages.filter(m=>m.activity_turn_id===turn);
+    // The same turn may still appear active after its device request was published.
+    if (steps.some(m=>m.task_card?.kind==="request" && m.task_card.to_kind==="device")) continue;
+    if (live?.turn_id===turn && live.text.trim()) continue;
+    if (steps.some(m=>m.role==="assistant" && !m.task_card && !m.question_card && !m.execution_route && m.content.trim())) return "work";
+    if (live?.turn_id===turn && live.showedBody) continue;
+    if (!live && s.turn_revision!=null && !s.history_pending && !s.messages.some(m=>m.role==="user" && m.turn_id===turn)) return "work";
+    thinking = true;
+  }
   return thinking ? "ponder" : undefined;
 }
 
-// The atlas reserves red=0 for the tintable body. Eyes, computer and
+// The atlas reserves red=0 for the tintable bell and tentacles. Eyes, computer and
 // accessories are pre-rendered in the same scene and keep their own RGB.
 function WorkPortrait({bot, color, ornament}: {bot: Bot; color: string; ornament: string}) {
   const target = useRef<HTMLCanvasElement>(null);
@@ -79,8 +88,8 @@ function WorkPortrait({bot, color, ornament}: {bot: Bot; color: string; ornament
   </>;
 }
 
-export function PaiMotion({bot, state, sessions, offline}: {
-  bot: Bot; state: Workspace; sessions: Session[]; offline: boolean;
+export function PaiMotion({bot, state, sessions, streams, offline}: {
+  bot: Bot; state: Workspace; sessions: Session[]; streams?: LiveChats; offline: boolean;
 }) {
   const host = useRef<HTMLSpanElement>(null);
   const [visible,setVisible] = useState(false);
@@ -88,7 +97,7 @@ export function PaiMotion({bot, state, sessions, offline}: {
   const [loaded,setLoaded] = useState<Clip>();
   const {original,animate,color,ornament} = useMemo(()=>paiPortrait(bot),[bot.avatar,bot.avatar_filename,bot.kind]);
   const eligible = animate && !offline && navigator.hardwareConcurrency > 2;
-  const busy = eligible && activity(sessions,state,bot.bot_id);
+  const busy = eligible && visible && activity(sessions,state,bot.bot_id,streams);
   const clip = original && eligible && visible && (busy || (sleeping && "nap"));
 
   useEffect(()=>{

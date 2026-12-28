@@ -49,6 +49,12 @@ final class HostSetupTests: XCTestCase {
         return image
     }
 
+    @MainActor private func phonePortrait(_ image: UIImage, in window: UIWindow) throws -> Data {
+        let rect = CGRect(x: window.bounds.midX - 32, y: window.safeAreaInsets.top, width: 64, height: 44)
+        let crop = try XCTUnwrap(image.cgImage?.cropping(to: rect.applying(.init(scaleX: image.scale, y: image.scale))))
+        return try XCTUnwrap(UIImage(cgImage: crop).pngData())
+    }
+
     @MainActor func testHostViews() async throws {
         XCTAssertTrue(SkiffStorage.current.isIsolated)
         let p = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
@@ -723,14 +729,26 @@ extension HostSetupTests {
             if custom {
                 let prefix = "custom-work-" + (pad ? "pad" : "phone")
                 app.conversations[0].active_turn_id = nil
-                try await screenshot(window, prefix + "-idle")
+                let idle = try await screenshot(window, prefix + "-idle")
                 app.workspace.workers = [.init(id: "device", bot_id: bot.id, task: "", status: "running", node_id: "node",
                                                engine: "", log_summary: "", session_id: "another-topic")]
+                XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
+                app.conversations[0].runtime_activity = .init(running: true, active_turn: false, running_workers: 1,
+                                                             active_collaborations: 1, pending_receipts: 0, queued_messages: 0)
                 XCTAssertEqual(app.headerMotion(for: bot.id), .work)
                 try await screenshot(window, prefix + "-first")
                 try await Task.sleep(for: .milliseconds(850))
-                try await screenshot(window, prefix + "-second")
+                let working = try await screenshot(window, prefix + "-second")
+                if !pad {
+                    let photo = try phonePortrait(idle, in: window)
+                    XCTAssertNotEqual(photo, try phonePortrait(working, in: window))
+                    app.showsGlobalSearch = true
+                    let covered = try await screenshot(window, prefix + "-covered")
+                    XCTAssertEqual(photo, try phonePortrait(covered, in: window))
+                    app.showsGlobalSearch = false
+                }
                 app.workspace.workers = []
+                app.conversations[0].runtime_activity = nil
                 XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
                 try await screenshot(window, prefix + "-restored")
                 continue
@@ -752,9 +770,13 @@ extension HostSetupTests {
                 try await screenshot(window, name + "-idle")
                 app.workspace.workers = [Worker(id: "device", bot_id: bot.id, task: "", status: "running", node_id: "node",
                                                 engine: "", log_summary: "", session_id: "another-topic")]
+                XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
+                app.conversations[0].runtime_activity = .init(running: true, active_turn: false, running_workers: 1,
+                                                             active_collaborations: 1, pending_receipts: 0, queued_messages: 0)
                 XCTAssertEqual(app.headerMotion(for: bot.id), .work)
                 try await screenshot(window, name + "-other-topic-work")
                 app.workspace.workers = []
+                app.conversations[0].runtime_activity = nil
                 XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
                 try await screenshot(window, name + "-restored")
             }
@@ -772,6 +794,97 @@ extension HostSetupTests {
         _ = hosts.receive(.ready, from: HostExample.account)
         app.workspace = try await HostExample.install(HostExample.page(), on: hosts)
         return (app, try XCTUnwrap(app.workspace.bots.first))
+    }
+
+    // Real chat headers and idle timer. Both appearances are captured within one play-through.
+    @MainActor func testPortraitActivity() async throws {
+        let (app, member) = try await noticeFixture()
+        let p = app.preferences
+        p.language = .zh
+        app.notificationReady = true
+        let url = try XCTUnwrap(Bundle(for: HostSetupTests.self).url(forResource: "default-photos", withExtension: "json"))
+        let photos = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let lines = ["周末想去看展，顺便逛一下附近的书店。", "先去市美术馆看水彩展，午饭后沿河散步，最后到书店休息。",
+                     "美术馆几点开门？", "周六上午九点开门。建议从南门入馆，二层是常设展，三层是临时展厅。",
+                     "把上午的安排再放慢一点。", "那就十点出发，先看水彩展。午餐可以选河边的小店，书店放在下午三点。"]
+        func history(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView, scroll.contentSize.height > window.bounds.height * 2 { return scroll }
+            for child in view.subviews {
+                if let list = history(child) { return list }
+            }
+            return nil
+        }
+        let black = try await captureJellyPhoto("jelly:1:000000:7:-3300:-1600:")
+        XCTAssertTrue(black.hasPrefix("jelly:1:000000:7:"))
+        for id in ["ella", "visual-orange", "panda", "lion", "rabbit", "black"] {
+            var bot = member
+            let original = id == "ella"
+            bot.name = original ? "艾拉" : "小禾"
+            bot.kind = original ? .secretary : .member
+            bot.avatar = try XCTUnwrap(id == "black" ? black : photos["mascot:" + id])
+            app.workspace.bots = [bot]
+            app.workspace.workers = []
+            var chat = Conversation(id: "s", botID: bot.id, title: "周末计划")
+            chat.next_before_cursor = ""
+            chat.messages = (0..<37).map { ChatMessage(id: "plan-\($0)", user: $0.isMultiple(of: 2), content: lines[$0 % lines.count]) }
+            chat.messages[36].turn_id = "turn"
+            chat.active_turn_id = "turn"
+            app.conversations = [chat]
+            var tabs = SessionTabs()
+            tabs.open(SessionTab(botID: bot.id, sessionID: chat.id))
+            let root = Group {
+                if pad { Workbench(initialTabs: tabs) }
+                else { NavigationStack { BotChat(bot: bot, requestedSession: chat.id) } }
+            }.environmentObject(p).environmentObject(app).environment(\.locale, p.locale).environment(\.scenePhase, .active)
+            window.rootViewController = UIHostingController(rootView: root)
+            window.makeKeyAndVisible()
+            var still: [UIUserInterfaceStyle: Data] = [:]
+            func capture(_ clip: String, _ motion: HeaderMotion) async throws {
+                XCTAssertEqual(window.bounds.size, scene.coordinateSpace.bounds.size)
+                XCTAssertEqual(app.headerMotion(for: bot.id), motion)
+                XCTAssertEqual(bot.animation(for: motion) != nil, original || motion == .work)
+                for style in [UIUserInterfaceStyle.light, .dark] {
+                    window.overrideUserInterfaceStyle = style
+                    let shot = try await screenshot(window, "\(pad ? "pad" : "phone")-\(style == .dark ? "dark" : "light")-\(id)-\(clip)")
+                    guard !pad else { continue }
+                    let portrait = try phonePortrait(shot, in: window)
+                    if clip == "dispatched" { still[style] = portrait }
+                    if clip == "nap" { XCTAssertNotEqual(portrait, try XCTUnwrap(still[style])) }
+                    if clip == "scroll" { XCTAssertEqual(portrait, try XCTUnwrap(still[style])) }
+                }
+            }
+            try await Task.sleep(for: .seconds(2))
+            try await capture("ponder", .ponder)
+            app.conversations[0].active_turn_id = nil
+            app.conversations[0].runtime_activity = .init(running: true, active_turn: false, running_workers: 0,
+                                                         active_collaborations: 1, pending_receipts: 0, queued_messages: 0)
+            try await Task.sleep(for: .seconds(1))
+            try await capture("work", .work)
+            app.conversations[0].runtime_activity?.active_collaborations = 0
+            app.conversations[0].runtime_activity?.running_workers = 1
+            app.workspace.workers = [.init(id: "visit", bot_id: bot.id, task: "整理周末参观计划", status: "running",
+                                           node_id: "node", engine: "codex", log_summary: "", session_id: chat.id)]
+            let sent = ContinuousClock.now
+            try await capture("dispatched", .idle)
+            if original {
+                // Wait for the middle of nap, past its opening hold. Resume scrolling once it ends.
+                try await Task.sleep(until: sent + .seconds(64), clock: .continuous)
+                try await capture("nap", .idle)
+                try await Task.sleep(until: sent + .seconds(69), clock: .continuous)
+            }
+            app.searchMessageJump = .init(sessionID: chat.id, messageID: "plan-19")
+            try await Task.sleep(for: .milliseconds(2_100)) // Let the jump highlight disappear before inspecting the fade.
+            let list = try XCTUnwrap(history(window))
+            list.setContentOffset(CGPoint(x: 0, y: list.contentSize.height / 2 + (pad ? 35 : 80)), animated: false)
+            try await capture("scroll", .idle)
+            XCTAssertGreaterThan(list.contentOffset.y, 0)
+            XCTAssertLessThan(list.contentOffset.y + list.bounds.height, list.contentSize.height)
+        }
     }
 
     private func compaction(_ id: String) throws -> ChatMessage {
