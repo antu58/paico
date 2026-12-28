@@ -37,6 +37,8 @@ CONTRACTS = {
     'S22': 'PaperboatBlocked PaperboatDeadline PaperboatSupersededStop PaperboatLatestApproval P1Wait',
     'S23': 'PaperboatDecision PaperboatKeep P1Choice DeviceHandoffPendingDecision BotCollaborationForegroundAndReceiptWhileWaiting',
     'S24': 'host/PaperboatOnce',
+    'S25': 'TopicTrajectory Topics TopicsIsolation',
+    'S26': 'PaperboatTopic TaskCollaborationContextIsolation CollaborationStopAbortsTargetAndWorker StopSessionAllScopedAndIdempotent',
     'revision': 'OwnerCanvasRevision CanvasAdmission ArtifactPreview ContextRead ContextSearch',
     'cleanup': 'PaiBootstrapAndCleanup CanonicalResourceRoutes BotAvatarWritesAndSequentialAllocation WorkspaceMemoryBoundary',
 }
@@ -120,7 +122,8 @@ def run_server(tmp, sha, selected, containers, result):
             if not (src / test).exists():
                 (src / test).write_bytes((ROOT / test).read_bytes())
             result[name + '_probe'] = hashlib.sha256((src / test).read_bytes()).hexdigest()
-    for scene, package, key in [('S05', 'server', 'notice'), ('S16', 'server', 'managed'), ('S24', 'packages/host', 'memory')]:
+    for scene, package, key in [('S05', 'server', 'notice'), ('S16', 'server', 'managed'), ('S24', 'packages/host', 'memory'),
+                                ('S26', 'server', 'topic')]:
         name = 'paperboat_test.go' if scene == 'S05' else f'paperboat_{key}_test.go'
         if scene not in selected:
             continue

@@ -60,6 +60,8 @@
 
 ### 发版准出检查
 
+发版必考的[纸舟馆真实会话](tests/scenarios/index.md)用 `python3 tests/run.py tests/scenarios/e2e/verify.py --release --live --temporary`，含主会话提炼话题、跨派回执和在途叫停。真实会话与隔离验证分别判定。
+
 1. 固定各发行版 SHA、渠道、构建号、镜像摘要与签名包 SHA-256，记录环境、负责人、复核人、回退点和停止阈值。提前排期最低系统、长租约和整理窗口。
 2. 按[测试总索引](tests/index.md)逐模块、逐适用端核完清单，再核对目标环境的独立准出清单与跨模块链路。
 3. 汇总自动断言、实拍复核与人工必核证据，安全和计量项独立复核；任一必测项 `FAIL`、`BLOCKED`、`PARTIAL` 或未执行一律 **NO-GO**。

@@ -16,6 +16,8 @@ from cases import canvas, failure_notice, job_result, model, pending_archive, st
 from browser import projection
 from waiting import sample
 from daily.s16_managed import chain, seal_choice
+from daily.s25_split import facts, focused
+from daily import s26_handoff
 from sandbox import PREFIX, Sandbox, Unsafe, authorize, compare, device_settings, keyed
 from shared.api_common import Blocked, Check, Partial, require, uid
 
@@ -51,7 +53,11 @@ class Selection(unittest.TestCase):
     def test_release_is_serial_explicit_and_strips_dev_environment(self):
         with contextlib.redirect_stdout(io.StringIO()) as output, patch.object(verify, 'authorize') as auth:
             self.assertEqual(verify.main(['--release', '--dry-run']), 0)
-            self.assertTrue({f'S{n:02d}' for n in range(1, 25)} <= {line.split()[0] for line in output.getvalue().splitlines()})
+            lines = output.getvalue().splitlines()
+            self.assertTrue({f'S{n:02d}' for n in range(1, 27)} <= {line.split()[0] for line in lines})
+            for case in ('S25', 'S26'):
+                self.assertIn(case, DAILY)
+                self.assertEqual(sum(line.startswith(case + ' 隔离栈 ') for line in lines), 1)
             auth.assert_not_called()
         with patch.dict(os.environ, dict(PATH='local', PAICO_E2E_AUTH_FILE='never', PAICO_DEV_ACCOUNT='never',
                                          RUN_DIR='paperboat'), clear=True), patch('verify.subprocess.run') as run:
@@ -249,6 +255,62 @@ class Isolation(unittest.TestCase):
 
 
 class Evidence(unittest.TestCase):
+    def test_split_requires_both_facts_and_rejects_noise_in_nested_cards(self):
+        self.assertTrue(facts('色温 3200 K，预算上限 5,000 元'))
+        for text in ('色温 3200K', '预算上限 5000 元', '3200K 预算 15000 元', '13200K 预算 5000 元'):
+            self.assertFalse(facts(text))
+        for text in ('周末只接待一次', '改签', '暗号甲'):
+            self.assertFalse(focused([dict(task_card=dict(description=text))], '暗号甲'))
+
+    def test_extracted_handoff_rejects_wrong_receipt_and_ineffective_stop(self):
+        order = dict(id='first', status='completed', from_bot_id='a', to_bot_id='b', task_id='parent',
+                     origin_session_id='topic', target_session_id='review', expect_reply=True,
+                     request_body='3200K 预算 5000 元，报价 3600 元', title='灯光', result_summary='1400 元 青灯123456')
+        receipt = dict(id='back', reply_to_card_id='first', kind='receipt', status='done',
+                       from_bot_id='b', to_bot_id='a', session_id='topic')
+        for fault in ('', 'noise', 'main', 'duplicate', 'missed', 'running', 'late'):
+            f = Mock(result={}, tag='test')
+            f.bot.side_effect = lambda role, _: 'a' if role == '策展' else 'b'
+            f.session.return_value = 'review'
+            f.check.side_effect = require
+            f.state.return_value = dict(status='idle')
+            f.messages.side_effect = lambda sid: ([dict(session_id='review', task_card=dict(id='first'))]
+                if sid == 'review' else [dict(task_card=dict(id='back')), dict(role='assistant', status='sent',
+                                                                            content='青灯123456 1400 元')])
+
+            def links(path):
+                self.assertEqual(path, '/collaborations?bot_id=a')
+                rows = [order | (dict(title='票务') if fault == 'noise' else {})]
+                if f.send.call_count == 2:
+                    status = 'completed' if fault == 'missed' else 'running'
+                    if f.api.post.called and fault != 'running':
+                        status = 'canceled'
+                    rows.append(dict(order, id='second', status=status, started_at=1))
+                return dict(items=rows)
+
+            def wait(fn, label, *args):
+                value = fn()
+                require(value, label)
+                return value
+
+            f.until.side_effect = wait
+            f.api.get.side_effect = links
+            f.cards.return_value = [dict(receipt, session_id='main' if fault == 'main' else 'topic')]
+            if fault == 'duplicate':
+                f.cards.return_value.append(receipt)
+            if fault == 'late':
+                f.cards.return_value.append(dict(receipt, reply_to_card_id='second'))
+            with self.subTest(fault=fault), patch.object(s26_handoff, 'uid', return_value='123456'), \
+                    patch.object(s26_handoff, 'extract', return_value=('topic', '暗号甲', Mock())), \
+                    patch.object(s26_handoff, 'open_task', side_effect=[dict(id='child', description='青灯123456'),
+                                                                     dict(id='parent')]):
+                if fault:
+                    with self.assertRaises(Check):
+                        s26_handoff.run(f)
+                else:
+                    s26_handoff.run(f)
+                    f.api.post.assert_called_once_with('/sessions/topic/stop', dict(scope='all', cancel_queued=True))
+
     def test_once_blind_turn_checks_the_original_memory_even_when_the_answers_look_right(self):
         for fault in ('', 'content', 'version', 'reply', 'card', 'rewrite'):
             sample = Mock()
