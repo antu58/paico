@@ -4,6 +4,8 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 
 import android.app.Application
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
 import android.net.Uri
@@ -155,6 +157,22 @@ internal fun loginErrorText(e: Throwable, english: Boolean, phone: Boolean = fal
     if (e is IOException) return network
     if (e !is ApiFailure) return null
     val path = e.path.substringBefore('?')
+    if (path == "/oauth2/authorize" && e.body.str("error") == "browser_unavailable")
+        return t("无法打开浏览器，请检查浏览器设置。", "Can’t open a browser. Check your browser settings.")
+    if (path.startsWith("/oauth2/providers/"))
+        return t("第三方登录未完成，请稍后重试。", "Sign-in wasn’t completed. Try again later.")
+    if (path == "/login/activate") return when {
+        e.status == 429 && e.retryAfter > 0 ->
+            t("尝试次数过多，请 ${e.retryAfter} 秒后再试。", "Too many attempts. Try again in ${e.retryAfter}s.")
+        e.status == 429 -> t("尝试次数过多，请稍后再试。", "Too many attempts. Try again later.")
+        e.body.str("error") == "invalid_invite_code" ->
+            t("邀请码无效或已用完，请换一个重试。", "This invite code is invalid or used up. Try another code.")
+        e.body.str("error") == "invalid_invite_ticket" ->
+            t("登录验证已过期，请重新登录。", "Verification expired. Please sign in again.")
+        e.body.str("error") == "registration_mode_changed" ->
+            t("注册方式已变更，请重新登录。", "Registration settings changed. Please sign in again.")
+        else -> t("注册暂时失败，请稍后重试。", "Registration failed. Try again later.")
+    }
     if (path !in setOf("/login", "/login/codes", "/oauth2/authorize", "/oauth2/token")) return null
     val fields = listOf("code", "error", "error_description", "message").map {
         e.body.str(it).lowercase(Locale.ROOT).replace('_', ' ').replace('-', ' ')
@@ -889,7 +907,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         private set
     var preview by mutableStateOf(false)
         private set
-    var challengeIdentifier by mutableStateOf("")
+    val challengeIdentifier get() = auth.challengeIdentifier
+    internal var invitePrefill by mutableStateOf("")
+        private set
+    internal val inviteExpiresAt get() = auth.inviteExpiresAt
+    internal var inviteRetryAt by mutableLongStateOf(0L)
         private set
     var resendAt by mutableStateOf(0L)
         private set
@@ -1246,25 +1268,61 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         auth.restore()?.let { checkSeat() }
     }
     fun clearLoginInput() {
-        challengeIdentifier = ""
+        auth.cancelLogin()
         clearError()
     }
+    internal fun cancelInvite(expired: Boolean = false) {
+        if (busy) return
+        clearLoginInput()
+        invitePrefill = ""
+        inviteRetryAt = 0L
+        if (expired) error = ApiFailure(400, json("error" to "invalid_invite_ticket"), path = "/login/activate")
+    }
+    internal fun receiveLoginLink(raw: String): Boolean {
+        val link = LoginLink.parse(raw, gateway) ?: return false
+        if (signedIn || seatLogin != null || retryRestore) return true
+        if (link.invite.isNotEmpty()) invitePrefill = link.invite
+        else if (auth.awaitsBrowserState(link.state)) completeLogin {
+            if (link.code.isBlank()) invitePrefill = ""
+            auth.finishBrowserLogin(link)
+        }
+        return true
+    }
+    internal suspend fun loginOptions() = auth.loginOptions()
+    internal fun loginWithProvider(provider: String, credential: (suspend (String) -> String)? = null) = completeLogin {
+        if (credential != null) auth.loginWithIdToken(provider, credential)
+        else {
+            val url = auth.browserLoginUrl(provider, invitePrefill)
+            try {
+                getApplication<Application>().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: ActivityNotFoundException) {
+                auth.cancelLogin()
+                throw ApiFailure(503, json("error" to "browser_unavailable"), path = "/oauth2/authorize")
+            }
+            null
+        }
+    }
     fun sendCode(identifier: String) = launchAction {
-        challengeIdentifier = ""
-        val normalized = identifier.trim().lowercase()
-        try { auth.sendCode(normalized) }
+        try { auth.sendCode(identifier) }
         catch (e: ApiFailure) {
             if (e.status == 429) setLoginCooldown(e.retryAfter)
             throw e
         }
-        challengeIdentifier = normalized
         setLoginCooldown(60)
     }
-    fun login(identifier: String, code: String) = launchAction(onFailure = { e ->
-        if (e is ApiFailure && e.status == 429) setLoginCooldown(e.retryAfter)
+    fun login(identifier: String, code: String) = completeLogin { auth.login(identifier, code) }
+    internal fun activateInvite(code: String) {
+        if (inviteExpiresAt != null && System.currentTimeMillis() >= inviteRetryAt) completeLogin { auth.activateInvite(code) }
+    }
+    private fun completeLogin(action: suspend () -> TokenSession?) = launchAction(onFailure = { e ->
+        if (e is ApiFailure && e.status == 429) {
+            if (inviteExpiresAt == null) setLoginCooldown(e.retryAfter)
+            else inviteRetryAt = if (e.retryAfter > 0) System.currentTimeMillis() + 1000L * e.retryAfter else 0L
+        }
+        if (e is ApiFailure && e.path == "/login/activate" && inviteExpiresAt == null) invitePrefill = ""
         error = e; retryRestore = !auth.expired
     }) {
-        auth.login(identifier, code)
+        action() ?: return@launchAction
         loading = true
         checkSeat()
     }
@@ -1304,6 +1362,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
 
     private suspend fun checkSeat() {
+        invitePrefill = ""
+        inviteRetryAt = 0L
         lateinit var login: SeatLogin
         login = SeatLogin(viewModelScope, auth, ::openWorkspace) { reason ->
             if (seatLogin !== login) return@SeatLogin
@@ -1444,7 +1504,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; taskDetail = null; globalSearchOpen = false; focusSearch = false; searchMessageTarget = null
         searchConversation = null
         repository = null; signedIn = false; preview = false; retryRestore = false
-        challengeIdentifier = ""; resendAt = 0L; page = Page.Bots; referenceWarning = null
+        invitePrefill = ""; inviteRetryAt = 0L
+        auth.cancelLogin(); resendAt = 0L; page = Page.Bots; referenceWarning = null
     }
     fun setActive(value: Boolean) {
         if (foreground != value) {

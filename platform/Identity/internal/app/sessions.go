@@ -259,6 +259,9 @@ func runRefreshTokenCleanupWorker(ctx context.Context, store *Store, interval, r
 	}
 
 	cleanup := func() {
+		if _, err := store.db.ExecContext(ctx, "DELETE FROM pending_invite_tickets WHERE expires_at<=now()"); err != nil && ctx.Err() == nil {
+			log.Printf("expired invitation ticket cleanup failed: %v", err)
+		}
 		deleted, err := cleanupExpiredRefreshTokens(ctx, store, time.Now().UTC().Add(-retention), batchSize, refreshTokenCleanupMaxBatches)
 		if err != nil {
 			if ctx.Err() == nil {

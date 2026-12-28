@@ -107,7 +107,7 @@ describe("PWA scope and public pages", () => {
       });
       return respondWith;
     };
-    for (const path of [base+"operations", base+"operations/", base+"callback", "/login/", "/account/", "/oauth2/authorize", "/identity-api/api/me", "/api/v1/workspace", "/file/a", "/ws/", "/push/", "/v1/", "/__gateway/", "/skiff/operations", "/skiff/operations/", "/skiff/operations/?code=abc", "/skiff/callback"]) {
+    for (const path of [base+"?invite=example", base+"?pending_invite_ticket=example", base+"operations", base+"operations/", base+"callback", "/login/", "/account/", "/oauth2/authorize", "/identity-api/api/me", "/api/v1/workspace", "/file/a", "/ws/", "/push/", "/v1/", "/__gateway/", "/skiff/operations", "/skiff/operations/", "/skiff/operations/?code=abc", "/skiff/callback"]) {
       expect(request(path)).not.toHaveBeenCalled();
     }
     expect(request("/skiff/operations/assets/missing.js", "script")).not.toHaveBeenCalled();

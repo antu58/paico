@@ -10,12 +10,13 @@ Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视
 
 1. **配置网关**：`cp -n skiff.config.example.json skiff.local.json`。在文件中设置 `gateway_origin`（设备可访问的 HTTPS 源站）和 `apple_bundle_id`（默认 `com.paico.app`）。
 2. **首次导入**：`python3 apps/mobile/ios/scripts/import-local-config.py`。脚本只创建一次 `apps/mobile/ios/Config/Local.xcconfig`，不会覆盖它。以后直接编辑该文件，地址写成 `SKIFF_GATEWAY_ORIGIN = https:/$()/gateway.example.org`，然后重新构建。
-3. **启动**：`open apps/mobile/ios/PaiCo.xcodeproj`。选择 **PaiCo** 和已有模拟器，按 ⌘R，用管理员已开通的账号登录。只看示例数据时，可跳过前两步，在 Debug Scheme 的启动参数中加入 `--preview`。
+3. **启动**：`open apps/mobile/ios/PaiCo.xcodeproj`。选择 **PaiCo** 和已有模拟器，按 ⌘R 登录。只看示例数据时，可跳过前两步，在 Debug Scheme 的启动参数中加入 `--preview`。
 
 发布构建可在 `Config/Local.xcconfig` 或构建参数中设置 `PAICO_APP_STORE_ID`（纯数字）和 `PAICO_TESTFLIGHT_INVITE_CODE`（区分大小写）。正式版只接受与该 ID 匹配的 App Store 详情页，Beta 版只接受与邀请码匹配的 TestFlight 链接。未配置、链接缺失或不匹配时，提示链接不可用并提供网关下载页。
 
 ## 常用功能
 
+- 邀请码模式下，新用户完成身份验证后会看到「输入邀请码完成注册」。从 `skiff://login?invite=…` 打开 App 时会预填邀请码。已有账号直接登录。在「账号中心 → 我的邀请码」可领取个人码、复制分享链接和查看邀请记录。
 - 启动时匿名检查更新，也可在 iPhone「我的 → 偏好设置 → 更新」或 iPad「我的 → 设置 → 通用 → 更新」主动检查。默认只查正式版。开启「接收 Beta 版更新」后同时查正式版与 Beta 版，先比较版本号，再比较构建号，相同时优先正式版。登录前可直接前往商店或下载页，登录后可在通知中心查看。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
 
 - 点派派进入主会话，点下方标题进入最近的话题。长按顶部话题可以改名或关闭标签，关闭不删除话题。在手机点右上角「···」，在 iPad 宽窗点右上角侧栏按钮。通过「派派详情 → 话题」查看全部话题、新建、归档或重新激活。主会话里的拆分建议可先改标题，确认后会打开新话题，也可以留在主会话。
@@ -61,6 +62,8 @@ Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视
 
 更新专项使用独立测试包名及离线数据。选择 `-only-testing:PaiCoTests/AppUpdateTests` 覆盖双通道竞争、同版本高构建、忽略与重查、乱序响应、平台与商店链接校验、通知状态、强制更新及设置页实拍。选择 `-only-testing:PaiCoUITests/PaiCoUITests/testUpdateSettingsNavigation` 检查设置跳转、手动检查失败、开关和返回后状态。预览模式不请求发行服务，不发真实通知。
 
+
+邀请码选测 `-only-testing:PaiCoTests/InviteRegistrationTests`，用独立包名和模拟身份响应串行运行。覆盖预填、错码重试、限流、取消、第三方回调和个人码。`testScreens` 将登录页、错码提示和个人码的深浅色截图保存到 xcresult 附件。浏览器登录由同源网页处理激活，`/skiff/callback` 只将授权码或错误与本次 `paico-ios.` 开头的 `state` 送回 App。
 
 恢复登录选测 `-only-testing:PaiCoTests/PaiCoTests/testRestoredDeviceChecksIDsWithManagedCloud`。托管云电脑不返回 `engines` 时，按 `node_id` 核对本机是否仍在列表中；已删除的本机不得自动重新注册。
 

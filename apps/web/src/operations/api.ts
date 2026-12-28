@@ -86,8 +86,14 @@ export class AccountClient {
       await this.reauthenticate(receipt);
       return this.request<T>(url, init, false);
     }
+    if (response.status === 429) {
+      const seconds = Number(response.headers.get("Retry-After"));
+      const message = Number.isSafeInteger(seconds) && seconds > 0
+        ? t(`请求频繁，请 ${seconds} 秒后重试`, `Too many requests. Try again in ${seconds} seconds.`)
+        : t("请求频繁，请稍后重试", "Too many requests. Try again later.");
+      throw new AccountError(message, response.status, body);
+    }
     const message = response.status === 409 ? t("记录已存在或已变更，请刷新后重试", "Record exists or has changed. Refresh and retry.") :
-      response.status === 429 ? t("请求频繁，请稍后重试", "Too many requests. Try again later.") :
       response.status === 400 ? t("请检查填写的内容", "Check your input") : t("操作失败，请稍后重试", "Operation failed. Try again later.");
     throw new AccountError(message, response.status, body);
   }

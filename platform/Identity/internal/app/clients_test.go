@@ -71,10 +71,10 @@ func TestClientFromCreateRequestPublicClientReturnsNoSecret(t *testing.T) {
 	}
 }
 
-func TestPrivateModeClientOnlyAllowsSelfLogin(t *testing.T) {
+func TestExternalProvidersDisabledClientOnlyAllowsSelfLogin(t *testing.T) {
 	app := &App{config: Config{
-		AutoRegistrationEnabled: false,
-		DefaultScopes:           []string{"openid", "profile", "email"},
+		ExternalProvidersDisabled: true,
+		DefaultScopes:             []string{"openid", "profile", "email"},
 	}}
 
 	client, _, err := app.clientFromCreateRequest(createClientRequest{

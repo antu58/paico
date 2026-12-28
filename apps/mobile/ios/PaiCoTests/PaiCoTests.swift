@@ -3826,7 +3826,7 @@ final class PaiCoTests: XCTestCase {
         }
         XCTAssertNil(store.session)
         XCTAssertEqual(tokenExchanges, 0)
-        let session = try await auth.login(identifier: number, code: "123456")
+        guard case .signedIn(let session) = try await auth.login(identifier: number, code: "123456") else { return XCTFail("Existing login asked for an invitation") }
         XCTAssertEqual(store.session, session)
         XCTAssertEqual(tokenExchanges, 1)
     }
@@ -6398,7 +6398,7 @@ final class PaiCoTests: XCTestCase {
         try await auth.sendCode("test@example.test")
         do { _ = try await auth.login(identifier: "other@example.test", code: "123456"); XCTFail("Mismatched address accepted") }
         catch { XCTAssertEqual(error as? SkiffError, .noChallenge) }
-        let result = try await auth.login(identifier: "test@example.test", code: "123456")
+        guard case .signedIn(let result) = try await auth.login(identifier: "test@example.test", code: "123456") else { return XCTFail("Existing login asked for an invitation") }
         XCTAssertTrue(result.valid)
         XCTAssertEqual(store.session, result)
         let account: Account = try await Repository(auth: auth).get("/api/me")
@@ -9305,7 +9305,7 @@ final class LiveGatewayTests: XCTestCase {
         defer { try? store.clear() }
         let auth = AuthService(gateway: gateway, store: store)
         let code = try await requestMailboxCode(for: address) { try await auth.sendCode(address) }
-        let verified = try await auth.login(identifier: address, code: code)
+        guard case .signedIn(let verified) = try await auth.login(identifier: address, code: code) else { return XCTFail("Existing login asked for an invitation") }
         XCTAssertTrue(verified.valid)
         let restored = try await auth.restore()
         XCTAssertEqual(restored, verified)

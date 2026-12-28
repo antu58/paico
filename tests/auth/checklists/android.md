@@ -30,3 +30,5 @@
 - [自动] `SeatLoginTest` 用合成请求验证发行版静态授权默认为空，仅精确匹配大写方法和规范绝对路径；错误方法、前后缀、查询、片段、路径别名、跨源和取消后晚到回执均拒绝。
 - [实拍复核] `SeatLoginUiTest#subscription` 确认注入槽从宿主 ViewModelStore 取得同一 AppModel，关闭返回原页、重新打开后确认只回读席位，页面不混入工作台主机。
 - [自动] `SeatLoginTest#seatPostIsNeverReplayed` 验证席位写入收到带立即重试提示的 503 时只发送一次。订阅确认也走禁止重放的网络通道，已准入会话的常规请求不依赖待登录界面。
+
+- [实拍复核] `InviteRegistrationUiTest#login` 和 `InviteRegistrationUiTest#account`。在隔离测试包打开邀请深链，核对登录页、验证码或外部身份验证后的邀请输入、错码重填和系统返回，确认账号内复制、用尽与收紧记录在深浅色、宽窄屏可达。

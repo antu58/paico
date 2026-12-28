@@ -609,3 +609,95 @@ it("reads the latest refresh credential after a queued business exchange",async(
  expect(fetcher).toHaveBeenCalledTimes(2);
  startAuthRefresh()();
 });
+
+describe("invitation sign-in", () => {
+  it("keeps the verified identity and original PKCE across retries, never persists the ticket", async () => {
+    const {auth, origin, mem, getAuth} = await fixture("/");
+    let state = "", challenge = "", attempts = 0;
+    const fetcher = vi.fn(async (path: string, init: RequestInit) => {
+      if (path.startsWith("/oauth2/authorize?")) {
+        const params = new URL(path, origin).searchParams;
+        expect(params.get("identity_provider")).toBe("self");
+        state = params.get("state")!;
+        challenge = params.get("code_challenge")!;
+        return Response.json({login_challenge:"challenge"});
+      }
+      if (path === "/login/codes") return Response.json({});
+      if (path === "/login") return Response.json({status:"invite_required",pending_invite_ticket:"ticket-in-memory",expires_in:600}, {status:202});
+      if (path === "/login/activate") {
+        expect(init.credentials).toBe("include");
+        expect(init.redirect).toBe("error");
+        expect(JSON.parse(String(init.body))).toEqual({pending_invite_ticket:"ticket-in-memory",invite_code:"ABC23456"});
+        attempts++;
+        if (attempts === 1) return Response.json({error:"invalid_invite_code"}, {status:400});
+        if (attempts === 2) return Response.json({error:"rate_limit"}, {status:429, headers:{"Retry-After":"9"}});
+        return Response.json({redirect_uri:origin+"/callback",response_parameters:{state,code:"grant"}});
+      }
+      expect(path).toBe("/oauth2/token");
+      const form = init.body as URLSearchParams;
+      expect(form.get("code")).toBe("grant");
+      expect(Buffer.from(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(form.get("code_verifier")!))).toString("base64url")).toBe(challenge);
+      return Response.json({access_token:"access"});
+    });
+    vi.stubGlobal("fetch", fetcher);
+    await auth.requestCode("test@example.test");
+    const invite = await auth.verifyCode("test@example.test","123456");
+    if (!invite) throw new Error("Expected pending invitation");
+    expect(getAuth()).toBeNull();
+    expect([...mem.values()].join("")).not.toContain("ticket-in-memory");
+    await expect(invite.activate("  aBc 23456 ")).rejects.toMatchObject({code:"invalid_invite_code"});
+    await expect(invite.activate("abc23456")).rejects.toMatchObject({status:429,retryAfter:9});
+    await invite.activate("abc23456");
+    expect(getAuth()?.email).toBe("test@example.test");
+    expect(fetcher.mock.calls.map(([path])=>path.split("?")[0])).toEqual([
+      "/oauth2/authorize","/login/codes","/login","/login/activate","/login/activate","/login/activate","/oauth2/token",
+    ]);
+  });
+
+  it.each([
+    [202,{status:"invite_required",pending_invite_ticket:"",expires_in:600}],
+    [202,{status:"invite_required",pending_invite_ticket:"x",expires_in:-1}],
+    [202,{redirect_uri:"/callback",response_parameters:{code:"never"}}],
+    [200,{status:"invite_required",pending_invite_ticket:"unexpected",expires_in:600}],
+  ])("rejects malformed or misplaced invitation response %s",async (status,body)=>{
+    const {auth}=await fixture("/");
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(Response.json(body,{status})));
+    await expect(auth.browserLogin("challenge").verifyCode("test@example.test","123456")).rejects.toMatchObject({code:"login_context_expired"});
+  });
+
+  it("forwards only the original authorization parameters to login options",async ()=>{
+    const {auth}=await fixture("/");
+    const request=vi.fn().mockResolvedValueOnce(Response.json({login_options:[]}));
+    vi.stubGlobal("fetch",request);
+    const query=new URLSearchParams({client_id:"client",state:"original",restart_url:"private",login_challenge:"private",extra:"private"});
+    await auth.browserLogin("challenge",query).loginOptions!();
+    expect(request.mock.calls[0][0]).toBe("/oauth2/login-options?client_id=client&state=original");
+  });
+
+  it("keeps browser grant redirects on the registered callbacks", async () => {
+    const {auth, origin} = await fixture("/");
+    const replace = vi.fn();
+    vi.stubGlobal("location",{origin, replace});
+    const request = vi.fn().mockResolvedValueOnce(Response.json({status:"invite_required",pending_invite_ticket:"one",expires_in:600},{status:202}))
+      .mockResolvedValueOnce(Response.json({redirect_uri:"https://other.example/callback",response_parameters:{code:"x"}}));
+    vi.stubGlobal("fetch",request);
+    const invite = await auth.browserLogin("challenge").verifyCode("test@example.test","123456");
+    if (!invite) throw new Error("Expected pending invitation");
+    await expect(invite.activate("ABC23456")).rejects.toMatchObject({code:"login_context_expired"});
+    expect(replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("mobile and desktop sign-in return",()=>{
+  it.each(["ios","android","desktop"])("only hands the final %s grant to PaiCo",async platform=>{
+    const {nativeSignInLink}=await import("./loginInvite");
+    const state="paico-"+platform+"."+"k".repeat(32);
+    const url=new URL("https://example.test/skiff/callback?code=grant&state="+state+"&invite=hidden#pending_invite_ticket=hidden");
+    expect(nativeSignInLink(url)).toBe("skiff://callback?state="+state+"&code=grant");
+    url.pathname="/callback";
+    expect(nativeSignInLink(url)).toBeUndefined();
+    url.pathname="/skiff/callback";
+    url.searchParams.set("state","ordinary-browser-state");
+    expect(nativeSignInLink(url)).toBeUndefined();
+  });
+});

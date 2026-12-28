@@ -8,7 +8,11 @@ import (
 )
 
 func (a *App) allowRateLimit(w http.ResponseWriter, key string, limit int) bool {
-	allowed, retryAfter, err := a.store.IncrementRateLimit(key, limit, a.config.RateLimitWindow)
+	return a.allowRateLimitFor(w, key, limit, a.config.RateLimitWindow)
+}
+
+func (a *App) allowRateLimitFor(w http.ResponseWriter, key string, limit int, window time.Duration) bool {
+	allowed, retryAfter, err := a.store.IncrementRateLimit(key, limit, window)
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "rate limiter unavailable"})
 		return false

@@ -52,7 +52,14 @@ func (a *App) recordAdminAudit(r *http.Request, actor User, action, resourceType
 	if a == nil || a.store == nil {
 		return
 	}
-	entry := AdminAuditLog{
+	entry := a.adminAuditEntry(r, actor, action, resourceType, resourceID, before, after)
+	if err := a.store.SaveAdminAuditLog(entry); err != nil {
+		log.Printf("admin audit log write failed: %v", err)
+	}
+}
+
+func (a *App) adminAuditEntry(r *http.Request, actor User, action, resourceType, resourceID string, before, after any) AdminAuditLog {
+	return AdminAuditLog{
 		ID:           "aud_" + randomToken(20),
 		ActorUserID:  actor.ID,
 		Action:       sanitizeLogField(action, 128),
@@ -63,9 +70,6 @@ func (a *App) recordAdminAudit(r *http.Request, actor User, action, resourceType
 		Before:       auditPayload(before),
 		After:        auditPayload(after),
 		CreatedAt:    time.Now(),
-	}
-	if err := a.store.SaveAdminAuditLog(entry); err != nil {
-		log.Printf("admin audit log write failed: %v", err)
 	}
 }
 

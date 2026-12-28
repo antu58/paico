@@ -13,7 +13,7 @@ extension AppState {
         await perform(automatic: true) {
             session = try await auth.restore()
             loading = false
-            if session != nil { try await reload() }
+            if session != nil { inviteHint = nil; try await reload() }
         }
     }
     func sendCode(_ identifier: String) async {
@@ -29,19 +29,38 @@ extension AppState {
         }
     }
     func login(identifier: String, code: String) async {
+        await signIn { try await auth.login(identifier: identifier, code: code) }
+    }
+    func signIn(_ login: () async throws -> AuthService.LoginResult) async {
         defer { startAuthRefresh() }
         await perform {
             loginRetryAfter = nil
-            do { session = try await auth.login(identifier: identifier, code: code) }
+            let result: AuthService.LoginResult
+            do { result = try await login() }
+            catch is CancellationError { inviteHint = nil; return }
             catch {
+                if let registration { registration.reject(error); return }
                 loginRetryAfter = (error as? SkiffError)?.retryAfter
                 throw error
             }
-            loading = false
-            explicitLogin = true
             challengeIdentifier = ""
-            try await reload()
+            switch result {
+            case .invite(let ticket):
+                registration = InviteRegistration(ticket, code: invitePrefill ?? "")
+                inviteHint = nil
+            case .signedIn(let value):
+                registration = nil
+                inviteHint = nil
+                session = value
+                loading = false
+                explicitLogin = true
+                try await reload()
+            }
         }
+    }
+    func activateInvite() async {
+        guard let registration, registration.canSubmit else { return }
+        await signIn { .signedIn(try await auth.activate(registration.pending, code: registration.code)) }
     }
 
     func identityRequest(_ path: String, method: String = "GET", fields: [String: Any]? = nil) async throws -> Data {
@@ -213,6 +232,7 @@ extension AppState {
         approvalRequests.removeAll()
         if !keepingSession { session = nil }
         identityProfile = nil; endpoint = RemoteWorkspaceRepository(); challengeIdentifier = ""; loginRetryAfter = nil
+        inviteHint = nil; registration = nil
         workspace = Workspace()
 
         zoneSync = nil

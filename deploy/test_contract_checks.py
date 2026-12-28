@@ -208,3 +208,32 @@ class BrowserSessionGatewayTest(unittest.TestCase):
         gateway["system_routes"].append(dict(route, path_prefix="/oauth2/browser-session", service="skiff"))
         with self.assertRaises(SystemExit):
             verify_browser_session_gateway(gateway, host)
+
+class RegistrationGatewayTest(unittest.TestCase):
+    def test_configured_mobile_and_browser_providers_do_not_extend_cli_login(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+        for name in ("local", "dev"):
+            script = Path(__file__).parent / name / "render.py"
+            config = json.loads(subprocess.check_output([sys.executable, "-B", script, "--public-clients"]))
+            ways = {c["client_id"]: c["allowed_login_ways"] for c in config["clients"]}
+            self.assertEqual(ways["skiff-client"], ["self", "google", "apple"])
+            self.assertEqual(ways["skiff-local-cli"], ["self"])
+
+    def test_invite_routes_reach_identity_with_credentials(self):
+        from contract_checks import identity_routes
+        routes = identity_routes("gateway.test")
+        for path in ("/api/capabilities", "/oauth2/login-options", "/oauth2/providers/google/id-token",
+                     "/login/activate", "/admin/registration-policy", "/admin/invite-codes",
+                     "/admin/invite-codes/id/uses", "/admin/invite-codes/id/revoke",
+                     "/api/me/invite-code", "/identity-api/api/me/invite-code"):
+            with self.subTest(path=path):
+                route, = (r for r in routes if path.startswith(r["path_prefix"]))
+                self.assertEqual(route["hosts"], ["gateway.test"])
+                self.assertTrue(route["forward_access_key"])
+                self.assertEqual(route["auth_mode"], "disabled")
+                suffix = path.removeprefix(route["path_prefix"]) if route["strip_prefix"] else path
+                self.assertEqual(route["upstreams"][0] + suffix, "http://identity-provider:18081" + path.removeprefix("/identity-api"))
+        for path in ("/internal/admin-session", "/operations", "/identity-api/internal/admin-session", "/api/me"):
+            self.assertFalse(any(path.startswith(r["path_prefix"]) for r in routes))

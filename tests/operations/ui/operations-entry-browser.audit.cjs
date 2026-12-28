@@ -7,7 +7,7 @@ const { extname, join, resolve } = require("node:path");
 const { chromium } = require("playwright");
 
 const origin = "https://skiff.example.test:8443";
-const dist = resolve(__dirname, "../../../apps/web/dist");
+const dist = resolve(__dirname, process.env.SKIFF_QA_WEB_DIST || "../../../apps/web/dist");
 const out = process.env.SKIFF_QA_DIR;
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json" };
 const account = { user_id:"fixture-admin", subject:"fixture-admin" };
@@ -44,6 +44,10 @@ async function audit(browser, theme, lang, width, admin) {
     }
     if (path === "/identity-api/oauth2/token") return json({access_token:"fixture-account",refresh_token:"fixture-rotated",expires_in:300});
     if (path === "/identity-api/api/me") return json({...profile,is_admin:admin});
+    if (path === "/identity-api/api/me/invite-code") {
+      assert.equal(req.method(),"GET");
+      return json({registration_mode:"open",enabled:false,user_invite_quota:0,invite_code:null,used_count:0,uses:[],total:0});
+    }
     if (path === "/identity-api/api/me/personal-access-tokens") return json({personal_access_tokens:[]});
     if (path === "/api/me") return json(account);
     if (path === "/api/v1/workspace") return json(snapshot);
@@ -76,7 +80,7 @@ async function audit(browser, theme, lang, width, admin) {
     assert.ok(await page.locator('[data-auth-state="signed-in"]').count());
     if (width >= 768) {
       await dialog.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
-      const metrics = await dialog.locator(".rail-detail").evaluate(panel => {
+      const metrics = await dialog.locator(".modal-body").evaluate(panel => {
         const button = panel.querySelector(".account-delete-row button");
         const css = getComputedStyle(button);
         const row = panel.querySelector(".account-delete-row").getBoundingClientRect();

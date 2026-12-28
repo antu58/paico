@@ -449,7 +449,8 @@ struct HTTPClient {
             let reason = failure?.code
             let code = reason ?? (failure?.error == "invalid_grant" || failure?.error == "invalid_token" ? failure?.error : failure?.error_description ?? failure?.error) ?? ""
             if let sessionID = failure?.session_id, let messageID = failure?.message_id, [413, 503].contains(http.statusCode) { throw SkiffError.persistedMessageFailure(http.statusCode, code, sessionID: sessionID, messageID: messageID) }
-            if ["/login", "/login/codes", "/oauth2/authorize", "/oauth2/token"].contains(url.path) || url.path.hasPrefix("/identity-api/") {
+            if ["/login", "/login/codes", "/login/activate", "/oauth2/authorize", "/oauth2/token"].contains(url.path)
+                || url.path.hasPrefix("/oauth2/providers/") || url.path.hasPrefix("/identity-api/") {
                 let detail = IdentityHTTPFailure(error: failure?.error, error_description: failure?.error_description,
                     code: failure?.code, retryAfter: http.statusCode == 429 ? IdentityHTTPFailure.retrySeconds(http.value(forHTTPHeaderField: "Retry-After")) : nil)
                 throw SkiffError.http(http.statusCode, detail.encoded())
@@ -480,8 +481,8 @@ struct PKCE {
         guard status == errSecSuccess else { throw SkiffError.storage }
         return base64(Data(bytes))
     }
-    static func fresh() throws -> PKCE {
-        try .init(verifier: random(64), state: random(24), nonce: random(24))
+    static func fresh(statePrefix: String = "") throws -> PKCE {
+        try .init(verifier: random(64), state: statePrefix + random(24), nonce: random(24))
     }
 }
 @MainActor protocol RefreshBackgroundTasks {
@@ -495,7 +496,7 @@ actor AuthService {
     let http: HTTPClient
     private let store: SessionStore
     private var session: AuthSession?
-    private var pending: (identifier: String, id: String, pkce: PKCE)?
+    private var pending: (id: String, attempt: LoginAttempt)?
     private var generation = 0
     private var refreshFlight: Task<AuthSession, Error>?
     private var accountRefreshFlight: Task<String, Error>?
@@ -521,46 +522,137 @@ actor AuthService {
         session = value
         return value
     }
-    func sendCode(_ identifier: String) async throws {
-        generation += 1
-        let current = generation
-        pending = nil
-        let pkce = try PKCE.fresh()
+    struct Provider: Decodable {
+        let provider_id, type, name: String
+    }
+    struct LoginAttempt {
+        let identifier: String
+        let pkce: PKCE
+        let generation: Int
+    }
+    struct PendingInvite {
+        fileprivate let ticket: String
+        fileprivate let attempt: LoginAttempt
+        let expiresAt: Date
+    }
+    enum LoginResult {
+        case signedIn(AuthSession)
+        case invite(PendingInvite)
+    }
+    func loginOptions() async throws -> [Provider] {
+        struct Reply: Decodable { let login_options: [Provider] }
         let g = http.gateway
-        let query = HTTPClient.form(["client_id": g.clientID, "response_type": "code", "redirect_uri": g.redirect,
-                    "scope": "openid profile skiff.access", "resource": g.resource, "state": pkce.state,
-                    "nonce": pkce.nonce, "code_challenge": pkce.challenge, "code_challenge_method": "S256"])
+        let query = HTTPClient.form(["client_id": g.clientID, "redirect_uri": g.redirect])
+        return try JSONDecoder().decode(Reply.self, from: await http.request("/oauth2/login-options?" + query)).login_options
+    }
+    private func beginLogin(_ identifier: String = "", browser: Bool = false) throws -> LoginAttempt {
+        generation += 1
+        pending = nil
+        return try LoginAttempt(identifier: identifier, pkce: .fresh(statePrefix: browser ? "paico-ios." : ""), generation: generation)
+    }
+    private func authorization(_ attempt: LoginAttempt, provider: String) -> [String: String] {
+        let g = http.gateway, pkce = attempt.pkce
+        return ["client_id": g.clientID, "response_type": "code", "redirect_uri": g.redirect, "identity_provider": provider,
+                "scope": "openid profile skiff.access", "resource": g.resource, "state": pkce.state,
+                "nonce": pkce.nonce, "code_challenge": pkce.challenge, "code_challenge_method": "S256"]
+    }
+    func sendCode(_ identifier: String) async throws {
+        let attempt = try beginLogin(identifier)
+        let query = HTTPClient.form(authorization(attempt, provider: "self"))
         struct Challenge: Decodable { var login_challenge: String }
         let challenge = try JSONDecoder().decode(Challenge.self, from: await http.request("/oauth2/authorize?" + query))
-        guard !challenge.login_challenge.isEmpty, current == generation else { throw SkiffError.invalidResponse }
+        guard !challenge.login_challenge.isEmpty, attempt.generation == generation else { throw SkiffError.invalidResponse }
         _ = try await http.json("/login/codes", fields: ["identifier": identifier, "login_challenge": challenge.login_challenge])
-        guard current == generation else { throw SkiffError.noChallenge }
-        pending = (identifier, challenge.login_challenge, pkce)
+        guard attempt.generation == generation else { throw SkiffError.noChallenge }
+        pending = (challenge.login_challenge, attempt)
     }
-    func login(identifier: String, code: String) async throws -> AuthSession {
-        guard let c = pending, c.identifier == identifier else { throw SkiffError.noChallenge }
-        let current = generation
-        struct Callback: Decodable {
-            struct Parameters: Decodable { var state: String; var code: String }
-            var redirect_uri: String; var response_parameters: Parameters
+    func login(identifier: String, code: String) async throws -> LoginResult {
+        guard let pending, pending.attempt.identifier == identifier else { throw SkiffError.noChallenge }
+        return try await verify("/login", fields: ["identifier": identifier, "login_challenge": pending.id,
+                                                  "verification_code": code], attempt: pending.attempt)
+    }
+    func login(provider: String, identityToken: @MainActor (String) async throws -> String) async throws -> LoginResult {
+        struct Transaction: Decodable { let transaction_id, nonce: String }
+        let attempt = try beginLogin()
+        let path = "/oauth2/providers/" + HTTPClient.segment(provider) + "/id-token"
+        // The form contract, unlike the transaction JSON, carries the required resource audience.
+        let form = HTTPClient.form(authorization(attempt, provider: provider))
+        let data = try await http.request(path + "/transactions", method: "POST", body: Data(form.utf8),
+                                          contentType: "application/x-www-form-urlencoded")
+        let transaction = try JSONDecoder().decode(Transaction.self, from: data)
+        guard generation == attempt.generation, !transaction.transaction_id.isEmpty, !transaction.nonce.isEmpty else {
+            throw SkiffError.invalidResponse
         }
-        let callback = try JSONDecoder().decode(Callback.self, from: await http.json("/login", fields: [
-            "identifier": identifier, "login_challenge": c.id, "verification_code": code
-        ]))
-        let g = http.gateway
-        guard current == generation, callback.redirect_uri == g.redirect,
-              callback.response_parameters.state == c.pkce.state, !callback.response_parameters.code.isEmpty else {
-            pending = nil
+        let token = try await identityToken(transaction.nonce)
+        guard generation == attempt.generation, !token.isEmpty else { throw SkiffError.invalidCallback }
+        return try await verify(path, fields: ["transaction_id": transaction.transaction_id, "id_token": token], attempt: attempt)
+    }
+    func login(provider: String, invite: String?, browser: @MainActor (URL) async throws -> URL) async throws -> LoginResult {
+        let attempt = try beginLogin(browser: true)
+        var fields = authorization(attempt, provider: provider)
+        fields["invite"] = invite
+        guard let url = URL(string: http.gateway.origin + "/oauth2/authorize?" + HTTPClient.form(fields)) else {
+            throw SkiffError.invalidGateway
+        }
+        let reply = try await browser(url)
+        guard let callback = URLComponents(url: reply, resolvingAgainstBaseURL: false),
+              callback.scheme == "skiff", callback.host == "callback", callback.path.isEmpty,
+              callback.port == nil, callback.user == nil, callback.password == nil, callback.fragment == nil,
+              let items = callback.queryItems, Set(items.map(\.name)).count == items.count,
+              items.first(where: { $0.name == "state" })?.value == attempt.pkce.state else { throw SkiffError.invalidCallback }
+        if let error = items.first(where: { $0.name == "error" }) {
+            if error.value == "access_denied" { throw CancellationError() }
             throw SkiffError.invalidCallback
         }
+        guard let code = items.first(where: { $0.name == "code" })?.value else { throw SkiffError.invalidCallback }
+        return .signedIn(try await exchange(code, attempt: attempt))
+    }
+    private func verify(_ path: String, fields: [String: String], attempt: LoginAttempt) async throws -> LoginResult {
+        let (data, response) = try await http.response(path, method: "POST", body: JSONEncoder().encode(fields))
+        guard generation == attempt.generation else { throw SkiffError.noChallenge }
         pending = nil
-        let form = HTTPClient.form(["grant_type": "authorization_code", "code": callback.response_parameters.code,
-                    "redirect_uri": g.redirect, "client_id": g.clientID, "code_verifier": c.pkce.verifier, "resource": g.resource])
+        if response.statusCode == 202 {
+            struct Reply: Decodable { let status, pending_invite_ticket: String; let expires_in: Int }
+            let reply = try JSONDecoder().decode(Reply.self, from: data)
+            guard reply.status == "invite_required", !reply.pending_invite_ticket.isEmpty,
+                  !reply.pending_invite_ticket.contains(where: \.isWhitespace), reply.expires_in > 0 else {
+                throw SkiffError.invalidResponse
+            }
+            return .invite(.init(ticket: reply.pending_invite_ticket, attempt: attempt,
+                                 expiresAt: .now.addingTimeInterval(Double(min(600, reply.expires_in)))))
+        }
+        guard response.statusCode == 200 else { throw SkiffError.invalidResponse }
+        return .signedIn(try await finish(data, attempt: attempt))
+    }
+    func activate(_ invite: PendingInvite, code: String) async throws -> AuthSession {
+        guard generation == invite.attempt.generation, invite.expiresAt > .now else { throw SkiffError.noChallenge }
+        let fields = ["pending_invite_ticket": invite.ticket, "invite_code": InviteRegistration.normalize(code)]
+        let (data, response) = try await http.response("/login/activate", method: "POST", body: JSONEncoder().encode(fields))
+        guard response.statusCode == 200 else { throw SkiffError.invalidResponse }
+        return try await finish(data, attempt: invite.attempt)
+    }
+    private func finish(_ data: Data, attempt: LoginAttempt) async throws -> AuthSession {
+        struct Parameters: Decodable { let state, code: String }
+        struct Callback: Decodable { let redirect_uri: String; let response_parameters: Parameters? }
+        let callback = try JSONDecoder().decode(Callback.self, from: data)
+        let params = try callback.response_parameters ?? JSONDecoder().decode(Parameters.self, from: data)
+        guard callback.redirect_uri == http.gateway.redirect, params.state == attempt.pkce.state else {
+            throw SkiffError.invalidCallback
+        }
+        return try await exchange(params.code, attempt: attempt)
+    }
+    private func exchange(_ code: String, attempt: LoginAttempt) async throws -> AuthSession {
+        guard generation == attempt.generation, !code.isEmpty else { throw SkiffError.invalidCallback }
+        generation += 1
+        let current = generation, g = http.gateway
+        let form = HTTPClient.form(["grant_type": "authorization_code", "code": code,
+                    "redirect_uri": g.redirect, "client_id": g.clientID, "code_verifier": attempt.pkce.verifier, "resource": g.resource])
         let tokens = try JSONDecoder().decode(Tokens.self, from: await http.request("/oauth2/token", method: "POST",
                      body: Data(form.utf8), contentType: "application/x-www-form-urlencoded"))
         let expiry = tokens.expires_in ?? 3600
         guard current == generation, !tokens.access_token.isEmpty, expiry > 0 else { throw SkiffError.invalidResponse }
-        let value = AuthSession(token: tokens.access_token, email: identifier, expiresAt: Date().addingTimeInterval(expiry), origin: g.origin, refreshToken: tokens.refresh_token, clientID: g.clientID)
+        let value = AuthSession(token: tokens.access_token, email: attempt.identifier, expiresAt: Date().addingTimeInterval(expiry),
+                                origin: g.origin, refreshToken: tokens.refresh_token, clientID: g.clientID)
         try store.write(value)
         session = value
         return value

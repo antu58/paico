@@ -152,6 +152,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handlePushIntent(intent: android.content.Intent?) {
+        if (intent?.action == android.content.Intent.ACTION_VIEW && intent.dataString?.let(model::receiveLoginLink) == true) {
+            intent.data = null
+            return
+        }
         if (intent?.action == UPDATE_ACTION) {
             model.notificationOpen = true
             return
@@ -627,7 +631,17 @@ fun LoginScreen(model: AppModel) {
     var phone by rememberSaveable { mutableStateOf("") }
     var phoneRegion by rememberSaveable { mutableStateOf(DEFAULT_PHONE_REGION) }
     var invalidPhone by rememberSaveable { mutableStateOf(false) }
-    var code by rememberSaveable { mutableStateOf("") }
+    var code by remember(model.challengeIdentifier) { mutableStateOf("") }
+    val inviteExpiresAt = model.inviteExpiresAt
+    var options by remember { mutableStateOf<List<LoginProvider>?>(null) }
+    LaunchedEffect(model, model.foreground, model.retryRestore, inviteExpiresAt) {
+        if (model.foreground && !model.retryRestore && inviteExpiresAt == null) {
+            try { options = model.loginOptions() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { /* A legacy gateway still supports local sign-in. */ }
+        }
+    }
+    val localLogin = options?.any { it.type == "self" } != false
     var languageMenu by remember { mutableStateOf(false) }
     var clearLogin by remember { mutableStateOf(false) }
     var remaining by remember { mutableIntStateOf(0) }
@@ -719,7 +733,9 @@ fun LoginScreen(model: AppModel) {
                             LinearTextButton({ clearLogin = true }, enabled = !model.busy, modifier = Modifier.fillMaxWidth()) {
                                 Text(model.t("清除本机登录", "Clear local sign-in"))
                             }
-                        } else {
+                        } else if (inviteExpiresAt != null) {
+                            InviteActivation(model, inviteExpiresAt)
+                        } else if (localLogin) {
                             LinearTextButton(
                                 onClick = { phoneLogin = !phoneLogin; clearCode() },
                                 modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -788,11 +804,11 @@ fun LoginScreen(model: AppModel) {
                             if (codeRequested && model.error == null) {
                                 Text(
                                     if (phoneLogin) model.t(
-                                        "若该手机号已开通账号，请查收短信验证码。",
-                                        "If this phone number has an active account, check your SMS for a code."
+                                        "若该手机号可用于登录，请查收短信验证码。",
+                                        "If this phone number can be used to sign in, check your SMS for a code."
                                     ) else model.t(
-                                        "若该邮箱已开通账号，验证码将发送至邮箱，请查收。",
-                                        "If this email has an active account, a verification code has been sent."
+                                        "若该邮箱可用于登录，请查收验证码。",
+                                        "If this email can be used to sign in, check your inbox for a code."
                                     ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = linear.success
@@ -805,6 +821,17 @@ fun LoginScreen(model: AppModel) {
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             ) {
                                 Text(model.t("登录", "Sign in"))
+                            }
+                        }
+                        if (inviteExpiresAt == null && !model.retryRestore) {
+                            if (!localLogin) ErrorBanner(model)
+                            if (options?.isEmpty() == true) Text(model.t("暂无可用的登录方式。", "No sign-in methods available."), color = linear.secondary)
+                            options.orEmpty().filter { it.type != "self" }.forEach { provider ->
+                                val name = if (provider.type == "google") "Google" else "Apple"
+                                LinearSecondaryButton({ model.loginWithProvider(provider.id) }, enabled = !model.busy,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                                    Text(model.t("使用 $name 登录", "Continue with $name"))
+                                }
                             }
                         }
                         if (model.busy) LinearProgressBar()

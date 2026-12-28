@@ -15,7 +15,7 @@ from contract_checks import verify_user_avatar_contract, verify_user_avatar_iden
 from event_env import prepare_event_env
 from push_env import prepare_push_env
 from contract_checks import verify_reset_credits_contract, verify_connector_contract, verify_chat_queue_contract, verify_tasks_contract, verify_search_contract, verify_secrets_contract, verify_host_contract, verify_memory_upkeep_contract, verify_admin_gateway, push_admin_route, verify_push_gateway, verify_push_contract
-from contract_checks import verify_workspace_control_contract, verify_browser_session_gateway
+from contract_checks import identity_routes, verify_workspace_control_contract, verify_browser_session_gateway
 
 here = Path(__file__).resolve().parent
 local = here / ".local"
@@ -36,7 +36,8 @@ def public_clients(origin):
         "redirect_uris":[origin+"/skiff/callback"] + ([origin+"/callback"] if client_id == "skiff-client" else []),
         "allow_account_center_self_service":True,
         "allowed_scopes":["openid","profile","skiff.access","account:read","account:write"],
-        "allowed_resources":[origin+"/api/skiff"], "allowed_login_ways":["self"],
+        "allowed_resources":[origin+"/api/skiff"],
+        "allowed_login_ways":["self","google","apple"] if client_id == "skiff-client" else ["self"],
         "session_idle_timeout_seconds":idle_timeout,
         "grant_types":["authorization_code","refresh_token","urn:identity:params:oauth:grant-type:personal_access_token"]
     } for client_id, name, idle_timeout in [
@@ -141,18 +142,6 @@ if not args.contract:
         "client_id":"skiff-file-resource-server","client_role":"resource_server","name":"PaiCo File Platform",
         "introspection_resources":[file_resource],"token_endpoint_auth_methods":["client_secret_basic"],"client_secret_env":"FILE_INTROSPECTION_CLIENT_SECRET"
     },*avatar_identity["clients"]]})
-# Keep the Identity account and operations APIs separate from Skiff business routes.
-identity_paths = [
-    "/api/me/personal-access-tokens", "/api/me/contact-changes", "/api/me/deletion",
-    "/api/me/verification-codes", "/api/me/email", "/api/me/phone", "/api/logout",
-    "/api/sessions", "/api/login-history", "/api/reauth", "/api/capabilities",
-    "/admin", "/oauth2", "/.well-known", "/login",
-]
-# Never proxy arbitrary paths to Identity: that would publish /internal/*.
-def identity_route(prefix, mount=""):
-    return {"service":"identity","hosts":["127.0.0.1"],"path_prefix":prefix+mount,"strip_prefix":bool(mount),
-            "upstreams":["http://identity-provider:18081"+mount],"auth_mode":"disabled","forward_access_key":True}
-
 dump("gateway.json", {
     "environment":"development", "server":{"http_addr":":8080", "upstream_response_header_timeout":"10m", "max_body_bytes":22*1024*1024},
     "identity":{"base_url":"http://identity-provider:18081","introspection_path":"/oauth2/introspect",
@@ -170,7 +159,7 @@ dump("gateway.json", {
             "upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":False},
         {"service":"skiff-admin","hosts":["127.0.0.1"],"path_prefix":"/api/v1/admin",
             "upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":True},
-    ] + [identity_route(path) for path in identity_paths] + [identity_route("/identity-api", mount) for mount in ("/api", "/oauth2")]
+    ] + identity_routes("127.0.0.1")
 })
 gateway = json.loads((local / "gateway.json").read_text())
 verify_admin_gateway(gateway)

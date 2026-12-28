@@ -109,17 +109,17 @@ it("opens an authorized static page from the login hash and unmounts it on revoc
   const batch = sync.begin();
   batch.publish(batch.decode({...sample,onboarding:{...sample.onboarding,extensions:{operations_panels:true}}},false));
   const extra = {id:"extra-panel",label:{zh:"扩展",en:"Extra"}, icon:Box, Panel:() => <h1>Fixture</h1>};
-  const extensions = {sync, registered:{"operations.panels":[extra, {...extra,id:"other-panel"}, extra, {...extra,id:"users-panel"}, {...extra,id:"https://invalid.test"}]}};
+  const extensions = {sync, registered:{"operations.panels":[extra, {...extra,id:"other-panel"}, extra, {...extra,id:"users-panel"}, {...extra,id:"registration-panel"}, {...extra,id:"https://invalid.test"}]}};
   const container = document.createElement("div");
   const root = createRoot(container);
   try {
     await act(async () => root.render(<IdentityPage extensions={extensions}/>));
-    expect([...container.querySelectorAll<HTMLAnchorElement>("nav a")].map(a=>a.hash)).toEqual(["#users-panel","#skiff-skills-panel","#push-panel","#extra-panel","#other-panel"]);
+    expect([...container.querySelectorAll<HTMLAnchorElement>("nav a")].map(a=>a.hash)).toEqual(["#users-panel","#registration-panel","#skiff-skills-panel","#push-panel","#extra-panel","#other-panel"]);
     expect(container.querySelector("nav a[aria-current]")?.getAttribute("href")).toBe("#extra-panel");
     expect(container.querySelector("main#extra-panel h1")?.textContent).toBe("Fixture");
     act(() => sync.connection(false));
     expect(container.querySelector("main")?.id).toBe("users-panel");
-    expect(container.querySelectorAll("nav a")).toHaveLength(3);
+    expect(container.querySelectorAll("nav a")).toHaveLength(4);
     expect(location.hash).toBe("#users-panel");
     expect(container.textContent).not.toContain("Fixture");
   } finally { await act(async () => root.unmount()); }
@@ -140,8 +140,37 @@ it.each(["#skiff-cloud-agents-panel","#skiff-cloud-storage-panel"])("keeps retir
     await act(async()=>root.render(<IdentityPage/>));
     expect(container.querySelector("nav [aria-current]")?.getAttribute("href")).toBe("#users-panel");
     expect([...container.querySelectorAll("nav a")].map(a=>a.getAttribute("href")))
-      .toEqual(["#users-panel","#skiff-skills-panel","#push-panel"]);
+      .toEqual(["#users-panel","#registration-panel","#skiff-skills-panel","#push-panel"]);
     expect(fetcher.mock.calls.map(([url])=>new URL(url,location.origin).pathname))
       .toEqual(["/oauth2/token","/identity-api/api/me","/admin/users"]);
   } finally { await act(async()=>root.unmount()); }
+});
+
+it("restores the registration bookmark only for admins and clears the whole panel on loss of access", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({matches:false, addEventListener:vi.fn(), removeEventListener:vi.fn()}));
+  history.replaceState(null, "", "/operations/?code=fixture&state=state");
+  sessionStorage.setItem("paico.operations.pending", JSON.stringify({panel:"#registration-panel",state:"state",verifier:"fixture",created:Date.now()}));
+  let denied = false;
+  const fetcher = vi.fn(async (url: string | URL) => {
+    const name = new URL(url, location.origin).pathname;
+    if (name === "/oauth2/token") return Response.json({access_token:"fixture"});
+    if (name === "/identity-api/api/me") return Response.json({id:"me",is_admin:true,disabled:false});
+    if (name === "/admin/registration-policy") return Response.json({registration_mode:"invite_only",user_invite_quota:1});
+    if (name === "/admin/invite-codes" && !denied) return Response.json({invite_codes:[{id:"owned",code:"sample-owned",status:"active"}],total:1,offset:0});
+    return Response.json({},{status:403});
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<IdentityPage/>));
+    expect(host.querySelector("main")?.id).toBe("registration-panel");
+    expect(host.querySelector("code")?.textContent).toBe("sample-owned");
+    denied = true;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(host.textContent).toMatch(/^404 · (页面不存在|Page not found)$/);
+    expect(host.querySelector("nav,code,button,dialog")).toBeNull();
+    expect(sessionStorage.length).toBe(0);
+  } finally { await act(async () => root.unmount()); }
 });

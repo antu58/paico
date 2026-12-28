@@ -176,3 +176,46 @@ body:has(.ops-verify[open]) .ops-modal:not(.ops-verify)::backdrop { visibility:h
 @media (pointer: coarse), (max-width: 767px) {
   .ops-table .secondary { min-height: 44px; }
 }
+
+.ops-policy, .ops-modes, .ops-policy label, .ops-quota, .ops-invite-filters, .ops-invite-code {
+  display: flex; align-items: center; gap: 8px;
+}
+.ops-policy { align-items: flex-start; justify-content: space-between; padding-block: 2px 20px; border-bottom: 1px solid var(--line); }
+.ops-policy fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
+.ops-policy legend { padding: 0; font-weight: 550; font-size: 14px; }
+.ops-modes, .ops-quota { flex-wrap: wrap; column-gap: 22px; }
+.ops-modes label { min-height: 40px; cursor: pointer; }
+.ops-quota { margin-top: 4px; column-gap: 14px; }
+.ops-quota input[type="number"] { width: calc(10ch + 48px); font-variant-numeric: tabular-nums; }
+.ops-invite-filters { margin: 22px 0 12px; flex-wrap: wrap; }
+.ops-invite-filters h2 { margin-right: auto; }
+.ops-invite-filters select { width: auto; }
+.ops-invite-code { gap: 4px; white-space: nowrap; }
+.ops-invite-code .text-button { display: grid; place-items: center; color: var(--muted); min-width: 32px; }
+#registration-panel .ops-table :is(th, td):is(:nth-child(3), :nth-child(4)) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#registration-panel .ops-table td:nth-child(5) { overflow-wrap: normal; }
+#registration-panel .user-contact { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@container (840px <= width < 980px) {
+  #registration-panel .ops-table :is(td, th) { padding-inline: 8px; }
+}
+#registration-panel .ops-table td:first-child { max-width: 22em; }
+#registration-panel .ops-empty { min-height: 30dvh; }
+.ops-new-invite code { font-size: 18px; font-weight: 600; letter-spacing: 1px; }
+.ops-usage-labels, .ops-usage dl > div { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin-top: 12px; font-size: 13px; }
+.ops-usage dl > div { padding-top: 12px; border-top: 1px solid var(--floating-divider); }
+.ops-usage dd { color: var(--muted); margin: 0 0 0 auto; }
+@container (width < 840px) {
+  #registration-panel .ops-table td:first-child { display: block; max-width: none; }
+  #registration-panel .ops-table td:last-child::before { content: none; }
+  #registration-panel .ops-table td:nth-child(6) { grid-column: 1; justify-content: flex-start; }
+  #registration-panel .ops-table td:nth-child(6)::before { content: none; }
+  #registration-panel .ops-table td:last-child { grid-column: 2; }
+}
+@container (width < 600px) {
+  .ops-policy { flex-direction: column; gap: 12px; padding-bottom: 16px; }
+  .ops-modes { gap: 0 16px; }
+  .ops-modes label, .ops-quota label, .ops-quota input, .ops-invite-filters select { min-height: 44px; }
+  .ops-invite-filters h2 { flex-basis: 100%; }
+  .ops-invite-filters select { flex: 1; min-width: 0; }
+  .ops-invite-code .text-button { min-width: 44px; }
+}

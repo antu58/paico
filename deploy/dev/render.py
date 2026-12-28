@@ -15,7 +15,7 @@ from contract_checks import verify_user_avatar_contract, verify_user_avatar_iden
 from event_env import prepare_event_env
 from push_env import prepare_push_env
 from contract_checks import verify_reset_credits_contract, verify_connector_contract, verify_chat_queue_contract, verify_tasks_contract, verify_search_contract, verify_secrets_contract, verify_host_contract, verify_memory_upkeep_contract, verify_admin_gateway, push_admin_route, verify_push_gateway, verify_push_contract
-from contract_checks import verify_workspace_control_contract, verify_browser_session_gateway
+from contract_checks import identity_routes, verify_workspace_control_contract, verify_browser_session_gateway
 from urllib.parse import urlparse
 from public_config import public_origin, render_edge
 
@@ -50,7 +50,8 @@ def public_clients():
         "redirect_uris":[origin+"/skiff/callback"] + ([origin+"/callback"] if cid == "skiff-client" else []),
         "allow_account_center_self_service":True,
         "allowed_scopes":["openid","profile","skiff.access","account:read","account:write"],
-        "allowed_resources":[resource],"allowed_login_ways":["self"],
+        "allowed_resources":[resource],
+        "allowed_login_ways":["self","google","apple"] if cid == "skiff-client" else ["self"],
         "session_idle_timeout_seconds":2592000,
         "grant_types":["authorization_code","refresh_token","urn:identity:params:oauth:grant-type:personal_access_token"]
     } for cid in ["skiff-client","skiff-local-cli"]]}
@@ -66,13 +67,6 @@ attachment_client = {
     "allowed_scopes":["file.seed"],"allowed_resources":[file_resource],"token_endpoint_auth_methods":["client_secret_basic"],"client_secret_env":"FILE_SEED_CLIENT_SECRET"
 }
 
-# Explicit identity account routes coexist with Skiff business routes.
-identity_paths = ["/api/me/personal-access-tokens", "/api/me/contact-changes", "/api/me/deletion", "/api/me/verification-codes", "/api/me/email", "/api/me/phone", "/api/logout", "/api/sessions", "/api/login-history", "/api/reauth", "/api/capabilities", "/admin", "/oauth2", "/.well-known", "/login"]
-# Never proxy arbitrary paths to Identity: that would publish /internal/*.
-def identity_route(prefix, mount=""):
-    return {"service":"identity","hosts":[host],"path_prefix":prefix+mount,"strip_prefix":bool(mount),
-            "upstreams":["http://identity-provider:18081"+mount],"auth_mode":"disabled","forward_access_key":True}
-
 avatar_identity = user_avatar_identity(origin)
 verify_user_avatar_identity(avatar_identity, origin)
 
@@ -87,7 +81,7 @@ def render_public_gateway():
             "allowed_upstream_dns_suffixes":["identity-provider","skiff-server","skiff-notification","push-service"],
             "trusted_proxy_cidrs":["172.31.57.11/32"],"rate_limit":{"requests_per_second":100,"burst":200,"max_concurrent":100},
             "duplicate_request":{"max_requests":200}},
-        "system_routes":[push_admin_route(host),{"service":"skiff-webhook","hosts":[host],"path_prefix":"/api/v1/webhooks/inbound/","upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":False},{"service":"skiff-admin","hosts":[host],"path_prefix":"/api/v1/admin","upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":True}]+[identity_route(path) for path in identity_paths]+[identity_route("/identity-api", mount) for mount in ("/api", "/oauth2")]
+        "system_routes":[push_admin_route(host),{"service":"skiff-webhook","hosts":[host],"path_prefix":"/api/v1/webhooks/inbound/","upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":False},{"service":"skiff-admin","hosts":[host],"path_prefix":"/api/v1/admin","upstreams":["http://skiff-server:8080"],"auth_mode":"disabled","forward_access_key":True}]+identity_routes(host)
     })
     gateway = json.loads((generated / "gateway.json").read_text())
     verify_admin_gateway(gateway)

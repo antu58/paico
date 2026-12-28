@@ -687,71 +687,7 @@ func (s *Store) UpsertUserByIdentifier(identifier string, now time.Time) (User, 
 }
 
 func (s *Store) FindOrCreateUserByIdentifier(identifier string, now time.Time, allowCreate bool) (User, error) {
-	identifier, kind, err := normalizeAndValidateIdentifier(identifier)
-	if err != nil {
-		return User{}, err
-	}
-	if !allowCreate {
-		var row *sql.Row
-		if kind == identifierEmail {
-			row = s.db.QueryRow(`UPDATE users SET email_verified=true WHERE email=$1
-				RETURNING id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at`, identifier)
-		} else {
-			row = s.db.QueryRow(`UPDATE users SET phone_verified=true WHERE phone=$1
-				RETURNING id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at`, identifier)
-		}
-		user, err := scanUser(row)
-		if err == nil {
-			return user, nil
-		}
-		if errors.Is(err, sql.ErrNoRows) {
-			return User{}, ErrUserNotRegistered
-		}
-		return User{}, err
-	}
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return User{}, err
-	}
-	defer tx.Rollback()
-
-	user := newUser(now)
-	user.Name = identifier
-	var row *sql.Row
-	if kind == identifierEmail {
-		user.Email = identifier
-		user.EmailVerified = true
-		row = tx.QueryRow(`INSERT INTO users (id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at)
-			VALUES ($1,$2,$3,$4,true,NULL,false,false,false,$5)
-			ON CONFLICT (email) DO UPDATE SET email=EXCLUDED.email, email_verified=true
-			RETURNING id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at, (xmax = 0)`,
-			user.ID, user.Subject, user.Name, user.Email, now)
-	} else {
-		user.Phone = identifier
-		user.PhoneVerified = true
-		row = tx.QueryRow(`INSERT INTO users (id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at)
-			VALUES ($1,$2,$3,NULL,false,$4,true,false,false,$5)
-			ON CONFLICT (phone) DO UPDATE SET phone=EXCLUDED.phone, phone_verified=true
-			RETURNING id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at, (xmax = 0)`,
-			user.ID, user.Subject, user.Name, user.Phone, now)
-	}
-	saved, inserted, err := scanUserWithInserted(row)
-	if err != nil {
-		return User{}, err
-	}
-	if inserted {
-		if err := s.insertUserLifecycleOutboxTx(context.Background(), tx, userEventCreated, saved, now); err != nil {
-			return User{}, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return User{}, err
-	}
-	if inserted {
-		s.notifyUserLifecycleOutbox()
-	}
-	return saved, nil
+	return s.findOrCreateVerifiedUser(verifiedIdentity{Identifier: identifier}, now, allowCreate)
 }
 
 func (s *Store) UpsertUserByExternalIdentity(provider IdentityProvider, claims map[string]any, now time.Time) (User, error) {
@@ -759,64 +695,109 @@ func (s *Store) UpsertUserByExternalIdentity(provider IdentityProvider, claims m
 }
 
 func (s *Store) FindOrCreateUserByExternalIdentity(provider IdentityProvider, claims map[string]any, now time.Time, allowCreate bool) (User, error) {
-	sub, ok := stringClaim(claims, "sub")
-	if !ok {
-		return User{}, errors.New("external id_token missing sub")
+	id, err := verifiedExternalIdentity(provider, claims)
+	if err != nil {
+		return User{}, err
 	}
-	issuer := strings.TrimRight(provider.Issuer, "/")
+	return s.findOrCreateVerifiedUser(id, now, allowCreate)
+}
 
+func (s *Store) findOrCreateVerifiedUser(id verifiedIdentity, now time.Time, allowCreate bool) (User, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return User{}, err
 	}
 	defer tx.Rollback()
-
-	var existingUserID string
-	err = tx.QueryRow(`SELECT user_id FROM external_identities WHERE issuer=$1 AND subject=$2`, issuer, sub).Scan(&existingUserID)
-	if err == nil {
-		// Upstream contact claims are never copied into local contact fields.
-		// The issuer+sub binding authenticates the external identity; email and
-		// phone ownership must be verified independently by this instance.
-		user, err := scanUser(tx.QueryRow(`SELECT id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at FROM users WHERE id=$1`, existingUserID))
-		if err != nil {
-			return User{}, err
-		}
-		return user, tx.Commit()
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return User{}, err
-	}
-
-	if !allowCreate {
-		return User{}, ErrUserNotRegistered
-	}
-
-	user := newUser(now)
-	if name, ok := stringClaim(claims, "name"); ok {
-		user.Name = name
-	}
-	if user.Name == "" {
-		user.Name = provider.Name + " user"
-	}
-	inserted, err := scanUser(tx.QueryRow(`INSERT INTO users
-		(id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at)
-		VALUES ($1,$2,$3,NULLIF($4,''),$5,NULLIF($6,''),$7,false,false,$8)
-		RETURNING id, subject, name, email, email_verified, phone, phone_verified, is_admin, disabled, created_at`,
-		user.ID, user.Subject, user.Name, user.Email, user.EmailVerified, user.Phone, user.PhoneVerified, now))
+	user, created, err := id.resolve(tx, now, allowCreate)
 	if err != nil {
 		return User{}, err
 	}
-	if _, err := tx.Exec(`INSERT INTO external_identities (issuer, subject, user_id, created_at) VALUES ($1,$2,$3,$4)`, issuer, sub, inserted.ID, now); err != nil {
-		return User{}, err
-	}
-	if err := s.insertUserLifecycleOutboxTx(context.Background(), tx, userEventCreated, inserted, now); err != nil {
-		return User{}, err
+	return user, s.commitVerifiedUser(tx, user, created)
+}
+
+func (s *Store) commitVerifiedUser(tx *sql.Tx, user User, created bool) error {
+	if created {
+		if err := s.insertUserLifecycleOutboxTx(context.Background(), tx, userEventCreated, user, user.CreatedAt); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return User{}, err
+		return err
 	}
-	s.notifyUserLifecycleOutbox()
-	return inserted, nil
+	if created {
+		s.notifyUserLifecycleOutbox()
+	}
+	return nil
+}
+
+// A verified contact for local login, or the issuer + subject pair for an
+// upstream login. Provider contact claims never establish local ownership.
+type verifiedIdentity struct {
+	Identifier string
+	Issuer     string
+	Name       string
+}
+
+func verifiedExternalIdentity(provider IdentityProvider, claims map[string]any) (verifiedIdentity, error) {
+	sub, ok := stringClaim(claims, "sub")
+	issuer := strings.TrimRight(provider.Issuer, "/")
+	if !ok || issuer == "" {
+		return verifiedIdentity{}, errors.New("external id_token missing issuer or sub")
+	}
+	name, ok := stringClaim(claims, "name")
+	if !ok {
+		name = provider.Name + " user"
+	}
+	return verifiedIdentity{Identifier: sub, Issuer: issuer, Name: name}, nil
+}
+
+func (id verifiedIdentity) resolve(tx *sql.Tx, now time.Time, allowCreate bool) (User, bool, error) {
+	if id.Issuer != "" {
+		return id.resolveExternal(tx, now, allowCreate)
+	}
+	identifier, kind, err := normalizeAndValidateIdentifier(id.Identifier)
+	if err != nil {
+		return User{}, false, err
+	}
+	// The column is an enum produced by validation, never a caller-supplied name.
+	column := string(kind)
+	const fields = "id,subject,name,email,email_verified,phone,phone_verified,is_admin,disabled,created_at"
+	if !allowCreate {
+		user, err := scanUser(tx.QueryRow("UPDATE users SET "+column+"_verified=true WHERE "+column+"=$1 RETURNING "+fields, identifier))
+		if errors.Is(err, sql.ErrNoRows) {
+			err = ErrUserNotRegistered
+		}
+		return user, false, err
+	}
+	user := newUser(now)
+	return scanUserWithInserted(tx.QueryRow(`INSERT INTO users (id,subject,name,`+column+`,`+column+`_verified,created_at)
+		VALUES($1,$2,$3,$3,true,$4) ON CONFLICT (`+column+`) DO UPDATE SET `+column+`_verified=true
+		RETURNING `+fields+`,(xmax=0)`, user.ID, user.Subject, identifier, now))
+}
+
+func (id verifiedIdentity) resolveExternal(tx *sql.Tx, now time.Time, allowCreate bool) (User, bool, error) {
+	// Serialize first mappings of the same external identity, including two
+	// separately verified logins racing to activate with different tickets.
+	if allowCreate {
+		if _, err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", externalIdentityKey(id.Issuer, id.Identifier)); err != nil {
+			return User{}, false, err
+		}
+	}
+	user, err := scanUser(tx.QueryRow(`SELECT id,subject,name,email,email_verified,phone,phone_verified,is_admin,disabled,created_at
+		FROM users WHERE id=(SELECT user_id FROM external_identities WHERE issuer=$1 AND subject=$2) FOR SHARE`, id.Issuer, id.Identifier))
+	if !errors.Is(err, sql.ErrNoRows) {
+		return user, false, err
+	}
+	if !allowCreate {
+		return User{}, false, ErrUserNotRegistered
+	}
+	user = newUser(now)
+	user.Name = id.Name
+	if _, err = tx.Exec("INSERT INTO users(id,subject,name,created_at) VALUES($1,$2,$3,$4)", user.ID, user.Subject, user.Name, now); err != nil {
+		return User{}, false, err
+	}
+	_, err = tx.Exec("INSERT INTO external_identities(issuer,subject,user_id,created_at) VALUES($1,$2,$3,$4)", id.Issuer, id.Identifier, user.ID, now)
+	return user, true, err
 }
 
 func (s *Store) CreateUser(user User) (User, error) {
@@ -1167,11 +1148,7 @@ func (s *Store) deleteUserWithAudit(key, id string, audit AdminAuditLog, beforeD
 	if _, err := tx.Exec(`DELETE FROM users WHERE id=$1`, id); err != nil {
 		return User{}, err
 	}
-	if _, err := tx.Exec(`INSERT INTO admin_audit_logs
-		(id, actor_user_id, action, resource_type, resource_id, ip_address, user_agent, before, after, created_at)
-		VALUES ($1,NULLIF($2,''),$3,$4,$5,$6,$7,$8,$9,$10)`,
-		audit.ID, audit.ActorUserID, audit.Action, audit.ResourceType, audit.ResourceID, audit.IPAddress, audit.UserAgent,
-		mustJSON(audit.Before), mustJSON(audit.After), audit.CreatedAt); err != nil {
+	if err := insertAdminAudit(tx, audit); err != nil {
 		return User{}, err
 	}
 	occurredAt := audit.CreatedAt
@@ -1527,7 +1504,13 @@ func (s *Store) LoginEventsByUser(userID string, limit int) ([]LoginEvent, error
 }
 
 func (s *Store) SaveAdminAuditLog(log AdminAuditLog) error {
-	_, err := s.db.Exec(`INSERT INTO admin_audit_logs
+	return insertAdminAudit(s.db, log)
+}
+
+func insertAdminAudit(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, log AdminAuditLog) error {
+	_, err := db.Exec(`INSERT INTO admin_audit_logs
 		(id, actor_user_id, action, resource_type, resource_id, ip_address, user_agent, before, after, created_at)
 		VALUES ($1,NULLIF($2,''),$3,$4,$5,$6,$7,$8,$9,$10)`,
 		log.ID, log.ActorUserID, log.Action, log.ResourceType, log.ResourceID, log.IPAddress, log.UserAgent,

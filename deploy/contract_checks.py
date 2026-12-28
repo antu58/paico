@@ -173,6 +173,21 @@ def verify_admin_gateway(gateway):
         raise SystemExit("Admin requests must reach Core with the administrator Bearer credential")
 
 
+def identity_routes(host):
+    # Preserve Identity's credentials, without exposing /internal or taking over Core /api/me.
+    paths = ["/api/me/personal-access-tokens", "/api/me/contact-changes", "/api/me/deletion",
+             "/api/me/verification-codes", "/api/me/email", "/api/me/phone", "/api/me/invite-code",
+             "/api/logout", "/api/sessions", "/api/login-history", "/api/reauth", "/api/capabilities",
+             "/admin", "/oauth2", "/.well-known", "/login"]
+
+    def route(prefix, mount=""):
+        return {"service": "identity", "hosts": [host], "path_prefix": prefix + mount,
+                "strip_prefix": bool(mount), "upstreams": ["http://identity-provider:18081" + mount],
+                "auth_mode": "disabled", "forward_access_key": True}
+
+    return [route(path) for path in paths] + [route("/identity-api", mount) for mount in ("/api", "/oauth2")]
+
+
 def verify_browser_session_gateway(gateway, host):
     """Identity owns cookie-session renewal; don't route to Core or strip /oauth2."""
     path = "/oauth2/browser-session"

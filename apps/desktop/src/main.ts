@@ -43,6 +43,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { localDeviceName, localOSVersion } from "./os-version";
 import { claimSetupHint, readDesktopSettings, patchDesktopSettings, receiveDirectory, revealableFile } from "./desktop-settings";
 import { randomUUID } from "node:crypto";
+import { loginLink } from "./login-link";
 import { createPageServer } from "./page-server";
 import { openRunner, quitRunner, stopInstance, type Runner } from "./runner-lifecycle";
 import { SkillCacheControl } from "./skill-cache";
@@ -101,6 +102,8 @@ function recoverAuthOnWake(){
   void authStore.retryRestore().catch(()=>{}).finally(()=>{wakeRecoveryPending=false;});
 }
 let authRequest = 0;
+let browserState = "";
+let startupInvite = process.argv.map(arg => loginLink(arg)).find(Boolean) || "";
 const gateway = () => connection.baseUrl;
 const desktopSession = () => storagePolicy.useMockKeychain
   ? session.fromPartition("skiff-desktop")
@@ -559,7 +562,20 @@ function installIpc() {
     )
       throw Error("Invalid authorization request");
     const generation = ++authRequest;
+    browserState = "";
     authWindow?.close();
+    if (url.searchParams.has("identity_provider")) {
+      const state = url.searchParams.get("state") || "";
+      if (!/^paico-desktop\.[A-Za-z0-9_-]{32}$/.test(state) || url.username || url.password)
+        throw Error("Invalid provider request");
+      browserState = state;
+      try {
+        return await shell.openExternal(url.href);
+      } catch {
+        browserState = "";
+        throw Error("Cannot open the sign-in page");
+      }
+    }
     const authSession = session.fromPartition(storagePolicy.ssoPartition);
     const proxy = await proxyFor(url.href);
     await authSession.setProxy(
@@ -609,9 +625,7 @@ function installIpc() {
       }
       if (target.pathname === callback.pathname) {
         event.preventDefault();
-        void window?.loadURL(
-          trustedOrigin + "/?" + target.searchParams.toString(),
-        );
+        void window?.loadURL(trustedOrigin + "/?" + target.searchParams).catch(unavailableLogin);
         popup.close();
       }
     };
@@ -622,9 +636,9 @@ function installIpc() {
     });
     try {
       await popup.loadURL(url.href);
-    } catch (error) {
+    } catch {
       if (!popup.isDestroyed()) popup.close();
-      throw error;
+      throw Error("Cannot open the sign-in page");
     }
   });
   handle("skiff:avatar-cache-read", async (filename: string) =>
@@ -869,7 +883,14 @@ async function createWindow() {
     unavailable();
     if (window === created) window = null;
   });
-  await created.loadURL(url);
+  const invite = authStore.publicSession() ? "" : startupInvite;
+  startupInvite = "";
+  try {
+    await created.loadURL(url + invite);
+  } catch (error) {
+    if (invite) throw Error("Cannot open the sign-in page");
+    throw error;
+  }
 }
 let windowCreation: Promise<void> | undefined;
 function showWindow() {
@@ -960,6 +981,17 @@ if (storagePolicy.useMockKeychain) {
 // Electron captures the keychain service before ready. Separate this stable
 // storage identity from the localized app name, and from all legacy keys.
 app.setName(storagePolicy.storageName);
+// Electron navigation errors include the full URL, even its fragment.
+const unavailableLogin = () => console.error("Cannot open the sign-in page");
+function receiveLoginLink(raw: string) {
+  const suffix = loginLink(raw, browserState);
+  if (!suffix || authStore?.publicSession()) return;
+  if (suffix.startsWith("?")) browserState = "";
+  if (window && !window.isDestroyed()) void window.loadURL(trustedOrigin + "/" + suffix).catch(unavailableLogin);
+  else startupInvite = suffix;
+  showWindow();
+}
+app.on("open-url", (event, raw) => {event.preventDefault(); receiveLoginLink(raw);});
 const primaryInstance = app.requestSingleInstanceLock();
 if (!primaryInstance) {
   quitReady = true;
@@ -986,6 +1018,7 @@ if (!primaryInstance) {
       });
       if (process.platform === "win32") {
         app.setAppUserModelId("com.paico.app");
+        if (app.isPackaged) app.setAsDefaultProtocolClient("skiff");
         Menu.setApplicationMenu(null);
       } else if (process.platform !== "darwin") {
         const menu = Menu.getApplicationMenu();
@@ -1048,7 +1081,11 @@ if (!primaryInstance) {
       app.quit();
     });
 app.on("activate", showWindow);
-app.on("second-instance", showWindow);
+app.on("second-instance", (_event, argv) => {
+  const link = argv.find(arg => arg.startsWith("skiff://"));
+  if (link) receiveLoginLink(link);
+  else showWindow();
+});
 app.on("before-quit", (event) => {
   if (quitReady) return;
   event.preventDefault();

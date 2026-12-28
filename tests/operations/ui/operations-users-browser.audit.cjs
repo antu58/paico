@@ -5,6 +5,7 @@ const {join, resolve} = require("node:path");
 const {chromium} = require("playwright");
 const web = resolve(__dirname, "../../../apps/web");
 const out = process.env.SKIFF_QA_DIR;
+const dist = resolve(web, process.env.SKIFF_QA_WEB_DIST || "dist");
 const origin = "https://ops.example.test";
 mkdirSync(out, {recursive:true});
 
@@ -71,7 +72,7 @@ async function audit(browser, dir, width, lang, theme, extended, desktop=false) 
     if(path==="/push/v1/admin/apps/skiff/channels") return json({channels:[{channel:"apns",enabled:true,credentials_configured:true,environment:"sandbox"}]});
     if(path.startsWith("/skiff/")) {
       const file=path==="/skiff/operations/"?"index.html":path.slice(7);
-      const base=file.startsWith("assets/")||file==="index.html"?dir:join(web,"dist");
+      const base=file.startsWith("assets/")||file==="index.html"?dir:dist;
       assert.ok(resolve(base,file).startsWith(base+"/"));
       return route.fulfill({path:join(base,file)});
     }
@@ -94,7 +95,7 @@ async function audit(browser, dir, width, lang, theme, extended, desktop=false) 
   try {
     await page.goto(origin+"/skiff/operations/?code=sample&state=sample");
     await loc("nav a").first().waitFor();
-    assert.equal(await loc("nav a").count(),extended?5:3);
+    assert.equal(await loc("nav a").count(),extended?6:4);
     if(desktop) {
       await more.click();
       assert.equal(await menu.getByRole("menuitem").count(),3);
@@ -114,7 +115,7 @@ async function audit(browser, dir, width, lang, theme, extended, desktop=false) 
       if(width>500 && zh) await shot("extension");
       await page.evaluate(()=>window.grant(false));
       await loc("main#users-panel").waitFor();
-      assert.equal(await loc("nav a").count(),3);
+      assert.equal(await loc("nav a").count(),4);
       await page.evaluate(()=>window.grant(true));
     }
     await more.waitFor();
@@ -199,7 +200,6 @@ async function audit(browser, dir, width, lang, theme, extended, desktop=false) 
     for (const lang of ["zh","en"]) rows.push([width,theme,lang]);
   const cases = selectCases(rows);
   const extended = ([width,theme,lang]) => width !== 1280 && (theme==="light")===(lang==="zh");
-  const dist = join(web,"dist");
   if (cases.some(row=>row[0]!==1280 && !extended(row)))
     assert(readFileSync(join(dist,"index.html"),"utf8").includes('src="/skiff/assets/'), "Expected VITE_BASE_PATH=/skiff/ public build");
   const fixture = cases.some(row => row[0]===1280 || extended(row)) && mkdtempSync(join(out,"../fixture-"));

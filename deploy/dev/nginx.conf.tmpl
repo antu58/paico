@@ -53,9 +53,10 @@ http {
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
         proxy_buffering off;
-        location = / { proxy_pass http://skiff_web; }
-        location = /callback { proxy_pass http://skiff_web; }
-        location = /skiff/callback { proxy_pass http://skiff_web; }
+        # Nginx includes the raw request in upstream errors. Never log invitation or callback queries.
+        location = / { error_log /dev/null; proxy_pass http://skiff_web; }
+        location = /callback { error_log /dev/null; proxy_pass http://skiff_web; }
+        location = /skiff/callback { error_log /dev/null; proxy_pass http://skiff_web; }
         location = /jelly-avatar/editor.html { proxy_pass http://skiff_web; }
         location = /jelly-avatar/first-pai.png { proxy_pass http://skiff_web; }
         location ^~ /jelly-avatar/ { return 404; }
@@ -73,7 +74,9 @@ http {
         }
         location @identity_login_api { proxy_pass http://gateway; }
         location = /login/codes { proxy_pass http://gateway; }
-        location = /login/ { proxy_pass http://skiff_web; }
+        location = /login/activate { proxy_pass http://gateway; }
+        location = /oauth2/authorize { error_log /dev/null; proxy_pass http://gateway; }
+        location = /login/ { error_log /dev/null; proxy_pass http://skiff_web; }
         location = /account { return 308 /account/$is_args$args; }
         location = /account/ { proxy_pass http://skiff_web; }
         location = /_internal/ops-auth {

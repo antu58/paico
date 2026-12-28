@@ -2581,14 +2581,15 @@ func TestAuthorizeUsesClientDefaultIdentityProviderWithoutShowingLoginPage(t *te
 	}
 }
 
-func TestAutoRegistrationDisabledOnlyAllowsLocalLogin(t *testing.T) {
+func TestExternalProvidersDisabledOnlyAllowsLocalLogin(t *testing.T) {
 	providerID := "private-upstream-" + randomDigits(8)
 	client := testClient("private-client-"+randomDigits(8), testClientSecret, testClientRedirectURI)
 	client.AllowedLoginWays = []string{"self", providerID}
 	client.DefaultIdentityProvider = providerID
 	identity, server, _ := newPrivateSelfLoginDisabledTestServer(t, Config{
-		Issuer:           "http://PaiCo.test",
-		LoginFrontendURL: "http://login.test",
+		ExternalProvidersDisabled: true,
+		Issuer:                    "http://PaiCo.test",
+		LoginFrontendURL:          "http://login.test",
 	}, client)
 
 	now := time.Now()
@@ -2712,9 +2713,10 @@ func TestAutoRegistrationDisabledOnlyAllowsLocalLogin(t *testing.T) {
 	}
 }
 
-func TestPrivateModeDisablesIdentityProviderManagement(t *testing.T) {
+func TestExternalProvidersDisabledBlocksIdentityProviderManagement(t *testing.T) {
 	identity, server, _ := newPrivateTestServer(t, Config{
-		Issuer: "http://PaiCo.test",
+		ExternalProvidersDisabled: true,
+		Issuer:                    "http://PaiCo.test",
 	})
 
 	response, err := http.Get(server.URL + "/api/capabilities")
@@ -2725,11 +2727,11 @@ func TestPrivateModeDisablesIdentityProviderManagement(t *testing.T) {
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("capabilities status = %d, want %d", response.StatusCode, http.StatusOK)
 	}
-	var capabilities map[string]bool
+	var capabilities map[string]any
 	if err := json.NewDecoder(response.Body).Decode(&capabilities); err != nil {
 		t.Fatalf("decode capabilities: %v", err)
 	}
-	if capabilities["auto_registration_enabled"] || capabilities["identity_provider_management_enabled"] {
+	if capabilities["auto_registration_enabled"] != false || capabilities["identity_provider_management_enabled"] != false || capabilities["registration_mode"] != "admin_only" {
 		t.Fatalf("private capabilities = %#v, want registration and providers disabled", capabilities)
 	}
 	if _, exists := capabilities["password_login_enabled"]; exists {

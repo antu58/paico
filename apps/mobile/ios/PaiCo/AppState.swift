@@ -90,6 +90,8 @@ final class AppState: ObservableObject {
     @Published var busy = false
     @Published var challengeIdentifier = ""
     @Published var loginRetryAfter: Int?
+    @Published var registration: InviteRegistration?
+    var inviteHint: (code: String, expiry: Date)?
     @Published var conversations: [Conversation] = [] {
         didSet {
             (canvasHost as? CoreCanvasHost)?.prune()

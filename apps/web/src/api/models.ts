@@ -486,11 +486,12 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   nodeSecrets?: import("./nodeSecrets").NodeSecrets;
   mode: "preview" | "remote";
   auth?: {
-    beginLogin(): Promise<void>;
+    beginLogin(option?: import("./auth").LoginOption): Promise<void>;
+    loginOptions?(): Promise<import("./auth").LoginOption[]>;
     trySilentLogin?(): Promise<boolean>;
     completeLogin(): Promise<void>;
     requestCode(identifier: string): Promise<void>;
-    verifyCode(identifier: string, code: string): Promise<void>;
+    verifyCode(identifier: string, code: string): Promise<import("./auth").PendingInvite | void>;
   };
   load(signal?:AbortSignal, authenticated?:(shell:Workspace)=>void): Promise<Workspace>;
   search(options: SearchOptions, signal?: AbortSignal): Promise<SearchResult>;
