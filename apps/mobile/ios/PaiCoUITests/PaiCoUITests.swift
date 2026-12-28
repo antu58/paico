@@ -643,15 +643,92 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testMessageReaderLight() throws { try checkMessageReader("light") }
+    @MainActor func testMessageReaderDark() throws { try checkMessageReader("dark") }
+
+    @MainActor private func checkMessageReader(_ theme: String) throws {
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "reply", withExtension: "md"))
+        let source = try "请逐项复核，标明需要补充的材料。🧭\n\n" + String(contentsOf: file, encoding: .utf8)
+        let english = theme == "dark"
+        func t(_ zh: String, _ en: String) -> String { english ? en : zh }
+        let app = openMarkdownReply(t("我会把缺少的样本和复查结果分开列出。", "I’ll list missing samples and review results separately."),
+                                    theme: theme, user: source)
+        defer { app.terminate() }
+        let list = app.scrollViews["skiff-chat-message-list"].firstMatch
+        let count = source.unicodeScalars.count
+        let button = app.buttons[t("查看全文（\(count) 字）", "Read more (\(count) characters)")].firstMatch
+        let reader = app.scrollViews["skiff-message-reader"].firstMatch
+        let close = app.buttons[t("关闭", "Close")].firstMatch
+        func shot(_ name: String) { screenshot("reader-\(theme)-\(name)") }
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(button.frame.height, 44 - 1e-6)
+        let entry = button.frame
+        shot("bubble")
+        button.tap()
+        XCTAssertTrue(reader.waitForExistence(timeout: 5))
+        let title = reader.staticTexts["交付检查记录"].firstMatch
+        XCTAssertTrue(title.isHittable)
+        shot("top")
+        title.press(forDuration: 0.8)
+        shot("selected")
+        app.navigationBars.firstMatch.tap()
+        app.buttons[t("复制全文", "Copy full text")].firstMatch.tap()
+        let toast = app.staticTexts["skiff-operation-toast"].firstMatch
+        XCTAssertTrue(toast.waitForExistence(timeout: 3))
+        XCTAssertEqual(toast.label, t("已复制", "Copied"))
+        shot("copied")
+        XCTAssertTrue(toast.waitForNonExistence(timeout: 5))
+        let full = app.buttons[t("全屏查看表格", "View table full screen")].firstMatch
+        for _ in 0..<4 where !full.isHittable {
+            reader.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.8)).press(forDuration: 0.05, thenDragTo:
+                reader.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.3)), withVelocity: .slow, thenHoldForDuration: 0.15)
+        }
+        XCTAssertTrue(full.isHittable)
+        XCTAssertTrue(reader.staticTexts["bash"].firstMatch.exists)
+        full.tap()
+        XCTAssertTrue(app.navigationBars[t("表格", "Table")].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["历史"].firstMatch.exists)
+        shot("table")
+        close.tap()
+        XCTAssertTrue(reader.waitForExistence(timeout: 5))
+        reader.swipeUp(velocity: .fast)
+        XCTAssertTrue(reader.staticTexts["四、下一步"].firstMatch.isHittable)
+        shot("end")
+        close.tap()
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        XCTAssertEqual(button.frame.minY, entry.minY, accuracy: 2)
+        XCTAssertTrue(list.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Notes.txt")).firstMatch.exists)
+        list.swipeDown(velocity: .fast)
+        let retry = app.buttons[t("重试", "Retry")].firstMatch
+        XCTAssertTrue(retry.isHittable && retry.isEnabled)
+        let eight = "周一\n校对说明\n整理截图\n更新清单\n\n周二\n复现问题\n核对结果"
+        XCTAssertTrue(list.staticTexts[eight].firstMatch.isHittable)
+        let plain = eight + "\n确认交付 🧭"
+        let n = plain.unicodeScalars.count
+        let nine = app.buttons[t("查看全文（\(n) 字）", "Read more (\(n) characters)")].firstMatch
+        XCTAssertTrue(nine.isHittable)
+        // A short line must not squeeze the label to the width of the source.
+        XCTAssertGreaterThanOrEqual(nine.frame.width, entry.width - 24)
+        shot("boundary")
+        nine.tap()
+        XCTAssertTrue(reader.staticTexts[plain].firstMatch.waitForExistence(timeout: 5))
+        shot("plain")
+        close.tap()
+        retry.tap()
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+    }
+
     @MainActor func testMarkdownReplyLight() throws { try checkMarkdownReply("light") }
     @MainActor func testMarkdownReplyDark() throws { try checkMarkdownReply("dark") }
     @MainActor func testMarkdownReplyLarge() throws { try checkMarkdownReply("dark", large: true) }
 
-    @MainActor private func openMarkdownReply(_ source: String, theme: String, large: Bool = false) -> XCUIApplication {
+    @MainActor private func openMarkdownReply(_ source: String, theme: String, large: Bool = false, user: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["PREVIEW_CHAT_REPLY"] = source
-        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme]
+        app.launchEnvironment["PREVIEW_CHAT_USER"] = user
+        let english = user != nil && theme == "dark"
+        app.launchArguments = ["--preview", "--ui-testing-fresh", english ? "--preview-en" : "--preview-zh", "--preview-" + theme]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
         app.launch()
         if UIDevice.current.userInterfaceIdiom == .phone {

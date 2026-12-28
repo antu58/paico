@@ -8332,6 +8332,30 @@ final class PaiCoTests: XCTestCase {
         XCTAssertFalse(conversation.canReset, "Protect the short interval before the server marks a new user message as sending")
     }
 
+    @MainActor func testUserMessageBody() throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        let board = app.copyPasteboard
+        defer { UIPasteboard.remove(withName: board.name) }
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "reply", withExtension: "md"))
+        let original = try "请逐项复核，标明需要补充的材料。🧭\n\n" + String(contentsOf: file, encoding: .utf8)
+        let row = ChatMessage(user: true, content: original)
+        XCTAssertEqual(original.unicodeScalars.count, 1020)
+        XCTAssertTrue(app.copyText(try XCTUnwrap(row.transcriptText)))
+        XCTAssertEqual(board.string, original)
+
+        let text = String(repeating: "i", count: 405)
+        for size in [DynamicTypeSize.large, .xxxLarge] {
+            let body = UIHostingController(rootView: UserMessageBody(content: text)
+                .environmentObject(app).environmentObject(app.preferences).dynamicTypeSize(size))
+            let full = UIHostingController(rootView: MarkdownText(content: text).font(.callout).dynamicTypeSize(size))
+            let wide = CGSize(width: 580, height: 3000)
+            let narrow = CGSize(width: 126, height: 3000)
+            XCTAssertEqual(body.sizeThatFits(in: wide).height, full.sizeThatFits(in: wide).height, accuracy: 1)
+            XCTAssertLessThan(body.sizeThatFits(in: narrow).height, full.sizeThatFits(in: narrow).height)
+        }
+    }
+
     @MainActor func testMarkdownReplyLayout() throws {
         let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "reply", withExtension: "md"))
         let blocks = NativeMarkdown.blocks(try String(contentsOf: file, encoding: .utf8))

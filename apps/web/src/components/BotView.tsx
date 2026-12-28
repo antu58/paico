@@ -187,6 +187,39 @@ function MessageTimestamp({value, lang, text, sending, reply, question}: {value?
   </div>;
 }
 
+function UserMessageBody({content,lang,cache}:{
+  content:string;lang:"zh"|"en";cache:ReturnType<typeof chatMarkdownCache>;
+}) {
+  const preview=useRef<HTMLDivElement>(null);
+  const [folded,setFolded]=useState(false);
+  const [open,setOpen]=useState(false);
+  const copy=useCopyText(lang);
+  const zh=lang==="zh";
+  useLayoutEffect(()=>{
+    // Measure the uncapped document, so resizing a folded bubble can also un-fold it.
+    const body=preview.current!.firstElementChild!;
+    const measure=()=>setFolded(body.getBoundingClientRect().height>8*parseFloat(getComputedStyle(body).lineHeight)+0.5);
+    measure();
+    if(typeof ResizeObserver==="undefined")return;
+    const observer=new ResizeObserver(measure);
+    observer.observe(body);
+    return ()=>observer.disconnect();
+  },[content]);
+  const count=useMemo(()=>folded ? Array.from(content).length : 0,[content,folded]);
+  return <>
+    <div className="message-preview" ref={preview} inert={folded}>
+      <Markdown preserveLines {...{content,lang,cache}}/>
+    </div>
+    {folded && <button type="button" className="read-message" aria-haspopup="dialog" onClick={()=>setOpen(true)}>
+      {zh ? `查看全文（${count} 字）` : `Read more (${count} characters)`}
+    </button>}
+    {open && <Modal className="message-reader" title={zh?"消息全文":"Full message"} close={()=>setOpen(false)}
+      closeLabel={zh?"关闭":"Close"} back={<IconButton label={zh?"复制全文":"Copy full text"} onClick={()=>copy(content)}><Copy size={17}/></IconButton>}>
+      <Markdown preserveLines reply readOnly {...{content,lang,cache}}/>
+    </Modal>}
+  </>;
+}
+
 function MessageSource({source, lang}: {source: NonNullable<Message["source"]>; lang: "zh" | "en"}) {
   const zh = lang === "zh";
   const forward = {feishu: zh ? "来自飞书" : "From Feishu", wechat: zh ? "来自企业微信" : "From WeCom",
@@ -994,7 +1027,9 @@ export function BotView({
                 !question && trimmed === m.question_card?.worker_decision?.summary);
               const text = trimmed && !cardOnly && !failed ? body : undefined;
               const canvasTitle = resources && updateResource && trimmed === m.resource_card?.title && canvasSpec(m)?.mode === "standalone";
-              const markdown = text && !canvasTitle && <Markdown reply={m.role==="assistant"} lang={lang} content={text} cache={markdownCache} />;
+              const markdown = text && !canvasTitle && (m.role==="user" && !m.source
+                ? <UserMessageBody content={text} lang={lang} cache={markdownCache}/>
+                : <Markdown reply={m.role==="assistant"} lang={lang} content={text} cache={markdownCache}/>);
               const ref = workspace && m.execution_route ? undefined : decisionRef(m);
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");

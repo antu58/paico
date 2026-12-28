@@ -14,6 +14,16 @@ import type { Message } from "../api/models";
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("preserves user message lines without changing cached paragraphs for Pai",()=>{
+  const content="周一\n  校对说明\n\n\n周二\n确认交付 🧭";
+  const cache=chatMarkdownCache();
+  const render=(preserveLines:boolean, streaming=false)=>new DOMParser().parseFromString(renderToStaticMarkup(
+    <Markdown reply {...{content,cache,preserveLines,streaming}}/>),"text/html");
+  expect(render(true).querySelector("p")?.textContent).toBe(content);
+  expect(render(false).querySelectorAll("p")).toHaveLength(2);
+  expect(render(false,true).querySelectorAll(".stream-cursor")).toHaveLength(1);
+});
+
 it("scopes reply Markdown to Pai even when a user or a document reuses the same parse tree",()=>{
   const cache=chatMarkdownCache();
   const content="## 结果\n\n⚠️ 缺少样本\n\n|项目|数量|占比|混合|空|\n|---|---|---|---|---|\n|甲|**1,024**|98.5%|2||\n|乙|`-12`|100％|待查||\n|丙| | | ||\n\n```c++ meta\n  f();\n```";

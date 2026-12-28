@@ -890,9 +890,13 @@ struct BotChat: View {
                                 if let openTopic { openTopic(target) } else { choose(target) }
                             }
                         } else if let text {
-                            MarkdownText(content: text, reply: message.role == "assistant")
-                                .font(.callout)
-                                .foregroundStyle(SkiffTheme.ink)
+                            if message.user && message.source == nil {
+                                UserMessageBody(content: text)
+                            } else {
+                                MarkdownText(content: text, reply: message.role == "assistant")
+                                    .font(.callout)
+                                    .foregroundStyle(SkiffTheme.ink)
+                            }
                         }
                         ForEach(message.attachments ?? []) { attachment in
                             AttachmentRow(attachment: attachment) { image in
@@ -3740,18 +3744,92 @@ private struct MarkdownGrid: View {
     }
 }
 
+// Offer a height to ViewThatFits without forcing short bubbles to fill it or capping the button.
+private struct MessageBodyLimit: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews[0].sizeThatFits(.init(width: proposal.width, height: height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: .init(width: proposal.width, height: height))
+    }
+}
+
+struct UserMessageBody: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    @ScaledMetric(relativeTo: .callout) private var fontHeight: CGFloat = 20
+    @State private var reading = false
+    let content: String
+
+    var body: some View {
+        let parsed = NativeMarkdown.blocks(content)
+        let plain = parsed.allSatisfy { if case .paragraph = $0 { true } else { false } }
+        let blocks = plain ? [MarkdownBlock.paragraph(content)] : parsed
+        let document = MarkdownText(content: content, parsed: blocks).fixedSize(horizontal: false, vertical: true)
+        let line = fontHeight + 3
+        MessageBodyLimit(height: 8 * line) {
+            ViewThatFits(in: .vertical) {
+                document
+                VStack(alignment: .leading, spacing: 0) {
+                    document.frame(height: 6 * line, alignment: .top)
+                        .mask(LinearGradient(stops: [.init(color: .black, location: 0.62), .init(color: .clear, location: 1)],
+                                             startPoint: .top, endPoint: .bottom))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    let count = content.unicodeScalars.count
+                    Button { reading = true } label: {
+                        Text(p.text("查看全文（\(count) 字）", "Read more (\(count) characters)"))
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(SkiffTheme.accentText)
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(SkiffTheme.ink)
+        .fullScreenCover(isPresented: $reading) {
+            NavigationStack {
+                ScrollView {
+                    MarkdownText(content: content, reply: true, parsed: blocks)
+                        .frame(maxWidth: 780, alignment: .leading)
+                        .padding(20)
+                }
+                .accessibilityIdentifier("skiff-message-reader")
+                .skiffCanvasBackground()
+                .navigationTitle(p.text("消息全文", "Full message"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { state.copyText(content) } label: {
+                            Label(p.text("复制全文", "Copy full text"), systemImage: "doc.on.doc")
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { reading = false } }
+                }
+            }
+        }
+    }
+}
+
 struct MarkdownText: View {
     let content: String
     var reading = false
     var reply = false
     var streaming = false
     var parser: StreamingBlocks? = nil
+    var parsed: [MarkdownBlock]? = nil
     @State private var paused = false
     @ScaledMetric(relativeTo: .body) private var replySize: CGFloat = 13.5
 
     private func document(_ style: ReplyStyle?) -> some View {
         VStack(alignment: .leading, spacing: reply ? 0 : reading ? 12 : 8) {
-            let blocks = (streaming ? parser?.blocks(content) : nil) ?? NativeMarkdown.blocks(content)
+            let blocks = parsed ?? (streaming ? parser?.blocks(content) : nil) ?? NativeMarkdown.blocks(content)
             ForEach(Array(blocks.enumerated()), id: \.offset) { offset, block in
                 let tail = streaming && !paused && offset == blocks.count - 1
                 let view = MarkdownBlockView(block: block, reading: reading, reply: style, tail: tail).equatable()

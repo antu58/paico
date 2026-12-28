@@ -265,8 +265,21 @@ extension PreviewRepository {
         }
         if state.storage.isIsolated, let reply = ProcessInfo.processInfo.environment["PREVIEW_CHAT_REPLY"] {
             var chat = state.previewMain("preview-bot")
-            chat.messages = [ChatMessage(user: true, content: "请核对 `CODE_1020` 的交付记录。"),
-                             ChatMessage(user: false, content: reply)]
+            if let source = ProcessInfo.processInfo.environment["PREVIEW_CHAT_USER"] {
+                let eight = "周一\n校对说明\n整理截图\n更新清单\n\n周二\n复现问题\n核对结果"
+                var failed = ChatMessage(id: "nine", user: true, content: eight + "\n确认交付 🧭")
+                failed.attachments = [Attachment(id: "file", filename: "Notes.txt", mime_type: "text/plain",
+                                                 size_bytes: 32, kind: "file", content_url: "")]
+                failed.status = "failed"
+                var mine = ChatMessage(id: "mine", user: true, content: source)
+                mine.reply_kind = "message"
+                chat.messages = [ChatMessage(id: "eight", user: true, content: eight), failed, mine, ChatMessage(user: false, content: reply)]
+                let now = Conversation.now()
+                for i in chat.messages.indices { chat.messages[i].created_at = now }
+            } else {
+                chat.messages = [ChatMessage(user: true, content: "请核对 `CODE_1020` 的交付记录。"),
+                                 ChatMessage(user: false, content: reply)]
+            }
             state.conversations.upsert(chat)
         }
         if state.storage.isIsolated && previewArgs.contains("--preview-long-table") {

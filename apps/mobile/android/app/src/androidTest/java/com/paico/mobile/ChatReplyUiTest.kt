@@ -77,6 +77,10 @@ class ChatReplyUiTest {
         val drafts = if (attachments) listOf(Attachment("f", "Notes.txt", "text/plain", 20, "file", "")) else emptyList()
         val endpoint = object : Endpoint by fixture {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path == "/api/v1/sessions/s-1/retry") {
+                    posts.add(requireNotNull(body))
+                    return JsonObject()
+                }
                 if (path == "/api/v1/bots/bot-1/chat") {
                     val post = requireNotNull(body)
                     posts.add(post)
@@ -154,6 +158,92 @@ class ChatReplyUiTest {
             addProperty("needs_you", false)
             add("messages", gson.toJsonTree(rows.map { it.wire() }))
         }
+    }
+
+    @Test fun messageReaderLight() = messageReader(false)
+    @Test fun messageReaderDark() = messageReader(true)
+
+    private fun messageReader(dark: Boolean) {
+        val source = "请逐项复核，标明需要补充的材料。🧭\n\n" + markdown
+        val eight = "周一\n校对说明\n整理截图\n更新清单\n\n周二\n复现问题\n核对结果"
+        val nine = eight + "\n确认交付 🧭"
+        val clipboard = TestClipboard()
+        compose.runOnIdle { model.clipboard = clipboard }
+        open(dark) { snapshot ->
+            rows = listOf(Message("user", eight, "eight"),
+                Message("user", nine, "nine", status = "failed", attachments = listOf(Attachment("f", "Notes.txt", "text/plain", 32, "file", ""))),
+                Message("user", source, "mine", createdAt = time, replyKind = "message"),
+                Message("assistant", model.t("我会把缺少的样本和复查结果分开列出。", "I’ll list missing samples and review results separately."), "ack", createdAt = time))
+            snapshot.rows("sessions").first { it.str("id") == "s-1" }.apply {
+                addProperty("needs_you", false)
+                add("messages", gson.toJsonTree(rows.map { it.wire() }))
+            }
+        }
+        fun shotPart(name: String) = shot("reader-$name")
+        fun trigger(text: String): SemanticsNodeInteraction {
+            val count = text.codePointCount(0, text.length)
+            return compose.onNodeWithText(model.t("查看全文（$count 字）", "Read more ($count characters)"))
+        }
+        val reader = hasAnyAncestor(hasTestTag("message-reader"))
+        fun inside(value: String) = compose.onNode(reader and hasText(value))
+        val history = tag("chat-history")
+        val action = trigger(source)
+        if (!action.isDisplayed()) history.performScrollToNode(hasTestTag("message-copy-mine"))
+        action.performScrollTo().assertTouchTarget()
+        val y = action.fetchSemanticsNode().positionInRoot.y
+        shotPart("bubble")
+        action.performTouchInput { click() }
+        val title = inside("交付检查记录").assertIsDisplayed()
+        shotPart("top")
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        title.performTouchInput { longClick() }
+        automation.waitForIdle(500, 3000)
+        compose.onAllNodes(isPopup()).assertCountEquals(2)
+        shotPart("selected")
+        compose.onNodeWithContentDescription(model.t("复制全文", "Copy full text")).assertIsDisplayed().performTouchInput { click() }
+        assertEquals(source, clipboard.text)
+        compose.onNodeWithText(model.t("已复制", "Copied")).assertIsDisplayed()
+        automation.waitForIdle(500, 3000)
+        compose.onAllNodes(isPopup()).assertCountEquals(0)
+        shotPart("copied")
+        waitFor { model.notificationCenter.toasts.none { it.isCopy } }
+        inside("bash").performScrollTo().assertIsDisplayed()
+        val full = compose.onNode(reader and hasContentDescription(model.t("全屏查看表格", "View table full screen")))
+        full.performScrollTo()
+        inside("历史").assertDoesNotExist()
+        shotPart("code")
+        full.performClick()
+        compose.onNodeWithText("历史").assertExists()
+        shotPart("table")
+        androidx.test.espresso.Espresso.pressBack()
+        inside(model.t("展开全部 12 行", "Show all 12 rows")).performScrollTo().performClick()
+        inside("历史").assertExists()
+        compose.onNode(reader and hasText("模块并更新报告。", substring = true)).performScrollTo().assertIsDisplayed()
+        shotPart("end")
+        androidx.test.espresso.Espresso.pressBack()
+        tag("message-reader").assertDoesNotExist()
+        assertEquals(y, action.fetchSemanticsNode().positionInRoot.y, 2f)
+        click("message-copy-mine")
+        assertEquals(2, clipboard.writes)
+        assertEquals(source, clipboard.text)
+        waitFor { model.notificationCenter.toasts.none { it.isCopy } }
+        history.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -48f) }
+        history.performScrollToIndex(0)
+        trigger(eight).assertDoesNotExist()
+        compose.onNodeWithText(eight).assertIsDisplayed()
+        shotPart("boundary")
+        history.performScrollToNode(hasTestTag("retry-nine"))
+        tag("message-copy-nine").assertDoesNotExist()
+        tag("retry-nine").performScrollTo().assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Notes.txt", substring = true).assertIsDisplayed()
+        shotPart("retry")
+        trigger(nine).performScrollTo().performClick()
+        inside(nine).assertIsDisplayed()
+        shotPart("plain")
+        compose.onNodeWithContentDescription(model.t("关闭", "Close")).performClick()
+        tag("retry-nine").performScrollTo().assertIsDisplayed().performTouchInput { click() }
+        waitFor { posts.isNotEmpty() }
+        assertEquals("nine", posts.single().str("message_id"))
     }
 
     @Test fun markdownReplyLight() = markdownReply(false)

@@ -177,7 +177,7 @@ export function chatMarkdownCache(): Plugin {
 }
 
 type MarkdownProps = {
-  content:string; reply?:boolean; readOnly?:boolean; lang?:"zh"|"en"; streaming?:boolean; cache?:Plugin;
+  content:string; reply?:boolean; readOnly?:boolean; preserveLines?:boolean; lang?:"zh"|"en"; streaming?:boolean; cache?:Plugin;
 };
 
 // Format the fresh HTML tree, never the source shared with user messages.
@@ -210,14 +210,24 @@ function replyMarkup() {
   return format;
 }
 
-const MarkdownPart = memo(function MarkdownPart({content,reply,readOnly,lang="zh",streaming,cache}:MarkdownProps) {
+// The Markdown parser otherwise discards blank lines between plain paragraphs.
+function plainLines() {
+  return (tree:Root,file:unknown)=>{
+    if(tree.children.every(node=>node.type==="text" ||
+      (node.type==="element" && node.tagName==="p" && node.children.every(child=>child.type==="text")))) {
+      tree.children=[{type:"element",tagName:"p",properties:{},children:[{type:"text",value:String(file)}]}];
+    }
+  };
+}
+
+const MarkdownPart = memo(function MarkdownPart({content,reply,readOnly,preserveLines,lang="zh",streaming,cache}:MarkdownProps) {
   const components = useMemo<Components>(()=>({
     a: ({children,href}) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
     pre: ({children}) => <CopyBlock reply={reply} lang={lang}>{children}</CopyBlock>,
     table: ({children}) => <MarkdownTable reply={reply} lang={lang}>{children}</MarkdownTable>,
     ...(readOnly ? {input: ({checked}: {checked?: boolean}) => <span className="markdown-task-mark" role="img" aria-label={checked ? (lang==="zh"?"已完成":"Completed") : (lang==="zh"?"未完成":"Incomplete")}>{checked?"☑":"☐"}</span>} : {}),
   }),[lang,readOnly,reply]);
-  return <ReactMarkdown rehypePlugins={[...(reply ? [replyMarkup] : []), ...(streaming ? [streamCursor] : [])]}
+  return <ReactMarkdown rehypePlugins={[...(preserveLines ? [plainLines] : []), ...(reply ? [replyMarkup] : []), ...(streaming ? [streamCursor] : [])]}
     remarkPlugins={cache ? [remarkGfm, cache] : [remarkGfm]} components={components}>{content}</ReactMarkdown>;
 });
 
@@ -233,7 +243,7 @@ function streamParts(content:string) {
   return parts;
 }
 
-export const Markdown = memo(function Markdown({ content, reply, readOnly = false, lang = "zh", streaming = false, cache }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ content, reply, readOnly = false, preserveLines, lang = "zh", streaming = false, cache }: MarkdownProps) {
   const parts=streaming ? streamParts(content) : [content];
   const [paused, setPaused] = useState(false);
   useEffect(() => {
@@ -244,7 +254,7 @@ export const Markdown = memo(function Markdown({ content, reply, readOnly = fals
   }, [content, streaming]);
   return (
     <div className={reply?"markdown reply-markdown":"markdown"}>
-      {parts.map((part,i)=><MarkdownPart key={i} content={part} lang={lang} readOnly={readOnly} reply={reply}
+      {parts.map((part,i)=><MarkdownPart key={i} content={part} lang={lang} readOnly={readOnly} reply={reply} preserveLines={preserveLines}
         streaming={streaming && !paused && i===parts.length-1} cache={cache}/>)}
     </div>
   );

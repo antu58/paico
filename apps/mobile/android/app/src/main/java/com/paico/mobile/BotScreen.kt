@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.SystemClock
+import android.view.ActionMode
+import android.view.Window
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.draw.drawWithContent
@@ -51,6 +53,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.focus.onFocusChanged
@@ -62,6 +69,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -70,6 +79,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogWindowProvider
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZonedDateTime
@@ -1093,7 +1104,9 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                             MessageQuote(it.id, source?.role, source?.draftQuoteText)
                         }
                         quote?.let { QuoteLink(model, it, session = conversation) }
-                        if (text != null) SharedMarkdown(model, text)
+                        if (text != null) {
+                            if (message.source == null) UserMessageBody(model, text) else SharedMarkdown(model, text)
+                        }
                         MessageAttachments(model, conversation.id, message.attachments)
                         message.localFiles.forEach { DeviceFileChip(model, it) }
                         MessageStatusFooter(model, conversation, message, user = true)
@@ -1104,6 +1117,72 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
             MessageTimestamp(model, message.id, message.createdAt, text.takeIf { turn == null && message.isSettled }, user = true,
                 message = message, modifier = if (sending) Modifier.testTag("local-sending")
                 .semantics { stateDescription = model.t("发送中", "Sending") } else Modifier)
+        }
+    }
+}
+
+@Composable
+private fun UserMessageBody(model: AppModel, content: String) {
+    var reading by rememberSaveable(content) { mutableStateOf(false) }
+    val blocks = remember(content) { messageBlocks(content) }
+    // Allow half a line for fallback fonts and per-line rounding at large font scales.
+    val lines = rememberTextMeasurer(cacheSize = 1).measure("\n".repeat(7), MaterialTheme.typography.bodyLarge)
+    val previewHeight = with(LocalDensity.current) { lines.getLineBottom(5).toDp() }
+    // Resolve the visible branch during measurement, before the history anchors this row.
+    SubcomposeLayout { constraints ->
+        val body = subcompose("body") { Box { MarkdownDocument(model, blocks) } }.single().measure(constraints)
+        val visible = if (body.height <= lines.size.height + lines.getLineBottom(0) / 2) body else subcompose("preview") {
+            Column {
+                Box(Modifier.height(previewHeight).clipToBounds().clearAndSetSemantics {}
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithCache {
+                        val mask = Brush.verticalGradient(0.62f to Color.Black, 1f to Color.Transparent)
+                        onDrawWithContent { drawContent(); drawRect(mask, blendMode = BlendMode.DstIn) }
+                    }) {
+                    Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true)) { MarkdownDocument(model, blocks.take(6)) }
+                    // Keep links, code and table controls inside the clipped document out of the hit path.
+                    Spacer(Modifier.matchParentSize().clickable { reading = true })
+                }
+                val count = remember(content) { content.codePointCount(0, content.length) }
+                Text(model.t("查看全文（$count 字）", "Read more ($count characters)"),
+                    Modifier.testTag("message-read-more").clickable(role = Role.Button) { reading = true }
+                        .heightIn(min = 48.dp).wrapContentHeight(),
+                    style = MaterialTheme.typography.labelLarge, color = linear.link)
+            }
+        }.single().measure(constraints)
+        layout(visible.width, visible.height) { visible.placeRelative(0, 0) }
+    }
+    if (reading) ResourceFullscreen(model.t("消息全文", "Full message"), model.t("关闭", "Close"), { reading = false }, actions = {
+        val focus = LocalFocusManager.current
+        // Compose may release the selection handles while Android still owns a floating action mode.
+        val window = (LocalView.current.parent as DialogWindowProvider).window
+        var selection by remember(window) { mutableStateOf<ActionMode?>(null) }
+        DisposableEffect(window) {
+            val original = window.callback
+            window.callback = object : Window.Callback by original {
+                override fun onActionModeStarted(mode: ActionMode) {
+                    original.onActionModeStarted(mode)
+                    if (mode.type == ActionMode.TYPE_FLOATING) selection = mode
+                }
+                override fun onActionModeFinished(mode: ActionMode) {
+                    if (selection === mode) selection = null
+                    original.onActionModeFinished(mode)
+                }
+            }
+            onDispose { window.callback = original }
+        }
+        IconButton({
+            if (model.copyText(content)) {
+                focus.clearFocus()
+                selection?.finish()
+            }
+        }) {
+            Icon(painterResource(R.drawable.ic_copy), model.t("复制全文", "Copy full text"), Modifier.size(19.dp))
+        }
+    }) {
+        Box(Modifier.testTag("message-reader").verticalScroll(rememberScrollState()).padding(20.dp),
+            contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = 780.dp).fillMaxWidth()) { MarkdownDocument(model, blocks, reply = true) }
         }
     }
 }

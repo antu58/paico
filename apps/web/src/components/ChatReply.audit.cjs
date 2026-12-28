@@ -23,7 +23,7 @@ const extension=fixturePath ? JSON.parse(readFileSync(fixturePath,"utf8")) : nul
 const workspacePath=extension?.workspacePath ?? "/api/v1/workspace";
 const [platform,theme,size,lang,action] = process.argv.slice(2);
 const desktop = platform==="electron", width = Number(size), zh = lang==="zh";
-const largeText=action==="markdown" && width===320;
+const largeText=["markdown","reader"].includes(action) && width===320;
 const t = (cn,en)=>zh?cn:en;
 const now = new Date().toISOString();
 const row = (id,role,content,fields)=>({id,role,content,created_at:now,reply_kind:"message",...fields});
@@ -67,6 +67,18 @@ if (["device","thinking","steps","order","markdown"].includes(action)) {
   chat.status="running";
   chat.needs_you=false;
   messages.splice(1);
+}
+if (action==="reader") {
+  const eight="周一\n校对说明\n整理截图\n更新清单\n\n周二\n复现问题\n核对结果";
+  mine.content="请逐项复核，标明需要补充的材料。🧭\n\n"+readFileSync(resolve(__dirname,"../../../../tests/fixtures/chat/markdown/reply.md"),"utf8");
+  messages.splice(0,messages.length,
+    row("wrap","user","i".repeat(405)),
+    row("other-source","user",eight+"\n来自其他会话",{source:{kind:"forward",channel:"session"}}),
+    row("eight","user",eight),
+    row("nine","user",eight+"\n确认交付 🧭",{status:"failed",attachments:[{kind:"file",id:"f",filename:"Notes.txt",size_bytes:32,mime_type:"text/plain"}]}),
+    row("reply","assistant","我会按这几项检查。\n\n- 标题与正文\n- 列表层级\n- 代码缩进\n- 表格列宽\n- 小窗口滚动\n- 长路径\n- 复制内容\n- 中英文切换\n- 复验记录"), mine,
+    row("ack","assistant",t("我会把缺少的样本和复查结果分开列出。","I’ll list missing samples and review results separately.")));
+  chat.needs_you=false;
 }
 const historyReads=[], readThrough=[];
 if(action==="order") {
@@ -135,10 +147,16 @@ const server = createServer(async (req,res)=>{
     reread=calls.length;
     if(action==="receipt" && calls.length)return json({},503);
     const sessions = [main,...topics];
-    if(action==="order" && path.endsWith("/delta"))
+    if((action==="order" || action==="reader") && path.endsWith("/delta"))
       sessions[0]={...main,changed_message_ids:messages.map(m=>m.id)};
     return json({...workspace,cursor:"1",bots:[{...workspace.bots[0],name:action==="thinking"?(width===320?"Ella · Exhibition Research Assistant":t("艾拉","Ella")):"Mia",avatar,skill_ids:[]}],
       tasks:[],skills:[],workers,connectors:[],schedules:[],notifications:[],sessions});
+  }
+  if(action==="reader" && path==="/api/v1/sessions/chat/retry" && req.method==="POST"){
+    calls.push(await new Response(req).json());
+    messages.find(m=>m.id===calls.at(-1).message_id).status="sent";
+    chat.revision=2;
+    return json({});
   }
   if(action==="receipt" && path==="/api/v1/sessions/chat/messages"){
     const key=new URL(req.url,"http://localhost").searchParams.get("client_message_id");
@@ -189,6 +207,99 @@ async function verify(page,shot) {
   const msg=id=>loc("#message-"+id);
   const header=clip=>clip ? loc('.pai-motion [data-motion="'+clip+'"]').waitFor()
     : loc(".pai-motion [data-motion]").waitFor({state:"detached"});
+  if(action==="reader") {
+    const trigger=msg("mine").locator(".read-message"),modal=loc(".message-reader");
+    const view=loc(".chat-scroll"), count=Array.from(mine.content).length;
+    const anchor=()=>trigger.evaluate(el=>[el.getBoundingClientRect().top,el.closest(".chat-scroll").scrollTop,el.closest(".chat-scroll").scrollHeight]);
+    const focus=el=>el.evaluate(e=>e.scrollIntoView({block:"center",behavior:"instant"}));
+    const open=async()=>{
+      await trigger.press("Enter");
+      await modal.waitFor();
+      await modal.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+    };
+    await page.evaluate(()=>{
+      Object.defineProperty(navigator,"clipboard",{value:{async writeText(value){window.copied=value;}}});
+      document.execCommand=()=>false;
+    });
+    for (const id of ["reply","other-source","ack"]) assert.equal(await msg(id).locator(".message-preview,.read-message").count(),0);
+    const eight=msg("eight").locator(".message-preview");
+    assert.equal(await eight.innerText(),messages.find(m=>m.id==="eight").content);
+    assert.equal(await eight.evaluate(el=>el.inert),false);
+    assert.equal(await trigger.innerText(),t("查看全文（"+count+" 字）","Read more ("+count+" characters)"));
+    const preview=msg("mine").locator(".message-preview");
+    assert.ok(await preview.evaluate(el=>getComputedStyle(el).maskImage.includes("linear-gradient") && el.scrollHeight>el.clientHeight));
+    if (width<768) assert.ok((await trigger.boundingBox()).height>=44);
+    await view.evaluate(el=>el.scrollTop=el.scrollHeight);
+    await shot("bubble");
+    const position=await anchor();
+    await open();
+    const body=modal.locator(".reply-markdown");
+    assert.equal(await body.locator("h1").innerText(),"交付检查记录");
+    assert.equal(await body.locator("ul ul li").count(),2);
+    assert.equal(await body.locator(".code-head span").innerText(),"bash");
+    assert.equal(await body.locator("tbody tr").count(),10);
+    assert.ok(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1 && getComputedStyle(el).userSelect!=="none"));
+    await shot("reader");
+    await body.locator("h1").selectText();
+    assert.equal(await page.evaluate(()=>getSelection().toString()),"交付检查记录");
+    await shot("selected");
+    await modal.getByRole("button",{name:t("复制全文","Copy full text")}).click();
+    assert.equal(await page.evaluate(()=>window.copied),mine.content);
+    assert.equal(await loc(".toast[data-tone=success]").innerText(),t("已复制","Copied"));
+    await shot("copied");
+    await focus(body.locator(".code-block"));
+    await loc(".toast[data-tone=success]").waitFor({state:"hidden"});
+    await shot("code");
+    await body.locator(".table-expand").click();
+    assert.equal(await body.locator("tbody tr").count(),12);
+    await body.getByRole("button",{name:t("全屏查看表格","View table full screen")}).click();
+    await loc(".table-modal").waitFor();
+    await page.keyboard.press("Escape");
+    await loc(".table-modal").waitFor({state:"detached"});
+    await modal.locator(".modal-body").evaluate(el=>el.scrollTop=el.scrollHeight);
+    await shot("end");
+    for (const close of ["escape","button","backdrop"]) {
+      if(close!=="escape") await open();
+      if(close==="button") await modal.getByRole("button",{name:t("关闭","Close")}).click();
+      else if(close==="escape") await page.keyboard.press("Escape");
+      else await page.mouse.click(2,2);
+      await modal.waitFor({state:"detached"});
+      assert.ok(await trigger.evaluate(el=>el===document.activeElement));
+      assert.deepEqual(await anchor(),position);
+    }
+    await page.evaluate(()=>window.copied=null);
+    await msg("mine").locator(".message-copy").click();
+    assert.equal(await page.evaluate(()=>window.copied),mine.content);
+    const wrap=msg("wrap").locator(".user-bubble");
+    if (width>=1152) assert.equal(await wrap.locator(".read-message").count(),0);
+    await wrap.evaluate(el=>el.style.width="120px");
+    await wrap.locator(".read-message").waitFor();
+    await wrap.evaluate(el=>el.style.removeProperty("width"));
+    if (width>=1152) await wrap.locator(".read-message").waitFor({state:"detached"});
+    const nine=msg("nine");
+    await eight.evaluate(el=>el.closest(".user-message").scrollIntoView({block:"start",behavior:"instant"}));
+    await view.evaluate(el=>el.scrollTop-=24);
+    await loc(".toast[data-tone=success]").waitFor({state:"hidden"});
+    assert.match(await nine.locator(".message-attachments").textContent(),/Notes\.txt/);
+    assert.equal(await nine.locator(".message-copy").count(),0);
+    if (await nine.evaluate(el=>el.getBoundingClientRect().bottom>el.closest(".chat-scroll").getBoundingClientRect().bottom-16)) {
+      await shot("eight");
+      await focus(nine);
+    }
+    await shot("boundary");
+    await nine.locator(".read-message").click();
+    assert.equal(await modal.locator(".modal-body").innerText(),messages.find(m=>m.id==="nine").content);
+    await shot("plain");
+    await page.keyboard.press("Escape");
+    await nine.locator(".failed-turn button").click();
+    await nine.locator(".message-copy").waitFor();
+    assert.deepEqual(calls,[{message_id:"nine"}]);
+    assert.equal(await nine.locator(".failed-turn").count(),0);
+    assert.equal(await nine.locator(".read-message").count(),1);
+    assert.equal(await nine.locator(".message-attachments").count(),1);
+    console.log(JSON.stringify({count,position,closed:3,selection:true,clipboard:true,retry:true}));
+    return;
+  }
   if(action==="media") {
     const files=await page.evaluate(()=>["teal","orange","indigo"].map((color,i)=>{
       const canvas=document.createElement("canvas");
@@ -848,7 +959,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["markdown","order","media","steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["reader","markdown","order","media","steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
@@ -914,7 +1025,7 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
     await verify(page,async id=>{
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1 &&
         [...document.querySelectorAll(".composer,.chat-scroll,.user-bubble,.quote-link")].every(el=>el.scrollWidth<=el.clientWidth+1)));
-      await page.screenshot({path:join(dir,id+".png"),animations:"disabled",scale:action==="markdown"?"device":"css"});
+      await page.screenshot({path:join(dir,id+".png"),animations:"disabled",scale:["markdown","reader"].includes(action)?"device":"css"});
     });
     assert.deepEqual(unexpected,[]);
   } catch (error) {

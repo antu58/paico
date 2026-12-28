@@ -228,19 +228,34 @@ internal class StreamingMarkdown {
     }
 }
 
+// Keep the user's blank lines in plain text; reuse the same parsed blocks when opening the reader.
+internal fun messageBlocks(source: String): List<MarkdownNode> {
+    val blocks = parseMarkdown(source).children().toList()
+    if (blocks.all { block -> block is Paragraph && block.children().all {
+            it is org.commonmark.node.Text || it is SoftLineBreak || it is HardLineBreak
+        } }) return listOf(Paragraph().apply { appendChild(org.commonmark.node.Text(source)) })
+    return blocks
+}
+
 @Composable
 internal fun SharedMarkdown(model: AppModel, note: String, readingMode: Boolean = false, streaming: Boolean = false, reply: Boolean = false) {
     val parser = if (streaming) remember { StreamingMarkdown() } else null
     val blocks = remember(note, streaming) { parser?.blocks(note) ?: parseMarkdown(note).children().toList() }
     var paused by remember(note) { mutableStateOf(false) }
     if (streaming) LaunchedEffect(note) { delay(2000); paused = true }
+    MarkdownDocument(model, blocks, readingMode, streaming && !paused, reply)
+}
+
+@Composable
+internal fun MarkdownDocument(model: AppModel, blocks: List<MarkdownNode>, readingMode: Boolean = false,
+                              streaming: Boolean = false, reply: Boolean = false) {
     CompositionLocalProvider(LocalReply provides reply) {
         SelectionContainer {
             Column(verticalArrangement = Arrangement.spacedBy(if (reply) 8.dp else if (readingMode) 10.dp else 7.dp)) {
                 blocks.forEachIndexed { index, block ->
                     if (reply && index > 0 && block is Heading && block.level == 2)
                         HorizontalDivider(Modifier.padding(top = 10.dp, bottom = 4.dp), color = linear.replyLine)
-                    MarkdownBlock(model, block, readingMode, streaming && !paused && index == blocks.lastIndex)
+                    MarkdownBlock(model, block, readingMode, streaming && index == blocks.lastIndex)
                 }
             }
         }
