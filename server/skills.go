@@ -85,14 +85,59 @@ const chatSkills = `
  WHERE s.user_id=$1 AND bs.bot_id=$2 AND s.scope IN ('bot','both') AND s.deleted_at IS NULL
  AND NOT(s.builtin AND s.name='device-onboarding' AND NOT $3)`
 
+const chatSkillIndex = `SELECT s.id AS skill_id,left(s.name,96) AS name,left(split_part(s.description,chr(10),1),120) AS description,
+	v.version,v.content_hash,'skills.read' AS read_action` + chatSkills
+
+// Even 32 maximum-length paths with six-byte JSON escapes fit alongside
+// a 16 KiB body page in a 256 KiB frame.
+const skillListLimit = 32
+
+func skillPage[T any](items []T, offset int, result map[string]any) []T {
+	require(offset >= 0 && offset <= len(items), 400, "invalid list offset")
+	end := min(len(items), offset+skillListLimit)
+	if end < len(items) {
+		result["next_list_offset"] = end
+	}
+	return items[offset:end]
+}
+
+func (x *hostTurn) skillIndex(ctx context.Context, t *sql.Tx, result map[string]any, offset int) {
+	c := x.call
+	user, business := c.Actor.UserID, c.origin() == originBusinessEvent
+	if x.skills == nil {
+		index := many(ctx, t, chatSkillIndex+` ORDER BY s.id`, user, c.Bot, business)
+		must(json.Unmarshal(index, &x.skills))
+		if len(x.skills) <= skillListLimit {
+			result["skills"] = index
+			return
+		}
+	}
+	// Stable page boundaries, current grants. Remounts and upgrades cannot
+	// add new versions to an issued directory.
+	page := skillPage(x.skills, offset, result)
+	result["skills"] = many(ctx, t, chatSkillIndex+` AND (s.id,v.version) IN
+		(SELECT skill_id,version FROM jsonb_to_recordset($4) AS issued(skill_id text,version int)) ORDER BY s.id`,
+		user, c.Bot, business, mustJSON(page))
+}
+
 func (a *app) readChatSkill(ctx context.Context, c callContext, i input) map[string]any {
-	key, version, rel := safeID(i.str("skill_id")), intField(i, "version", 0), i.str("path")
-	require(rel == "" || rel == "SKILL.md" || skillRelativePath(rel), 400, "invalid skill file path")
 	user := c.Actor.UserID
-	var result map[string]any
+	result := map[string]any{}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		require(c.host != nil && c.host.live(ctx, t), 403, "expired turn")
+		offset := intField(i, "list_offset", 0)
+		if i["skill_id"] == nil {
+			scheduleFields(i, "list_offset")
+			c.host.skillIndex(ctx, t, result, offset)
+			return
+		}
+		key, version, rel := safeID(i.str("skill_id")), intField(i, "version", 0), i.str("path")
+		require(rel == "" || rel == "SKILL.md" || skillRelativePath(rel), 400, "invalid skill file path")
+		list := i["list_offset"] != nil
+		if list {
+			scheduleFields(i, "list_offset", "skill_id", "version")
+		}
 		issued := false
 		for _, skill := range c.host.skills {
 			if skill.ID == key && skill.Version == version {
@@ -118,9 +163,12 @@ func (a *app) readChatSkill(ctx context.Context, c callContext, i input) map[str
 				body, field = base64.StdEncoding.EncodeToString(data), "content_base64"
 			}
 		}
-		result = textReportPage(i, body, field)
-		delete(result, "report_id")
-		if (rel == "" || rel == "SKILL.md") && i["offset"] == nil && len(refs) > 0 {
+		if !list {
+			result = textReportPage(i, body, field)
+			delete(result, "report_id")
+		}
+		if list || (rel == "" || rel == "SKILL.md") && result["offset"] == int64(0) && len(refs) > 0 {
+			refs = skillPage(refs, offset, result)
 			paths := make([]string, len(refs))
 			for i, ref := range refs {
 				paths[i] = ref.Path

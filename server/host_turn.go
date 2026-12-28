@@ -36,7 +36,7 @@ type hostTurn struct {
 	previousOwner string
 	skills        []struct {
 		ID      string `json:"skill_id"`
-		Version int
+		Version int    `json:"version"`
 	}
 	textUploads    []string
 	imageIDs       []string
@@ -278,10 +278,7 @@ func (a *app) startHost(j *foregroundJob) {
 		hints["pi_web_access"] = x.n.piWebAccess && (data.Engine == "pi-agent" || data.Engine == protocol.ManagedEngine)
 		payload := map[string]any{}
 		if pass.execute || data.Origin == originBusinessEvent {
-			index := many(ctx, t, `SELECT s.id AS skill_id,left(s.name,96) AS name,left(split_part(s.description,chr(10),1),120) AS description,
-				v.version,v.content_hash,'skills.read' AS read_action`+chatSkills+` ORDER BY s.id`, p.UserID, j.bot, data.Origin == originBusinessEvent)
-			must(json.Unmarshal(index, &x.skills))
-			payload["skills"] = index
+			x.skillIndex(ctx, t, payload, 0)
 		}
 		x.call.issueTools(hints)
 		data.AllowedTools = hints["allowed_tools"].([]string)
@@ -328,7 +325,7 @@ func (a *app) startHost(j *foregroundJob) {
 			}
 			payload["continuation"] = continuation
 		}
-		data.Profile = one(ctx, t, `SELECT `+botMCP+`,id,name,summary,profile_seq FROM bots x WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
+		data.Profile = one(ctx, t, `SELECT `+botMCP+`,id,name,profile_seq FROM bots x WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
 		if activities := x.call.cancelableActivities(); len(activities) > 0 {
 			payload["cancelable_activities"] = slices.Sorted(maps.Keys(activities))
 		}

@@ -1,6 +1,6 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
-- [自动] #1032 `TestTaskPreviewBoundaries`、`TestDispatchReceiptState` 对照真实派工回执、原卡、任务进度和完整原文。360、1600 字截断就近在段落、句末或词间加省略号，未超限不改，长单词与中文连续串有界。
+- [自动] #1032 `TestTaskPreviewBoundaries`、`TestDispatchReceiptState` 对照创建与派工回执中的同一任务编号、原卡、任务进度和完整原文。360、1600 字截断就近在段落、句末或词间加省略号，未超限不改，长单词与中文连续串有界。
 - [实拍复核] #1010 `tests/tasks/ui/task-layout.audit.cjs` 宽屏初进任务默认未选，左栏与设备同宽、标题右侧加号、列表长标题最多两行，右侧沿河空态。选中后详情固定，筛选、搜索、定时任务可达。手机保持单栏，详情返回保留列表位置。空列表与筛选无结果分别核图，列表为空时详情区仅提示「未选择任务」，有可选行时才提示选择。
 - [自动] #1009 `TestHostValidationRoutes` 、`TestPeriodicDelivery/card` 和 `host.test.mjs` 核对 4000 字中文主人卡、分目标可见字段、主人选项类型和下标纠错。禁用或格式错误给出安全字段名和本目标合法集合，不回显陌生键值。
 - [自动] `TestDispatchTask/explicit` 单次执行成功的会话摘要只报告设备执行，仍在进行的父任务不报完成。

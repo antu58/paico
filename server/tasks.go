@@ -87,14 +87,14 @@ const cardTables = ` FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.
 
 const cardProgress = `CASE WHEN w.status IN ('queued','running') AND w.resume_history->-1 ? 'guidance' THEN left(w.log_summary,240) ELSE c.progress_note END`
 
-// Static SQL expressions only. Inspect the final 200 characters of a
-// bounded prefix, preserving the complete stored task and report.
+// Match TextPreview on a bounded prefix. The 201st character can confirm
+// a word or sentence boundary, but is reserved for the ellipsis.
 func cardPreview(expr string) string {
 	return `(SELECT CASE WHEN length(src)<=1600 THEN src ELSE
-		rtrim(left(src,1399)||coalesce(substring(tail FROM '^.*(?:[。！？!?\r\n]|\.[[:space:]])'),
-			substring(tail FROM '^.*[[:space:]]'),tail),E' \t\r\n')||'…' END
+		rtrim(left(src,1399)||coalesce(substring(tail FROM '^.*(?:[。！？!?\r\n](?=.)|\.[[:space:]])'),
+			substring(tail FROM '^.*[[:space:]]'),left(tail,200)),E' \t\r\n')||'…' END
 		FROM (SELECT left(` + expr + `,1601) AS src) p
-		CROSS JOIN LATERAL (SELECT substr(src,1400,200) AS tail) cut)`
+		CROSS JOIN LATERAL (SELECT substr(src,1400,201) AS tail) cut)`
 }
 
 // Legacy device deliveries already hold a redacted 1600-character prefix.

@@ -2,7 +2,7 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
-- [自动] #1032 `TestToolActivityReplay`、`TestPublicStepBeforeTool` 核对开始与结束、三次工具共用一条系统消息，过渡正文先于回执，原卡独立，按序号去重。旧轮、未授权和带参数的帧不落库，步骤不冒充正文、推送或会话历史。
+- [自动] #1032 `TestToolActivityReplay`、`TestPublicStepBeforeTool` 核对开始与结束、三次工具共用一条系统消息，过渡正文先于回执，原卡独立，按序号去重。旧轮、未授权、伪装为过渡正文的工具 JSON 和带参数的帧不落库，步骤不冒充正文、推送或会话历史。
 - [实拍复核] #1032 `ChatReply.audit.cjs chrome light 390 zh tool-steps` 和分端清单中的实时步骤场景，核对过渡正文、单行更新、折叠展开、设备卡和头像，深浅色及窄宽屏均无重复等待行。
 - [实拍复核] #1020 `tests/chat/ui/reply.audit.cjs` 的 `markdown`、`PaiCoUITests/PaiCoUITests/testMarkdownReplyLight`、`ChatReplyUiTest#markdownReplyDark` 在真实会话显示[同一条长回复](../fixtures/chat/markdown/reply.md)和用户原文。逐张核对浅深色、窄屏大字、首标题免线、二级标题上分隔、三级标题紧随、嵌套列表、提示、引用、长路径换行、单行语言栏和横滚代码。复制保留缩进且不带语言或光标。表头单行、数字列等宽右齐，横滑、全屏、复制、折叠沿用 #1010。上滑有渐隐，用户消息和文档样式不变。
 - [自动] #1020 `python3 tests/run.py tests/chat/ui/reply.audit.cjs chrome light 1280 zh markdown`、`PaiCoTests/HostSetupTests/testMarkdownReplyStream`、`ChatReplyUiTest#markdownStream` 连续追加正文、代码和表格，检查流式内容与结束后相同，光标不进入剪贴板，已读位置不跳动，可独立解析的已结束段落继续复用。

@@ -16,6 +16,10 @@ func TestToolActivityReplay(t *testing.T) {
 	send(map[string]any{"seq": 999, "step_id": digest(id()), "tool": "/private/marker", "status": "running"})
 	send(map[string]any{"seq": 998, "step_id": digest(id()), "tool": "lookup_nodes", "status": "running", "args": map[string]string{"key": "private-marker"}})
 	send(map[string]any{"seq": 997, "step_id": digest(id()), "tool": "lookup_nodes", "status": "succeeded"})
+	send(map[string]any{"seq": 996, "step_id": digest(id()), "text": `{"tool":"lookup_nodes","args":{"query":"private-marker"}}`})
+	send(map[string]any{"seq": 995, "step_id": digest(id()), "text": "private-marker", "args": map[string]string{"query": "private-marker"}})
+	send(map[string]any{"seq": 994, "step_id": digest(id()), "text": "正在查 /Users/test/private-marker"})
+	send(map[string]any{"seq": 993, "step_id": digest(id()), "text": "工具参数 {\"args\": {\"path\":\"private-marker\"}}"})
 	get := hostRead(t, f.a)
 	history := func() string { raw, _ := historyPage(f.ctx, f.a.db, f.p.UserID, f.origin, 50); return string(raw) }
 	var seq int

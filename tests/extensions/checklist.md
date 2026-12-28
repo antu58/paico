@@ -1,6 +1,6 @@
 # 技能资产与账号级远程 MCP · 测试清单
 
-- [自动] #1032 `TestChatSkillPull`、`TestHostLoop` 挂载三个技能和超帧正文，首帧仅含本派派、本范围的轻目录，人设正文仅在 SOUL。按需分页读正文及引用，换版、卸载、其他派派、设备专用和越界路径拒读。
+- [自动] #1032 `TestChatSkillPull`、`TestMountedSkillPages`、`TestHostLoop` 挂载三个技能和超帧正文，首帧仅含本派派、本范围的轻目录，人设正文仅在 SOUL。按需分页读正文及引用，显式 offset=0 也返回引用目录，长目录翻页重验挂载，极端转义路径不超帧，换版、卸载、其他派派、设备专用和越界路径拒读。
 - [实拍复核] #1010 `McpUiTest#retryEmptyLightChinese` 空 MCP 服务和技能库核对列表与详情各自的沿河插画、唯一添加操作、深浅主题。挂载技能用加号，解除挂载用带对象名的图标，确认后回读。
 - [自动] `TestAuditDeletedSkillRetainedUntilLastWorkerTerminal` 核对已删除技能由最后一个执行保留，过期重试回执不释放文件，当前代次结束才回收。
 - [自动] `TestWorkerRoundTrips` 同一批派工固定最新技能版本、内容摘要及引用，排除内置、已删、未挂载和仅对话技能。

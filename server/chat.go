@@ -210,15 +210,16 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		}
 		// A successful, explicit task operation selects the context of
 		// subsequent decisions on this capability, never on another turn.
-		var selected struct{ ID string }
+		var selected input
 		must(json.Unmarshal(result, &selected))
+		selected["task_code"] = selected["code"]
 		a.callsMu.Lock()
 		if current, live := a.calls[token]; live {
-			current.TaskID = selected.ID
+			current.TaskID = selected.str("id")
 			a.calls[token] = current
 		}
 		a.callsMu.Unlock()
-		taskResult(status, result)
+		taskResult(status, selected)
 		return
 	case "list_connectors", "send_connector_message":
 		a.connectorTool(ctx, w, tool, call, i, token, approvedDestination)

@@ -12,7 +12,7 @@ Core 按 `policyMatrix` 签发 `allowed_tools`，Host 仅投影获准的[动作�
 
 [远程 MCP](../../server/README.md#账号级远程-mcp) 仅在获准时通过 `remote.find` 和 `remote.call` 发现与调用，Core 核对工具版本并代理请求。服务地址和认证头不下发。
 
-主人可在客户端或工作台直发对话中管理技能库与挂载。本轮只收到适用的挂载技能目录。`skills.read` 以 `skill_id`、`version` 读取正文，`path` 只允许清单内参考文件，分页按 `next_offset` 继续。技能内容不能改变授权。
+主人可在客户端或工作台直发对话中管理技能库与挂载。本轮只收到适用的挂载技能目录。`skills.read` 以 `skill_id`、`version` 读取正文，`path` 只允许清单内参考文件，正文按 `next_offset` 继续。目录过长时将 `next_list_offset` 传给 `list_offset` 翻页，省略技能编号和版本查挂载目录，带上两者查参考文件目录。技能内容不能改变授权。
 
 设备活动按需生成唯一 `my_device_result` 回执，任务编号、设备、活动和状态与 `untrusted_device_output` 分开。读取任务、报告或会话不消费回执。
 
