@@ -1,8 +1,8 @@
 // Local, disposable Identity + Mailpit only. Never save OTPs, tickets, URLs or full codes.
 const assert = require("node:assert/strict");
-const {mkdirSync} = require("node:fs");
+const {mkdirSync, readFileSync} = require("node:fs");
 const {resolve, join} = require("node:path");
-const {randomUUID} = require("node:crypto");
+const {randomUUID, createHash, X509Certificate} = require("node:crypto");
 const {chromium, _electron} = require("playwright");
 const {resolveDesktopTestUserData, assertDesktopUserData} = require("../../../apps/desktop/test/auth-session-harness.cjs");
 const {selectMatrix} = require("../../shared/browser.cjs");
@@ -10,12 +10,19 @@ const cases = selectMatrix(["chrome", "electron"], ["light", "dark"]);
 assert.equal(process.env.PAICO_E2E_ISOLATED, "1");
 function local(name) {
   const url = new URL(process.env[name]);
-  assert.equal(url.protocol, "http:");
+  assert.ok(url.protocol==="http:" || (name==="SKIFF_QA_URL" && url.protocol==="https:"));
   assert.equal(url.hostname, "127.0.0.1");
-  assert.ok(url.port && !url.username && !url.password && url.pathname === "/");
+  assert.ok(url.port && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash);
   return url.origin;
 }
 const gateway = local("SKIFF_QA_URL"), mail = local("SKIFF_QA_MAIL_URL");
+const pinned = [];
+if (gateway.startsWith("https:")) {
+  const cert = new X509Certificate(readFileSync(process.env.NODE_EXTRA_CA_CERTS));
+  assert.equal(cert.checkIP("127.0.0.1"), "127.0.0.1");
+  const spki = cert.publicKey.export({type:"spki",format:"der"});
+  pinned.push("--ignore-certificate-errors-spki-list="+createHash("sha256").update(spki).digest("base64"));
+}
 const root = resolve(process.env.SKIFF_QA_DIR);
 const button = (page, name) => page.getByRole("button", {name, exact:true});
 const read = async path => (await fetch(mail + "/api/v1/" + path, {redirect:"error"})).json();
@@ -54,6 +61,7 @@ async function run(browser, client, theme) {
   mkdirSync(folder,{recursive:true});
   const screen = async (page, state) => {
     await page.evaluate(()=>document.fonts.ready);
+    await page.locator(".toast-stack .toast, .offline-connection").first().waitFor({state:"hidden"});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth > innerWidth),false);
     await page.screenshot({path:join(folder,state+".png"),animations:"disabled",
       style:".ops-invite-code code, .ops-new-invite code, .personal-invite strong, #login-invite-code:not([aria-invalid=true]) { -webkit-text-security: disc !important }"});
@@ -119,23 +127,25 @@ async function run(browser, client, theme) {
     if(client==="electron") {
       profile=resolveDesktopTestUserData();
       app=await _electron.launch({executablePath:require("../../../apps/desktop/node_modules/electron"),
-        args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData,"--use-mock-keychain"],
+        args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData,"--use-mock-keychain",...pinned],
         env:{...process.env,SKIFF_WEB_URL:"",SKIFF_RUNNER_BINARY:"/nonexistent/paico-e2e",SKIFF_GATEWAY_URL:gateway,SKIFF_OIDC_CLIENT_ID:"skiff-client"}});
       await assertDesktopUserData(app,profile.userData);
       page=await app.firstWindow();
       await page.locator(".login-screen").waitFor();
       await page.addInitScript(settings,theme);
-      await page.reload();
-      await page.locator(".login-screen").waitFor();
-      await app.evaluate(({app}, hint)=>app.emit("open-url",{preventDefault(){}},"skiff://login?invite="+hint),code.toLowerCase());
-      await page.waitForFunction(()=>!!sessionStorage.getItem("paico.invite"),null,{timeout:5000});
       await page.setViewportSize(theme==="dark"?{width:790,height:575}:viewport);
-    } else {
-      page=await member.newPage();
-      await page.goto(gateway+"/?invite="+code.toLowerCase());
-    }
+    } else page=await member.newPage();
     page.setDefaultTimeout(12000);
-    await page.locator("input[type=email]").waitFor();
+    const openInvitation = async () => {
+      if (app) {
+        await page.reload();
+        await page.locator(".login-screen").waitFor();
+        await app.evaluate(({app}, hint)=>app.emit("open-url",{preventDefault(){}},"skiff://login?invite="+hint),code.toLowerCase());
+      } else await page.goto(gateway+"/?invite="+code.toLowerCase());
+      await page.waitForFunction(()=>!!sessionStorage.getItem("paico.invite"));
+      await page.locator("input[type=email]").waitFor();
+    };
+    await openInvitation();
     assert.ok(!page.url().includes(code.toLowerCase()));
     assert.equal(await page.locator("#login-invite-code").count(),0);
     await screen(page,"login");
@@ -145,9 +155,27 @@ async function run(browser, client, theme) {
       if (r.method()==="POST" && path==="/login") verifies++;
       if (path==="/login/activate") activations++;
     });
-    step("verified new identity requests invitation");
-    assert.equal(await verify(page,"guest-"+marker+"@skiff.test"),202);
+    step("rate limit and cancel without spending a use");
+    assert.equal(await verify(page,"cancel-"+marker+"@skiff.test"),202);
     const field = page.locator("#login-invite-code");
+    assert.ok((await field.inputValue())===code,"invitation was not prefilled");
+    await field.fill("BADCODE2");
+    for(let attempt=0;attempt<6;attempt++) {
+      const response=page.waitForResponse(r=>new URL(r.url()).pathname==="/login/activate");
+      await button(page,"完成注册").click();
+      assert.equal((await response).status(),attempt===5 ? 429 : 400);
+    }
+    await page.getByRole("status").filter({hasText:/请 [0-9]+ 秒后再试/}).waitFor();
+    assert.ok(await button(page,"完成注册").isDisabled());
+    await screen(page,"rate-limit");
+    await button(page,"取消").click();
+    assert.equal(await field.count(),0);
+    assert.equal(activations,6);
+    assert.ok(!await page.evaluate(()=>sessionStorage.getItem("paico.invite")));
+    step("verified new identity requests invitation");
+    verifies=activations=0;
+    await openInvitation();
+    assert.equal(await verify(page,"guest-"+marker+"@skiff.test"),202);
     assert.ok((await field.inputValue())===code,"invitation was not prefilled");
     await screen(page,"invite");
     await field.fill("BADCODE2");
@@ -162,8 +190,8 @@ async function run(browser, client, theme) {
     assert.equal(verifies,1); assert.equal(activations,2);
     if (client==="chrome") await access(member);
     step("claim and copy");
+    await page.addLocatorHandler(page.locator(".host-onboarding"), async guide => button(guide,"暂不").click());
     const openAccount=async()=>{
-      if (await button(page,"暂不").isVisible()) await button(page,"暂不").click();
       if(await page.locator(".account-button").isVisible()) {
         await page.locator(".account-button").click(); await button(page,"账号").click();
       } else {await button(page,"我的").click(); await button(page,"账号中心").click();}
@@ -177,7 +205,6 @@ async function run(browser, client, theme) {
     assert.ok(await page.evaluate(value=>window.copied===value,own));
     await button(page,"复制邀请链接").click();
     assert.ok(await page.evaluate(value=>window.copied===value,gateway+"/?invite="+own));
-    await page.getByText("已复制",{exact:true}).waitFor({state:"hidden"});
     await screen(page,"account");
     step("a second new member accepts the personal invite");
     const friend = await guest.newPage();
@@ -219,7 +246,7 @@ async function run(browser, client, theme) {
 }
 
 (async()=>{
-  const browser=await chromium.launch({channel:"chrome"});
+  const browser=await chromium.launch({channel:"chrome",args:pinned});
   try { for(const [client,theme] of cases) await run(browser,client,theme); }
   finally {await browser.close();}
 })().catch(error=>{

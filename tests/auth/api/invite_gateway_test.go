@@ -3,6 +3,8 @@ package auth_test
 
 import (
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -19,10 +21,18 @@ func TestInviteGateway(t *testing.T) {
 	}
 	base := strings.TrimSuffix(os.Getenv("SKIFF_QA_URL"), "/")
 	u, err := url.Parse(base)
-	if err != nil || u.Hostname() != "127.0.0.1" || u.Port() == "" || base != "http://"+u.Host {
-		t.Fatal("use http://127.0.0.1:<test port>")
+	if err != nil || u.Hostname() != "127.0.0.1" || u.Port() == "" || (base != "http://"+u.Host && base != "https://"+u.Host) {
+		t.Fatal("use the isolated loopback gateway")
 	}
 	client := http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if u.Scheme == "https" {
+		pem, err := os.ReadFile(os.Getenv("NODE_EXTRA_CA_CERTS"))
+		roots := x509.NewCertPool()
+		if err != nil || !roots.AppendCertsFromPEM(pem) {
+			t.Fatal("provide the local test certificate")
+		}
+		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}
+	}
 	check := func(method, path, origin, body string, want int) *http.Response {
 		t.Helper()
 		req, err := http.NewRequest(method, base+path, strings.NewReader(body))

@@ -106,6 +106,25 @@ describe("silent browser SSO", () => {
     return { session, local, page, replaceState, fetcher, events, newPage, pending, callback, origin };
   }
 
+  it("binds the desktop external provider callback to the original PKCE and invite hint", async () => {
+    const {session, newPage, events, origin, pending, page, fetcher} = await browserFixture(undefined, true);
+    const {auth} = await newPage();
+    session.set("paico.invite",JSON.stringify({code:"ABC23456",until:Date.now()+60_000}));
+    await auth.beginLogin({type:"google",provider_id:"company",authorize_url:"https://untrusted.invalid/"});
+    const bridge = (events as {skiffDesktop:{authorize:ReturnType<typeof vi.fn>}}).skiffDesktop;
+    const url = new URL(bridge.authorize.mock.calls[0][0]);
+    expect(url.origin).toBe(origin);
+    expect(url.searchParams.get("invite")).toBe("ABC23456");
+    expect(url.searchParams.get("identity_provider")).toBe("company");
+    expect(url.searchParams.get("redirect_uri")).toBe(origin+"/skiff/callback");
+    const saved = pending();
+    expect(saved.state).toMatch(/^paico-desktop\.[a-zA-Z0-9_-]{32}$/);
+    page.href = "http://127.0.0.1:1234/?state="+saved.state+"&code=grant";
+    await auth.completeLogin();
+    expect((fetcher.mock.calls[0][1].body as URLSearchParams).get("code_verifier")).toBe(saved.verifier);
+    expect(session.has("paico.invite")).toBe(false);
+  });
+
   it("returns to the login flow after an expired browser SSO, without a deliberate sign-out latch",async()=>{
     vi.stubEnv("VITE_MODE","remote");
     const {local,newPage,fetcher}=await browserFixture();
@@ -672,6 +691,21 @@ describe("invitation sign-in", () => {
     const query=new URLSearchParams({client_id:"client",state:"original",restart_url:"private",login_challenge:"private",extra:"private"});
     await auth.browserLogin("challenge",query).loginOptions!();
     expect(request.mock.calls[0][0]).toBe("/oauth2/login-options?client_id=client&state=original");
+  });
+
+  it("resumes a browser callback from the fragment without passing the ticket to the app",async ()=>{
+    const {auth,origin,mem,pending,getAuth}=await fixture("/");
+    const replace=vi.fn();
+    vi.stubGlobal("location",{origin, replace});
+    vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(Response.json({
+      redirect_uri:origin+"/callback",response_parameters:{code:"grant",state:pending.state},
+    })).mockResolvedValueOnce(Response.json({access_token:"resumed"})));
+    await auth.invite("in-memory-ticket").activate("invite");
+    expect(replace).toHaveBeenCalledWith(origin+"/callback?code=grant&state="+pending.state);
+    expect([...mem.values()].join("")).not.toContain("in-memory-ticket");
+    vi.stubGlobal("location",{origin,href:replace.mock.calls[0][0]});
+    await auth.completeLogin();
+    expect(getAuth()?.token).toBe("resumed");
   });
 
   it("keeps browser grant redirects on the registered callbacks", async () => {

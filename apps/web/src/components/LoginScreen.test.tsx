@@ -377,6 +377,19 @@ describe("invitation wall", () => {
     sessionStorage.clear();
   });
 
+  it("offers only configured providers without displaying any invite field", async () => {
+    const providers = [
+      {type:"google" as const, provider_id:"workspace", authorize_url:"/oauth2/authorize"},
+      {type:"apple" as const, provider_id:"apple", authorize_url:"/oauth2/authorize"},
+    ];
+    const auth = {...mock, loginOptions:async()=>providers};
+    await act(async () => root.render(<LoginScreen auth={auth} login={mock.login} callbackError={null} lang="zh" language="zh" setLanguage={vi.fn()} />));
+    expect(host.querySelector("input")).toBeNull();
+    await click("使用 Google 登录");
+    await click("使用 Apple 登录");
+    expect(mock.beginLogin.mock.calls).toEqual([[providers[0]],[providers[1]]]);
+  });
+
   it("only shows the hint after identity verification and keeps wrong codes editable", async () => {
     history.replaceState({}, "", "/?invite=aBc%2023456");
     takeLoginInvite();
