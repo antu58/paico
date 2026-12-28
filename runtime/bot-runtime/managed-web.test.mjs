@@ -11,16 +11,28 @@ import {text} from "node:stream/consumers";
 
 const root=process.env.PAICO_WEB_FIXTURE_ROOT||import.meta.dirname;
 const pi=process.env.PAICO_TEST_PI_BIN||join(import.meta.dirname,"node_modules/.bin/pi");
+const issue="https://github.com/openai/codex/issues/71129";
 const url="https://article.example/story";
 test("managed Pi loads only the two web tools and follows a search result through the guarded proxy",{timeout:40000},async t=>{
   const dir=mkdtempSync(join(realpathSync(tmpdir()),"pi-web-"));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const cert=join(dir,"fixture.pem");
   const key=execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-subj","/CN=article.example",
-    "-addext","subjectAltName=DNS:mcp.exa.ai,DNS:article.example","-days","1","-out",cert,"-keyout","-"],{stdio:["ignore","pipe","ignore"]});
+    "-addext","subjectAltName=DNS:mcp.exa.ai,DNS:article.example,DNS:github.com","-days","1","-out",cert,"-keyout","-"],{stdio:["ignore","pipe","ignore"]});
   const requests=[],tunnels=[];
   const tls=https({key,cert:readFileSync(cert)},async(req,res)=>{
     assert.equal(req.headers.authorization,undefined);
+    assert.equal(req.headers.cookie,undefined);
+    if(req.headers.host==="github.com"){
+      if(req.url.endsWith("/4")){
+        res.writeHead(302,{Location:"https://10.0.0.1/"});
+        return res.end();
+      }
+      const post={headline:"Fixture issue",articleBody:"Original text",url:issue,datePublished:"2026-12-27T09:10:45Z"};
+      if(req.url.endsWith("/2")){post.url="https://github.com"+req.url;delete post.datePublished}
+      res.setHeader("Content-Type","text/html");
+      return res.end('<script type="application/ld+json">'+JSON.stringify(post)+'</script>Later reply 2026-12-28');
+    }
     requests.push(req.headers.host);
     if(req.headers.host==="mcp.exa.ai"){
       assert.match(await text(req),/news/);
@@ -100,8 +112,19 @@ test("managed Pi loads only the two web tools and follows a search result throug
     assert.doesNotMatch(result.result,/get_search_content|responseId/);
     assert.match(result.result,tool==="web_search"?/article\.example/:/Retrieved article text/);
   }
-  for(const args of [{url,forceClone:true},{url:"file:///etc/passwd"},{url:"https://localhost"},
-    {url:"https://article.example/loopback"},{url:"https://article.example/metadata"}])
-    assert.deepEqual(await tenant("fetch_content",args),{ok:false});
-  assert.deepEqual(tunnels.slice(2),["mcp.exa.ai:443","article.example:443","article.example:443","article.example:443"]);
+  const post=await tenant("fetch_content",{url:issue});
+  assert.equal(post.ok,true,JSON.stringify(post));
+  assert.match(post.result,/Fixture issue/);
+  assert.match(post.result,/2026-12-27T09:10:45Z/);
+  assert.match(post.result,/Original text/);
+  assert.doesNotMatch(post.result,/Later reply/);
+  for(const [args,code] of [
+    [{url,forceClone:true},"arguments"],[{url:"file:///etc/passwd"},"policy"],[{url:"https://localhost"},"policy"],
+    [{url:"https://10.1.2.3"},"policy"],[{url:"https://article.example/loopback"},"redirect"],
+    [{url:"https://article.example/metadata"},"redirect"],[{url:issue.replace("71129","2")},"parse"],
+    [{url:issue.replace("71129","3")},"parse"],[{url:issue.replace("71129","4")},"redirect"],
+    [{url:"https://github.com/openai/codex"},"plugin"]
+  ])assert.deepEqual(await tenant("fetch_content",args),{ok:false,code});
+  assert.deepEqual(tunnels.slice(2),["mcp.exa.ai:443","article.example:443","github.com:443","article.example:443",
+    "article.example:443","github.com:443","github.com:443","github.com:443"]);
 });

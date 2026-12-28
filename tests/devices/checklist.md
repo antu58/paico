@@ -1,6 +1,7 @@
 # 设备节点、托管智能体、原生执行与本机密钥 · 共通清单
 
 - [自动] #1007 `TestPiWebGuard` 核对可选搜索实现只接收获准的公开查询，未签发、私有记忆及转义后的密钥均在本地拦截，结果原样回读。
+- [自动] #1008 `managed-web.test.mjs` 经隔离 HTTPS 代理读取 GitHub Issue 原帖正文与发布日期，缺失或错配元数据、内网地址、跨源跳转、文件及克隆请求均拒绝。错误只向宿主提供固定分类。
 - [自动] #999 托管 Pi 新旧槽位、工具箱登录与设备执行共用只读联网扩展。主人和定时轮按授权调用 web_search、fetch_content，拒绝未授权来源、文件、克隆、混合 DNS 和跳往回环或元数据的重定向。见 `TestPiWeb`、`TestPiWebGuard`、`TestPiWebPolicy` 和 `node --test runtime/bot-runtime/{host-pi,web,managed-web}.test.mjs`。
 - [自动] `TestGitHubDeviceFlow`、`TestDeviceToolsWebSocket` 和各端 DeviceTools 测试回放先返回 pending、再因网络、限流或授权失败结束。仅展示可重试的本地提示，未知诊断、设备码和授权链接不进入失败响应或事件。退出后可重新授权。
 - [自动] `TestDeviceThinkingCatalog` 从设备目录核对可选档位。默认 medium 时单次派工 max，缺档明确拒绝，两种情况均不改变默认。

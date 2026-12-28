@@ -16,27 +16,65 @@ process.send({id:0,result:Object.entries(fields).map(([name,keys])=>{
     parameters:{...parameters,properties,additionalProperties:false}};
 })});
 
+// pi-web-access refuses GitHub routes under same-origin redirects. Read only
+// the original HTML's public post, without its clone, API or cookie paths.
+async function issuePage(url,signal){
+  const res=await fetch(url,{signal,redirect:"manual"});
+  if(!res.ok){
+    await res.body?.cancel();
+    throw Error(res.status>=300&&res.status<400?"redirect":"http");
+  }
+  const chunks=[];
+  let size=0;
+  for await(const chunk of res.body){
+    if((size+=chunk.length)>(4<<20))throw Error("parse");
+    chunks.push(chunk);
+  }
+  const html=Buffer.concat(chunks).toString();
+  for(const [,data] of html.matchAll(/<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>(.*?)<\/script>/gis)){
+    const {url:source,headline,articleBody,datePublished}=JSON.parse(data);
+    if(typeof source!=="string"||source.toLowerCase()!==url.toLowerCase())continue;
+    if(![headline,articleBody,datePublished].every(v=>typeof v==="string"&&v.trim())||!Number.isFinite(Date.parse(datePublished)))break;
+    return {content:[{type:"text",text:headline+"\nPublished: "+datePublished+"\n"+source+"\n\n"+articleBody}]};
+  }
+  throw Error("parse");
+}
+
+function failure(message=""){
+  if(/timed? ?out|timeout/i.test(message))return "timeout";
+  if(/cross-origin redirect|^redirect$|too many redirects/i.test(message))return "redirect";
+  if(/^http\b/i.test(message))return "http";
+  if(/fetch failed|proxy|connect|network|resolve|certificate|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message))return "network";
+  if(/parse|failed to extract|empty content/i.test(message))return "parse";
+  return "plugin";
+}
+
 process.on("message",async({id,name,args,access,model})=>{
+  let code="policy";
   try{
     if(name==="fetch_content"){
       const urls=args.urls??[args.url];
       if(!Array.isArray(urls)||!urls.length||urls.length>8)throw new Error();
       args={urls:urls.map(u=>publicURL(u).href)};
     }
+    code="plugin";
     const ctx={hasUI:false};
     if(access){
       credentials.add(access);
       ctx.model={id:model,provider:"openai-codex"};
       ctx.modelRegistry={getAll:()=>[ctx.model],getApiKeyAndHeaders:()=>({ok:true,apiKey:access})};
     }
-    const result=await tools.get(name).execute(String(id),args,AbortSignal.timeout(90000),undefined,ctx);
-    if(result.isError)throw new Error();
+    const signal=AbortSignal.timeout(90000);
+    const issue=name==="fetch_content"&&args.urls.length===1&&args.urls[0].match(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*(?=\/?(?:[?#]|$))/i);
+    const result=issue?await issuePage(issue[0],signal):await tools.get(name).execute(String(id),args,signal,undefined,ctx);
+    if(result.isError)throw Error(result.details?.error);
     const content=result.content.filter(c=>c.type==="text").map(({type,text})=>({
       type,text:text.replaceAll(process.env.HOME,"[private]").replace(/^PDF extracted and saved to: .*\n+/,"")
     }));
     for(const value of credentials)if(content.some(c=>c.text.includes(value)))throw new Error();
-    process.send({id,result:{content}});
-  }catch{
-    process.send({id,result:{isError:true,content:[{type:"text",text:"Web request blocked or unavailable"}]}});
+    process.send({id,result:{content,code:issue?"issue":"ok"}});
+  }catch(err){
+    if(code!=="policy")code=err instanceof SyntaxError?"parse":failure(err.cause?.code??err.message);
+    process.send({id,result:{isError:true,code,content:[{type:"text",text:"Web request blocked or unavailable"}]}});
   }
 });

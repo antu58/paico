@@ -9,7 +9,7 @@ import catalog from "../actions/catalog.json" with {type:"json"};
 
 const {tool,args}=await json(process.stdin);
 const home=await mkdtemp(join(tmpdir(),"paico-web-"));
-let stop;
+let stop,code="runtime";
 try{
   if(process.versions.node.split(".")[0]!=="24")throw Error();
   process.env.HOME=home;
@@ -23,19 +23,22 @@ try{
   if(!tools.has("web_search")||!tools.has("fetch_content"))throw Error();
   if(!tool)process.stdout.write('{"ok":true}');
   else{
+    code="arguments";
     if(tool!=="web_search"&&tool!=="fetch_content")throw Error();
     const {required:[key],properties}=catalog[tool];
     if(!args||Object.keys(args).length!==1||typeof args[key]!=="string"||!args[key].trim()||args[key].length>properties[key].maxLength)throw Error();
+    code="runtime";
     const result=await tools.get(tool).execute("web",args,AbortSignal.timeout(90000),null,{});
+    code=result.code;
     if(result.isError)throw Error();
     // This cache is discarded on exit, so never advertise its retrieval handle.
     const body=result.content.map(c=>c.text).join("\n").replace(/\n---\nFull (?:search results are|content is) stored as responseId [^\n]+$/,"");
     let resultText=body.slice(0,24000);
     while(Buffer.byteLength(JSON.stringify(resultText))>60000)resultText=resultText.slice(0,resultText.length/2);
-    process.stdout.write(JSON.stringify({ok:true,result:resultText}));
+    process.stdout.write(JSON.stringify({ok:true,code,result:resultText}));
   }
 }catch{
-  process.stdout.write('{"ok":false}');
+  process.stdout.write(JSON.stringify({ok:false,code}));
 }finally{
   stop?.();
   await rm(home,{recursive:true,force:true});
