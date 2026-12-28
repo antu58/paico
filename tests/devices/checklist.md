@@ -1,6 +1,6 @@
 # 设备节点、托管智能体、原生执行与本机密钥 · 共通清单
 
-- [自动] `managed-web.test.mjs` 读 GitHub Issue 只取原帖。作者名与公开主页一致才返回，缺失或不一致仍返回正文和发布日期，评论不参与。
+- [自动] `managed-web.test.mjs` 读 GitHub Issue 只取原帖。作者名与公开主页一致才返回，缺失或不一致仍返回正文和发布日期，评论不参与。首次断连可恢复，连续断连只试两次。HTTP 拒绝、跳转和元数据错误均不重试。
 - [自动] `apps/desktop/test/mac-signing.test.cjs` 拒绝非法架构和缺失签名或公证配置。分别传入 arm64、x64 的 `PAICO_TEST_MAC_APP` 与 `PAICO_TEST_MAC_ZIP`，核对应用签名、架构和压缩包内无 AppleDouble 文件。
 - [人工必核] 正式分发前按[桌面说明](../../apps/desktop/README.md)核对两架构公证票据、DMG 拖拽安装和目标机器启动。交叉编译不能替代真机启动。
 - [自动] #1022 `web.test.mjs`、`managed-web.test.mjs` 和 `TestAgentProxyEnvironment` 验证本机托管 Pi 通过代理按域名建隧道，直连仅对公网域名的 DNS 应答放行 TUN Fake-IP（`198.18.0.0/15`）。字面保留地址、内网、元数据、混合私网应答、越界凭据与跳转仍拒绝。桌面 `server-settings.test.cjs` 和 `runner-config-ipc.test.cjs` 核对分协议代理和 `NO_PROXY`。

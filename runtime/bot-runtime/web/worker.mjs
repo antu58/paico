@@ -17,9 +17,21 @@ process.send({id:0,result:Object.entries(fields).map(([name,keys])=>{
     parameters:{...parameters,properties,additionalProperties:false}};
 })});
 
+const interrupted=new Set(["UND_ERR_SOCKET","UND_ERR_CONNECT_TIMEOUT","ECONNRESET","ETIMEDOUT","EPIPE"]);
 // pi-web-access refuses GitHub routes under same-origin redirects. Read only
 // the original HTML's public post, without its clone, API or cookie paths.
 async function issuePage(url,signal){
+  // Only this credential-free GET is replayable. Keep both reads inside the tool deadline.
+  const read=()=>readPost(url,AbortSignal.any([signal,AbortSignal.timeout(15000)]));
+  try{return await read()}
+  catch(err){
+    signal.throwIfAborted();
+    if(err.name!=="TimeoutError"&&!interrupted.has(err.cause?.code??err.code))throw err;
+    return read();
+  }
+}
+
+async function readPost(url,signal){
   const res=await fetch(url,{signal,redirect:"manual"});
   if(!res.ok){
     await res.body?.cancel();
@@ -47,7 +59,7 @@ function failure(message=""){
   if(/timed? ?out|timeout/i.test(message))return "timeout";
   if(/cross-origin redirect|^redirect$|too many redirects/i.test(message))return "redirect";
   if(/^http\b/i.test(message))return "http";
-  if(/fetch failed|proxy|connect|network|resolve|certificate|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message))return "network";
+  if(interrupted.has(message)||/fetch failed|proxy|connect|network|resolve|certificate|ECONN|ENOTFOUND|EAI_AGAIN/i.test(message))return "network";
   if(/parse|failed to extract|empty content/i.test(message))return "parse";
   return "plugin";
 }

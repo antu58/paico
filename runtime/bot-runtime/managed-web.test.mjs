@@ -19,16 +19,23 @@ test("managed Pi loads only the two web tools and follows a search result throug
   const cert=join(dir,"fixture.pem");
   const key=execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-subj","/CN=article.example",
     "-addext","subjectAltName=DNS:mcp.exa.ai,DNS:article.example,DNS:tun.example,DNS:github.com","-days","1","-out",cert,"-keyout","-"],{stdio:["ignore","pipe","ignore"]});
-  const requests=[],tunnels=[];
+  const requests=[],tunnels=[],attempts=[];
   const tls=https({key,cert:readFileSync(cert)},async(req,res)=>{
     assert.equal(req.headers.authorization,undefined);
     assert.equal(req.headers.cookie,undefined);
     if(req.headers.host==="github.com"){
+      const id=req.url.split("/").at(-1);
+      if(["7","8","9"].includes(id)){
+        attempts.push(id);
+        if(id==="9"){res.writeHead(403);return res.end()}
+        if(id==="8"||attempts.length===1)return res.destroy();
+      }
       if(req.url.endsWith("/4")){
         res.writeHead(302,{Location:"https://10.0.0.1/"});
         return res.end();
       }
       const post={author:{name:"first-reporter",url:"https://github.com/first-reporter"},headline:"Fixture issue",articleBody:"Original text",url:issue,datePublished:"2026-12-27T09:10:45Z"};
+      if(id==="7")post.url="https://github.com"+req.url;
       if(req.url.endsWith("/2")){post.url="https://github.com"+req.url;delete post.datePublished}
       if(req.url.endsWith("/5")){post.url="https://github.com"+req.url;post.author.name="wrong-name"}
       if(req.url.endsWith("/6")){post.url="https://github.com"+req.url;delete post.author}
@@ -160,4 +167,11 @@ test("managed Pi loads only the two web tools and follows a search result throug
   ])assert.deepEqual(await tenant("fetch_content",args),{ok:false,code});
   assert.deepEqual(tunnels,["mcp.exa.ai:443","article.example:443","github.com:443","github.com:443","github.com:443","article.example:443",
     "article.example:443","github.com:443","github.com:443","github.com:443"]);
+  const read=id=>tenant("fetch_content",{url:issue.replace("71129",id)});
+  const recovered=await read("7");
+  assert.equal(recovered.code,"issue");
+  assert.match(recovered.result,/Author: first-reporter/);
+  assert.deepEqual(await read("8"),{ok:false,code:"network"});
+  assert.deepEqual(await read("9"),{ok:false,code:"http"});
+  assert.deepEqual(attempts,["7","7","8","8","9"]);
 });
