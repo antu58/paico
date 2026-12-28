@@ -520,7 +520,11 @@ func TestMemoryOnDemand(t *testing.T) {
 		if page != "" || strings.Contains(string(marshal(d)), "existing") {
 			t.Error("committed memory pushed into a new conversation")
 		}
-		if strings.Contains(string(d.Input), "之前定过什么") {
+		implicit := strings.Contains(string(d.Input), "写份周报")
+		if implicit && (!strings.Contains(d.MemoryRules, "未重申") || !strings.Contains(d.MemoryRules, "格式") || strings.Contains(string(marshal(d)), "双周中文周报")) {
+			t.Error("missing implicit preference rule or leaked preference")
+		}
+		if implicit || strings.Contains(string(d.Input), "之前定过什么") {
 			if !strings.Contains(d.MemoryRules, "偏好") || !strings.Contains(d.MemoryRules, "memory") || !strings.Contains(d.MemoryRules, "已有长期记忆") {
 				t.Error("missing query guidance")
 			}
@@ -638,6 +642,9 @@ func TestMemoryOnDemand(t *testing.T) {
 	}
 	old := session
 	session = nonce()
+	if answer := run("two", map[string]string{"message": "写份周报，最后一行只写已交付。"}); answer != "双周中文周报" {
+		t.Fatal("lost preference in new session")
+	}
 	if d := run("two", map[string]string{"op": "forget_fact", "entry_id": id}); !strings.Contains(d, "双周") {
 		t.Fatal("new session")
 	}

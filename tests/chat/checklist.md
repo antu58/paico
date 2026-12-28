@@ -151,3 +151,4 @@
 - [实拍复核] `ChatReply.audit.cjs chrome light 390 zh media`、`ChatReply.audit.cjs electron dark 1152 en media`、`PaiCoUITests/testConsecutiveImageSends` 和 `Stage2WorkspaceUiTest#pickerMenuAttachmentOnlySendImagePreviewCancelAndDeleteReleaseSpace`。连选多张横竖图片，检查方形裁剪、右上角按名称移除、普通文件信息。连续发送两批，图片异步显示、思考和流式回复期间切换键盘并手势滑到末行，检查列表无白屏且上翻不被拉回。
 
 - [自动] `canvasState.test.ts`、`canvasSurface.test.ts` 验证只读帧不排空、不设发送超时，最后一次控件输入和已保存未交付修改仍随消息提交。授权或帧状态未知时保留等待，旧回执不得清掉新编辑。
+- [人工必核] #1024 云端主人轮同时要求记忆和出可点样板。用 S16 核对只建一个作品，残缺或拼接的工具请求不得执行、写进历史或呈给用户，越权调用仍拒绝。
