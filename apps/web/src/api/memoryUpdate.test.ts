@@ -4,6 +4,35 @@ import { memoryLabels } from "../components/MemoryUpdate";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
 
+it("accepts only committed tool steps for this session, projects labels and replaces the group in place",async()=>{
+  vi.stubGlobal("sessionStorage",{getItem:()=>JSON.stringify({token:"fixture",email:"fixture@example.test",expiresAt:Date.now()+900_000})});
+  const step={id:"one",label:"查看设备",label_en:"Checking devices",status:"running"};
+  const row={id:"steps",session_id:"s",activity_turn_id:"turn",role:"system",status:"sent",content:"",
+    created_at:"2026-12-01T00:00:00Z",tool_steps:[{...step,args:"PRIVATE"}],error:"PRIVATE"};
+  const bad=[{session_id:"other"},{status:"failed"},{activity_turn_id:""},{content:"PRIVATE"},
+    {memory_update:{added:1,edited:0,removed:0}},{context_compaction:{summarized_messages:1}},
+    ...[[],{},[null],[{...step,status:"unknown"}],[{...step,label:""}],[{...step,label_en:42}],
+      [{...step,id:"a".repeat(129)}],[{...step,label:"查看\n设备"}],[{...step,label_en:"a".repeat(49)}],
+      Array.from({length:13},(_,i)=>({...step,id:String(i),status:"succeeded"})),
+      [step,{...step,id:"next"}],[{...step,status:"succeeded"},step]].map(tool_steps=>({tool_steps}))];
+  const session={id:"s",bot_id:"bot",active_turn_id:"turn"};
+  const finished=[{...step,status:"succeeded"},{...step,id:"two",label:"读取技能",label_en:"Reading skill",status:"failed"}];
+  vi.stubGlobal("fetch",async(url:string)=>Response.json(url==="/api/me"?{user_id:"owner",subject:"owner"}:
+    url.includes("/workspace/delta?")?{cursor:"next",session_ids:["s"],sessions:[{...session,changed_message_ids:["steps"],
+      messages:[{...row,tool_steps:finished}]}]}:
+    url.includes("/workspace?")?{cursor:"first",bots:[{id:"bot",kind:"member"}],sessions:[{...session,
+      messages:[row,row,...bad.map((patch,i)=>({...row,id:"bad"+i,...patch}))]}]}:[]));
+  const api=(await import("./remote")).createRemoteApi("");
+  const initial=(await api.load()).sessions[0];
+  expect(initial.messages).toMatchObject([{message_id:"steps",activity_turn_id:"turn",tool_steps:[step]}]);
+  expect(JSON.stringify(initial)).not.toContain("PRIVATE");
+  const owner={message_id:"user",role:"user" as const,content:"Hi",turn_id:"turn",created_at:row.created_at};
+  const queued={...owner,message_id:"queued",turn_id:"next"};
+  expect(chatMessages([owner,queued,...initial.messages]).map(m=>m.message_id)).toEqual(["user","steps","queued"]);
+  for(let i=0;i<2;i++)expect((await api.sync!({sessionIds:["s"]})).sessions[0].messages)
+    .toMatchObject([{message_id:"steps",tool_steps:finished}]);
+});
+
 it("memory update uses ordered, bilingual counts and keeps full speech in compact mode", () => {
   expect(memoryLabels({added:1, edited:0, removed:2}, "zh")).toEqual({
     full:"记忆已更新 · 已添加 1 项、已移除 2 项", short:"记忆已更新 · 共变更 3 项",

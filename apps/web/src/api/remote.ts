@@ -54,6 +54,7 @@ import {
   type RecommendedSkill,
   type Session,
   type Message,
+  type ToolStep,
   type ResetCredits,
   type ResetCreditResult,
   type AgentModel,
@@ -95,13 +96,27 @@ const mapMessage = (m: Row): Message => ({awaiting_claim:m.awaiting_claim,client
   reply_kind:m.reply_kind,quote:m.quote,attachment_count:m.attachment_count,canvas_ack:m.role==="user"?m.canvas_ack:undefined,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
   task_card:m.task_card??undefined,secret_export_card:m.secret_export_card ? true : undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card||undefined,execution_route:m.execution_route||undefined,created_at:m.created_at});
-// Keep only committed system counts. Never copy body, cards or invocation metadata into a note.
+function publicSteps(rows: unknown): ToolStep[] | undefined {
+  if (!Array.isArray(rows) || !rows.length || rows.length > 12) return;
+  const field=(v:unknown,limit:number):v is string=>typeof v==="string" && v.length<=limit && !!v.trim() && !/\p{Cc}/u.test(v);
+  const steps: ToolStep[] = [];
+  for (const row of rows) {
+    const {id,label,label_en,status} = row ?? {};
+    if (!field(id,128) || steps.some(step=>step.id===id) || !field(label,16) || !field(label_en,48) ||
+        !["running","succeeded","failed","canceled"].includes(status) ||
+        (status==="running" && steps.length!==rows.length-1)) return;
+    steps.push({id,label,label_en,status});
+  }
+  return steps;
+}
+
+// Only committed counts and public labels. Never copy body, cards or invocation metadata into a note.
 function mapMessages(rows: Row[], session: string, seen = new Set<string>()): Message[] {
   const messages: Message[] = [];
   for (const row of rows) {
     const summarized_messages = row.context_compaction?.summarized_messages;
     const compacted = Number.isSafeInteger(summarized_messages) && summarized_messages > 0;
-    if (row.role !== "system" || row.engine_switch || (row.memory_update == null && !compacted && row.content)) {
+    if (row.role !== "system" || row.engine_switch || (row.memory_update == null && row.tool_steps == null && !compacted && row.content)) {
       const message=mapMessage(row);
       if(message.topic_split){
         if(row.session_id && row.session_id!==session)delete message.topic_split;
@@ -118,7 +133,13 @@ function mapMessages(rows: Row[], session: string, seen = new Set<string>()): Me
         typeof id !== "string" || !id.trim() || seen.has(id) ||
         typeof created_at !== "string" || !Number.isFinite(Date.parse(created_at))) continue;
     const note: Message = {message_id:id,position:row.position,created_at,role:"system",status:"sent",content:""};
-    if (memory_update != null) {
+    if (row.tool_steps != null) {
+      const steps=publicSteps(row.tool_steps);
+      if (!steps || memory_update!=null || compacted || row.content!=="" ||
+          typeof row.activity_turn_id!=="string" || !row.activity_turn_id.trim()) continue;
+      note.activity_turn_id=row.activity_turn_id;
+      note.tool_steps=steps;
+    } else if (memory_update != null) {
       const {added,edited,removed} = memory_update;
       if (row.content !== "" || ![added,edited,removed].every(n=>Number.isSafeInteger(n) && n>=0)) continue;
       const total = added + edited + removed;

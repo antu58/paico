@@ -935,6 +935,89 @@ extension HostSetupTests {
         }
     }
 
+    @MainActor func testToolStepStream() async throws {
+        let (app, member) = try await noticeFixture()
+        let p = app.preferences
+        p.language = .zh
+        app.notificationReady = true
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "default-photos", withExtension: "json"))
+        var bot = member
+        bot.name = "艾拉"
+        bot.kind = .secretary
+        bot.avatar = try XCTUnwrap(JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))["mascot:ella"])
+        app.workspace.bots = [bot]
+        let scene = try await activeScene()
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        for theme in ["light", "dark"] {
+            var chat = Conversation(id: "s", botID: bot.id, status: "running")
+            chat.active_turn_id = "turn"
+            chat.next_before_cursor = ""
+            var owner = ChatMessage(id: "owner", user: true, content: "按上次的约定检查项目。")
+            owner.turn_id = "turn"
+            owner.position = 1
+            chat.messages = [owner]
+            app.workspace.workers = []
+            app.liveChatStreams = LiveChatStreams()
+            app.conversations = [chat]
+            var tabs = SessionTabs()
+            tabs.open(SessionTab(botID: bot.id, sessionID: chat.id))
+            let root = Group {
+                if UIDevice.current.userInterfaceIdiom == .pad { Workbench(initialTabs: tabs) }
+                else { NavigationStack { BotChat(bot: bot, requestedSession: chat.id) } }
+            }.environmentObject(p).environmentObject(app).environment(\.locale, p.locale).environment(\.scenePhase, .active)
+            window.overrideUserInterfaceStyle = theme == "dark" ? .dark : .light
+            window.rootViewController = UIHostingController(rootView: root)
+            window.makeKeyAndVisible()
+            let body = "我先核对上次的约定。"
+            XCTAssertTrue(try app.liveChatStreams.event(streamEvent("delta", 1, delta: body, bot: bot.id)))
+            try await screenshot(window, "steps-\(theme)-transition")
+            XCTAssertEqual(app.activeConversation, chat.id)
+            var text = ChatMessage(id: "body", user: false, content: body)
+            text.activity_turn_id = "turn"
+            text.position = 2
+            chat.messages.append(text)
+            XCTAssertTrue(try app.liveChatStreams.event(streamEvent("snapshot", 2, text: "", bot: bot.id)))
+            let labels = [("搜索记忆", "Searching memory"), ("读取技能", "Reading a skill"), ("查看设备", "Checking devices")]
+            var steps: [[String: String]] = []
+            for (i, label) in labels.enumerated() {
+                steps.append(["id": String(i), "label": label.0, "label_en": label.1, "status": "running"])
+                for phase in ["running", "succeeded"] {
+                    steps[i]["status"] = phase
+                    let group: [String: Any] = ["id": "tools", "session_id": "s", "role": "system", "content": "",
+                                                "status": "sent", "position": 3, "activity_turn_id": "turn",
+                                                "created_at": "2026-12-25T03:00:00Z", "tool_steps": steps]
+                    var update = try JSONDecoder().decode(Conversation.self, from: MockProtocol.json([
+                        "id": "s", "bot_id": bot.id, "status": "running", "active_turn_id": "turn",
+                        "changed_message_ids": ["tools"], "messages": [group]
+                    ]))
+                    update.applyMessageChanges(to: chat)
+                    chat = update
+                    app.conversations = [chat]
+                    XCTAssertEqual(chat.messagesWithLiveReply(nil).map(\.id), ["owner", "body", "tools"])
+                    XCTAssertNil(app.liveChatStreams.waitingRow(in: chat))
+                    XCTAssertEqual(app.headerMotion(for: bot.id), .work)
+                    if phase == "running" {
+                        try await screenshot(window, "steps-\(theme)-running-\(i + 1)")
+                    }
+                }
+            }
+            var card = ChatMessage(id: "dispatch", user: false, content: "")
+            card.position = 4
+            card.activity_turn_id = "turn"
+            card.task_card = .previewDevice("mac", task: "检查项目", status: "running")
+            card.task_card?.to_name = "Mac"
+            chat.messages.append(card)
+            app.conversations = [chat]
+            app.workspace.workers = [.init(id: "mac", bot_id: bot.id, task: "检查项目", status: "running",
+                                           node_id: "node", engine: "codex", log_summary: "", session_id: chat.id)]
+            XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
+            XCTAssertNil(app.liveChatStreams.waitingRow(in: chat))
+            try await screenshot(window, "steps-\(theme)-dispatched")
+        }
+    }
+
     @MainActor func testMarkdownReplyStream() async throws {
         let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "reply", withExtension: "md"))
         let source = try String(contentsOf: file, encoding: .utf8)

@@ -4,6 +4,9 @@
 
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，重点覆盖流正文隔离、长历史键盘交互与跨日刷新。
 
+- [自动] #1032 `PaiCoTests/WorkspaceDeltaStreamTests/testToolStepUpdates` 用真实消息解码和会话增量回放。同一轮的三步更新同一行，过渡文字、设备卡和终答各留原位。步骤不结束回复、不重复显示思考，头像干活，派出设备即恢复。错会话、畸形步骤、旧版本、重复消息不能污染当前行。`testBodyOnlyDeltasDoNotPublishWorkspace` 核对千条历史含旧步骤时，连续出字只更新流式气泡。
+- [实拍复核] #1032 独立包串行运行 `PaiCoTests/HostSetupTests/testToolStepStream` 与 `PaiCoUITests/PaiCoUITests/testToolStepsLight`、`testToolStepsDark`。在 iPhone 和 iPad 逐张检查过渡正文、运行中轻灰状态、完成后收为一行、展开收起、独立设备卡和末行贴底。检查顶部头像、渐隐、点击区域和深浅主题，不能显示工具参数、隐藏字段或重复气泡。
+
 - [自动] #1020 `PaiCoTests/PaiCoTests/testMarkdownReplyLayout` 检查列表缩进、分节间距、数字列与隔离剪贴板原文。`testMarkdownReplyCursorWidth` 检查默认字号和 XXXL 的满行、窄行正文与行内代码，流式光标不得改变排版。`PaiCoTests/HostSetupTests/testMarkdownReplyStream` 在真实会话连续追加[长回复](../../fixtures/chat/markdown/reply.md)，核对贴底、回看锚点、气泡更新次数、结束高度变化不超过 2pt 和正式消息替换后的位置。对比冷启动时最慢一片的序号和间隔，检查警示段和收尾时有无停顿。
 - [实拍复核] #1020 `PaiCoUITests/PaiCoUITests/testMarkdownReplyLight`、`testMarkdownReplyDark` 与 `testMarkdownReplyLarge` 检查浅深色和 XXXL，用户气泡保留原样。滑动核对标题、路径、列表、引用、多行代码和渐隐，点按复制代码、复制整表、全屏横滑、关闭、展开及收起。`testMarkdownReplyLongHeader` 核对首个二级标题免线、超长表头不折行。复核行内代码圆角、长按选中文字、流式正文与横滑到代码末尾时的光标。
 

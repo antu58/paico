@@ -73,6 +73,7 @@ import { cardStatus, CollaborationCard, ActivityDisclosure } from "./Collaborati
 import { markdownSummary } from "./markdownSummary";
 import { nodeDisplayName, nodeNameForId } from "../api/nodeNames";
 import { SystemNote } from "./MemoryUpdate";
+import { ToolSteps } from "./ToolSteps";
 import { DeviceIcon } from "./NodeActions";
 import { ActivityBar, type Activity } from "./ActivityBar";
 import { SessionChannel } from "./SessionChannel";
@@ -607,7 +608,10 @@ export function BotView({
       attachments:turn.attachments,local_files:turn.local_files,created_at:turn.startedAt});
   }
   const hasTranscript = Boolean(outbox.length || rows.length || queued.length || running);
-  const lastLocal = localRows.get(timeline.at(-1)?.message_id ?? "");
+  const tail = timeline.at(-1);
+  const lastLocal = localRows.get(tail?.message_id ?? "");
+  const activityTurn = running ? turn : session?.active_turn_id;
+  const progress = activityTurn && tail?.activity_turn_id===activityTurn ? tail.content : undefined;
   const hasActivity = Boolean(pending.length || activeWorkers.length || activeCollaborations.length || queued.length);
   const prepend=useRef<{id:string;before:string;height:number;top:number} | null>(null);
   const pinned=useRef(true),lastScrollSession=useRef<string|undefined>(undefined);
@@ -633,7 +637,7 @@ export function BotView({
       prepend.current=null;
     }
     if(pinned.current)scroll.current?.scrollTo({top:scroll.current.scrollHeight,behavior:"instant"});
-  }, [session?.session_id,session?.next_before_cursor,timeline.length-noteCount,running?.reply,lastLocal?.clientMessageId,lastLocal?.failed]);
+  }, [session?.session_id,session?.next_before_cursor,timeline.length-noteCount,running?.reply,progress,lastLocal?.clientMessageId,lastLocal?.failed]);
   // Keep the tail visible as the keyboard, a wrapped draft or a side panel
   // changes the space for messages. Respect a reader browsing older turns.
   useEffect(() => {
@@ -968,6 +972,8 @@ export function BotView({
             )}
             {session&&timeline.map((m) => {
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
+              if (m.tool_steps?.length)
+                return <ToolSteps key={m.message_id} id={m.message_id} steps={m.tool_steps} active={m.activity_turn_id===activityTurn} zh={zh}/>;
               if (isSystemNote(m))
                 return <SystemNote key={m.message_id} id={m.message_id} counts={m.memory_update} lang={lang}/>;
               const decisionWorker = attached.get(m.message_id);

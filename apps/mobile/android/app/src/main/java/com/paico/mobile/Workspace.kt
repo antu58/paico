@@ -558,7 +558,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val replyKind: String? = null, val quote: MessageQuote? = null, val awaitingClaim: Boolean? = null,
                    val canvasAck: JsonArray? = null, val canvasEligible: Boolean = false, val memoryUpdate: MemoryUpdate? = null,
                    val topicCard: TopicCard? = null, val summarizedMessages: Long? = null,
-                   val position: Long? = null, val thinkingMillis: Long? = null) {
+                   val position: Long? = null, val thinkingMillis: Long? = null, val toolSteps: List<ToolStep>? = null) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" &&
             question_card?.kind != "workspace-action" && activityTurnId == null &&
@@ -621,6 +621,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         "attachment_count" to attachment_count, "position" to position, "thinking_ms" to thinkingMillis,
         "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "retryable" to retryable, "awaiting_claim" to awaitingClaim, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "memory_update" to memoryUpdate, "local_files" to localFiles).apply {
             summarizedMessages?.let { add("context_compaction", json("summarized_messages" to it)) }
+            toolSteps?.let { add("tool_steps", gson.toJsonTree(it)) }
             when (val card = topicCard) {
                 is TopicCard.Context -> add("topic_context", json("source_session_id" to card.source, "proposal_id" to card.proposal, "context_summary" to card.summary))
                 is TopicCard.Split -> add("topic_split", json("proposal_id" to card.proposal, "status" to card.status, "title" to card.title,
@@ -664,7 +665,7 @@ internal val Conversation.waitingQueue: List<Message>
 
 internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message> {
     val visible = messages.uniqueMessages().filterNot {
-        it.role == "system" && (it.engineSwitch != null || !it.hasSystemPill && it.text.isBlank())
+        it.role == "system" && (it.engineSwitch != null || !it.hasSystemPill && it.toolSteps == null && it.text.isBlank())
     }
     if (visible.all { it.position != null }) {
         val ordered = visible.sortedBy { it.position }
@@ -696,7 +697,7 @@ internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message
     var legacyOwner: Int? = null
     for (index in rows.indices.reversed()) {
         val row = rows[index]
-        if (row.role != "assistant") continue
+        if (row.role != "assistant" && row.toolSteps == null) continue
         val turn = row.activityTurnId ?: row.turnId
         val owner = when {
             row.replyToMessageId != null -> users[row.replyToMessageId].also { legacyOwner = it }
@@ -807,7 +808,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
         "revision" to revision, "turn_revision" to turnRevision,
         "unread_count" to unreadCount, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
         "updated_at" to updatedAt, "next_before_cursor" to beforeCursor, "last_message_preview" to preview, "messages" to messages.map { message ->
-            message.wire().apply { if (message.hasSystemPill || message.position != null) addProperty("session_id", id) }
+            message.wire().apply { if (message.hasSystemPill || message.toolSteps != null || message.position != null) addProperty("session_id", id) }
         },
         "draft_attachments" to draft_attachments, "active_turn_id" to activeTurnId, "chat_engine" to chatEngine, "chat_model" to chat_model, "chat_thinking" to chat_thinking,
         "source_bot_id" to sourceBotId, "collaboration_id" to collaborationId, "connector_kind" to connectorKind, "closed_at" to closedAt,

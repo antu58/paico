@@ -41,16 +41,17 @@ data class MemoryUpdate(val added: Int, val edited: Int, val removed: Int) {
     }
 }
 
-// Validate before Message.from can default a missing status to sent. Keep no body or cards on a pill.
+// Validate system notes before Message.from can default a missing status to sent.
 internal fun JsonObject.sessionMessages(key: String, session: String) = rows(key).mapNotNull { row ->
     val position = row.str("position").toLongOrNull()?.takeIf { it > 0 }
     val owner = row.str("session_id")
     if (owner != session && (owner.isNotEmpty() || position != null)) return@mapNotNull null
     if (row.str("role") != "system" || row.obj("engine_switch") != null) return@mapNotNull Message.from(row)
     val memory = row["memory_update"]?.isJsonNull == false
+    val tools = row["tool_steps"]?.takeUnless { it.isJsonNull }
     val summarized = row.obj("context_compaction")?.get("summarized_messages")
         ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toLongOrNull()?.takeIf { it > 0 }
-    if (!memory && summarized == null) {
+    if (!memory && summarized == null && tools == null) {
         // Discard empty malformed rows before deduplication, so a valid replay wins.
         return@mapNotNull if (row.str("content").isBlank()) null else Message.from(row)
     }
@@ -59,6 +60,12 @@ internal fun JsonObject.sessionMessages(key: String, session: String) = rows(key
     if (session.isBlank() || row.str("session_id") != session || id.isBlank() || row.str("status") != "sent" ||
         row["engine_switch"]?.isJsonNull == false ||
         runCatching { Instant.parse(time) }.isFailure) return@mapNotNull null
+    if (tools != null) {
+        val turn = row["activity_turn_id"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString.orEmpty()
+        if (turn.isBlank() || memory || summarized != null || row.str("content", "invalid").isNotEmpty()) return@mapNotNull null
+        val steps = parseToolSteps(tools) ?: return@mapNotNull null
+        return@mapNotNull Message("system", "", id, createdAt = time, position = position, activityTurnId = turn, toolSteps = steps)
+    }
     if (!memory) return@mapNotNull Message("system", "", id, createdAt = time, summarizedMessages = summarized, position = position)
     if (row.str("content", "invalid").isNotEmpty()) return@mapNotNull null
     val update = row.obj("memory_update")?.let(MemoryUpdate::from) ?: return@mapNotNull null

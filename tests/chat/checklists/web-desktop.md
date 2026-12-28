@@ -4,6 +4,8 @@
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
+- [自动] #1032 `npm --prefix apps/web test -- App.test.tsx memoryUpdate.test.ts PaiMotion.test.tsx -t 'tool steps'`。只接收当前会话已提交的短标签，拒绝畸形步骤，不带原参数。每轮只占一行，点开才生成明细，失败或取消不报全部完成。旧缓存按所属轮次排序，不重放运行动画。实时出字时不重绘千组历史步骤。当前轮执行中停止思考动画，头像干活，设备接手后恢复静态。
+- [实拍复核] #1032 `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh tool-steps`，另选 `chrome dark 1280 zh`、`electron light 880 zh` 和 `electron dark 1152 en`，末项均为 `tool-steps`。通过回环 SSE 逐步核对三次执行、折叠与展开、分步正文原位追加和独立设备卡，检查深浅色、窄屏热区、头像与输入框边界。用 `chrome dark 320 zh tool-steps` 叠加千条历史，核对换行跟随和浏览旧消息时不抢滚动。
 - [自动] #1020 `npm --prefix apps/web test -- BotView.test.tsx components.test.tsx -t 'reply Markdown|folds only long tables|reuses chat Markdown'`。同文复用缓存时只有派派回复显示语言栏、警告和数字列对齐。追加列表、代码时复用前文，块内空行与跨段引用保持完整。代码复制不带光标或按钮，展开与全屏仍保留全部行。
 - [实拍复核] #1020 以 `VITE_MODE=remote VITE_API_BASE=/` 构建 Web 和桌面，按[长回复入口](../index.md)选择 `markdown`。本机逐片推送后上滑，核对阅读位置、上缘渐隐、流式转历史、隔离剪贴板和复制反馈。另选 `chrome dark 320 zh markdown` 检查浏览器最小字号 18px 下的代码横滚、复制热区与长路径。深浅原图分别检查标题、列表、代码、引用和全屏表格，等弹窗淡入结束后再截取表头。
 - [自动] `PaiMotion.test.tsx` 与 `tests/chat/ui/topics.audit.cjs` 核对本派派跨话题的首字、公开工具步骤、后台轮次和协作。派出设备即回到静态成片，原版空闲满一分钟后打盹，其他形象仅工作时使用伞盖和触手同色的图集。重连不串轮，切话题不重播，遮挡、离线和减少动态时停止。另用 `ChatReply.audit.cjs` 的 thinking、steps、device 回放真实流事件，检查首字、公开步骤、设备派发与回执。

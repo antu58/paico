@@ -1679,23 +1679,47 @@ struct ContextCompaction: Codable, Equatable {
     let summarized_messages: Int
 }
 
+struct ToolStep: Codable, Equatable, Identifiable {
+    enum Status: String, Codable { case running, succeeded, failed, canceled }
+    let id, label, label_en: String
+    let status: Status
+}
+
 private extension KeyedDecodingContainer {
     func decodeIfPresent(_ type: ContextCompaction.Type, forKey key: Key) -> ContextCompaction? {
         guard let value = try? decode(type, forKey: key), value.summarized_messages > 0 else { return nil }
         return value
     }
+
+    func decodeIfPresent(_ type: [ToolStep].Type, forKey key: Key) throws -> [ToolStep]? {
+        guard contains(key), try !decodeNil(forKey: key) else { return nil }
+        func valid(_ text: String, _ limit: Int) -> Bool {
+            text.utf16.count <= limit && text.contains { !$0.isWhitespace } && text.rangeOfCharacter(from: .controlCharacters) == nil
+        }
+        let steps = try decode(type, forKey: key)
+        var ids = Set<String>()
+        guard (1...12).contains(steps.count), !steps.dropLast().contains(where: { $0.status == .running }),
+              steps.allSatisfy({ valid($0.id, 128) && ids.insert($0.id).inserted && valid($0.label, 16) && valid($0.label_en, 48) })
+        else { throw DecodingError.dataCorruptedError(forKey: key, in: self, debugDescription: "Invalid tool steps") }
+        return steps
+    }
 }
 
 // Drop broken notice rows (e.g. a non-string role) without relaxing ordinary message decoding.
 struct TranscriptRow: Decodable {
-    private enum Keys: CodingKey { case context_compaction }
+    private enum Keys: CodingKey { case context_compaction, tool_steps }
     let message: ChatMessage?
 
     init(from decoder: Decoder) throws {
-        do { message = try ChatMessage(from: decoder) }
+        do {
+            var row = try ChatMessage(from: decoder)
+            if !row.system || row.engine_switch != nil { row.tool_steps = nil }
+            message = row
+        }
         catch {
             let fields = try decoder.container(keyedBy: Keys.self)
-            guard (try? fields.decodeNil(forKey: .context_compaction)) == false else { throw error }
+            guard (try? fields.decodeNil(forKey: .context_compaction)) == false ||
+                  (try? fields.decodeNil(forKey: .tool_steps)) == false else { throw error }
             message = nil
         }
     }
@@ -1729,6 +1753,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var session_id: String?
     var memory_update: MemoryUpdate?
     var context_compaction: ContextCompaction?
+    var tool_steps: [ToolStep]?
     var isSystemNotice: Bool { system && engine_switch == nil && (memory_update != nil || context_compaction != nil) }
     var content: String
     var created_at: String? = nil
@@ -1811,22 +1836,30 @@ struct ChatMessage: Codable, Identifiable, Equatable {
 }
 extension Array where Element == ChatMessage {
     func validatingNotices(in sessionID: String) -> [ChatMessage] {
-        guard contains(where: { $0.isSystemNotice || ($0.system && $0.content.isEmpty) }) else { return self }
+        guard contains(where: { $0.system && ($0.content.isEmpty || $0.tool_steps != nil || $0.isSystemNotice) }) else { return self }
         var seen = Set<String>()
         return compactMap { row in
             guard row.system, row.engine_switch == nil else { return row }
-            guard row.isSystemNotice else { return row.content.isEmpty ? nil : row }
+            guard row.isSystemNotice || row.tool_steps != nil else { return row.content.isEmpty ? nil : row }
+            if row.tool_steps != nil {
+                guard !sessionID.isEmpty, row.content.isEmpty, !row.isSystemNotice,
+                      row.activity_turn_id?.contains(where: { !$0.isWhitespace }) == true else { return nil }
+            }
             if let memory = row.memory_update, !memory.valid || !row.content.isEmpty { return nil }
             guard row.session_id == sessionID, row.status == "sent",
                   !row.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, row.timelineMicros != 0,
                   seen.insert(row.id).inserted else { return nil }
-            // A system notice cannot contribute content, cards or turn metadata.
+            // Rebuild only public display fields. Tool progress is scoped to its original turn.
             var notice = ChatMessage(id: row.id, user: false, content: "")
             notice.role = "system"
             notice.session_id = sessionID
             notice.status = "sent"
             notice.created_at = row.created_at
             notice.position = row.position
+            if let steps = row.tool_steps {
+                notice.tool_steps = steps
+                notice.activity_turn_id = row.activity_turn_id
+            }
             notice.memory_update = row.memory_update
             if row.memory_update == nil { notice.context_compaction = row.context_compaction }
             return notice
@@ -1882,7 +1915,7 @@ final class ChatHistory: Equatable {
         return (quote.message_id, row)
     }, uniquingKeysWith: { first, _ in first })
     lazy var blocking = Set(messages.filter {
-        $0.pendingCard || $0.task_card?.kind == "request" || ($0.activity_turn_id != nil && $0.role == "assistant" && $0.question_card == nil &&
+        $0.tool_steps != nil || $0.pendingCard || $0.task_card?.kind == "request" || ($0.activity_turn_id != nil && $0.role == "assistant" && $0.question_card == nil &&
             $0.task_card == nil && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }.flatMap { [$0.turn_id, $0.activity_turn_id].compactMap { $0 } })
     private lazy var completed: Set<String> = {
@@ -1959,7 +1992,7 @@ final class ChatHistory: Equatable {
         // without a turn, the next explicit reply supplies the boundary.
         var before: [Int: [ChatMessage]] = [:], moved = Set<Int>()
         var legacyOwner: Int?
-        for index in rows.indices.reversed() where rows[index].role == "assistant" {
+        for index in rows.indices.reversed() where rows[index].role == "assistant" || rows[index].tool_steps != nil {
             let row = rows[index]
             let turn = row.activity_turn_id.flatMap { $0.isEmpty ? nil : $0 } ?? row.turn_id
             var owner = turn.flatMap { turns[$0] }
