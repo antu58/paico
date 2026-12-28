@@ -139,7 +139,7 @@ internal fun TopicEditorDialog(model: AppModel, edit: TopicEditor) {
 }
 
 @Composable
-internal fun TopicMessageCard(model: AppModel, row: Conversation, card: TopicCard) {
+internal fun TopicMessageCard(model: AppModel, row: Conversation, card: TopicCard, content: String) {
     val topics = model.topics
     val surface = Modifier.fillMaxWidth().background(linear.userBubble, RoundedCornerShape(16.dp)).padding(16.dp)
     val action = Modifier.heightIn(min = 48.dp)
@@ -158,14 +158,16 @@ internal fun TopicMessageCard(model: AppModel, row: Conversation, card: TopicCar
             val source = model.workspaceBots.singleOrNull { it.id == card.bot }?.let(model::memberName) ?: model.t("其他派派", "Another Pai")
             Text(if (card.ask) model.t("来自 $source 的提问", "Question from $source")
                 else model.t("来自 $source 的结论", "Conclusion from $source"), style = MaterialTheme.typography.labelMedium, color = linear.muted)
-            card.conclusion?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = linear.ink) }
+            (card.conclusion ?: content).takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = linear.ink) }
             if (model.book.sessions.any { it.id == card.source && it.botId == card.bot && it.deletingAt.isEmpty() })
                 LinearTextButton({ model.openSourceConversation(card.bot, card.source) }, action) { Text(model.t("查看来源", "View source")) }
         }
         is TopicCard.Split -> {
             val id = card.proposal
             val enabled = id !in topics.pending
-            if (card.status == "declined") {
+            if (card.status == "expired") {
+                Text(model.t("拆分建议已失效", "Topic suggestion expired"), style = MaterialTheme.typography.bodySmall, color = linear.muted)
+            } else if (card.status == "declined") {
                 Text(model.t("已留在主会话", "Kept in Main"), style = MaterialTheme.typography.bodySmall, color = linear.muted)
             } else if (card.sessionId != null) {
                 val title = model.book.sessions.find { it.id == card.sessionId && it.botId == row.botId && it.isMain == false }

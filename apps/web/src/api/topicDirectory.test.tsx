@@ -34,7 +34,7 @@ async function setup(row=target){
   const show=async(view:string)=>act(async()=>root.render(<Test view={view}/>));
   await show("main");
   const send=()=>result.actions.decide(main,"p","accept",proposal.title);
-  return {show,navigate,decide,client,send,seed,finish:()=>finish({topic_split:accepted,session:target})};
+  return {show,navigate,decide,client,send,seed,finish:(session=target)=>finish({topic_split:accepted,session})};
 }
 afterEach(()=>{if(root)act(()=>root.unmount());vi.useRealTimers();vi.unstubAllGlobals()});
 it("does not guess Main from old data, duplicate flags, connectors or titles",()=>{
@@ -42,6 +42,25 @@ it("does not guess Main from old data, duplicate flags, connectors or titles",()
   expect(mainSession([target,main],id)).toBe(main);
   expect(mainSession([main,{...main,session_id:"wrong"}],id)).toBeUndefined();
   expect(mainSession([{...main,connector_kind:"wechat"}],id)).toBeUndefined();
+});
+it("fills an empty topic summary from the split receipt without replacing a newer timeline",async()=>{
+  const {show,send,seed,finish}=await setup({...target,history_pending:true});
+  const pending=send();
+  const context={...message,topic_split:undefined,message_id:"context"};
+  await act(async()=>{finish({...target,messages:[context]});await pending});
+  expect(result.actions.find("created")?.messages).toEqual([context]);
+  seed.sessions=[main,{...target,messages:[{...context,message_id:"receipt"}]}];
+  await show("created");
+  expect(result.actions.find("created")?.messages[0].message_id).toBe("receipt");
+});
+it("keeps the split settled in a focused page across late snapshots",async()=>{
+  const {show,seed,send,finish}=await setup();
+  const pending=send();
+  seed.sessions=[{...main,messages:[],historyFocus:{messages:[message]}},target];
+  await show("main");
+  await act(async()=>{finish();await pending});
+  await show("main");
+  expect(result.sessions.find(s=>s.is_main)?.historyFocus?.messages[0].topic_split).toEqual(accepted);
 });
 it.each(["unchanged","away","account","reconnect"])("only jumps after a current HTTP receipt, even when SSE wins (%s)",async mode=>{
   const {show,navigate,decide,send,finish}=await setup();

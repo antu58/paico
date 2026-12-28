@@ -74,10 +74,10 @@ const cardFields = `SELECT c.id,c.id AS activity_id,c.task_id,i.code AS task_cod
     coalesce(nullif(n.alias,''),n.name) AS node_name,
     CASE WHEN c.from_kind='device' THEN coalesce(nullif(n.alias,''),n.name) ELSE f.name END AS from_name,
     CASE WHEN c.to_kind='device' THEN coalesce(nullif(n.alias,''),n.name) ELSE b.name END AS to_name,
-    c.status,original.status AS outcome,original.origin_message_id AS reply_to_message_id,
-    CASE WHEN c.kind='receipt' THEN c.target_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END AS session_id,
-    c.origin_message_id AS message_id,coalesce(owner.payload_json#>>'{card,title}',c.title) AS title,c.attachments,CASE WHEN c.kind='request' THEN w.status END AS phase,w.model,w.thinking,`
-const cardTables = ` FROM task_cards c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id)
+    c.status,original.status AS outcome,CASE WHEN c.kind='receipt' THEN coalesce(w.message_id,original.origin_message_id) END AS reply_to_message_id,
+    coalesce(w.session_id,CASE WHEN c.kind='receipt' THEN c.delivery_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END) AS session_id,
+    CASE WHEN c.to_kind='device' THEN coalesce(w.message_id,c.origin_message_id) ELSE c.origin_message_id END AS message_id,coalesce(owner.payload_json#>>'{card,title}',c.title) AS title,c.attachments,CASE WHEN c.kind='request' THEN w.status END AS phase,w.model,w.thinking,`
+const cardTables = ` FROM ` + deliveryCards + ` c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id)
     LEFT JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
     LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
     LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
@@ -125,15 +125,15 @@ var chatCardProjection = cardFields + `
 // conversation. Keep the result on the original request, once.
 var taskActivities = `SELECT c.id,c.task_id,c.task_epoch,c.reply_to_card_id,c.from_bot_id AS source_bot_id,sender.name AS source_bot_name,
     CASE WHEN c.kind='receipt' THEN c.to_bot_id ELSE coalesce(c.from_bot_id,c.to_bot_id) END AS bot_id,
-    CASE WHEN c.kind='receipt' THEN c.target_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END AS session_id,
+    coalesce(w.session_id,CASE WHEN c.kind='receipt' THEN c.delivery_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END) AS session_id,
     CASE WHEN c.kind='receipt' THEN 'receipt' WHEN c.to_kind='device' THEN 'device_run'
          WHEN c.schedule_id IS NOT NULL THEN 'schedule' ELSE 'collaboration' END AS activity_type,
     coalesce(w.status,CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END) AS status,
     CASE WHEN c.kind='receipt' THEN c.progress_note
          ELSE coalesce(nullif(CASE WHEN c.from_kind='schedule' THEN c.result_summary ELSE ` + resultPreview + ` END,''),nullif(` + cardProgress + `,''),nullif(c.title,''),left(c.description,160)) END AS summary,
     c.node_id,n.name AS node_name,n.alias AS node_alias,c.to_bot_id AS target_bot_id,b.name AS target_bot_name,
-    c.updated_at,c.origin_message_id AS message_id,c.title AS action_title,w.failure
-    FROM task_cards c LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)
+    c.updated_at,CASE WHEN c.to_kind='device' THEN coalesce(w.message_id,c.origin_message_id) ELSE c.origin_message_id END AS message_id,c.title AS action_title,w.failure
+    FROM ` + deliveryCards + ` c LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)
     LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
     LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
     LEFT JOIN bots sender ON (sender.user_id,sender.id)=(c.user_id,c.from_bot_id)
@@ -471,6 +471,9 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 			return
 		}
 		key := taskReference(ctx, t, call.Actor.UserID, i, false)
+		if i.str("status") == "needs-you" && call.pass().direct {
+			require(!exists(ctx, t, proposedInTurn+` AND ($3 OR queue_input#>>'{topic_split,status}'<>'pending')`, call.Session, call.Turn, key == ""), 409, "TOPIC_SPLIT_RESOLVED: use the original proposal")
+		}
 		if key == "" && i.str("question") != "" && i.str("status") == "needs-you" {
 			key = call.TaskID
 			if key == "" {

@@ -1,6 +1,7 @@
 import {useEffect,useLayoutEffect,useMemo,useReducer,useRef} from "react";
 import type {Session,TopicSplit,Workspace} from "./models";
 import type {TopicActions,TopicClient,TopicStatus} from "./topics";
+import {keepDecisions,knownSplit} from "./topics";
 
 export type ReadingPositions=Map<string,{top:number;row?:string;offset?:number}>;
 
@@ -157,7 +158,7 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     function synchronize(s:Session,proposal:string) {
       return client!.proposal(s,proposal).then(split=>{
         check(s.bot_id);
-        if(split.status!=="pending"){resolutions.set(proposal,split);render();}
+        if(split.status!=="pending"){resolutions.set(s.session_id+"/"+proposal,split);render();}
         return split;
       });
     }
@@ -204,7 +205,8 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
       async decide(s,proposal,decision,title){
         const id=s.bot_id;
         check(id);
-        if(busy.has(proposal) || resolutions.has(proposal))return;
+        const key=s.session_id+"/"+proposal;
+        if(busy.has(proposal) || resolutions.has(key))return;
         busy.add(proposal);
         const seq=++view.current.sequence;
         try{
@@ -215,15 +217,14 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
           }
           const result=await client!.decide(s,proposal,decision,title);
           check(id);
-          const settled=resolutions.get(proposal)??view.current.state?.sessions.find(row=>row.session_id===s.session_id)
-            ?.messages.find(m=>m.message_id===proposal)?.topic_split;
+          const settled=resolutions.get(key)??knownSplit(view.current.state?.sessions.find(row=>row.session_id===s.session_id),proposal);
           if(settled && settled.status!=="pending" &&
             (settled.status!==result.topic_split.status || settled.session_id!==result.topic_split.session_id))return;
-          resolutions.set(proposal,result.topic_split);
+          resolutions.set(key,result.topic_split);
           if(result.session){
             const known=find(result.session.session_id);
             if(known && (known.topic_status==="archived" || known.deleting_at || known.is_main || known.bot_id!==id)){render();return;}
-            if(!known?.topic_status)remember(result.session);
+            if(!known?.topic_status || known.history_pending && !known.messages.length)remember(result.session);
           }
           invalidate(id);render();
           // SSE can update or unmount the proposal before this HTTP receipt.
@@ -257,8 +258,8 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
       },
       refreshProposal(id:string,proposal:string){
         const s=find(id);
-        if(client && s?.is_main && !resolutions.has(proposal) &&
-          view.current.state?.sessions.find(row=>row.session_id===id)?.messages.some(m=>m.message_id===proposal && m.topic_split))
+        if(client && s?.is_main && !resolutions.has(id+"/"+proposal) &&
+          knownSplit(view.current.state?.sessions.find(row=>row.session_id===id),proposal))
           void synchronize(s,proposal).catch(()=>{});
       },
       mount(){disposed=false;drain();return ()=>{disposed=true;timers.forEach(clearTimeout);timers.clear();}},
@@ -298,14 +299,19 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     const newer=row.revision!==undefined ? row.revision>(topic.revision??0) : Date.parse(row.updated_at)>Date.parse(topic.updated_at);
     const updated=newer && row.revision!==undefined && row.closed_at!==undefined;
     const topic_status=updated && !topic.is_main ? (row.closed_at?"archived":"active") : topic.topic_status;
-    sessions.set(id,{...row,is_main:topic.is_main,topic_status,closed_at:updated?row.closed_at:topic.closed_at,
+    const opening=!newer && row.history_pending && !row.messages.length && topic.messages.length
+      ? {messages:topic.messages,next_before_cursor:topic.next_before_cursor,history_pending:false,
+        runtime_activity:topic.runtime_activity??row.runtime_activity} : undefined;
+    sessions.set(id,{...row,...opening,is_main:topic.is_main,topic_status,closed_at:updated?row.closed_at:topic.closed_at,
       title:newer?row.title:topic.title});
   }
   if(directory.resolutions.size)for(const [id,s] of sessions){
-    if(s.is_main)sessions.set(id,{...s,messages:s.messages.map(m=>{
-      const split=directory.resolutions.get(m.message_id);
-      return split && m.topic_split?.status==="pending"?{...m,topic_split:split}:m;
-    })});
+    if(!s.is_main)continue;
+    const lookup=(proposal:string)=>directory.resolutions.get(id+"/"+proposal);
+    const messages=keepDecisions(s.messages,lookup), focus=s.historyFocus;
+    const page=focus && keepDecisions(focus.messages,lookup);
+    if(messages!==s.messages || page!==focus?.messages)
+      sessions.set(id,{...s,messages,historyFocus:page && {...focus,messages:page}});
   }
   // Start with one bounded directory page. Later refreshes update row data only.
   const group=bot ? directory.tabs.get(bot) : undefined;

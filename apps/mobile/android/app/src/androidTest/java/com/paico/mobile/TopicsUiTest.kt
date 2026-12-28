@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -16,6 +17,8 @@ import androidx.lifecycle.ViewModelProvider
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -241,6 +244,104 @@ class TopicsUiTest {
         compose.waitUntil(10_000) { !model.signedIn && !model.busy }
         assertTrue(ids().isEmpty())
         assertEquals("", model.composerText(Selection("bot-1", "t1")))
+    }
+
+    @Test fun transferAttachments() {
+        val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
+        val fixture = PreviewEndpoint(false)
+        val data = "设备执行记录\n检查通过".toByteArray()
+        var screenshot = byteArrayOf()
+        val file = Attachment("log", "检查记录.txt", "text/plain", data.size.toLong(), "file", "/api/v1/attachments/log/content")
+        fun files() = if (screenshot.isEmpty()) emptyList() else listOf(
+            Attachment("png", "会话截图.png", "image/png", screenshot.size.toLong(), "image", "/api/v1/attachments/png/content"), file)
+        val split = TopicCard.Split("p", "pending", "交付检查", "继续核对截图和设备记录。", null)
+        val accepted = split.copy(status = "accepted", sessionId = "new")
+        val running = RuntimeActivity(true, false, 1, 0, 0, 0)
+        var resolved = false
+        var relay = false
+        fun main() = Conversation("main", "bot-1", userId = "preview", isMain = true, beforeCursor = "",
+            runtimeActivity = if (resolved) running.copy(running = false, running_workers = 0) else running,
+            messages = listOf(Message("user", "请在新话题里继续检查。", "ask", attachments = files()),
+                Message("assistant", "", "p", topicCard = if (resolved) accepted else split, activityTurnId = "split")))
+        fun topic() = Conversation("new", "bot-1", split.title, userId = "preview", isMain = false, topicStatus = "active",
+            beforeCursor = "", runtimeActivity = running, messages = if (relay) listOf(
+                Message("assistant", "请查收交付材料。", "relay", attachments = files(),
+                    topicCard = TopicCard.Directed("main", "bot-1", false, null))
+            ) else listOf(Message("assistant", "", "context", attachments = files(),
+                topicCard = TopicCard.Context("main", "p", split.summary))))
+        val endpoint = object : Endpoint by fixture {
+            override suspend fun attachmentContent(path: String) = when (path) {
+                file.content_url -> data
+                "/api/v1/attachments/png/content" -> screenshot
+                else -> throw ApiFailure(404)
+            }
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path.endsWith("/topic-split")) {
+                    assertFalse(resolved)
+                    assertEquals("accept", body?.str("decision"))
+                    resolved = true
+                    return json("session" to topic().wire(), "session_id" to "new",
+                        "topic_split" to main().messages.last().wire().obj("topic_split"))
+                }
+                val items = if (resolved) listOf(topic().wire()) else emptyList()
+                if (path.contains("/bots/bot-1/topics?"))
+                    return json("main_session" to main().wire(), "items" to items, "has_more" to false)
+                if (path.endsWith("/read")) return json()
+                return fixture.request(path, method, body).also {
+                    if (path.substringBefore('?') == "/api/v1/workspace") {
+                        it.asJsonObject.add("sessions", gson.toJsonTree(listOf(main().wire()) + items))
+                        val job = Worker("job", "bot-1", "核对交付截图", "running", "demo-mac", "codex",
+                            session_id = if (resolved) "new" else "main", task_id = "t179")
+                        it.asJsonObject.add("workers", gson.toJsonTree(listOf(job)))
+                    }
+                }
+            }
+        }
+        var dark by mutableStateOf(false)
+        compose.setContent { LinearTheme(dark) { AuthStateContent(model) } }
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.changeLanguage(Language.zh); model.enterPreview(endpoint) }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.openChat("bot-1", "main") }
+        val accept = compose.onNodeWithTag("topic-accept")
+        accept.assertIsDisplayed()
+        compose.onNodeWithTag("runtime-device").assertIsDisplayed()
+        screenshot = java.io.ByteArrayOutputStream().use {
+            compose.onNodeWithTag("chat-history").captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+            it.toByteArray()
+        }
+        compose.runOnIdle { model.refresh() }
+        compose.waitUntil(10_000) { !model.busy && model.book.sessions.first { it.id == "main" }.messages.first().attachments.size == 2 }
+        accept.performClick()
+        compose.waitUntil(10_000) { model.viewedConversation == "new" }
+        compose.runOnIdle { model.refresh() }
+        compose.waitUntil(10_000) { !model.busy && model.book.sessions.first { it.id == "main" }.runtimeActivity?.running_workers == 0 }
+        assertEquals(1, model.book.sessions.first { it.id == "new" }.runtimeActivity?.running_workers)
+        assertEquals("new", model.workspace.workers.single().session_id)
+        compose.onNodeWithTag("runtime-device").assertIsDisplayed()
+        runBlocking(Dispatchers.Main) {
+            assertNull(model.attachmentBytes("unrelated", file))
+            val original = requireNotNull(model.downloadAttachment("main", file))
+            val copy = requireNotNull(model.downloadAttachment("new", file))
+            assertNotEquals(original.parent, copy.parent)
+            assertArrayEquals(data, copy.readBytes())
+            assertArrayEquals(screenshot, model.attachmentBytes("new", files().first()))
+        }
+        val preview = compose.onNodeWithContentDescription("预览图片 会话截图.png")
+        preview.assertIsDisplayed()
+        compose.onNodeWithText(file.filename).assertIsDisplayed()
+        captureUxScreenshot("topic-context")
+        preview.performClick()
+        compose.onNodeWithContentDescription("关闭图片").assertIsDisplayed()
+        captureUxScreenshot("topic-preview")
+        compose.onNodeWithContentDescription("关闭图片").performClick()
+        compose.runOnIdle { dark = true; relay = true; model.refresh() }
+        compose.waitUntil(10_000) { !model.busy && model.book.sessions.first { it.id == "new" }.messages.first().id == "relay" }
+        compose.onNodeWithText("请查收交付材料。").assertIsDisplayed()
+        preview.assertIsDisplayed()
+        compose.onNodeWithText(file.filename).assertIsDisplayed()
+        accept.assertDoesNotExist()
+        captureUxScreenshot("topic-relay")
     }
 
     @Test fun mainAndTopics() {

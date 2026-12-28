@@ -24,6 +24,7 @@
 
 合流 #1024 保留本机代理的 AL-039。其余同号规则只调整编号和相对链接。
 
+- [裁决 70c7a869b916:AL-039](../../arch/reviews/topic-split.md) 拆题归属与附件改为 AL-042。
 - [裁决 ab0065e0f5fe:AL-039](../../arch/reviews/chat-pull.md) 按需上下文与工具进度改为 AL-041。
 <details>
 <summary>逐条核对 #976 合流前的编号、含义和证据</summary>

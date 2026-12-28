@@ -293,6 +293,9 @@ struct TopicCardView: View {
                     link(p.text("已拆分为话题：" + title, "Topic created: " + title)) {
                         try await state.findTopic(id, bot: session.botID).id
                     }
+                } else if split.status == "expired" {
+                    Text(p.text("拆分建议已失效", "Topic suggestion expired"))
+                        .font(.footnote).foregroundStyle(SkiffTheme.muted)
                 } else if split.status == "declined" {
                     Label(p.text("已留在主会话", "Kept in Main"), systemImage: "checkmark")
                         .font(.footnote).foregroundStyle(SkiffTheme.muted)

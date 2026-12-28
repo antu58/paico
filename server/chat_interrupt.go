@@ -34,6 +34,7 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 		onTransactionRollback(t, stream.unfreeze)
 	}
 	expireApprovals(ctx, t, session, stopped.turn)
+	expireTopicSplit(ctx, t, p.UserID, session, stopped.turn)
 	exec(ctx, t, `UPDATE session_messages SET status='sent',error='' WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sending'`, session, stopped.turn)
 	if strings.TrimSpace(partial) != "" {
 		stopped.replyID = id()
@@ -101,7 +102,7 @@ func (a *app) recoverChatTurns(ctx context.Context) {
 		rows.Close()
 		must(err)
 		for _, old := range turns {
-			if exists(ctx, t, "SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2", old.session, old.turn) {
+			if exists(ctx, t, "SELECT FROM "+deliveryCards+" c WHERE delivery_session_id=$1 AND turn_id=$2", old.session, old.turn) {
 				continue
 			}
 			reason := localized(userLanguage(ctx, t, old.p.UserID), "回复中断，请重试", "Reply interrupted. Try again.")

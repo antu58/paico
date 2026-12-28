@@ -4,6 +4,20 @@ import {emptySession} from "./sessions";
 import {previewSeed} from "./seed";
 import {reconcileWorkspace,sameSnapshot,mergeSessionDelta,mergeChatReceipt,mergeMessageChanges} from "./workspaceSync";
 describe("SSE snapshot reconciliation",()=>{
+ it("never revives a terminal split from a late main or focus edit",()=>{
+  const main={...emptySession("main","bot"),is_main:true};
+  const split={proposal_id:"p",title:"Plan",context_summary:"Notes",status:"pending" as const};
+  const pending={message_id:"p",role:"assistant" as const,created_at:"",content:"Plan",topic_split:split};
+  for(const status of ["accepted","declined","expired"] as const) {
+    const row={...pending,topic_split:{...split,status,session_id:status==="accepted"?"new":undefined}};
+    const old={...main,messages:[row],historyFocus:{messages:[row]}};
+    const update={...main,messages:[pending]};
+    const edit=mergeMessageChanges(old,update,["p"]);
+    expect(edit.messages).toEqual([row]);
+    expect(edit.historyFocus?.messages).toEqual([row]);
+    expect(mergeMessageChanges(old,update).messages).toEqual([row]);
+  }
+ });
  it("preserves the loaded window, never regresses sent and applies explicit tombstones",()=>{
   const row=previewSeed().sessions.find(s=>s.messages.length)!;
   const sent={...row.messages[0],role:"user" as const,status:"sent" as const,turn_id:"claimed"};

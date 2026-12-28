@@ -34,7 +34,27 @@ export const validTopicTitle=(s:string)=>text(s) && Array.from(s.trim()).length<
 export function validSplit(split:TopicSplit,id:string,source:string) {
   return text(id) && split?.proposal_id===id && validTopicTitle(split.title) && text(split.context_summary) &&
     (split.status==="accepted" ? text(split.session_id) && split.session_id!==source :
-      (split.status==="declined" || split.status==="pending") && split.session_id==null);
+      (split.status==="declined" || split.status==="expired" || split.status==="pending") && split.session_id==null);
+}
+
+export function knownSplit(session:Session|undefined,id:string){
+  const find=(page:Message[])=>page.find(m=>m.message_id===id)?.topic_split;
+  const tail=session && find(session.messages);
+  return tail && tail.status!=="pending" ? tail : session?.historyFocus && find(session.historyFocus.messages) || tail;
+}
+
+// Only a matching pending card can regress. Keep ordinary rows and page
+// identities stable when a stream or a directory update touches another turn.
+export function keepDecisions(rows:Message[],resolved:(id:string)=>TopicSplit|null|undefined) {
+  let result=rows;
+  rows.forEach((m,i)=>{
+    if(m.topic_split?.status!=="pending" || m.topic_split.proposal_id!==m.message_id)return;
+    const split=resolved(m.message_id);
+    if(!split || split.status==="pending" || split.proposal_id!==m.message_id)return;
+    if(result===rows)result=rows.slice();
+    result[i]={...m,topic_split:split};
+  });
+  return result;
 }
 
 export function topicCard(m:Message,s:Session) {

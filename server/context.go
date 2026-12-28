@@ -68,7 +68,7 @@ const contextSource = ` FROM session_messages m
  JOIN session_messages origin ON origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)
  WHERE m.session_id=$1 AND ` + historyMessage + ` AND (
  (m.id=$2 AND ` + ownerInput + `) OR (m.position<(SELECT position FROM session_messages WHERE session_id=$1 AND id=$2) AND
- ((` + ownerHistorySource + ` AND (m.role='user' OR m.role='assistant' AND origin.turn_id=m.turn_id)) OR m.role='assistant' AND (m.id=$3 OR m.queue_input ?| array['topic_context','topic_message'] OR EXISTS(SELECT FROM task_cards c WHERE c.user_id=$4 AND c.target_session_id=m.session_id
+ ((` + ownerHistorySource + ` AND (m.role='user' OR m.role='assistant' AND origin.turn_id=m.turn_id)) OR m.role='assistant' AND (m.id=$3 OR m.queue_input ?| array['topic_context','topic_message'] OR EXISTS(SELECT FROM ` + deliveryCards + ` c WHERE c.user_id=$4 AND c.delivery_session_id=m.session_id
  AND c.turn_id=m.turn_id AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done')))))`
 
 func (a *app) contextText(mask sourceMask, text string) string {

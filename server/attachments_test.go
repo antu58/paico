@@ -470,6 +470,68 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	image2, _ := upload("second.png", png, second, 201)
 	chat(second, bot, owner, "analyze this", []string{image2.ID, file.ID}, 202)
 	checkStart(second, "analyze this", image2.ID, file.ID)
+	// Replay the next direct message, with no new upload. The reference
+	// must survive both routes, but must never become a reusable draft.
+	var retainedTarget string
+	for _, route := range []string{"split", "relay"} {
+		t.Run(route, func(t *testing.T) {
+			source := second
+			if route == "relay" {
+				source = session // Pure screenshot. Its session will be deleted below.
+			}
+			rt.hold(route)
+			defer rt.release(route)
+			chat(source, bot, owner, route, nil, 202)
+			req := rt.next(route)
+			f := topicTest{&collaborationFixture{t: t, ctx: ctx, a: a, p: p, origin: source, bots: []string{bot}, turn: req.Turn}}
+			f.sender = f.cap(p, bot, source, req.Turn)
+			var target string
+			want := []attachmentMetadata{image2, file}
+			if route == "split" {
+				target = f.accept(f.propose(), 200)["session_id"].(string)
+			} else {
+				target = f.request("POST", "bots/"+bot+"/topics", map[string]string{"title": "灯光复核"}, 201)["id"].(string)
+				f.action("topics.send", map[string]any{"session_id": target, "message": "请看截图"}, 200)
+				retainedTarget, want = target, []attachmentMetadata{image}
+			}
+			rt.release(route)
+			queueEventually(t, func() bool {
+				return exists(ctx, db, "SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL", source)
+			})
+			var page struct {
+				Items []struct {
+					Count       int `json:"attachment_count"`
+					Attachments []attachmentMetadata
+				}
+			}
+			raw := call("GET", "/api/v1/sessions/"+target+"/messages?message_limit=30", "listChatSessionMessages", owner, nil, "", 200)
+			must(json.Unmarshal(raw.Body.Bytes(), &page))
+			if len(page.Items) != 1 || page.Items[0].Count != len(want) || len(page.Items[0].Attachments) != len(want) || strings.Contains(raw.Body.String(), "file_object_id") {
+				t.Fatal("missing or unsafe attachments on topic message")
+			}
+			for _, meta := range page.Items[0].Attachments {
+				body := png
+				if meta.ID == file.ID {
+					body = text
+				}
+				if meta.ContentURL != "/api/v1/attachments/"+meta.ID+"/content" || !bytes.Equal(get(meta, owner, 200).Body.Bytes(), body) {
+					t.Fatal("wrong attachment bytes")
+				}
+				get(meta, "attachment-other", 404)
+				chat(target, bot, owner, "reuse", []string{meta.ID}, 409)
+			}
+			for _, meta := range want {
+				if !strings.Contains(raw.Body.String(), meta.ID) {
+					t.Fatal("missing source object")
+				}
+			}
+			if route == "split" {
+				call("DELETE", "/api/v1/sessions/"+target, "deleteChatSession", owner, nil, "", 204)
+				get(image2, owner, 200)
+				get(file, owner, 200)
+			}
+		})
+	}
 	chat(second, bot, owner, "follow up", nil, 202)
 	checkStart(second, "follow up")
 	fileOnly, _ := upload("file-only.txt", []byte("isolated marker"), second, 201)
@@ -502,9 +564,28 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	fixture.mu.Lock()
 	delete(fixture.objects, meta.Object.ID)
 	fixture.mu.Unlock()
+	if retainedTarget != "" {
+		checkCleared := func() {
+			raw := call("GET", "/api/v1/sessions/"+retainedTarget+"/messages", "listChatSessionMessages", owner, nil, "", 200).Body.String()
+			if !strings.Contains(raw, image.Filename) || !strings.Contains(strings.ReplaceAll(raw, " ", ""), `"cleared":true`) || strings.Contains(raw, "content_url") {
+				t.Fatal("relay exposed a removed attachment or lost its label")
+			}
+		}
+		checkCleared()
+		url := "/api/v1/sessions/" + session + "/cache"
+		version := platformObject(t, call("GET", url, "getSessionCache", owner, nil, "", 200))["version"].(string)
+		call("DELETE", url+"?version="+version, "clearSessionCache", owner, nil, "", 200)
+		checkCleared()
+	}
 	call("DELETE", "/api/v1/sessions/"+session, "deleteChatSession", owner, nil, "", 204)
 	fixture.check(t, 3)
 	get(image, owner, 404)
+	if retainedTarget != "" {
+		raw := call("GET", "/api/v1/sessions/"+retainedTarget+"/messages", "listChatSessionMessages", owner, nil, "", 200)
+		if strings.Contains(raw.Body.String(), image.ID) || !strings.Contains(raw.Body.String(), `"attachment_count":0`) {
+			t.Fatal("deleted source still projected in other chat")
+		}
+	}
 	if exists(ctx, db, "SELECT 1 FROM session_attachments WHERE id=$1", image.ID) {
 		t.Fatal("session attachments remained")
 	}

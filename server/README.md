@@ -306,7 +306,11 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 | PATCH /sessions/{id}/topic | `{status:"active"\|"archived"}` → 200 Session；归档沿用 closed_at |
 | POST /sessions/{id}/topic-split | `{proposal_id,decision:"accept"\|"decline",title?}`。仅接受时可改标题；接受 → 200 `{topic_split,session_id,session}`，拒绝 → 200 `{topic_split}` |
 
-消息仍为 assistant，旧端显示 content。主会话原卡 `topic_split:{proposal_id,status,title,context_summary,session_id?}` 的 proposal_id 等于消息 id。pending 原地变 accepted（带目标 session_id）或 declined。接受不移动原消息，目标首条 `topic_context:{proposal_id,source_session_id,context_summary}` 进入开场历史。仅发起端在 200 accepted 后用 session 直达。其他端按 `/notifications/stream` 原 `session.updated`、`message.created` 回读；更新卡片也是 message.created（payload.operation=update，payload.session_id 定位会话，resource_id 为原消息 id）。重连补同步，不随事件跳转。
+消息仍为 assistant，旧端显示 content。主会话原卡 `topic_split:{proposal_id,status,title,context_summary,session_id?}` 的 proposal_id 等于消息 id。pending 原地变 accepted（带目标 session_id）、declined 或 expired。新主人消息、提议轮次停止或失败、同轮转贴使待决建议失效，失效不计入拒绝冷却。同轮的重复建议和迟到确认不能重开原卡。
+
+接受后保留原消息，目标以 `topic_context:{proposal_id,source_session_id,context_summary}` 开场。优先接续本轮派工，没有时查找明确引用或紧邻的上一条主人消息。只移动同一派派、同一任务代次且无其他活跃分支的独立设备工作。排队和运行中的设备、尚未投递的回执跟随新话题，原卡保留最初的授权和来源，设备不重复执行。
+
+仅发起端在 200 accepted 后用 session 及其最近一页直达。其他端按 `/notifications/stream` 的 `session.updated`、`message.created` 回读。原卡更新同样使用 message.created（payload.operation=update，payload.session_id 定位会话，resource_id 为原消息 id）。重连补同步，不随事件跳转。
 
 错误：400 INVALID_SESSION_TITLE / INVALID_TOPIC_STATUS / INVALID_TOPIC_PAGE / INVALID_TOPIC_DECISION，403 TOPIC_ACCESS_DENIED，404 TOPIC_SPLIT_NOT_FOUND，409 MAIN_SESSION_FIXED / TOPIC_BUSY / TOPIC_SPLIT_RESOLVED。失败不跳转，重复裁决重读原卡。
 
@@ -314,7 +318,9 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 
 历史估算达到预算 60% 后，成功回复后异步选取早期证据，下轮接入就绪检查点；达到 95% 当轮同步整理。两者均按需求、进展、决策、问题与修法、状态与待办、约束、纠偏、缺口确定性抽取，不另调用模型。快照只保存分区来源 ID 与边界，重新组装时复核可见性并脱敏。原文不改，快照损坏可回放，写入失败仍使用本轮摘要。宿主在每次推理保留极简引导和一份 SOUL.md。`memory` 按需检索已提交的本派派记忆。挂载技能只下发编号、名称、摘要、版本、哈希和 `skills.read` 标识，命中后按本轮版本分页读取正文和清单内的参考文件。完成后仅新增空正文系统消息 `context_compaction:{summarized_messages:N}`，N 为本次新整理数；不改变预览、未读或推送。
 
-仅主人直发可用 `topics.list`（可传 pai_id、offset，每页 12 条）、`topics.read`（最近 6 条、每条最多 512 码点）与 `topics.send`（message 最多 600 码点）。按 session_id 或标题定位，重名返回 candidates，不猜测。投递消息带 `topic_message:{source_session_id,source_bot_id}`，只转贴，不启动问答轮次。主会话专属 `suggest_topic_split` 接受 title 和最多 600 码点的 context_summary；一次一张待决卡，拒绝后相同规范化标题或相同背景七天内返回 TOPIC_COOLDOWN。
+仅主人直发可用 `topics.list`（可传 pai_id、offset，每页 12 条）、`topics.read`（最近 6 条、每条最多 512 码点）与 `topics.send`（message 最多 600 码点）。按 session_id 或标题定位，重名返回 candidates，不猜测。投递消息带 `topic_message:{source_session_id,source_bot_id,ask:false}`，只转贴，不启动问答轮次。主会话专属 `suggest_topic_split` 接受 title 和最多 600 码点的 context_summary，一次一张待决卡，拒绝后相同规范化标题或相同背景七天内返回 TOPIC_COOLDOWN。
+
+开场与转贴按本轮、明确引用或紧邻上一条主人消息选取附件，有明确引用时不再查相邻消息。截图、文件沿用来源的鉴权读取入口，不能在目标会话重绑。删除目标保留原件，来源删除后引用失效。
 
 ## 对话、提问卡片与执行路由
 

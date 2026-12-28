@@ -98,7 +98,7 @@ internal class TopicDirectory(private val model: AppModel) {
         if (event.type == "message.created" && event.payload.str("operation") == "update") {
             val row = model.book.sessions.find { it.id == id && it.isMain == true } ?: return
             val proposal = event.resourceId
-            if (row.messages.none { it.id == proposal && (it.topicCard as? TopicCard.Split)?.status == "pending" }) return
+            if ((row.message(proposal)?.topicCard as? TopicCard.Split)?.status != "pending") return
             action("read:$proposal", bot) { repo, _, _ -> model.readProposal(repo, row, proposal) }
         }
     }
@@ -207,7 +207,7 @@ internal class TopicDirectory(private val model: AppModel) {
 
     fun decide(main: Conversation, split: TopicCard.Split, accept: Boolean) {
         if (main.isMain != true || model.viewedConversation != main.id || split.status != "pending" ||
-            model.book.sessions.singleOrNull { it.id == main.id }?.messages?.none { it.topicCard == split } != false) return
+            model.book.sessions.singleOrNull { it.id == main.id }?.message(split.proposal)?.topicCard != split) return
         val id = split.proposal
         if (id in uncertain) return
         val title = if (accept) edits[id] ?: split.title else null

@@ -97,8 +97,8 @@ func (d *collaborationDispatcher) run(ctx context.Context) {
 	}
 }
 
-const runnableCollaborationTurns = ` FROM task_cards q
- JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(q.user_id,q.to_bot_id,q.target_session_id)
+const runnableCollaborationTurns = ` FROM ` + deliveryCards + ` q
+ JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(q.user_id,q.to_bot_id,q.delivery_session_id)
  JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
  JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL
  WHERE q.status='pending' AND q.to_kind='pai' AND q.available_at<=now() AND s.active_turn_id IS NULL AND s.deleting_at IS NULL
@@ -118,14 +118,14 @@ func (a *app) scheduleSlots() string {
  HAVING count(*)>=%d OR count(*) FILTER(WHERE busy.user_id=q.user_id)>=%d))`, cfg.global, cfg.perUser)
 }
 
-const noEarlierForeground = ` AND NOT EXISTS(SELECT FROM session_messages m WHERE m.session_id=q.target_session_id AND ` + foregroundRunnable + ` AND (m.created_at,m.id)<(q.created_at,q.id))`
+const noEarlierForeground = ` AND NOT EXISTS(SELECT FROM session_messages m WHERE m.session_id=q.delivery_session_id AND ` + foregroundRunnable + ` AND (m.created_at,m.id)<(q.created_at,q.id))`
 const oldestReadyTurn = " ORDER BY q.created_at,q.created_seq LIMIT 1"
 
 func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 	var user, session, bot, subject, card string
 	var scheduled bool
 	collaborationReady := runnableCollaborationTurns + d.app.scheduleSlots() + noEarlierForeground
-	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.target_session_id,q.origin='schedule',s.bot_id,u.subject,q.id"+collaborationReady+oldestReadyTurn).Scan(&user, &session, &scheduled, &bot, &subject, &card)
+	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.delivery_session_id,q.origin='schedule',s.bot_id,u.subject,q.id"+collaborationReady+oldestReadyTurn).Scan(&user, &session, &scheduled, &bot, &subject, &card)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d.claimWait(ctx)
 	}
@@ -144,12 +144,12 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 		j := &collaborationJob{User: user, Turn: candidate.turn, Actor: candidate.p}
 		err := t.QueryRowContext(ctx, `SELECT q.id,coalesce(q.reply_to_card_id,q.id),q.kind,
        CASE WHEN q.kind='receipt' AND q.from_kind='pai' THEN coalesce((SELECT nullif(original.result_summary,'') FROM task_cards original
-          WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),q.description) ELSE q.description END,q.target_session_id,s.bot_id,u.subject,
+          WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),q.description) ELSE q.description END,q.delivery_session_id,s.bot_id,u.subject,
        coalesce(q.target_task_id,''),
        CASE WHEN q.from_kind='device' THEN q.reply_to_card_id ELSE '' END,q.attempts,coalesce(q.schedule_id,''),
        EXISTS(SELECT FROM scheduled_tasks r WHERE (r.user_id,r.id)=(q.user_id,q.schedule_id) AND r.schedule_kind<>'once'),q.from_kind,coalesce(q.parent_id,''),coalesce(q.task_id,''),q.attachments::text,
        coalesce((SELECT status FROM task_cards original WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),'')
-       `+collaborationReady+" AND q.user_id=$1 AND q.target_session_id=$2 AND (q.origin='schedule')=$3"+oldestReadyTurn+" FOR UPDATE OF s,q", user, session, scheduled).
+       `+collaborationReady+" AND q.user_id=$1 AND q.delivery_session_id=$2 AND (q.origin='schedule')=$3"+oldestReadyTurn+" FOR UPDATE OF s,q", user, session, scheduled).
 			Scan(&j.ID, &j.Collaboration, &j.Kind, &j.Body, &j.Session, &j.Bot, &j.Actor.Subject, &j.TargetTask, &j.WorkerID, &j.Attempts, &j.Schedule, &j.periodic, &j.From, &j.Parent, &j.Task, &j.Attachments, &j.ResultStatus)
 		if err == sql.ErrNoRows {
 			return
@@ -382,7 +382,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 		}
 		var expired bool
 		var state string
-		err := t.QueryRowContext(ctx, `SELECT c.status,coalesce(c.lease_until<=now(),false) FROM task_cards c JOIN bot_sessions s ON (s.user_id,s.id,s.active_turn_id)=(c.user_id,c.target_session_id,c.turn_id)
+		err := t.QueryRowContext(ctx, `SELECT c.status,coalesce(c.lease_until<=now(),false) FROM `+deliveryCards+` c JOIN bot_sessions s ON (s.user_id,s.id,s.active_turn_id)=(c.user_id,c.delivery_session_id,c.turn_id)
     WHERE c.user_id=$1 AND c.id=$2 AND c.turn_id=$3 FOR UPDATE OF c,s`, j.User, j.ID, j.Turn).Scan(&state, &expired)
 		mustUnlessNoRows(err)
 		if err != nil {
@@ -455,9 +455,9 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 		// A successful worker alone does not prove that its task closed.
 		settled := false
 		if visible && !blocked && j.Kind == "receipt" && j.From == "device" && j.ResultStatus == "done" && exists(ctx, t, "SELECT"+cardBinding+`
- AND NOT EXISTS(SELECT FROM session_messages m WHERE m.session_id=j.target_session_id AND m.id=j.origin_message_id AND m.queue_input ? 'reported_by')
+ AND NOT EXISTS(SELECT FROM session_messages m WHERE m.session_id=j.delivery_session_id AND m.id=j.origin_message_id AND m.queue_input ? 'reported_by')
  AND j.id=$6 AND j.origin='owner_workbench' AND j.grant_ref IS NULL AND `+runningCard+`
- AND EXISTS(SELECT FROM items i WHERE (i.user_id,i.id,i.epoch,i.session_id,i.bot_id)=(j.user_id,j.task_id,j.task_epoch,j.target_session_id,j.to_bot_id)
+ AND EXISTS(SELECT FROM items i WHERE (i.user_id,i.id,i.epoch,i.session_id,i.bot_id)=(j.user_id,j.task_id,j.task_epoch,j.delivery_session_id,j.to_bot_id)
  AND i.status='doing')`, j.User, j.Bot, j.Session, j.Turn, j.Actor.Subject, j.ID) {
 			reply.settleDevice = func() bool {
 				settleCard(ctx, t, j.User, j.ID, "done", summary, false)
@@ -505,10 +505,10 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 const ownerReceiptConclusion = `WITH RECURSIVE chain AS (
  SELECT j.*` + cardBinding + ` AND j.id=$6 AND ` + runningCard + `
  AND (j.from_kind='device' OR j.from_kind='owner' AND EXISTS(SELECT FROM items i
-    WHERE (i.user_id,i.id,i.epoch,i.bot_id,i.session_id)=(j.user_id,j.task_id,j.task_epoch,j.to_bot_id,j.target_session_id)
+    WHERE (i.user_id,i.id,i.epoch,i.bot_id,i.session_id)=(j.user_id,j.task_id,j.task_epoch,j.to_bot_id,j.delivery_session_id)
     AND i.status='done'` + closedByCard + `))
  UNION
- SELECT p.* FROM task_cards p JOIN chain c ON (p.user_id,p.id,p.root_id)=(c.user_id,c.parent_id,c.root_id)
+ SELECT p.* FROM ` + deliveryCards + ` p JOIN chain c ON (p.user_id,p.id,p.root_id)=(c.user_id,c.parent_id,c.root_id)
  WHERE p.status='running' AND p.turn_id IS NULL
 )
 SELECT FROM chain root JOIN chain leaf ON leaf.id=$6 WHERE root.parent_id IS NULL AND root.reply_to_card_id=root.root_id
@@ -516,10 +516,10 @@ SELECT FROM chain root JOIN chain leaf ON leaf.id=$6 WHERE root.parent_id IS NUL
     c.kind='receipt' AND c.origin='owner_workbench' AND c.grant_ref IS NULL
     AND (leaf.from_kind='device' AND c.from_kind IN ('owner','device')
       OR leaf.from_kind='owner' AND (c.task_id,c.task_epoch)=(leaf.task_id,leaf.task_epoch))
-    AND c.to_bot_id=$2 AND c.target_session_id=$3
+    AND c.to_bot_id=$2 AND c.delivery_session_id=$3
     AND EXISTS(SELECT FROM task_cards src JOIN items i ON (i.user_id,i.id,i.epoch)=(src.user_id,src.task_id,src.task_epoch)
       WHERE (src.user_id,src.id,src.root_id)=(c.user_id,c.reply_to_card_id,c.root_id)
-      AND (src.from_bot_id,src.origin_session_id,i.bot_id,i.session_id)=($2,$3,$2,$3)
+      AND (src.from_bot_id,src.origin_session_id,i.bot_id,i.session_id)=($2,c.target_session_id,$2,$3)
       AND src.origin='owner_workbench' AND src.grant_ref IS NULL AND src.status IN ('done','failed'))
  ) OR EXISTS(SELECT FROM task_cards child WHERE child.user_id=c.user_id AND child.parent_id=c.id
     AND child.id NOT IN (SELECT id FROM chain) AND (` + pendingChild + ` OR child.kind='receipt' AND child.status='failed')))`
@@ -530,7 +530,7 @@ func settleCard(ctx context.Context, t *sql.Tx, user, key, status, summary strin
 	for key != "" {
 		var parent, kind, session, schedule string
 		var blocked bool
-		err := t.QueryRowContext(ctx, `SELECT coalesce(parent_id,''),kind,target_session_id,coalesce(schedule_id,''),`+collaborationHasPending+` FROM task_cards c
+		err := t.QueryRowContext(ctx, `SELECT coalesce(parent_id,''),kind,delivery_session_id,coalesce(schedule_id,''),`+collaborationHasPending+` FROM `+deliveryCards+` c
      WHERE user_id=$1 AND id=$2 AND status='running' AND to_kind='pai' FOR UPDATE`, user, key).Scan(&parent, &kind, &session, &schedule, &blocked)
 		mustUnlessNoRows(err)
 		if err != nil {

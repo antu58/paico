@@ -59,7 +59,11 @@
 
 ## 主会话与话题
 
+#1033 在隔离 PostgreSQL 运行 `go test -race -count=1 -v ./server -run '^(TestTopicSplit.*|TestTopicTrajectory|TestSessionAttachmentsPostgres|TestMessageWindow)$'`。提炼和协作接续在本地候选提交运行 `python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S25 --scene S26`。逐端回放按[四端清单](checklist.md#主会话与话题)检查。
+
 Web 和桌面先分别构建，运行 `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx` 与 `python3 tests/run.py tests/chat/ui/topics.audit.cjs`。使用隔离回环服务、合成账号及真实 Chrome 和 Electron 测试目录，核验分页、状态、原卡和仅发起端跳转。Apple 指定 `-only-testing:PaiCoTests/TopicsTests`，Android 运行 `:app:testDebugUnitTest --tests com.paico.mobile.TopicsTest` 和隔离包 `com.paico.mobile.TopicsUiTest`，设备按公共环境逐台回收。手机聊天顶部单独核验可用 `PAICO_PHONE_ONLY=1 python3 tests/run.py tests/chat/ui/topics.audit.cjs`、`-only-testing:PaiCoUITests/PaiCoUITests/testTopicNavigation` 和 `TopicsUiTest#navigation`。
+
+#1033 定点执行 `SKIFF_QA_CASE=<状态> python3 tests/run.py tests/chat/ui/topics.audit.cjs`。`chrome-1210-light-zh`、`chrome-393-dark-zh`、`electron-1210-dark-zh` 核对拆题时设备归属、回执、转题预览与文件字节。`chrome-1180-dark-zh`、`electron-1180-light-zh` 从最近 30 条向上翻 21 页至 1,000 条，记录帧间隔、堆内存、节点和旧正文变更。iOS 运行 `TopicsTests/testLongSplitLight`、`testLongSplitDark` 和 `testThousandMessageHistory`，Android 运行 `TopicsUiTest#transferAttachments` 和 `ChatReplyUiTest#thousandMessageHistory`。以相同设备和数据复测，逐帧核对拆分瞬间，分别记录滚动、阅读和跟随状态下的帧间隔、内存及渲染次数。
 
 ## 文件引用阅读
 

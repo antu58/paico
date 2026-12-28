@@ -330,7 +330,7 @@ private fun AttachmentImage(model: AppModel, sessionId: String, attachment: Atta
         value = null
         failed = false
         try {
-            val bytes = model.attachmentBytes(attachment)
+            val bytes = model.attachmentBytes(sessionId, attachment)
             value = bytes?.let { withContext(Dispatchers.IO) { decodeAttachmentBitmap(it, if (large) 2560 else 480) } }
             failed = value == null
         } catch (e: CancellationException) { throw e }
@@ -380,7 +380,7 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
                         coroutine.launch {
                             downloading = true
                             try {
-                                val file = model.downloadAttachment(attachment) ?: error("missing attachment")
+                                val file = model.downloadAttachment(sessionId, attachment) ?: error("missing attachment")
                                 val uri = FileProvider.getUriForFile(context, context.packageName + attachmentAuthoritySuffix, file)
                                 val mime = attachment.mime_type.substringBefore(';').trim().lowercase().let {
                                     if (it in setOf("text/html", "application/xhtml+xml", "image/svg+xml")) "application/octet-stream"

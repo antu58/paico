@@ -122,7 +122,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 
 	// A lost response must not replay an attempted side effect.
 	if pass.mode != "wait_once" && (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {
-		changed(ctx, a.db, `UPDATE task_cards SET effect_attempted=true WHERE target_session_id=$1 AND turn_id=$2 AND user_id=$3 AND status='running' AND lease_until>clock_timestamp()`, call.Session, call.Turn, p.UserID)
+		changed(ctx, a.db, `UPDATE task_cards SET effect_attempted=true WHERE id IN (SELECT id FROM `+deliveryCards+` c WHERE user_id=$3 AND delivery_session_id=$1 AND turn_id=$2) AND turn_id=$2 AND user_id=$3 AND status='running' AND lease_until>clock_timestamp()`, call.Session, call.Turn, p.UserID)
 	}
 
 	switch tool {

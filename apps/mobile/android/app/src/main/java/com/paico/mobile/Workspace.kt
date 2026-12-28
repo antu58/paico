@@ -561,6 +561,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val topicCard: TopicCard? = null, val summarizedMessages: Long? = null,
                    val position: Long? = null, val thinkingMillis: Long? = null, val toolSteps: List<ToolStep>? = null) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
+        topicCard is TopicCard.Split && activityTurnId == turn ||
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" &&
             question_card?.kind != "workspace-action" && activityTurnId == null &&
             (turnId == turn || (owner != null && replyToMessageId == owner) || id == messageId)
@@ -897,7 +898,7 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
             val row = Conversation.from(data)
             val old = known[row.id]
             if (row.olderThan(old)) return@map requireNotNull(old)
-            if (old == null || old.botId != row.botId || !data.has("changed_message_ids")) return@map row.mergeResources(old)
+            if (old == null || old.botId != row.botId || !data.has("changed_message_ids")) return@map row.mergeTopicState(old).mergeResources(old)
             val changed = data.strings("changed_message_ids").toSet()
             val updates = row.messages.filter { it.id in changed }.associateBy { it.id }
             val remaining = updates.toMutableMap()
@@ -909,7 +910,7 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
             }
             val window = if (changed.isEmpty()) old.window else old.window?.let { it.copy(messages = it.messages.mapNotNull(::edited)) }
             val merged = if (changed.isEmpty()) old.messages else old.messages.mapNotNull(::edited) + remaining.values
-            row.copy(messages = merged, beforeCursor = old.beforeCursor, window = window).mergeResources(old)
+            row.copy(messages = merged, beforeCursor = old.beforeCursor, window = window).mergeTopicState(old).mergeResources(old)
         }
         if (!has("session_ids")) rows else {
             val ids = snapshot.strings("session_ids").toSet() + rows.map { it.id }

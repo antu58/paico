@@ -19,7 +19,7 @@ struct TopicSplit: TopicPayload {
         guard id == proposal_id, !id.isEmpty, topicTitle(title) != nil,
               !context_summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         if status == "accepted" { return session_id?.isEmpty == false && session_id != main }
-        return session_id == nil && (status == "pending" || status == "declined")
+        return session_id == nil && (status == "pending" || status == "declined" || status == "expired")
     }
 }
 struct TopicContext: TopicPayload {
@@ -31,7 +31,7 @@ struct TopicMessage: TopicPayload {
     let source_session_id: String
     let source_bot_id: String
     let ask: Bool
-    let conclusion: String?
+    var conclusion: String?
 }
 
 enum TopicCard {
@@ -39,6 +39,13 @@ enum TopicCard {
 }
 
 extension ChatMessage {
+    var splitTurn: String? {
+        guard let split = topic_split, role == "assistant", isSettled,
+              split.valid(id, main: session_id ?? ""), topic_context == nil, topic_message == nil,
+              question_card == nil, task_card == nil, execution_route == nil, resource_card == nil else { return nil }
+        return activity_turn_id
+    }
+
     func topicCard(in row: Conversation) -> TopicCard? {
         guard role == "assistant", isSettled, session_id == nil || session_id == row.id,
               question_card == nil, task_card == nil, execution_route == nil, resource_card == nil else { return nil }
@@ -49,7 +56,8 @@ extension ChatMessage {
             context.source_session_id != row.id && !context.proposal_id.isEmpty &&
             !context.context_summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
             return .context(context)
-        case (nil, nil, let message?) where !message.source_session_id.isEmpty && !message.source_bot_id.isEmpty:
+        case (nil, nil, var message?) where !message.source_session_id.isEmpty && !message.source_bot_id.isEmpty:
+            if message.conclusion?.isEmpty != false { message.conclusion = content }
             return .message(message)
         default: return nil
         }
@@ -78,6 +86,23 @@ extension TopicPage {
 }
 
 extension Conversation {
+    // A delayed page may overlap both the live timeline and a search result.
+    mutating func mergeSplitDecisions(from previous: Conversation?) {
+        guard is_main == true else { return }
+        let current = self
+        updateCards { rows in
+            for i in rows.indices where rows[i].topic_split?.status == "pending" {
+                let key = rows[i].id
+                for history in [current.history, current.window?.history, previous?.history, previous?.window?.history] {
+                    if let split = history?.byID[key]?.topic_split, split.status != "pending", split.valid(key, main: current.id) {
+                        rows[i].topic_split = split
+                        break
+                    }
+                }
+            }
+        }
+    }
+
     var archived: Bool { is_main == false && (topic_status == "archived" || (topic_status == "active" && closed_at != nil)) }
 
     fileprivate func belongs(to bot: String, user: String?, status: String?) -> Bool {
@@ -186,8 +211,8 @@ extension AppState {
         return page
     }
 
-    // Topic responses carry metadata only. Never replace history, streams, draft
-    // attachments or an already acknowledged read with a list response.
+    // A split receipt also carries the opening page. Fill a preceding SSE
+    // summary without overwriting a newer history, draft or read state.
     private func mergeTopicRows(_ metadata: [Conversation]) throws {
         var next = conversations
         for row in metadata {
@@ -195,6 +220,12 @@ extension AppState {
             guard next[i].botID == row.botID, next[i].user_id == nil || next[i].user_id == row.user_id,
                   next[i].is_main == nil || next[i].is_main == row.is_main else { throw SkiffError.invalidResponse }
             if row.older(than: next[i]) { continue }
+            if next[i].messages.isEmpty, next[i].next_before_cursor == nil, !row.messages.isEmpty {
+                next[i].messages = row.messages
+                next[i].next_before_cursor = row.next_before_cursor
+                next[i].history_pending = nil
+                if let activity = row.runtime_activity { next[i].runtime_activity = activity }
+            }
             next[i].user_id = row.user_id
             next[i].is_main = row.is_main
             next[i].topic_status = row.topic_status

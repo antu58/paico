@@ -16,7 +16,7 @@ import (
 const foregroundOwned = "coalesce(m.queue_input->'source'->>'kind','') NOT IN ('collaboration','business_event','schedule')"
 const foregroundRunnable = foregroundOwned + " AND m.status='queued' AND NOT (m.queue_input ? 'canceling')"
 const sessionInactiveStatus = `CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running'))
-	OR EXISTS(SELECT 1 FROM task_cards c WHERE c.to_kind='pai' AND c.user_id=bot_sessions.user_id AND ((c.origin_session_id=bot_sessions.id AND c.need_callback) OR c.target_session_id=bot_sessions.id) AND c.status IN ('pending','running'))
+	OR EXISTS(SELECT 1 FROM ` + deliveryCards + ` c WHERE c.to_kind='pai' AND c.user_id=bot_sessions.user_id AND ((c.origin_session_id=bot_sessions.id AND c.need_callback) OR c.delivery_session_id=bot_sessions.id) AND c.status IN ('pending','running'))
 	THEN 'running' ELSE 'idle' END`
 
 type foregroundJob struct {
@@ -59,7 +59,7 @@ func (a *app) requireWritableChat(ctx context.Context, q querier, p actor, sessi
 }
 
 func (a *app) chatAccepted(ctx context.Context, q querier, j *foregroundJob) map[string]any {
-	message := one(ctx, q, `SELECT `+publicSessionMessageColumns+`,`+messageAttachments+` FROM session_messages m`+messageDecision+`WHERE m.session_id=$2 AND m.id=$3`, j.p.UserID, j.session, j.messageID)
+	message := one(ctx, q, projectedMessages+`WHERE m.session_id=$2 AND m.id=$3`, j.p.UserID, j.session, j.messageID)
 	var row struct{ Status string }
 	must(json.Unmarshal(message, &row))
 	return map[string]any{
@@ -232,6 +232,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		}
 		active, workbench := lockChatSession(ctx, t, p, j.session)
 		if workbench {
+			expireTopicSplit(ctx, t, p.UserID, j.session, "")
 			j.options["owner_workbench"] = mustJSON(true)
 		} else {
 			require(!i.yes("execute"), 403, "owner workbench conversation required")
@@ -317,13 +318,13 @@ func (d *foregroundDispatcher) signal() { signalWebhook(d.wake) }
 func (a *app) foregroundReady() string {
 	return ` FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
 	JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id) JOIN users u ON u.id=s.user_id AND u.deleted_at IS NULL
-	WHERE ` + foregroundRunnable + ` AND s.active_turn_id IS NULL AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL AND NOT EXISTS(SELECT 1` + runnableCollaborationTurns + a.scheduleSlots() + ` AND q.target_session_id=m.session_id AND (q.created_at,q.id)<(m.created_at,m.id))`
+	WHERE ` + foregroundRunnable + ` AND s.active_turn_id IS NULL AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL AND NOT EXISTS(SELECT 1` + runnableCollaborationTurns + a.scheduleSlots() + ` AND q.delivery_session_id=m.session_id AND (q.created_at,q.id)<(m.created_at,m.id))`
 }
 
 // Limit queued foreground claims per account, not unrelated hosted card turns.
 const foregroundAccountFree = ` AND NOT EXISTS (SELECT 1 FROM bot_sessions busy
 	WHERE busy.user_id=s.user_id AND busy.active_turn_id IS NOT NULL AND busy.active_turn_expires_at IS NOT NULL
- AND NOT EXISTS(SELECT FROM task_cards card WHERE card.target_session_id=busy.id AND card.turn_id=busy.active_turn_id AND card.status='running'))`
+ AND NOT EXISTS(SELECT FROM ` + deliveryCards + ` card WHERE card.delivery_session_id=busy.id AND card.turn_id=busy.active_turn_id AND card.status='running'))`
 
 func (d *foregroundDispatcher) claim(ctx context.Context) *foregroundJob {
 	// Rotate by account, including past a busy account lock. Do not hold

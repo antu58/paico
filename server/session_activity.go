@@ -27,7 +27,7 @@ func stopSessionWork(ctx context.Context, t *sql.Tx, p actor, session string, st
 		}
 	}
 	var orders []struct{ ID string }
-	must(json.Unmarshal(many(ctx, t, `SELECT id FROM task_cards WHERE user_id=$1 AND to_kind='pai' AND (target_session_id=$2 OR (origin_session_id=$2 AND need_callback)) AND status IN ('pending','running') FOR UPDATE`, user, session), &orders))
+	must(json.Unmarshal(many(ctx, t, `SELECT id FROM `+deliveryCards+` c WHERE user_id=$1 AND to_kind='pai' AND (delivery_session_id=$2 OR (origin_session_id=$2 AND need_callback)) AND status IN ('pending','running') FOR UPDATE`, user, session), &orders))
 	for _, order := range orders {
 		stops.cancelTree(ctx, t, p, order.ID)
 	}

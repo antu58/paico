@@ -1,7 +1,10 @@
 package com.paico.mobile
 
 import android.graphics.Bitmap
+import android.os.Debug
+import android.os.SystemClock
 import android.view.Choreographer
+import android.view.MotionEvent
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -15,6 +18,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -32,6 +37,7 @@ class ChatReplyUiTest {
     private var admission: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     private var fail = 0
     private var reads = 0
+    private var historyPage: ((String) -> JsonObject)? = null
     private val lookups = mutableListOf<String>()
     private val time = "2026-01-01T08:01:00Z"
     private fun tag(value: String) = compose.onNodeWithTag(value, useUnmergedTree = true)
@@ -104,7 +110,7 @@ class ChatReplyUiTest {
                     lookups += path.substringAfter("client_message_id=")
                 }
                 if (path.substringBefore('?') == "/api/v1/sessions/s-1/messages")
-                    return json("items" to rows.map { it.wire() }, "draft_attachments" to drafts)
+                    return historyPage?.invoke(path) ?: json("items" to rows.map { it.wire() }, "draft_attachments" to drafts)
                 val response = fixture.request(path, method, body)
                 if (path == "/api/me") response.asJsonObject.apply {
                     addProperty("user_id", account)
@@ -355,6 +361,114 @@ class ChatReplyUiTest {
         last.assertDoesNotExist()
         history.performScrollToIndex(rows.size)
         shot("markdown-$theme-bottom")
+    }
+
+    @Test fun thousandMessageHistory() {
+        val markdown = "## 周报\n\n" + "记录 **设备任务** 的回执和 `状态`，核对本轮变更。\n\n".repeat(5) +
+            "```kotlin\n" + "println(\"完成检查\")\n".repeat(12) + "```"
+        fun batch(low: Int, high: Int) = (low + 1..high).map { i ->
+            val text = when (i % 8) {
+                0 -> markdown
+                3 -> "- 检查设备\n- 执行测试\n- 核对结果"
+                else -> "本次检查已完成。"
+            }
+            Message(if (i % 4 == 1) "user" else "assistant", "第 $i 条\n\n$text", "h$i", createdAt = time,
+                position = i.toLong()).wire().apply { addProperty("session_id", "s-1") }
+        }
+        var pages = 0
+        historyPage = { path ->
+            check(path.contains("message_limit=48"))
+            val high = path.substringAfter("before_cursor=").toInt()
+            val low = maxOf(0, high - 48)
+            pages++
+            json("items" to batch(low, high), "next_before_cursor" to low.takeIf { it > 0 }?.toString().orEmpty())
+        }
+        open { snapshot ->
+            snapshot.rows("sessions").first { it.str("id") == "s-1" }.apply {
+                addProperty("active_turn_id", "history")
+                addProperty("status", "running")
+                addProperty("needs_you", false)
+                addProperty("next_before_cursor", "970")
+                add("messages", gson.toJsonTree(batch(970, 1000)))
+            }
+        }
+        fun chat() = model.book.sessions.single { it.id == "s-1" }
+        fun delta(seq: Int) = model.receiveLiveStream(WorkspaceEvent(seq.toString(), "chat.stream.delta", "s-1",
+            json("session_id" to "s-1", "bot_id" to "bot-1", "turn_id" to "history", "seq" to seq, "delta" to "进度$seq ")))
+        val history = tag("chat-history")
+        assertEquals(30, chat().messages.size)
+        val initial = Debug.getPss()
+        val initialReads = reads
+        compose.runOnIdle { delta(1) }
+        waitFor { reads > initialReads }
+        tag("message-stream-history").assertIsDisplayed()
+        repeat(21) {
+            val cursor = checkNotNull(chat().earlierCursor)
+            runBlocking(Dispatchers.Main) { model.loadHistory("s-1", before = cursor) }
+            compose.waitForIdle()
+        }
+        assertEquals(21, pages)
+        assertEquals(1000, chat().messages.size)
+        assertEquals("", chat().earlierCursor)
+        val loaded = Debug.getPss()
+        history.performScrollToIndex(504)
+        tag("message-h506").assertIsDisplayed()
+        val node = history.fetchSemanticsNode()
+        val position = node.config[SemanticsProperties.VerticalScrollAxisRange]
+        val bounds = node.boundsInRoot
+        val view = compose.activity.window.decorView
+        val records = mutableListOf<String>()
+        fun sample(phase: String, step: (Int) -> Unit) {
+            val done = AtomicBoolean()
+            var index = 0
+            compose.runOnUiThread {
+                val clock = Choreographer.getInstance()
+                clock.postFrameCallback(object : Choreographer.FrameCallback {
+                    override fun doFrame(time: Long) {
+                        if (index == 180) return done.set(true)
+                        step(index++)
+                        records += "$phase,$time,${position.value()},${node.children.size}"
+                        clock.postFrameCallback(this)
+                    }
+                })
+            }
+            compose.waitUntil(30_000) { done.get() }
+        }
+        var down = 0L
+        val before = position.value()
+        sample("scroll") { i ->
+            val move = i % 45
+            val now = SystemClock.uptimeMillis()
+            val action = when (move) {
+                0 -> { down = now; MotionEvent.ACTION_DOWN }
+                44 -> MotionEvent.ACTION_UP
+                else -> MotionEvent.ACTION_MOVE
+            }
+            val y = bounds.top + bounds.height * (0.82f - move * .014f)
+            val event = MotionEvent.obtain(down, now, action, bounds.center.x, y, 0)
+            view.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        compose.waitForIdle()
+        assertTrue(position.value() > before)
+        history.performScrollToIndex(504)
+        val anchor = tag("message-h506").assertIsDisplayed().fetchSemanticsNode()
+        val y = anchor.positionInRoot.y
+        sample("reading") { delta(it + 2) }
+        assertEquals(y, tag("message-h506").assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 1f)
+        shot("thousand-reading")
+        history.performScrollToIndex(1001)
+        sample("stream") { delta(it + 182) }
+        tag("message-stream-history").assertIsDisplayed()
+        assertTrue(model.streamRow("s-1")?.text?.endsWith("进度361 ") == true)
+        val end = Debug.getPss()
+        InstrumentationRegistry.getInstrumentation().targetContext.openFileOutput("thousand.csv", 0).bufferedWriter().use { file ->
+            file.appendLine("pssKiB,$initial,$loaded,$end")
+            file.appendLine("phase,frameNs,scrollValue,children")
+            records.forEach { file.appendLine(it) }
+        }
+        shot("thousand-tail")
+        assertEquals("Follow streaming text past one viewport", position.maxValue(), position.value(), 1f)
     }
 
     @Test fun markdownStream() {

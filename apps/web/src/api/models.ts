@@ -154,7 +154,7 @@ export type HandoffCard = {
 export type Quote = {message_id:string; answered?:boolean; role?:"user"|"assistant"; content?:string};
 export type ReplyTarget = {id:string; kind:"message"|"question"; version?:number | null};
 export type TopicSplit = {
-  proposal_id: string; status: "pending" | "accepted" | "declined";
+  proposal_id: string; status: "pending" | "accepted" | "declined" | "expired";
   title: string; context_summary: string; session_id?: string | null;
 };
 export type TopicContext = {source_session_id:string; proposal_id:string; context_summary:string};

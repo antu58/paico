@@ -54,7 +54,20 @@ func scanAttachment(s attachmentScanner) (m chatAttachment, err error) {
 const publicAttachmentJSON = `jsonb_build_object('id',a.id,'source','transferred','filename',a.filename,'mime_type',a.mime_type,'size_bytes',a.size_bytes,'kind',a.kind)
 	|| CASE WHEN a.deleting AND a.message_id IS NOT NULL THEN '{"cleared":true}'::jsonb
 	ELSE jsonb_build_object('content_url','/api/v1/attachments/'||a.id||'/content','deleting',a.deleting) END`
-const messageAttachments = `COALESCE(m.queue_input->'cleared_attachments','[]') || COALESCE((SELECT jsonb_agg(` + publicAttachmentJSON + ` ORDER BY a.created_at,a.id) FROM session_attachments a WHERE a.user_id=(SELECT user_id FROM bot_sessions WHERE id=m.session_id) AND a.session_id=m.session_id AND a.message_id=m.id),'[]') AS attachments`
+
+// A topic references a visible owner message, never the object store. Both
+// sessions must still belong to the caller. Deleting either cannot rebind a file.
+const topicAttachmentSource = ` LEFT JOIN session_messages origin ON m.role='assistant'
+ AND origin.id=m.queue_input->>'topic_files'
+ AND origin.session_id=coalesce(m.queue_input#>>'{topic_context,source_session_id}',m.queue_input#>>'{topic_message,source_session_id}')
+ AND ` + ownerHistorySource + ` AND EXISTS(SELECT FROM bot_sessions s
+ WHERE s.id=origin.session_id AND s.user_id=$1 AND ` + internalTopic + `) `
+const messageAttachments = `coalesce(origin.attachment_count,m.attachment_count) AS attachment_count,
+ coalesce(origin.queue_input->'local_files',m.queue_input->'local_files','[]'::jsonb) AS local_files,
+ coalesce(origin.queue_input->'cleared_attachments',m.queue_input->'cleared_attachments','[]'::jsonb)
+ || COALESCE((SELECT jsonb_agg(` + publicAttachmentJSON + ` ORDER BY a.created_at,a.id) FROM session_attachments a
+ WHERE a.user_id=$1 AND a.session_id=coalesce(origin.session_id,m.session_id)
+ AND a.message_id=coalesce(origin.id,m.id)),'[]') AS attachments`
 const sessionDraftAttachments = `COALESCE((SELECT json_agg(` + publicAttachmentJSON + ` ORDER BY a.created_at,a.id) FROM session_attachments a WHERE a.user_id=bot_sessions.user_id AND a.session_id=bot_sessions.id AND a.message_id IS NULL),'[]') AS draft_attachments`
 
 func readAttachmentMeta(ctx context.Context, q querier, user, key string, lock bool) chatAttachment {
