@@ -206,7 +206,7 @@ export function LoginScreen({
               <button type="button" className="primary full-width" onClick={restartLogin} autoFocus>{t("返回工作台", "Back to workspace")}</button>
             </div>
           ) : <>
-          {(!options || options.some(option => option.type === "self")) && <form className="login-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+          {(!options || options.some(option => option.type === "self")) ? <form className="login-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
             {usePhone ? <PhoneNumberField label={t("手机号", "Phone number")} value={phone} disabled={!!busy} t={t} inputRef={identifierRef}
               onChange={value => { setPhone(value); resetCode(); }} /> : <label className="field"><span>{t("邮箱", "Email")}</span>
               <input ref={identifierRef} type="email" required autoComplete="email" value={email} disabled={!!busy} placeholder="you@example.com" onChange={(e) => { setEmail(e.target.value); resetCode(); }} />
@@ -228,7 +228,8 @@ export function LoginScreen({
             <button type="button" className="text-button login-method-switch" disabled={!!busy} onClick={() => { setUsePhone(!usePhone); resetCode(); }}>
               {usePhone ? t("邮箱登录", "Sign in with email") : t("手机号登录", "Sign in with phone")}
             </button>
-          </form>}
+          </form> : (feedback || (!dismissedCallback && !!callbackError)) &&
+            <p className="danger-text" role="alert">{t("登录失败，请重试。", "Sign-in failed. Please try again.")}</p>}
           {options?.filter(option => option.type !== "self").map(option => {
             const name = option.type === "apple" ? "Apple" : "Google";
             return <button key={option.provider_id} type="button" className="secondary full-width login-provider" disabled={!!busy}

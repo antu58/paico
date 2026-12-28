@@ -620,7 +620,19 @@ async function verify(page,shot) {
       const gap=await view.evaluate(v=>v.scrollHeight-v.clientHeight-v.scrollTop);
       assert.ok(gap<2,"gap below the current step: "+gap+"px");
     };
-    if(toolHistory)assert.equal(await loc(".tool-steps").count(),334);
+    let historyPage;
+    if(toolHistory) {
+      const ids=[];
+      for(const page of await loc(".chat-page").all()) {
+        await page.scrollIntoViewIfNeeded();
+        await page.locator(".tool-steps").first().waitFor();
+        const batch=await page.locator(".tool-steps").evaluateAll(rows=>rows.map(r=>r.dataset.messageId));
+        if(batch.includes("history30"))historyPage=page;
+        ids.push(...batch);
+      }
+      assert.deepEqual(ids,Array.from({length:334},(_,i)=>"history"+i));
+      await view.evaluate(v=>v.scrollTop=v.scrollHeight);
+    }
     messages.push(group);
     for(const [label,label_en] of labels) {
       const index=group.tool_steps.length;
@@ -628,7 +640,9 @@ async function verify(page,shot) {
       emit("message.created",{operation:index?"update":"insert"},group);
       await summary.filter({hasText:t("正在"+label+"…",label_en+"…")}).waitFor();
       await header("work");
-      assert.equal(await loc(".tool-steps").count(),toolHistory?335:1);
+      assert.equal(await summary.count(),1);
+      if(toolHistory)assert.ok(await loc(".chat-page [data-message-id]").count()<=160);
+      else assert.equal(await loc(".tool-steps").count(),1);
       assert.equal(await loc(".stream-thinking,.tool-steps li").count(),0);
       if(index===2){await shot("running");await end();}
       group.tool_steps[index].status="succeeded";
@@ -660,6 +674,7 @@ async function verify(page,shot) {
     await toggle.press("Enter");
     await summary.locator("li").waitFor({state:"detached"});
     if(toolHistory) {
+      await historyPage.scrollIntoViewIfNeeded();
       await msg("history30").scrollIntoViewIfNeeded();
       const top=(await msg("history30").boundingBox()).y;
       text.content+=t("确认后我会告诉你结果。"," I’ll let you know the result.");
@@ -677,7 +692,7 @@ async function verify(page,shot) {
     emit("message.created",{operation:"insert"},card);
     await msg("device").locator(".handoff-card").filter({hasText:t("执行中","Running")}).waitFor();
     await header();
-    assert.deepEqual(await loc(".chat-inner > [data-message-id]").evaluateAll(rows=>rows.slice(-4).map(r=>r.dataset.messageId)),
+    assert.deepEqual(await loc(".chat-inner > .chat-page > [data-message-id]").evaluateAll(rows=>rows.slice(-4).map(r=>r.dataset.messageId)),
       ["mine","tools","transition","device"]);
     assert.ok(await input.evaluate(el=>el===document.activeElement));
     await shot("dispatch");

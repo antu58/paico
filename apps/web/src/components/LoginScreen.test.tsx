@@ -390,6 +390,19 @@ describe("invitation wall", () => {
     expect(mock.beginLogin.mock.calls).toEqual([[providers[0]],[providers[1]]]);
   });
 
+  it.each(["callback","redirect"])("keeps a safe %s error visible with only third-party sign-in",async source=>{
+    const auth={...mock,loginOptions:async()=>[{type:"google" as const,provider_id:"workspace",authorize_url:"/oauth2/authorize"}]};
+    const error=new Error("provider detail");
+    await act(async()=>root.render(<LoginScreen auth={auth} login={mock.login} callbackError={source==="callback"?error:null}
+      lang="zh" language="zh" setLanguage={vi.fn()}/>));
+    if(source==="redirect") {
+      mock.beginLogin.mockRejectedValueOnce(error);
+      await click("使用 Google 登录");
+    }
+    expect(host.querySelector("input")).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("登录失败，请重试。");
+  });
+
   it("only shows the hint after identity verification and keeps wrong codes editable", async () => {
     history.replaceState({}, "", "/?invite=aBc%2023456");
     takeLoginInvite();

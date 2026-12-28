@@ -422,6 +422,7 @@ describe("managed host", () => {
 
 describe("remote browser silent SSO", () => {
   const origin = "https://skiff.example.test";
+  const options = "/oauth2/login-options?client_id=skiff-client&redirect_uri="+encodeURIComponent(origin+"/skiff/callback");
   const tokenKey = "skiff.auth.session";
   const signedOutKey = "skiff.auth.signed-out";
   let stopRefresh: (()=>void) | undefined;
@@ -448,6 +449,7 @@ describe("remote browser silent SSO", () => {
     vi.stubGlobal("location", page);
     vi.stubGlobal("history", { replaceState: vi.fn((_state: object, _title: string, path: string) => { page.href = gateway + path; }) });
     const fetcher = vi.fn(async (path: string, init: RequestInit) => {
+      if (path === options) return Response.json({login_options:[{type:"self",provider_id:"self"}]});
       if (path === "/oauth2/token") return Response.json({access_token:"sso-access",refresh_token:"sso-refresh",expires_in:900});
       if (path === "/api/logout") return Response.json({});
       expect((init.headers as Record<string,string>).Authorization).toMatch(/^Bearer (sso-access|initial-access)$/);
@@ -532,11 +534,13 @@ describe("remote browser silent SSO", () => {
     await callback(params);
     expectLogin();
     expect(page.href).toBe(origin + "/skiff/");
+    expect(host.querySelector(".login-screen input[type=email]")).not.toBeNull();
+    expect(fetcher.mock.calls.map(([path])=>path)).toEqual([options]);
     await callback(params);
     expectLogin();
     expect(page.href).toBe(origin + "/skiff/");
     expect(page.assign).toHaveBeenCalledOnce();
-    expect(fetcher).not.toHaveBeenCalled();
+    expect(fetcher.mock.calls.map(([path])=>path)).toEqual([options,options]);
   });
 
   it("does not hide real callback errors or retry authorization before showing them", async () => {
@@ -1173,7 +1177,8 @@ describe("member sidebar navigation", () => {
     await render();
     const count=storedSessions().length;
     for(const row of host.querySelectorAll("button.sidebar-pai-main")){
-      expect(row.parentElement?.querySelectorAll(":scope > button")).toHaveLength(1);
+      expect(row.parentElement?.querySelectorAll(":scope > button:not(.session-more)")).toHaveLength(1);
+      expect(row.parentElement?.querySelectorAll(":scope > button.session-more[aria-label]")).toHaveLength(1);
       expect(row.getAttribute("aria-description")).toBe("主会话");
     }
     expect(host.querySelector(".context-sidebar .sidebar-member-details-button,.sidebar-compose,.session-tab-close")).toBeNull();
@@ -1639,6 +1644,10 @@ describe("workspace title bar", () => {
     expect(document.querySelector('[aria-label="打开话题 Dev running"] [data-status="running"]')).toBeTruthy();
     await click(document.querySelector<HTMLButtonElement>('.all-session-row.selected .topic-more')!);
     await click(document.querySelector<HTMLButtonElement>(".agent-menu .danger")!);
+    const confirm=document.querySelector(".session-cache-dialog")!;
+    expect(confirm.textContent).toContain("Dev previous");
+    expect(tab("Dev previous")).toBeDefined();
+    await click(confirm.querySelector<HTMLButtonElement>("button.danger")!);
     expect(tab("Dev previous")).toBeUndefined();
     expect(selected()).not.toBe("Dev previous");
     await click([...document.querySelectorAll<HTMLButtonElement>(".bot-panel .tabs button")].find(b => b.textContent === "信息")!);

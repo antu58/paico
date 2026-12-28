@@ -29,12 +29,13 @@ export function ChatHistory({rows,children,anchor}:Props & {anchor?:string}) {
   const pages=[];
   // A fetch prepends 48 messages. Align groups to conversation positions so
   // even a short final page cannot change the identity of the visible tail.
-  const offset=((rows[0]?.position ?? 1)-1)%12;
+  const first=(rows[0]?.position ?? 1)-1;
   for(let start=0;start<rows.length;){
-    const end=Math.min(rows.length,start+12-(start===0?offset:0));
+    const position=first+start;
+    const end=Math.min(rows.length,start+12-position%12);
     const page=rows.slice(start,end);
     const keep=start<48 || end>rows.length-18 || !!anchor && page.some(m=>m.message_id===anchor);
-    pages.push(<Page key={page[0].client_message_id ?? page[0].message_id} keep={keep} rows={page}>{children}</Page>);
+    pages.push(<Page key={Math.floor(position/12)} keep={keep} rows={page}>{children}</Page>);
     start=end;
   }
   return pages;
