@@ -228,23 +228,22 @@ export function requestAgent(target: URL, proxy?: string) {
 export function proxyEnvironment(
   proxy?: string,
   directHosts: string[] = [],
+  inherited: NodeJS.ProcessEnv = {},
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
-  for (const key of [
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "ALL_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "all_proxy",
-  ])
-    env[key] = proxy || "";
+  const http = inherited.HTTP_PROXY || inherited.http_proxy;
+  const https = inherited.HTTPS_PROXY || inherited.https_proxy;
+  const all = inherited.ALL_PROXY || inherited.all_proxy;
+  env.HTTP_PROXY = env.http_proxy = proxy || http || all || https || "";
+  env.HTTPS_PROXY = env.https_proxy = proxy || https || all || http || "";
+  env.ALL_PROXY = env.all_proxy = proxy || all || https || http || "";
   env.NO_PROXY = env.no_proxy = [
     ...new Set([
       "localhost",
       "127.0.0.1",
       "::1",
       ...directHosts.map((host) => host.replace(/^\[|\]$/g, "")),
+      ...[inherited.NO_PROXY, inherited.no_proxy].join(",").split(/[,\s]+/).filter(Boolean),
     ]),
   ].join(",");
   return env;
