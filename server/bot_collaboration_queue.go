@@ -469,6 +469,12 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 				visible = exists(ctx, t, ownerReceiptConclusion, j.User, j.Bot, j.Session, j.Turn, j.Actor.Subject, j.ID)
 			}
 		}
+		// A review that asked the owner delivers the question itself. Only the
+		// owner's subsequent receipt can carry the conclusion.
+		if visible && j.Kind == "receipt" && j.From == "pai" {
+			visible = !exists(ctx, t, `SELECT FROM decisions WHERE user_id=$1 AND session_id=$2 AND task_id=$3
+ AND turn_id=$4 AND kind='task-question'`, j.User, j.Session, j.Task, j.Turn)
+		}
 		if !visible {
 			reply.Text = ""
 			reply.Thinking = ""

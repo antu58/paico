@@ -121,7 +121,8 @@ def run(f):
     def pending():
         questions = [m for m in f.messages(origin) if m.get('question_card')]
         require(len(questions) <= 1, '原话题出现额外拍板卡')
-        return questions[0] if questions else None
+        # A frozen projection cannot enable the buttons when the receipt finishes later.
+        return questions[0] if questions and not f.state(origin)['active_turn_id'] else None
 
     row = f.until(pending, '核对完成后未收到原任务选择卡')
     task = first['task_id']

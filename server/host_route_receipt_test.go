@@ -176,6 +176,7 @@ func TestHostReceiptTask(t *testing.T) {
  if(!results.length && task)return call("cards.send",{to:"owner",task_id:task.task_id,description:"选哪个？",options:["A","B"]})`, "")
 				var q string
 				must(f.a.db.QueryRow("SELECT id FROM decisions WHERE task_id=$1 AND status='pending'", j.Task).Scan(&q))
+				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' AND btrim(content)<>'' AND id<>$3)", f.origin, r.Turn, q)
 				api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
 				answer := map[string]string{"task_id": j.Task, "question_id": q, "activity_id": q, "worker_id": q, "option_id": "choice-1"}
 				api.call(f.a.answerWorkerDecision, "POST", f.origin, string(mustJSON(answer)), "", 200)
