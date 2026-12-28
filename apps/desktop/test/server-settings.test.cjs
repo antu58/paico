@@ -83,6 +83,15 @@ test("system proxy selection, direct fallback, and loopback bypass",async()=>{
  assert.equal(proxyEnvironment("http://127.0.0.1:7890/",["lan.example"]).NO_PROXY,"localhost,127.0.0.1,::1,lan.example");
 });
 
+test("runner merges both bypass lists and keeps protocol-specific proxy settings",()=>{
+ const env=proxyEnvironment(undefined,["gateway.example"],{HTTP_PROXY:"http://localhost:7001",all_proxy:"http://localhost:7002",
+  NO_PROXY:"skip.example",no_proxy:"second.example",SKIFF_TOKEN:"fixture"});
+ assert.equal(env.HTTP_PROXY,"http://localhost:7001");
+ assert.equal(env.HTTPS_PROXY,"http://localhost:7002");
+ assert.equal(env.NO_PROXY,"localhost,127.0.0.1,::1,gateway.example,skip.example,second.example");
+ assert.equal(env.SKIFF_TOKEN,undefined);
+});
+
 test("Chromium proxyRules normalize URL paths and SOCKS aliases without changing Node proxy schemes", () => {
  const expectedSchemes = {
   http: "http", https: "https", socks: "socks5", socks4: "socks4", socks5: "socks5", socks5h: "socks5",

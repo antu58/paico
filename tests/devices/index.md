@@ -23,7 +23,7 @@
 
 设备答复与续跑对账（独占 PostgreSQL）：`go test -race -count=1 ./server -run '^Test(WorkerDecisionConversationLifecycle|ReauditWorkerReconcile|ReauditStartupWorkerReconcile|ReauditDurableNodeACKAndTerminalResult|DispatchTaskOfflineResumeCancel)$'`。
 
-托管 Pi 联网在 Node 24 下执行 `npm ci --prefix runtime/bot-runtime --ignore-scripts`、`go test -race ./packages/host ./node-runner ./server -run '^TestPiWeb'` 和 `node --test runtime/bot-runtime/{host-pi,web,managed-web}.test.mjs`。
+托管 Pi 联网在 Node 24 下执行 `npm ci --prefix runtime/bot-runtime --ignore-scripts`、`go test -race ./packages/host ./node-runner ./server -run '^Test(PiWeb|AgentProxyEnvironment)'` 和 `node --test runtime/bot-runtime/{host-pi,web,managed-web}.test.mjs`。桌面代理用 `npm --prefix apps/desktop run build && node --test apps/desktop/test/{server-settings,runner-config-ipc}.test.cjs`。
 
 ## 专属前置
 

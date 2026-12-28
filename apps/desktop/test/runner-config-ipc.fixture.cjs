@@ -19,13 +19,12 @@ Notification.isSupported=()=>false; // Never display a real OS notification from
 const proxy="http://127.0.0.1:12345";
 const serverSettings=require("../dist/server-settings");
 const resolveProxy=serverSettings.resolveProxy;
-const proxyTargets=[];
-// Simulate a system-proxy lookup failure for Gemini and a usable proxy for
-// OpenAI. No external network request is made by this fixture.
+Object.assign(process.env,{HTTP_PROXY:"http://localhost:7001",HTTPS_PROXY:"",https_proxy:"http://localhost:7002",
+  ALL_PROXY:"http://localhost:7003",NO_PROXY:"skip.example",no_proxy:"skip.example"});
+// After the first launch, use a reachable system proxy. No external request is made.
 serverSettings.resolveProxy=async(settings,url,...args)=>{
-  proxyTargets.push(url);
   if(url==="https://generativelanguage.googleapis.com/")throw Error("PAC unavailable");
-  if(url==="https://api.openai.com/")return proxy;
+  if(url==="https://api.openai.com/")return configurations.length?proxy:undefined;
   return resolveProxy(settings,url,...args);
 };
 let child;
@@ -78,6 +77,10 @@ async function check(window){
   await invoke("configureRunner",{server:connection.baseUrl,user_id:"a".repeat(32),token:"fixture",agents});
   await invoke("startRunner");
   assert.equal(configurations.length,1);
+  for(const [key,port] of [["HTTP_PROXY",7001],["HTTPS_PROXY",7002],["ALL_PROXY",7003]]){
+    assert.equal(environments[0][key],"http://localhost:"+port);
+    assert.equal(environments[0][key.toLowerCase()],environments[0][key]);
+  }
   const config=configurations[0];
   assert.equal(config.node_id,"fixture-node");
   assert.equal(Object.hasOwn(config,"allowed_repos"),false);
@@ -164,7 +167,7 @@ async function check(window){
   const emptySelectionConfig=scoped("runner-config.json");
   const environment=environments.at(-1);
   for(const key of ["HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","http_proxy","https_proxy","all_proxy"])assert.equal(environment[key],proxy);
-  assert.equal(environment.NO_PROXY,"localhost,127.0.0.1,::1");
+  assert.equal(environment.NO_PROXY,"localhost,127.0.0.1,::1,skip.example");
   assert.equal(environment.no_proxy,environment.NO_PROXY);
   assert.equal(environment.OPENAI_API_KEY,undefined);
   assert.equal(environment.CODEX_HOME,join(config.state_dir,"cli-home",".codex"));

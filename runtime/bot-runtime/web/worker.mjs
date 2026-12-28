@@ -2,7 +2,8 @@ import { fields } from "./extension.mjs";
 import { publicFetch, publicURL } from "./network.mjs";
 
 process.on("disconnect",()=>process.exit());
-globalThis.fetch=process.argv[2]==="--tenant"?(url,init)=>publicFetch(url,init,null):publicFetch;
+const mode=process.argv[2];
+globalThis.fetch=(url,init)=>publicFetch(url,init,mode==="--tenant"?null:undefined,mode==="--local");
 const {default:install}=await import("pi-web-access/dist/index.js");
 const tools=new Map(),credentials=new Set();
 install({

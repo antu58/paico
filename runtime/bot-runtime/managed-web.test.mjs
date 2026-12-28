@@ -18,7 +18,7 @@ test("managed Pi loads only the two web tools and follows a search result throug
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   const cert=join(dir,"fixture.pem");
   const key=execFileSync("openssl",["req","-x509","-newkey","rsa:2048","-nodes","-subj","/CN=article.example",
-    "-addext","subjectAltName=DNS:mcp.exa.ai,DNS:article.example,DNS:github.com","-days","1","-out",cert,"-keyout","-"],{stdio:["ignore","pipe","ignore"]});
+    "-addext","subjectAltName=DNS:mcp.exa.ai,DNS:article.example,DNS:tun.example,DNS:github.com","-days","1","-out",cert,"-keyout","-"],{stdio:["ignore","pipe","ignore"]});
   const requests=[],tunnels=[];
   const tls=https({key,cert:readFileSync(cert)},async(req,res)=>{
     assert.equal(req.headers.authorization,undefined);
@@ -56,20 +56,48 @@ test("managed Pi loads only the two web tools and follows a search result throug
   });
   proxy.listen(0,"127.0.0.1");await once(proxy,"listening");
   t.after(()=>proxy.close());
+  const proxyURL="http://127.0.0.1:"+proxy.address().port;
+  tls.listen(0,"127.0.0.1");await once(tls,"listening");
+  t.after(()=>tls.close());
   // Test-only DNS and CA. No external resolver or provider is contacted.
   const dns=join(dir,"dns.mjs"),hook=join(dir,"proxy.mjs"),runner=join(dir,"node");
-  writeFileSync(dns,`import dns from "node:dns/promises";import{syncBuiltinESMExports}from"node:module";
-    dns.lookup=async(host,opts)=>{if(host!=="mcp.exa.ai"&&host!=="article.example")throw Error(host);return [{address:"93.184.216.34",family:4}]};
+  writeFileSync(dns,`import dns from "node:dns/promises";import tls from "node:tls";import{syncBuiltinESMExports}from"node:module";
+    dns.lookup=async host=>{
+      if(host!=="tun.example")throw Error("ENOTFOUND");
+      return [{address:"198.18.0.42",family:4}];
+    };
+    const connect=tls.connect;
+    tls.connect=opts=>{
+      if(opts.socket)return connect(opts);
+      if(opts.host!=="198.18.0.42"||opts.servername!=="tun.example")throw Error("unexpected direct connection");
+      return connect({...opts,host:"127.0.0.1",port:${tls.address().port}});
+    };
     syncBuiltinESMExports();`);
   writeFileSync(hook,`import cp from "node:child_process";import{syncBuiltinESMExports}from"node:module";
     const fork=cp.fork;
     cp.fork=(file,args,opts)=>{
       opts.env.NODE_EXTRA_CA_CERTS=${JSON.stringify(cert)};
-      opts.env.HTTPS_PROXY="http://127.0.0.1:${proxy.address().port}";
       if(!args.includes("--tenant"))opts.execArgv.push("--allow-fs-read="+${JSON.stringify(dns)},"--import",${JSON.stringify(dns)});
       return fork(file,args,opts);
     };syncBuiltinESMExports();`);
   writeFileSync(runner,`#!/bin/sh\nexec "${process.execPath}" --import "${hook}" "$@"\n`,{mode:0o700});
+  async function managed(tool,args,env,...flags){
+    const c=spawn(runner,[join(root,"web/managed.mjs"),...flags],{env});
+    c.stdin.end(JSON.stringify({tool,args}));
+    return JSON.parse(await text(c.stdout));
+  }
+  const tenant=(tool,args)=>managed(tool,args,{HTTPS_PROXY:proxyURL},"--tenant");
+  for(const [target,env] of [
+    [url,{all_proxy:"http://localhost:"+proxy.address().port}],
+    ["https://tun.example/story",{https_proxy:proxyURL,no_proxy:"tun.example"}]
+  ]){
+    const reply=await managed("fetch_content",{url:target},env);
+    assert.equal(reply.ok,true,JSON.stringify(reply));
+    assert.match(reply.result,/Retrieved article text/);
+  }
+  assert.deepEqual(await managed("fetch_content",{url:"https://article.example/metadata"},{HTTPS_PROXY:proxyURL}),{ok:false,code:"redirect"});
+  assert.deepEqual(requests.splice(0),["article.example","tun.example","article.example"]);
+  assert.deepEqual(tunnels.splice(0),["article.example:443","article.example:443"]);
   let count=0;
   const server=createServer(async(req,res)=>{
     const {tools,messages}=JSON.parse(await text(req));
@@ -94,19 +122,15 @@ test("managed Pi loads only the two web tools and follows a search result throug
   writeFileSync(join(dir,"models.json"),JSON.stringify({providers:{fixture:provider}}));
   const child=spawn(pi,["--offline","--no-session","--no-extensions","--no-mcp","--no-skills","--no-context-files","--no-approve",
     "--extension",join(root,"web/device.mjs"),"--tools","web_search,fetch_content","--provider","fixture","--model","test","--mode","json","--print","test"],
-    {cwd:dir,env:{HOME:dir,PI_CODING_AGENT_DIR:dir,PAICO_WEB_NODE:runner,PATH:process.env.PATH},timeout:25000});
+    {cwd:dir,env:{HOME:dir,PI_CODING_AGENT_DIR:dir,PAICO_WEB_NODE:runner,PATH:process.env.PATH,
+      http_proxy:proxyURL,no_proxy:"127.0.0.1"},timeout:25000});
   t.after(()=>child.kill());
   child.stdin.end();
   const [out,err,[code]]=await Promise.all([text(child.stdout),text(child.stderr),once(child,"exit")]);
   assert.equal(code,0,err+out.slice(-500));
   assert.equal(count,3);
   assert.deepEqual(requests,["mcp.exa.ai","article.example"]);
-  assert.deepEqual(tunnels,["93.184.216.34:443","93.184.216.34:443"]);
-  async function tenant(tool,args){
-    const c=spawn(runner,[join(root,"web/managed.mjs"),"--tenant"],{env:{HTTPS_PROXY:"http://127.0.0.1:"+proxy.address().port}});
-    c.stdin.end(JSON.stringify({tool,args}));
-    return JSON.parse(await text(c.stdout));
-  }
+  assert.deepEqual(tunnels.splice(0),["mcp.exa.ai:443","article.example:443"]);
   for(const [tool,args] of [["web_search",{query:"news"}],["fetch_content",{url}]]){
     const result=await tenant(tool,args);
     assert.doesNotMatch(result.result,/get_search_content|responseId/);
@@ -120,11 +144,11 @@ test("managed Pi loads only the two web tools and follows a search result throug
   assert.doesNotMatch(post.result,/Later reply/);
   for(const [args,code] of [
     [{url,forceClone:true},"arguments"],[{url:"file:///etc/passwd"},"policy"],[{url:"https://localhost"},"policy"],
-    [{url:"https://10.1.2.3"},"policy"],[{url:"https://article.example/loopback"},"redirect"],
+    [{url:"https://10.1.2.3"},"policy"],[{url:"https://198.18.0.42"},"policy"],[{url:"https://article.example/loopback"},"redirect"],
     [{url:"https://article.example/metadata"},"redirect"],[{url:issue.replace("71129","2")},"parse"],
     [{url:issue.replace("71129","3")},"parse"],[{url:issue.replace("71129","4")},"redirect"],
     [{url:"https://github.com/openai/codex"},"plugin"]
   ])assert.deepEqual(await tenant("fetch_content",args),{ok:false,code});
-  assert.deepEqual(tunnels.slice(2),["mcp.exa.ai:443","article.example:443","github.com:443","article.example:443",
+  assert.deepEqual(tunnels,["mcp.exa.ai:443","article.example:443","github.com:443","article.example:443",
     "article.example:443","github.com:443","github.com:443","github.com:443"]);
 });

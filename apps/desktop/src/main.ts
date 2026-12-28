@@ -112,12 +112,6 @@ const proxyFor = (url: string) =>
 const providerProxy = async () =>
   await proxyFor("https://generativelanguage.googleapis.com/").catch(()=>undefined)
     || await proxyFor("https://api.openai.com/").catch(()=>undefined);
-function runnerProxy(proxy?:string,directHosts:string[]=[]){
-  if (proxy || connection.proxyMode !== "system") return proxyEnvironment(proxy,directHosts);
-  const env=process.env;
-  const fallback=env.HTTPS_PROXY||env.https_proxy||env.ALL_PROXY||env.all_proxy||env.HTTP_PROXY||env.http_proxy;
-  return proxyEnvironment(fallback,[...directHosts,...(env.NO_PROXY||env.no_proxy||"").split(",").filter(Boolean)]);
-}
 async function applyProxy() {
   await desktopSession().setProxy({ mode: "system" });
   // Reapply the latest configuration before resolving or opening connections.
@@ -359,7 +353,7 @@ async function startRunner() {
   if (quitting || runnerConfig !== activeConfig || runner || !profile || activeConfig.token !== authStore.publicSession()?.token) return status();
   runner = await openRunner(app.getPath("userData"), runnerBinary(), configPath, {
     ...runnerEnvironment(process.env, profile.home),
-    ...runnerProxy(proxy, directHosts),
+    ...proxyEnvironment(proxy, directHosts, connection.proxyMode === "system" ? process.env : undefined),
     SKIFF_TOKEN: activeConfig.token,
     SKIFF_RECEIVED_DIR: currentReceiveDir(),
     SKIFF_VNC_ADDR: process.env.SKIFF_VNC_ADDR || "127.0.0.1:5900",

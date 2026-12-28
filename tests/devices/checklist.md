@@ -1,5 +1,6 @@
 # 设备节点、托管智能体、原生执行与本机密钥 · 共通清单
 
+- [自动] #1022 `web.test.mjs`、`managed-web.test.mjs` 和 `TestAgentProxyEnvironment` 验证本机托管 Pi 通过代理按域名建隧道，直连仅对公网域名的 DNS 应答放行 `198.18.0.0/15`。字面保留地址、内网、元数据、混合私网应答、越界凭据与跳转仍拒绝。桌面 `server-settings.test.cjs` 和 `runner-config-ipc.test.cjs` 核对分协议代理和 `NO_PROXY`。
 - [自动] #1007 `TestPiWebGuard` 核对可选搜索实现只接收获准的公开查询，未签发、私有记忆及转义后的密钥均在本地拦截，结果原样回读。
 - [自动] #1008 `managed-web.test.mjs` 经隔离 HTTPS 代理读取 GitHub Issue 原帖正文与发布日期，缺失或错配元数据、内网地址、跨源跳转、文件及克隆请求均拒绝。错误只向宿主提供固定分类。
 - [自动] #999 托管 Pi 新旧槽位、工具箱登录与设备执行共用只读联网扩展。主人和定时轮按授权调用 web_search、fetch_content，拒绝未授权来源、文件、克隆、混合 DNS 和跳往回环或元数据的重定向。见 `TestPiWeb`、`TestPiWebGuard`、`TestPiWebPolicy` 和 `node --test runtime/bot-runtime/{host-pi,web,managed-web}.test.mjs`。
