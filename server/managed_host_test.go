@@ -428,7 +428,7 @@ func managedLoop(t *testing.T, independent bool) {
 			if in.Message != "dispatch 中文周报" {
 				return "done", nil
 			}
-			if !independent && (d.Soul != persona+"\n" || !strings.Contains(string(d.Profile), "简明答疑")) {
+			if !independent && (d.Soul != persona+"\n" || strings.Contains(string(d.Profile), "友好回应") || !strings.Contains(string(d.Profile), "简明答疑")) {
 				t.Errorf("%s: stale next-turn profile", engine)
 			}
 			v, err := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", OperationID: digest(d.MessageID), Args: mustJSON(map[string]any{"node_id": target, "task": "check files", "need_callback": false})})
