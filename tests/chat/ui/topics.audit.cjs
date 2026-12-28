@@ -215,7 +215,10 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     if(history)return await history.verify(page,emit,shot);
     if(transfer){
       if(mobile)await heading.tap();
-      return await transfer.verify({page,create,emit,shot,writes,selected,mainTab,topics,desktop:app && browser,out});
+      page.on("console",entry=>{if(entry.type()==="error")unexpected.push(entry.text());});
+      await transfer.verify({page,create,emit,shot,writes,selected,mainTab,topics,desktop:app && browser,out});
+      assert.deepEqual(unexpected,[]);
+      return;
     }
     if(palette) {
       assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);

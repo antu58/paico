@@ -28,6 +28,6 @@
 
 ## 注册策略与邀请码
 
-- [自动] 在一次性 PostgreSQL、Redis、NATS 上运行 Identity 的 `TestRegistrationPolicy`、`TestInvite` 和第三方登录用例。覆盖首次环境默认、保存后跨实例生效、旧账号免扣、未注册先验身份、错码重填、限流、过期、并发抢最后一次、收紧到零和永久作废。由 000012 升级 000013 后原账号可登录。
+- [自动] 在一次性 PostgreSQL、Redis、NATS 上运行 Identity 的 `TestRegistrationPolicyFallbackPersistenceAndAuthorization`、`TestInviteRaceLastSlotAndTicketReplay` 等注册、邀请码与第三方登录用例。覆盖首次环境默认、保存后跨实例生效、旧账号免扣、未注册先验身份、错码重填、限流、过期、并发抢最后一次、收紧到零和永久作废。由 000012 升级 000013 后原账号可登录。
 - [自动] `TestIdentityRegistrationBoundary` 核对 Core 不接管身份和运营入口。用 `tests/auth/api/invite_gateway_test.go` 在隔离网关验证注册策略、邀请码、使用明细、个人码和激活原样到达 Identity，保留 Cookie、Bearer 和 Retry-After，匿名运营页和私有资源均为 404。核对正式客户端允许已启用的 Google、Apple 和本地登录，CLI 保持本地登录。用 `serviceWorker.test.ts` 确认离线缓存不收录邀请链接和激活凭证。
 - [实拍复核] `tests/auth/ui/invite-registration.audit.cjs`、`InviteRegistrationTests/testScreens` 和 `InviteRegistrationUiTest#login`、`InviteRegistrationUiTest#account`。从邀请链接进入四端，老账号直登，新账号验证后才见预填框。输错可重填，429 按返回秒数提示，过期或取消可重新登录，成功只换一次授权。账号中心无名额且无记录时隐藏，有名额时按需领码、复制码或链接、核对使用记录。停用、收紧、用尽或作废后只读，切号不残留。

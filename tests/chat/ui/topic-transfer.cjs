@@ -29,12 +29,29 @@ module.exports = function transfer({main,message,bot,workers,split,now}) {
     const update=(session,id)=>emit("message.created",id,{operation:"update",session_id:session.id,role:"assistant"});
     workers.push(worker);
     main.runtime_activity=count(1);
-    main.messages=[message("photo",{role:"user",attachments,content:"请让设备核对灯光预算，把这件事拆成话题。"}),
+    const request=["请让设备核对灯光预算，把这件事拆成话题。","", "现场复核清单", "展柜灯", "展墙灯", "入口灯", "安全照明", "人工费", "备用金", "按区域核价"].join("\n");
+    main.messages=[message("photo",{role:"user",attachments,content:request}),
+      message("plan",{content:"### 预算复核\n\n我会比对 **展柜灯** 和展墙报价。",activity_turn_id:"review"}),
+      message("tools",{role:"system",content:"",activity_turn_id:"review",tool_steps:[
+        {id:"one",label:"搜索记忆",label_en:"Searching memory",status:"succeeded"},
+        {id:"two",label:"读取技能",label_en:"Reading a skill",status:"succeeded"}]}),
       message("source-run",{content:"",task_card:card}),main.messages.at(-1)];
     update(main,"photo");
     const running=loc(".session-runtime").filter({hasText:"设备运行中"});
     await running.waitFor();
     await loc("#message-photo img").evaluate(img=>img.decode());
+    const reader=loc(".message-reader"), toggle=loc(".tool-steps button");
+    await loc("#message-photo .read-message").click();
+    await reader.getByText("按区域核价",{exact:false}).first().waitFor();
+    await page.keyboard.press("Escape");
+    await reader.waitFor({state:"detached"});
+    assert.equal(await loc("#message-plan .reply-markdown h3").innerText(),"预算复核");
+    assert.equal(await toggle.innerText(),"已完成 2 步");
+    assert.equal(await loc(".tool-steps li").count(),0);
+    await toggle.click();
+    assert.deepEqual(await loc(".tool-steps li").allTextContents(),["已完成 · 搜索记忆","已完成 · 读取技能"]);
+    await toggle.click();
+    await create.scrollIntoViewIfNeeded();
     await shot("pending");
     await create.click();
     await loc("#message-summary .topic-context").waitFor();
