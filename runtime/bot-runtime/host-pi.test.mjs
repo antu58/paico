@@ -299,12 +299,14 @@ test('public prose streams before completion without exposing wrapped tools',asy
 });
 
 test('Pi suppresses hidden or redacted events, messages and text blocks',async()=>{
-  const {piDelta}=await import('./public.mjs');
+  const {PublicReply}=await import('./public.mjs');
   for(const flag of ['hidden','redacted'])for(const level of ['event','partial','block']){
     const block={type:'text',text:'PRIVATE'}, partial={role:'assistant',content:[block]};
     const event={type:'text_delta',partial,contentIndex:0,delta:block.text};
     ({event,partial,block})[level][flag]=true;
-    assert.equal(piDelta(event),undefined);
+    const reply=new PublicReply(()=>assert.fail('private delta'));
+    reply.piDelta(event);
+    assert.equal(reply.allows(block.text),false);
   }
 });
 

@@ -1,6 +1,6 @@
 // Private stdio adapter. The parent supplies a pinned managed executable;
 // neither the prompt nor a tool response can contribute process arguments.
-import {maxAnswer,piDelta,publicStream} from './public.mjs';
+import {maxAnswer,PublicReply,visible} from './public.mjs';
 import catalog from './actions/catalog.json' with {type:'json'};
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -154,10 +154,9 @@ function count(input,output,cached=0,extra=0){
 }
 
 const maxFrame=2<<20;
-const visible=item=>!item.hidden&&!item.redacted&&(!item.phase||item.phase==='final_answer');
 
 // Never publish partial or wrapped tool requests as answers.
-function piText(row){
+function piText(row,reply){
   const m=row.message;
   if(row.type?.startsWith('tool_')||row.assistantMessageEvent?.type?.startsWith('toolcall')||
      m?.content?.some?.(b=>b.type==='toolCall'||b.type==='tool_use'))throw new Failure('CLI_ACTION_DENIED');
@@ -166,25 +165,31 @@ function piText(row){
   // Pi RPC omits message and partial on updates. Bind its compact delta
   // to the open assistant message and the exact text block index.
   const e=row.assistantMessageEvent;
-  if(row.type==='message_start')piBlock=m?.role==='assistant'&&visible(m)?-1:undefined;
-  if(row.type==='message_end')piBlock=undefined;
-  if(row.type==='message_update'&&e){
+  if(row.type==='message_start')reply.pi=m?.role==='assistant'?{id:m.id??Symbol()}:undefined;
+  const id=reply.pi?.id??m?.id;
+  const show=m?.role==='assistant'?reply.item(id,m,row):!m&&reply.pi&&reply.item(id,row);
+  if(row.type==='message_update'&&e&&show){
     const i=e.contentIndex;
-    if(m?.role==='assistant'&&visible(m))progress(piDelta(e));
-    else if(!m&&!e.partial&&piBlock!==undefined&&Number.isInteger(i)&&i>=0){
-      if(e.type==='text_start'&&visible(e))piBlock=i;
-      else if(e.type==='text_delta'&&i===piBlock&&visible(e))progress(e.delta);
-      else if(i===piBlock)piBlock=-1;
+    if(m)reply.piDelta(e);
+    else if(!e.partial&&Number.isInteger(i)&&i>=0){
+      const block=reply.pi.block;
+      if(e.type==='text_start')reply.pi.block={index:i,show:visible(e)};
+      else if(i===block?.index){
+        if(e.type==='text_delta')reply.delta(e.delta,block.show&&visible(e));
+        else reply.pi.block=undefined;
+      }
     }
   }
   if(row.type!=='message_end'||m?.role!=='assistant')return;
+  reply.pi=undefined;
   if(m.usage){
     const {input,output,cacheRead=0,cacheWrite=0}=m.usage;
     if(Number.isSafeInteger(cacheWrite)&&cacheWrite>=0)count(input,output,cacheRead,cacheRead+cacheWrite);
   }
-  if(!visible(m)||m.stopReason!=='stop'||m.errorMessage||m.error)throw incomplete('turn_failed',m.errorMessage);
-  const text=m.content.filter(b=>b.type==='text'&&!b.hidden&&!b.redacted&&typeof b.text==='string').map(b=>b.text).join('');
-  if(!text.trim()){
+  if(m.stopReason!=='stop'||m.errorMessage||m.error)throw incomplete('turn_failed',m.errorMessage);
+  if(!show)return;
+  const text=m.content.filter(b=>b.type==='text'&&visible(b)&&typeof b.text==='string').map(b=>b.text).join('');
+  if(!text.trim()||!reply.allows(text)){
     diagnostics.reason='missing_answer';
     throw new Failure('EMPTY_REPLY');
   }
@@ -219,7 +224,7 @@ function piSession(executable,commandLine){
     return r.data;
   }
   return {
-    async infer(message,images){
+    async infer(message,images,reply){
       cli.echoBytes=0;
       if(seq)await command('new_session');
       if(images.length){
@@ -242,7 +247,7 @@ function piSession(executable,commandLine){
           return text;
         }
         if(row.type==='response')throw incomplete('rpc_error');
-        const answer=piText(row);
+        const answer=piText(row,reply);
         if(!answer)continue;
         if(text)throw incomplete('duplicate_item');
         text=answer;
@@ -342,7 +347,7 @@ function incomplete(reason,error){
 
 // exec JSONL only reports completed items. A private, ephemeral app-server
 // thread gives us typed deltas without reading a CLI transcript.
-async function codexStream(executable,command,model,prompt,images){
+async function codexStream(executable,command,model,prompt,images,reply){
   const {child,rows,close}=startCLI(executable,command);
   const send=(id,method,params)=>child.stdin.write(JSON.stringify({id,method,params})+'\n');
   let threadId,turnId,active,answer;
@@ -378,22 +383,25 @@ async function codexStream(executable,command,model,prompt,images){
         if(['userMessage','reasoning'].includes(item?.type))continue;
         if(item?.type!=='agentMessage')throw new Failure('CLI_ACTION_DENIED');
         if(typeof item.id!=='string'||!item.id.trim())throw incomplete('invalid_frame');
-        const show=visible(item)&&visible(p);
-        if(method==='item/started'){
-          if(active||answer!==undefined)throw incomplete('duplicate_item');
-          active={id:item.id,show};
+        if(!reply.item(item.id,item,p,row)){
+          if(active===item.id)active=undefined;
           continue;
         }
-        if(!show&&active?.id!==item.id)continue;
-        if(active&&active.id!==item.id)throw incomplete('item_mismatch');
-        const hidden=!show||active?.show===false;
-        active=undefined;
-        if(hidden)continue;
+        if(method==='item/started'){
+          if(active||answer!==undefined)throw incomplete('duplicate_item');
+          active=item.id;
+          continue;
+        }
+        if(active&&active!==item.id)throw incomplete('item_mismatch');
         if(answer!==undefined)throw incomplete('duplicate_item');
         if(typeof item.text!=='string')throw incomplete('missing_answer');
         if(Buffer.byteLength(item.text)>=maxAnswer)throw incomplete('answer_too_large');
-        answer=item.text;
-      }else if(method==='item/agentMessage/delta'&&active?.show&&p.itemId===active.id&&visible(p))progress(p.delta);
+        if(reply.allows(item.text))answer=item.text;
+        active=undefined;
+      }else if(method==='item/agentMessage/delta'&&p.itemId){
+        if(active===p.itemId)reply.delta(p.delta,visible(p)&&visible(row));
+        else reply.item(p.itemId,p,row);
+      }
     }
   }finally{
     await close();
@@ -406,7 +414,7 @@ async function codexStream(executable,command,model,prompt,images){
 const nativeItems=new Set(['command_execution','file_change','mcp_tool_call','collab_tool_call','web_search','tool_call','image_generation','dynamic_tool_call','local_shell_call','file_read']);
 const nativeTools=new Set([...nativeItems,'exec','exec_command','shell','view_image','apply_patch','read_file',
   'send_message_to_user_async','request_user_input_async','request_user_input']);
-async function infer(executable,command,engine,prompt) {
+async function infer(executable,command,engine,prompt,reply) {
   const {child,rows,close}=startCLI(executable,command,true);
   child.stdin.end(prompt);
   let stderr,failure,diagnostic,result,block,gemini='',geminiBytes=0;
@@ -415,17 +423,18 @@ async function infer(executable,command,engine,prompt) {
       if(!row)continue;
       if(engine==='gemini'){
         if(row.type==='tool_use'||row.type==='tool_result')throw new Failure('CLI_ACTION_DENIED');
-        if(row.type==='message'&&row.role==='assistant'&&row.delta===true&&visible(row)&&typeof row.content==='string'){
+        if(row.type==='message'&&row.role==='assistant'&&row.delta===true&&typeof row.content==='string'){
+          if(!visible(row)){reply.omit(row.content);continue}
           if((geminiBytes+=Buffer.byteLength(row.content))>=maxAnswer)throw incomplete('answer_too_large');
           gemini+=row.content;
-          progress(row.content);
+          reply.progress(row.content);
         }
         if(row.type==='result'){
           if(row.status!=='success'){
             diagnostics.terminal='failed';
             throw incomplete('turn_failed',row.error);
           }
-          result={result:gemini};
+          if(visible(row))result={result:gemini};
           const u=row.stats;
           if(u)count(u.input_tokens,u.output_tokens,u.cached??0);
         }else if(!row.type){
@@ -435,21 +444,24 @@ async function infer(executable,command,engine,prompt) {
           }
           if(row.stats?.tools?.totalCalls||Object.keys(row.stats?.tools?.byName??{}).length)throw new Failure('CLI_ACTION_DENIED');
           if(row.error)failure=classify(row.error)??'RUNTIME_FAILED';
-          result={result:row.response};
+          if(visible(row))result={result:row.response};
+          else reply.omit(row.response);
         }
         continue;
       }
       if(engine==='claude'&&row.type==='stream_event'){
         const e=row.event,b=e?.content_block;
         if(e?.type==='content_block_start'){
-          block=Number.isInteger(e.index)&&e.index>=0&&b?.type==='text'&&visible(b)?e.index:undefined;
-          if(block!==undefined)progress(b.text);
+          block=Number.isInteger(e.index)&&e.index>=0&&b?.type==='text'?{index:e.index,show:visible(row)&&visible(e)&&visible(b)}:undefined;
+          if(block)reply.delta(b.text,block.show);
         }
-        if(e?.type==='content_block_stop'&&e.index===block)block=undefined;
-        if(e?.type==='content_block_delta'&&block!==undefined&&e.index===block&&e.delta?.type==='text_delta'&&visible(e.delta))progress(e.delta.text);
+        if(e?.type==='content_block_stop'&&e.index===block?.index)block=undefined;
+        if(e?.type==='content_block_delta'&&block&&e.index===block.index&&e.delta?.type==='text_delta'){
+          reply.delta(e.delta.text,block.show&&visible(row)&&visible(e)&&visible(e.delta));
+        }
       }
       if(engine==='pi-agent'){
-        const text=piText(row);
+        const text=piText(row,reply);
         if(text){
           if(result)throw incomplete('duplicate_item');
           result={result:text};
@@ -479,17 +491,23 @@ async function infer(executable,command,engine,prompt) {
             throw err;
           }
           if(!['agent_message','reasoning','todo_list'].includes(item.type))throw incomplete('invalid_frame');
-          if(item.type==='agent_message'&&visible(item)){
-            if(row.type==='item.updated')progress(item.text,true);
+          if(item.type==='agent_message'&&reply.item(item.id,item,row)){
+            if(row.type==='item.updated')reply.progress(item.text,true);
             if(row.type==='item.completed')result={result:item.text};
           }
         }
       } else {
         if((row.type==='system'&&row.subtype==='init'&&row.tools?.length) || row.message?.content?.some?.(b=>b.type==='tool_use'))throw new Failure('CLI_ACTION_DENIED');
         if(row.is_error||row.error)failure=classify(row.error??row.result)??'RUNTIME_FAILED';
-        if((row.type==='result'||!row.type)&&typeof row.result==='string')result=row;
+        if((row.type==='result'||!row.type)&&typeof row.result==='string'){
+          if(visible(row))result=row;
+          else reply.omit(row.result);
+        }
       }
     }
+  } catch(err) {
+    // A truncated last line can accompany a classified CLI error.
+    if(diagnostics.reason!=='invalid_frame')throw err;
   } finally {
     stderr=await close();
   }
@@ -503,10 +521,10 @@ async function infer(executable,command,engine,prompt) {
   if(failure||diagnostics.reason) {
     diagnostics.reason??='turn_failed';
     if(failure&&failure!=='RUNTIME_FAILED')throw new Failure(failure);
-    throw new Failure(classify(stderr)??failure??'CLI_EXIT');
+    throw new Failure(classify(stderr)??failure??(diagnostics.reason==='invalid_frame'?'CLI_INCOMPLETE':'CLI_EXIT'));
   }
   if(engine==='codex'&&diagnostics.terminal!=='completed'&&result)throw incomplete('early_eof');
-  if(typeof result?.result!=='string'||!result.result.trim()){
+  if(typeof result?.result!=='string'||!result.result.trim()||!reply.allows(result.result)){
     diagnostics.reason=result||diagnostics.terminal==='completed'?'missing_answer':'early_eof';
     throw new Failure('EMPTY_REPLY');
   }
@@ -514,7 +532,7 @@ async function infer(executable,command,engine,prompt) {
   return result.result;
 }
 
-let progress, streamed, piBlock;
+let streamed;
 let pending, progressTimer, lastProgress = 0;
 
 // Flush the first character immediately. Keep one replacement for a burst,
@@ -529,8 +547,8 @@ function flushProgress(force=false) {
 }
 process.stdout.on('drain',flushProgress);
 
-function showProgress(turn, step, tools) {
-  return publicStream((text, action, tool) => {
+function publicReply(turn, step, tools) {
+  return new PublicReply(final?undefined:(text, action, tool) => {
     if (action && (turn.origin !== 'owner_workbench' || !tools.includes(tool))) return;
     pending = action ? {type: 'stream', operation_id: step, text} : {type: 'stream', text};
     const delay = 32 - (performance.now() - lastProgress);
@@ -639,11 +657,11 @@ async function run({executable,script,turn,memory,codex}){
       {type:'text',text:prompt},...images.map(i=>({type:'image',source:{type:'base64',media_type:i.mimeType,data:i.data}}))
     ]}})+'\n':prompt;
     const step=createHash('sha256').update(JSON.stringify([turn.message_id,i])).digest('hex');
-    streamed=piBlock=undefined;
-    progress = final?()=>{}:showProgress(turn, step, tools);
-    const text=session?await session.infer(prompt,images):
-      command.args[0]==='app-server'?await codexStream(executable,command,turn.model,prompt,images):
-      await infer(executable,command,turn.engine,stdin);
+    streamed=undefined;
+    const reply=publicReply(turn,step,tools);
+    const text=session?await session.infer(prompt,images,reply):
+      command.args[0]==='app-server'?await codexStream(executable,command,turn.model,prompt,images,reply):
+      await infer(executable,command,turn.engine,stdin,reply);
     if(published)return;
     stage='tool';
     let call;
@@ -668,7 +686,7 @@ async function run({executable,script,turn,memory,codex}){
     if(pi&&call.tool==='find_actions'){
       const name=call.args?.query;
       if(typeof name!=='string'||!Object.hasOwn(contracts,name))throw new Failure('CLI_INVALID_TOOL');
-      if(turn.origin==='owner_workbench')progress(text,true);
+      if(turn.origin==='owner_workbench')reply.progress(text,true);
       flushProgress(true);
       if(turn.origin==='owner_workbench')write({type:'discovery',operation_id:step});
       results.push({[name]:contracts[name]});
@@ -691,7 +709,7 @@ async function run({executable,script,turn,memory,codex}){
     if(['remember_fact','forget_fact'].includes(call.tool)) {
       if(turn.memory_mode!=='read_write'||turn.input.untrusted_canvas_states)throw new Failure('CLI_INVALID_TOOL');
     }
-    if(streamed!==undefined)progress(text,true);
+    if(streamed!==undefined)reply.progress(text,true);
     flushProgress(true);
     const operation_id=createHash('sha256').update(JSON.stringify([turn.message_id,i,call.tool,args])).digest('hex');
     write({type:'tool',operation_id,tool:call.tool,args:call.args,user_message:streamed===undefined?user_message:undefined});

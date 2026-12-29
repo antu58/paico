@@ -4,6 +4,7 @@
 
 - [实拍复核] #1029 `tests/chat/ui/reply.audit.cjs` 的 `reader`、`PaiCoUITests/PaiCoUITests/testMessageReaderLight`、`ChatReplyUiTest#messageReaderDark` 对照[同一正文](../fixtures/chat/markdown/reply.md)。本人直发气泡扣除附件、引用、时间和状态后，8 行完整显示，9 行或窄屏换行超限时只留约 6 行，渐隐到实际气泡底色。「查看全文（X 字）」无边框，字数按原文 Unicode 码点含空格、换行和标记计算。转发、协作来信、派派回复与流式内容不折叠。附件、失败重试、时间行与复制原文可用。独立阅读保留纯文本的换行和空行，沿用派派回复排版，能选字、滚至末尾、复制全文并看到提示。表格可独立展开、全屏。退出回到原气泡，列表高度不变。
 - [自动] #1070 `node --test runtime/bot-runtime/{host,host-pi,host-images}.test.mjs` 用真实子进程回放六个入口的长流短答、超长单行、早退和信号。Codex 再验 8 字节分片、CRLF、非法 UTF-8、隐藏与交错条目、同块及延迟 60 毫秒的尾帧。真实异常退出仍须失败。Pi 慢读只保留最新进度，普通事件不能占用图片回显额度。RPC 长流后正常退出可接短答，未结算或异常退出不得重放提示词。
+- [自动] #1070 `node --test --test-name-pattern='#1070' runtime/bot-runtime/host.test.mjs` 逐帧查实时正文和唯一终态。覆盖普通会话 26 例及定时 Codex 3 例，隐藏或脱敏内容不得在完整更新、终答、同标识重发时重新出现。异项隐藏、脱敏或中间说明插在公开回答中途或末尾都要交付短答。四种非交互命令只写半行退出 17 时仍区分登录、额度和限流，保留解析子因与计数，不输出原文。
 - [自动] #1070 `TestHostRunner`、`TestChatFrameLimit`、`TestHostAnswerEnvelope`、`TestHostEncodedAnswer` 和 `TestTurnFinishUsage` 核对编码后的进度与终答、唯一终态、实际入库、信号和退出码。`TestHostDeniedToolKind` 核对故障日志只含固定分类与计数，禁止记录正文、凭据和标准错误。
 - [自动] #1032 `TestToolActivityReplay`、`TestPublicStepBeforeTool` 核对开始与结束、三次工具共用一条系统消息，过渡正文先于回执，原卡独立，按序号去重。旧轮、未授权、伪装为过渡正文的工具 JSON 和带参数的帧不落库，步骤不冒充正文、推送或会话历史。
 - [自动] `TestTopicSplitDevice` 覆盖在跑任务移入新话题时清理缓存的竞争。执行期间原会话和新话题均拒绝清理，结束后原会话可清理，任务回执只到新话题。

@@ -319,7 +319,12 @@ if [ -f tool ]; then /bin/cat tool; /bin/rm tool; else ${send}; ${exit}; fi
     input:JSON.stringify({executable,turn})+'\n'+(tool?result+'\n':'')});
   assert.ifError(r.error);
   assert.doesNotMatch(r.stdout+r.stderr,/never-return/);
-  return JSON.parse(r.stdout.trim().split('\n').at(-1));
+  return onlyTerminal(r.stdout);
+}
+function onlyTerminal(stdout){
+  const rows=stdout.trim().split('\n').map(JSON.parse);
+  assert.equal(rows.findIndex(r=>r.type==='finish'||r.type==='failure'),rows.length-1);
+  return rows.at(-1);
 }
 const rpc=(method,params)=>JSON.stringify({method,params:{threadId:'thread',turnId:'turn',...params}})+'\n';
 const answer=(text='短答')=>rpc('item/completed',{item:{type:'agentMessage',id:'a',text}});
@@ -367,6 +372,40 @@ test('Codex app-server: started visibility and identity survive interleaved item
   assert.equal(replayCodex(t,done({})+terminal()).diagnostics.reason,'invalid_frame');
 });
 
+test('#1070 Codex visibility across item boundaries',{skip},async t=>{
+  const start=(id='a',flags)=>rpc('item/started',{item:{type:'agentMessage',id,...flags}});
+  const done=(id='a',flags)=>rpc('item/completed',{item:{type:'agentMessage',id,text:'never-return',...flags}});
+  const delta=flags=>rpc('item/agentMessage/delta',{itemId:'a',delta:'never-return',...flags});
+  const hide={hidden:true},mask={redacted:true},note={phase:'commentary'};
+  const a=start(),ok=answer(),h=start('a',hide),other=done('h',hide);
+  const cases={
+    start_hidden:[h+done()],unmarked_other:[other+ok,true],delta_omitted:[a+delta(hide)+ok,true],
+    delta_in_full:[a+delta(hide)+done()],redacted_in_full:[a+delta(mask)+done()],
+    hidden_repeat:[h+done('a',hide)+done()],redacted_repeat:[a+done('a',mask)+done()],
+    hidden_interleaved:[a+other+ok,true],hidden_interval:[a+start('h',hide)+other+ok,true],
+    two_notes:[start('h',note)+done('h',note)+a+ok,true],
+    new_hidden_after_answer:[a+ok+start('h',hide)+other,true],
+    hidden_in_params:[rpc('item/completed',{hidden:true,item:{type:'agentMessage',id:'a',text:'never-return'}})],
+    hidden_end:[a+done('a',hide)],
+    repeated_inside_answer:[a+delta(hide)+answer('prefix never-return suffix')],
+    delayed_replay:[h+done('a',hide)+other+done()],
+    private_delta_without_start:[delta(hide)+done()],
+    clean_after_mask:[a+delta(mask)+ok,true],
+  };
+  for(const [name,[rows,clean]] of Object.entries(cases))await t.test(name,t=>{
+    const result=replayCodex(t,rows+terminal());
+    if(clean)assert.deepEqual(result,{type:'finish',text:'短答'});
+    else assert.equal(result.diagnostics?.reason,'missing_answer');
+  });
+  for(const [tag,flags] of Object.entries({hidden:hide,redacted:mask,commentary:note})){
+    const aside=start('other',flags)+done('other',flags);
+    for(const [pos,rows] of Object.entries({before:aside+a+ok,during:a+aside+ok,after:a+ok+aside,endonly:a+done('other',flags)+ok})){
+      await t.test(pos+'_'+tag,t=>assert.deepEqual(replayCodex(t,rows+terminal()),{type:'finish',text:'短答'}));
+    }
+    await t.test('mismatch_'+tag,t=>assert.equal(replayCodex(t,a+aside+done('b')+terminal()).diagnostics?.reason,'item_mismatch'));
+  }
+});
+
 test('Codex app-server: over 2 MiB of small frames still delivers the short answer',{skip},t=>{
   const delta=rpc('item/reasoning/textDelta',{itemId:'r'.repeat(64),contentIndex:0,delta:'思'});
   const rows=delta.repeat(12000)+answer()+terminal();
@@ -374,6 +413,18 @@ test('Codex app-server: over 2 MiB of small frames still delivers the short answ
   assert.deepEqual(replayCodex(t,rows),{type:'finish',text:'短答'});
   const denied=rpc('item/started',{item:{type:'commandExecution',command:'never-return'}});
   assert.equal(replayCodex(t,denied+answer()+terminal()).code,'CLI_ACTION_DENIED');
+});
+
+test('#1070 long private deltas do not consume a clean final answer',{skip},t=>{
+  const start=rpc('item/started',{item:{type:'agentMessage',id:'a'}});
+  const last='never-return'.repeat(350);
+  const rows=Array.from({length:512},(_,i)=>rpc('item/agentMessage/delta',{
+    itemId:'a',hidden:true,delta:i===511?last:String(i).padEnd(4096,'x'),
+  })).join('');
+  assert.equal(replayCodex(t,start+rows+answer()+terminal()).text,'短答');
+  const clean='短答'.repeat(2500);
+  assert.equal(replayCodex(t,start+rows+answer(clean)+terminal()).text,clean);
+  assert.equal(replayCodex(t,start+rows+answer(last)+terminal()).diagnostics?.reason,'missing_answer');
 });
 
 test('Codex app-server: incomplete stream diagnostics are bounded and content-free',{skip},t=>{
@@ -403,26 +454,101 @@ test('Codex app-server: incomplete stream diagnostics are bounded and content-fr
   }
 });
 
-for(const engine of ['codex','claude','gemini','pi-agent','pi-rpc'])test(engine+' CLI frames: long stream, oversized line, EOF and signal',{skip},t=>{
+function replayCLI(t,engine,origin=engine==='codex'?'schedule':'owner_workbench'){
   const root=mkdtempSync(join(tmpdir(),'paico-frames-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const executable=join(root,'fixture'), rpc=engine==='pi-rpc';
-  const turn={engine:rpc?'pi-agent':engine,origin:'schedule',input:{},allowed_tools:[]};
-  const run=(rows,exit='exit 0')=>{
+  const turn={engine:rpc?'pi-agent':engine,origin,input:{},allowed_tools:[]};
+  return (rows,exit='exit 0',stderr='never-return')=>{
     const cwd=mkdtempSync(join(root,'turn-'));
     writeFileSync(executable+'.rows',rows);
     writeFileSync(executable,`#!/bin/sh
 ${rpc?`read -r request
 echo '{"type":"response","command":"prompt","id":"1","success":true,"data":{"disposition":"started"}}'`:'/bin/cat >/dev/null'}
-echo never-return >&2
+echo "$DIAGNOSTIC" >&2
 /bin/cat "$0.rows"
 ${exit}`,{mode:0o700});
-    const r=spawnSync(process.execPath,rpc?[adapter,'--pi-rpc']:[adapter],{cwd,env:{HOME:root,PI_CODING_AGENT_DIR:root},encoding:'utf8',timeout:5000,
+    const r=spawnSync(process.execPath,rpc?[adapter,'--pi-rpc']:[adapter],{cwd,env:{HOME:root,PI_CODING_AGENT_DIR:root,DIAGNOSTIC:stderr},encoding:'utf8',timeout:5000,
       input:JSON.stringify({executable,script:executable,turn})+'\n'});
     assert.ifError(r.error);
-    assert.doesNotMatch(r.stdout+r.stderr,/never-return/);
-    return JSON.parse(r.stdout.trim().split('\n').at(-1));
+    assert.doesNotMatch(r.stdout+r.stderr,/never-return|private-credential|unauthorized|quota exceeded|too many requests/);
+    return onlyTerminal(r.stdout);
   };
+}
+
+test('#1070 visibility on complete updates and results',{skip},async t=>{
+  const hide={hidden:true},mask={redacted:true},text='never-return';
+  const codex=(type,flags)=>({type:'item.'+type,item:{type:'agent_message',id:'a',text:type==='started'?undefined:text,...flags}});
+  const gemini=flags=>[{type:'message',role:'assistant',delta:true,content:text,...flags},{type:'result',status:'success'}];
+  const cases={
+    codex:{hidden_start:[codex('started',hide),codex('completed')],redacted_start:[codex('started',mask),codex('completed')],hidden_end:[codex('completed',hide)]},
+    claude:{hidden_result:[{type:'result',result:text,...hide}],redacted_result:[{type:'result',result:text,...mask}]},
+    gemini:{hidden_delta:gemini(hide),redacted_delta:gemini(mask),hidden_response:[{response:text,...hide}]},
+  };
+  cases.claude.hidden_block=[{type:'stream_event',event:{type:'content_block_start',index:0,content_block:{type:'text',text,...hide}}},{type:'result',result:text}];
+  cases.gemini.repeated_response=[gemini(mask)[0],{response:text}];
+  const partial={role:'assistant',id:'a',content:[{type:'text',text}]};
+  const start=flags=>({type:'message_start',message:{...partial,content:[],...flags}});
+  const update={type:'message_update',message:partial,assistantMessageEvent:{type:'text_delta',contentIndex:0,delta:text,partial}};
+  const compact=(type,flags)=>({type:'message_update',assistantMessageEvent:{type,contentIndex:0,...flags}});
+  const end=(flags,value=text)=>({type:'message_end',message:{...partial,stopReason:'stop',content:[{type:'text',text:value}],...flags}});
+  cases['pi-agent']=cases['pi-rpc']={
+    hidden_start:[start(hide),end()],redacted_start:[start(mask),end()],
+    hidden_progress:[start(hide),update,end({},'短答')],hidden_end:[start(),end(hide)],
+    hidden_repeat:[start(),end(hide),end()],
+    redacted_update:[start(),{...update,message:{...partial,...mask}},end()],
+    hidden_event:[start(),{...update,assistantMessageEvent:{...update.assistantMessageEvent,...hide}},end()],
+    compact_hidden_block:[start(),compact('text_start',hide),compact('text_delta',{delta:text}),end()],
+    compact_redacted_delta:[start(),compact('text_start'),compact('text_delta',{delta:text,...mask}),end()],
+  };
+  for(const [engine,inputs] of Object.entries(cases))for(const [name,rows] of Object.entries(inputs)){
+    await t.test(engine+' '+name,t=>{
+      const tail=engine==='pi-rpc'?[{type:'agent_settled',aborted:false}]:engine==='codex'?[{type:'turn.completed'}]:[];
+      const result=replayCLI(t,engine)([...rows,...tail].map(row=>JSON.stringify(row)+'\n').join(''));
+      assert.equal(result.type,'failure');
+    });
+  }
+});
+
+test('#1070 fresh Pi RPC prompt can reuse a previously hidden id',{skip},t=>{
+  const cwd=mkdtempSync(join(tmpdir(),'paico-pi-'));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  const executable=join(cwd,'pi');
+  writeFileSync(executable,`#!${process.execPath}
+const emit=v=>console.log(JSON.stringify(v));
+const reply=(id,text,hidden)=>emit({type:'message_end',message:{role:'assistant',id,hidden,stopReason:'stop',content:[{type:'text',text}]}});
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const {id,type}=JSON.parse(line);
+  const reset=type==='new_session';
+  emit({type:'response',id,command:type,success:true,data:reset?{cancelled:false}:{disposition:'started'}});
+  if(reset)return;
+  if(id==='1')reply('a','never-return',true);
+  reply(id==='1'?'b':'a','短答');
+  emit({type:'agent_settled',aborted:false});
+});`,{mode:0o700});
+  const turn={engine:'pi-agent',origin:'owner_workbench',input:{},allowed_tools:[]};
+  const r=spawnSync(process.execPath,[adapter,'--pi-rpc'],{cwd,env:{PI_CODING_AGENT_DIR:cwd},encoding:'utf8',timeout:5000,
+    input:(JSON.stringify({executable,turn})+'\n').repeat(2)});
+  assert.ifError(r.error);
+  assert.doesNotMatch(r.stdout+r.stderr,/never-return/);
+  assert.deepEqual(r.stdout.trim().split('\n').map(JSON.parse).filter(v=>v.type!=='stream'),Array(2).fill({type:'finish',text:'短答'}));
+});
+
+for(const engine of ['codex','claude','gemini','pi-agent'])test('#1070 '+engine+' partial JSON exit',{skip},async t=>{
+  const run=replayCLI(t,engine);
+  for(const [message,code] of [['401 unauthorized','CLI_AUTH_REQUIRED'],['quota exceeded','CLI_QUOTA_EXHAUSTED'],['429 too many requests','MODEL_RATE_LIMITED']]){
+    await t.test(code,()=>{
+      const partial='{"type":"text","body":"never-return-xx',stderr=message+' never-return private-credential';
+      const f=run(partial,'exit 17',stderr);
+      assert.equal(f.code,code);
+      assert.equal(f.exit_code,17);
+      assert.deepEqual(f.diagnostics,{reason:'invalid_frame',terminal:'none',stream_bytes:partial.length,frames:1,stderr_bytes:stderr.length+1,tool_bytes:[]});
+    });
+  }
+});
+
+for(const engine of ['codex','claude','gemini','pi-agent','pi-rpc'])test(engine+' CLI frames: long stream, oversized line, EOF and signal',{skip},t=>{
+  const run=replayCLI(t,engine,'schedule'),rpc=engine==='pi-rpc';
   const tail=engine==='codex'?[{type:'item.completed',item:{type:'agent_message',text:'ok'}},{type:'turn.completed'}]:
     engine==='gemini'?[{type:'message',role:'assistant',delta:true,content:'ok'},{type:'result',status:'success'}]:
     engine==='claude'?[{type:'result',result:'ok'}]:
