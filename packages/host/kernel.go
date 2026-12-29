@@ -145,7 +145,7 @@ func (k *Kernel) Close() {
 }
 func marshal(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 func (k *Kernel) reply(m protocol.Message, kind string, v any) error {
-	frame := protocol.Message{Type: kind, RequestID: m.RequestID, ConnectionID: k.generation, BotID: m.BotID, HostEpoch: m.HostEpoch, SessionID: m.SessionID, TurnID: m.TurnID, Payload: marshal(v)}
+	frame := protocol.Message{Type: kind, RequestID: m.RequestID, ContextReceipt: m.ContextReceipt, ConnectionID: k.generation, BotID: m.BotID, HostEpoch: m.HostEpoch, SessionID: m.SessionID, TurnID: m.TurnID, Payload: marshal(v)}
 	if len(marshal(frame)) > protocol.MaxHostFrameBytes {
 		return os.ErrInvalid
 	}
@@ -379,7 +379,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		}
 		switch m.Type {
 		case protocol.TurnContext:
-			k.acceptContext(t, p, m.Payload)
+			k.acceptContext(t, p, m)
 		case protocol.HostToolResult:
 			if t.body != nil {
 				return true

@@ -40,7 +40,8 @@ func (k *Kernel) rejectBody(t *localTurn, code string) {
 	k.finish(t.frame, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: code, Stage: "setup"}, "")
 }
 
-func (k *Kernel) acceptContext(t *localTurn, p *primary, raw []byte) {
+func (k *Kernel) acceptContext(t *localTurn, p *primary, m protocol.Message) {
+	raw := m.Payload
 	b := t.body
 	if b == nil {
 		return
@@ -50,6 +51,12 @@ func (k *Kernel) acceptContext(t *localTurn, p *primary, raw []byte) {
 		k.rejectBody(t, "RUNTIME_FAILED")
 		return
 	}
+	last := part.Offset+len(part.Text) == part.Total
+	if last && !workerID.MatchString(m.ContextReceipt) || !last && m.ContextReceipt != "" {
+		k.rejectBody(t, "RUNTIME_FAILED")
+		return
+	}
+	t.frame.ContextReceipt = m.ContextReceipt
 	if part.Total > k.contextLimit() || !k.hasContextRoom(t, len(part.Text)) {
 		k.rejectBody(t, protocol.CodeHostContextCapacity)
 		return
@@ -57,7 +64,7 @@ func (k *Kernel) acceptContext(t *localTurn, p *primary, raw []byte) {
 	b.total = part.Total
 	b.raw = append(b.raw, part.Text...)
 	t.contextSize = len(b.raw)
-	if len(b.raw) != b.total {
+	if !last {
 		return
 	}
 	var data protocol.TurnStartPayload

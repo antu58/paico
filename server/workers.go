@@ -106,6 +106,9 @@ func (n *nodeConn) sendControl(m any) error {
 }
 func (n *nodeConn) writeLocked(m any) error {
 	_ = n.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	if frame, ok := m.([]byte); ok {
+		return n.ws.WriteMessage(websocket.TextMessage, frame)
+	}
 	return n.ws.WriteJSON(m)
 }
 
@@ -248,6 +251,12 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			return
 		}
 		n.host = &hostLink{done: make(chan struct{}), actor: p, node: nid, pending: map[string]*hostWait{}, turns: map[string]*hostTurn{}}
+		ws.SetPongHandler(func(key string) error {
+			if ch, ok := n.host.pings.LoadAndDelete(key); ok {
+				close(ch.(chan struct{}))
+			}
+			return nil
+		})
 	}
 	n.expiresAt.Store(p.Expires.UnixNano())
 	ctx := context.Background()
@@ -458,19 +467,18 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		if ws.ReadJSON(&wire) != nil {
 			return
 		}
-		received := time.Now()
-		m = wire.Message
-		m.DecisionID = wire.DecisionID
-		if !deadline.After(received) {
+		if !deadline.After(time.Now()) {
 			return
 		}
+		m = wire.Message
+		m.DecisionID = wire.DecisionID
 		a.nodesMu.Lock()
 		current := a.nodes[key] == n
 		a.nodesMu.Unlock()
 		if !current {
 			return
 		}
-		if n.host != nil && a.hostFrame(ctx, n, m, received) {
+		if n.host != nil && a.hostFrame(ctx, n, m) {
 			continue
 		}
 		switch m.Type {

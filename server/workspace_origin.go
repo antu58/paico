@@ -97,10 +97,13 @@ const ownerInput = `origin.role='user' AND origin.queue_input @> '{"owner_workbe
 
 // Historical imports can lack a turn. Live messages are not evidence until
 // an uninterrupted, same-audience reply is durable.
-const ownerExchangeComplete = `(origin.turn_id IS NULL OR EXISTS(
- SELECT FROM session_messages r WHERE r.session_id=origin.session_id AND r.reply_to_message_id=origin.id AND r.turn_id=origin.turn_id AND r.role='assistant'
- AND r.status='sent' AND r.history_audience='' AND NOT r.interrupted AND NOT r.webhook_origin AND NOT (r.queue_input ?| array['sensitive','source','failed_source'])
- AND NOT EXISTS(SELECT FROM decisions d WHERE d.session_id=r.session_id AND d.id=r.id)))`
+const ownerReply = `SELECT FROM session_messages r WHERE r.session_id=origin.session_id AND r.reply_to_message_id=origin.id AND r.turn_id=origin.turn_id AND r.role='assistant'
+ AND r.status='sent' AND r.history_audience='' AND NOT r.interrupted AND NOT r.webhook_origin AND NOT (r.queue_input ?| array['source','failed_source'])
+ AND NOT EXISTS(SELECT FROM decisions d WHERE d.session_id=r.session_id AND d.id=r.id)`
+const ownerExchangeComplete = `(origin.turn_id IS NULL OR EXISTS(` + ownerReply + ` AND NOT (r.queue_input ? 'sensitive')))`
+
+// Completion bounds the pending suffix. It grants no access to the reply.
+const ownerAnswered = `(origin.turn_id IS NULL OR origin.queue_input ? 'context_budget' OR EXISTS(` + ownerReply + `))`
 
 const activeSession = ` FROM bot_sessions s JOIN users u ON u.id=s.user_id JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
  WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.active_turn_id=$4 AND s.status='running'

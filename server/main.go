@@ -46,7 +46,6 @@ type app struct {
 	preferences                 preferenceQueue
 	nodes                       map[string]*nodeConn
 	calls                       map[string]callContext
-	contextWindows              sync.Map // session ID -> normal history budget for the current model
 	contextPlans                sync.Map // session ID -> prepared context checkpoint (references only)
 	approvals                   sync.Map // activity ID -> approvalWaiter
 	imOnce                      sync.Once

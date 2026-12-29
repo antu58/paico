@@ -5,28 +5,111 @@ import (
 	"database/sql"
 	"encoding/json"
 	"reflect"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/gorilla/websocket"
 )
 
-// Receipt order is fixed by the reader, not by which goroutine acquires
-// the delivery lock after an outstanding socket write.
+// A buffered response can be read long after it was sent. Only the last
+// fragment carries the unique value which the kernel must echo.
 type hostDelivery struct {
 	sync.Mutex
-	sentAt time.Time
+	receipt string
+	abort   error
+	waiting atomic.Bool
 }
 
-func (d *hostDelivery) send(n *nodeConn, m protocol.Message, last bool, valid func() bool) bool {
-	if !n.sendHost(m, valid) {
+// An explicit refusal may abort a pending send, but never supplies
+// output, usage or a retry instruction until the body has been received.
+func (d *hostDelivery) accepts(n *nodeConn, m protocol.Message, pending *bool, cancel context.CancelFunc) bool {
+	var v protocol.TurnFinishPayload
+	refused := m.Type == protocol.TurnFinish && m.ContextReceipt == "" && json.Unmarshal(m.Payload, &v) == nil && v.Seq > 0 && (v.Status == "failed" || v.Status == "canceled")
+	locked := d.TryLock()
+	if refused && cancel != nil && (!locked || *pending) {
+		cancel()
+	}
+	if !locked {
+		d.waiting.Store(true)
+		d.Lock()
+	}
+	defer d.Unlock()
+	if *pending && refused {
+		v.SanitizeFailure()
+		d.abort = turnFailure{modelFailure(strings.ToLower(v.Code)), n.TrustedCloud}
+	}
+	return !*pending && m.ContextReceipt == d.receipt
+}
+
+// A blocked reader may have a refusal behind the first early response.
+// Let it process all frames preceding a fresh pong before revalidation.
+// Neither the socket writer nor the turn table is held during this wait.
+func (n *nodeConn) drainReplies() bool {
+	key, done := id(), make(chan struct{})
+	n.host.pings.Store(key, done)
+	defer n.host.pings.Delete(key)
+	until := time.Now().Add(5 * time.Second)
+	if n.ws.WriteControl(websocket.PingMessage, []byte(key), until) != nil {
 		return false
 	}
-	if last {
-		d.sentAt = time.Now()
+	select {
+	case <-done:
+		return true
+	case <-n.host.done:
+	case <-time.After(time.Until(until)):
 	}
+	return false
+}
+
+func (d *hostDelivery) send(n *nodeConn, m protocol.Message, pending *bool, last bool, valid ...func() bool) bool {
+	// Let queued cancellations and other turns run after both locks are
+	// released, even on a single scheduler thread.
+	if !last && m.Type == protocol.TurnContext {
+		defer runtime.Gosched()
+	}
+	d.Lock()
+	defer d.Unlock()
+	if !*pending {
+		return false
+	}
+	if last && m.Type == protocol.TurnContext {
+		m.ContextReceipt = id()
+	}
+	l := n.host
+	live := func() bool {
+		// Retry the entire proof after *either* lock queues. No database
+		// read is made under a connection, account or turn-table lock.
+		for d.abort == nil && (len(valid) == 0 || valid[0]()) {
+			if d.waiting.Swap(false) {
+				d.Unlock()
+				ok := n.drainReplies()
+				d.Lock()
+				if !ok {
+					return false
+				}
+				continue
+			}
+			if !l.mu.TryLock() {
+				l.mu.Lock()
+				l.mu.Unlock()
+				continue
+			}
+			x, w := l.turns[m.TurnID], l.pending[m.RequestID]
+			l.mu.Unlock()
+			return x != nil && &x.delivery == d || w != nil && &w.delivery == d
+		}
+		return false
+	}
+	if !n.sendHost(m, live) {
+		return false
+	}
+	d.receipt = m.ContextReceipt
+	*pending = !last
 	return true
 }
 
@@ -36,6 +119,7 @@ type hostWait struct {
 	ch       chan protocol.Message
 	delivery hostDelivery
 	pending  bool
+	cancel   context.CancelFunc
 }
 type hostLink struct {
 	actor         actor
@@ -48,16 +132,18 @@ type hostLink struct {
 	pending       map[string]*hostWait
 	turns         map[string]*hostTurn
 	memoryCommits sync.Map
+	pings         sync.Map
 }
 
 func hostEnvelope(kind string, m protocol.Message, body any) protocol.Message {
-	return protocol.Message{Type: kind, RequestID: m.RequestID, ConnectionID: m.ConnectionID, BotID: m.BotID, HostEpoch: m.HostEpoch, SessionID: m.SessionID, TurnID: m.TurnID, Payload: mustJSON(body)}
+	return protocol.Message{Type: kind, RequestID: m.RequestID, ContextReceipt: m.ContextReceipt, ConnectionID: m.ConnectionID, BotID: m.BotID, HostEpoch: m.HostEpoch, SessionID: m.SessionID, TurnID: m.TurnID, Payload: mustJSON(body)}
 }
 func matchesHost(x, y protocol.Message) bool {
 	return x.ConnectionID == y.ConnectionID && x.RequestID == y.RequestID && x.BotID == y.BotID && x.HostEpoch == y.HostEpoch && x.SessionID == y.SessionID && x.TurnID == y.TurnID
 }
 func (n *nodeConn) sendHost(m protocol.Message, valid ...func() bool) bool {
-	return len(mustJSON(m))+1 <= protocol.MaxHostFrameBytes && n.send(m, valid...) == nil
+	frame := append(mustJSON(m), '\n')
+	return len(frame) <= protocol.MaxHostFrameBytes && n.send(frame, valid...) == nil
 }
 func (n *nodeConn) askHost(ctx context.Context, m protocol.Message, reply string, d time.Duration, out any) string {
 	return n.askHostBody(ctx, m, reply, d, out, nil, nil)
@@ -65,7 +151,12 @@ func (n *nodeConn) askHost(ctx context.Context, m protocol.Message, reply string
 
 func (n *nodeConn) askHostBody(ctx context.Context, m protocol.Message, reply string, d time.Duration, out any, body []byte, valid func() bool) string {
 	l := n.host
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
 	w := &hostWait{frame: m, reply: reply, ch: make(chan protocol.Message, 1), pending: len(body) > 0}
+	if w.pending {
+		w.cancel = cancel
+	}
 	l.mu.Lock()
 	if len(l.pending) >= 64 {
 		l.mu.Unlock()
@@ -74,8 +165,6 @@ func (n *nodeConn) askHostBody(ctx context.Context, m protocol.Message, reply st
 	l.pending[m.RequestID] = w
 	l.mu.Unlock()
 	defer func() { l.mu.Lock(); delete(l.pending, m.RequestID); l.mu.Unlock() }()
-	ctx, cancel := context.WithTimeout(ctx, d)
-	defer cancel()
 	failed := make(chan struct{})
 	go func() {
 		if !n.sendHost(m) {
@@ -87,11 +176,7 @@ func (n *nodeConn) askHostBody(ctx context.Context, m protocol.Message, reply st
 			for part := range protocol.ContextParts(body) {
 				last := part.Offset+len(part.Text) == part.Total
 				frame := hostEnvelope(protocol.TurnContext, m, part)
-				w.delivery.Lock()
-				ok := w.delivery.send(n, frame, last, live)
-				w.pending = !ok || !last
-				w.delivery.Unlock()
-				if !ok {
+				if !w.delivery.send(n, frame, &w.pending, last, live) {
 					close(failed)
 					break
 				}
@@ -199,7 +284,7 @@ func (a *app) syncHost(ctx context.Context, n *nodeConn) {
 		n.ws.Close()
 	}
 }
-func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message, received time.Time) bool {
+func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bool {
 	switch m.Type {
 	case protocol.HostState, protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryChanged, protocol.UpkeepContext, protocol.TurnStream, protocol.TurnFinish, protocol.HostToolCall:
 	default:
@@ -257,16 +342,8 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message, re
 		w := l.pending[m.RequestID]
 		l.mu.Unlock()
 		if w == nil && m.Type == protocol.TurnFinish {
-			a.hostTurnFrame(ctx, n, m, received)
-		} else if w != nil && w.reply == m.Type && matchesHost(w.frame, m) {
-			if !earlyFailure(m) {
-				w.delivery.Lock()
-				pending := w.pending || received.Before(w.delivery.sentAt)
-				w.delivery.Unlock()
-				if pending {
-					return true
-				}
-			}
+			a.hostTurnFrame(ctx, n, m)
+		} else if w != nil && w.reply == m.Type && matchesHost(w.frame, m) && w.delivery.accepts(n, m, &w.pending, w.cancel) {
 			select {
 			case w.ch <- m:
 			default:
@@ -289,7 +366,7 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message, re
 			a.hostUpkeep(ctx, n, m)
 		}
 	default:
-		a.hostTurnFrame(ctx, n, m, received)
+		a.hostTurnFrame(ctx, n, m)
 	}
 	return true
 }

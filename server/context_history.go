@@ -10,16 +10,37 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+// Keep the cut independently readable if the cursor or quote data is lost.
+// The digest also detects a structurally valid snapshot missing a replacement.
+type contextFence struct {
+	Position int64  `json:"position"`
+	Hash     string `json:"hash"`
+}
+
+func (s contextSnapshot) fence(through string) contextFence {
+	return contextFence{s.Through, digest(through + string(mustJSON(s)))}
+}
+
+func contextRecordID(session, through string) string {
+	return digest("context:" + session + ":" + through)[:32]
+}
+
 func recordContext(ctx context.Context, t *sql.Tx, c callContext, point *contextPoint) {
 	through, count, refs := point.through, point.count, point.snapshot
 	// Preserve the boundary even when its final correction is deleted.
 	// Replaying the prefix as raw history would revive the old decision.
 	refs.Through = point.position
-	key := digest("context:" + c.Session + ":" + through)[:32]
-	payload := mustJSON(map[string]any{"context_cursor": through, "context_snapshot": refs, "context_compaction": map[string]int{"summarized_messages": count}})
+	key := contextRecordID(c.Session, through)
+	payload := mustJSON(map[string]any{"context_cursor": through, "context_snapshot": refs, "context_fence": refs.fence(through), "context_compaction": map[string]int{"summarized_messages": count}})
 	exec(ctx, t, `SAVEPOINT compact`)
-	_, err := t.ExecContext(ctx, `INSERT INTO session_messages(id,session_id,role,content,created_at,engine_switch,queue_input)
- VALUES($1,$2,'system','',clock_timestamp(),'null',$3) ON CONFLICT DO NOTHING`, key, c.Session, payload)
+	// The successful input keeps only the fence, so losing the entire
+	// system row cannot expose an earlier checkpoint. Both writes share
+	// the savepoint and the input's existing update event.
+	_, err := t.ExecContext(ctx, `WITH saved AS (
+ INSERT INTO session_messages(id,session_id,role,content,created_at,engine_switch,queue_input)
+ VALUES($1,$2,'system','',clock_timestamp(),'null',$3) ON CONFLICT DO NOTHING RETURNING queue_input)
+ UPDATE session_messages m SET queue_input=m.queue_input||jsonb_build_object('context_fence',saved.queue_input->'context_fence')
+ FROM saved WHERE m.session_id=$2 AND m.id=$4 AND m.turn_id=$5 AND m.role='user'`, key, c.Session, payload, c.SourceMessageID, c.Turn)
 	if err == nil {
 		_, err = t.ExecContext(ctx, `UPDATE event_outbox e SET payload=e.payload || jsonb_build_object('created_at',m.created_at,'context_compaction',m.queue_input->'context_compaction')
  FROM session_messages m WHERE m.id=$1 AND e.user_id=$2 AND e.transaction_id=pg_current_xact_id() AND e.type='message.created' AND e.resource_id=m.id`, key, c.Actor.UserID)
@@ -41,44 +62,59 @@ func contextArgs(c callContext) []any {
 	return []any{c.Session, c.SourceMessageID, welcomeMessageID(c.Actor.UserID), c.Actor.UserID}
 }
 
+const contextRecord = `(m.role='system' AND m.queue_input ?| array['context_compaction','context_cursor','context_snapshot'] OR m.queue_input ? 'context_fence')`
+
 func contextBase(ctx context.Context, q querier, c callContext) contextPoint {
-	rows, err := q.QueryContext(ctx, `SELECT coalesce(m.queue_input->>'context_cursor',''),coalesce(h.position,0),m.queue_input->'context_snapshot',src.position,m.position
+	// The newest cut always wins. Falling back to the claims of an older
+	// checkpoint could reinstate a decision revoked by the missing one.
+	var lost contextPoint
+	for before := int64(math.MaxInt64); ; {
+		var raw, saved []byte
+		var key, id string
+		var pos, upper, recorded int64
+		var system bool
+		err := q.QueryRowContext(ctx, `SELECT m.role='system',m.id,coalesce(m.queue_input->>'context_cursor',''),coalesce(h.position,0),
+ m.queue_input->'context_snapshot',m.queue_input->'context_fence',src.position,m.position
  FROM session_messages m JOIN session_messages src ON (src.session_id,src.id)=(m.session_id,$2)
  LEFT JOIN session_messages h ON h.session_id=m.session_id AND h.id=m.queue_input->>'context_cursor'
- WHERE m.session_id=$1 AND m.role='system' AND m.queue_input ? 'context_compaction'
- ORDER BY m.position DESC`, c.Session, c.SourceMessageID)
-	must(err)
-	defer rows.Close()
-	var lost contextPoint
-	for rows.Next() {
-		var raw []byte
-		var id string
-		var pos, upper, recorded int64
-		must(rows.Scan(&id, &pos, &raw, &upper, &recorded))
+ WHERE m.session_id=$1 AND m.position<$3 AND `+contextRecord+` ORDER BY m.position DESC LIMIT 1`, c.Session, c.SourceMessageID, before).
+			Scan(&system, &key, &id, &pos, &raw, &saved, &upper, &recorded)
+		if err == sql.ErrNoRows {
+			return lost
+		}
+		must(err)
+		if !validID.MatchString(id) || key != contextRecordID(c.Session, id) {
+			id, pos = "", 0
+			if system {
+				// Recover only the position from a legacy event with a missing
+				// or altered cursor. Never trust a replacement pointer.
+				mustUnlessNoRows(q.QueryRowContext(ctx, `SELECT position FROM session_messages WHERE session_id=$1 AND position<$2
+ AND left(encode(sha256(convert_to('context:'||session_id||':'||id,'UTF8')),'hex'),32)=$3`, c.Session, recorded, key).Scan(&pos))
+			}
+		}
 		var snap contextSnapshot
-		if validID.MatchString(id) {
-			valid := snap.decode(raw)
-			if pos == 0 && valid {
-				pos, snap.Gap = snap.Through, true
-			}
-			if pos > 0 && pos < min(upper, recorded) && (snap.Through == 0 || snap.Through == pos) {
-				// The cursor still fences raw history. A missing newer set of
-				// corrections makes every earlier claim unverified.
-				if !valid || lost.snapshot.Gap {
-					snap = contextSnapshot{Gap: true}
-				}
-				return contextPoint{through: id, position: max(pos, lost.position), snapshot: snap}
-			}
+		var fence contextFence
+		valid := snap.decode(raw) && id != ""
+		if len(saved) > 0 || snap.Version == 2 {
+			valid = json.Unmarshal(saved, &fence) == nil && valid && fence == snap.fence(id)
 		}
-		// Even without a readable boundary, never replay possibly superseded
-		// text from before the latest compaction as fresh dialogue.
-		if !lost.snapshot.Gap {
-			lost.position = min(recorded, upper-1)
-			lost.snapshot.Gap = true
+		if pos == 0 {
+			pos = max(snap.Through, fence.Position)
+			snap.Gap = true
 		}
+		if pos <= 0 || pos >= min(upper, recorded) {
+			if !lost.snapshot.Gap {
+				lost.position = min(recorded, upper-1)
+				lost.snapshot.Gap = true
+			}
+			before = recorded
+			continue
+		}
+		if !valid || lost.snapshot.Gap || snap.Through != 0 && snap.Through != pos {
+			snap = contextSnapshot{Gap: true}
+		}
+		return contextPoint{through: id, position: max(lost.position, pos), snapshot: snap}
 	}
-	must(rows.Err())
-	return lost
 }
 
 type contextRow struct {
@@ -93,7 +129,7 @@ type contextRow struct {
 func (a *app) contextRows(ctx context.Context, t *sql.Tx, c callContext, mask sourceMask, after, through int64, visit func(contextRow) bool) {
 	const batch = 64
 	for {
-		rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content,m.position,coalesce(m.reply_to_message_id,''),m.role='user' AND NOT `+ownerExchangeComplete+contextSource+`
+		rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content,m.position,coalesce(m.reply_to_message_id,''),m.role='user' AND NOT `+ownerAnswered+contextSource+`
    AND m.id<>$2 AND m.position>$5 AND ($6::bigint=0 OR m.position<=$6) ORDER BY m.position DESC LIMIT $7`, append(contextArgs(c), after, through, batch)...)
 		must(err)
 		n := 0
@@ -136,14 +172,8 @@ func historyView(summary json.RawMessage, rows []contextRow) []json.RawMessage {
 
 // Keep a complete suffix. Only a genuine model-window overflow on a
 // stable route may move the shared boundary. Wire pressure is local.
-func (a *app) ownerContext(ctx context.Context, t *sql.Tx, x *hostTurn, mask sourceMask, budget, wire int) []json.RawMessage {
+func (a *app) historyFrom(ctx context.Context, t *sql.Tx, x *hostTurn, mask sourceMask, prior contextPoint, budget, wire int) []json.RawMessage {
 	c := x.call
-	prior := contextBase(ctx, t, c)
-	if prior.snapshot.Gap && len(x.pendingInputs) > 0 {
-		// An input queued before a damaged checkpoint was recorded is still owed a reply.
-		must(t.QueryRowContext(ctx, "SELECT least($1::bigint,position-1) FROM session_messages WHERE session_id=$2 AND id=$3",
-			prior.position, c.Session, x.pendingInputs[len(x.pendingInputs)-1]).Scan(&prior.position))
-	}
 	quotes, gap := a.resolveQuotes(ctx, t, c, mask, prior)
 	var summary json.RawMessage
 	if prior.through != "" || gap {

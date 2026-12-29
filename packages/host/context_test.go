@@ -12,7 +12,7 @@ import (
 )
 
 func TestContextFrames(t *testing.T) {
-	for _, mode := range []string{"complete", "cancel", "duplicate", "gap", "over", "total", "selection", "generation", "epoch", "invalidate", "timeout", "revoke", "disconnect", "isolated", "shrink", "afterOutput"} {
+	for _, mode := range []string{"complete", "cancel", "duplicate", "gap", "over", "total", "selection", "generation", "epoch", "invalidate", "timeout", "revoke", "disconnect", "isolated", "shrink", "afterOutput", "earlyReceipt", "missingReceipt", "invalidReceipt"} {
 		t.Run(mode, func(t *testing.T) {
 			bot, gen := nonce(), nonce()
 			var calls atomic.Int32
@@ -89,6 +89,8 @@ func TestContextFrames(t *testing.T) {
 						t.Fatal("half packet")
 					}
 					switch mode {
+					case "earlyReceipt":
+						m.ContextReceipt = nonce()
 					case "duplicate":
 						push(protocol.TurnContext, part)
 					case "cancel":
@@ -120,21 +122,29 @@ func TestContextFrames(t *testing.T) {
 				case "total":
 					part.Total++
 				}
+				if part.Offset+len(part.Text) == part.Total && mode != "missingReceipt" {
+					m.ContextReceipt = nonce()
+					if mode == "invalidReceipt" {
+						m.ContextReceipt = "invalid"
+					}
+				}
 				push(protocol.TurnContext, part)
 			}
 			if mode == "shrink" || mode == "afterOutput" {
 				if mode == "afterOutput" {
-					<-sent
+					if stream := <-sent; stream.Type != protocol.TurnStream || stream.ContextReceipt != m.ContextReceipt {
+						t.Fatal("invalid stream receipt")
+					}
 				}
 				var result protocol.TurnFinishPayload
-				if json.Unmarshal((<-sent).Payload, &result) != nil || result.Code != "CLI_INPUT_TOO_LARGE" || (result.HistoryTokens == 3000) != (mode == "shrink") {
+				if finish := <-sent; finish.ContextReceipt != m.ContextReceipt || json.Unmarshal(finish.Payload, &result) != nil || result.Code != "CLI_INPUT_TOO_LARGE" || (result.HistoryTokens == 3000) != (mode == "shrink") {
 					t.Fatal("unsafe retry")
 				}
 				push(protocol.TurnCommitted, protocol.TurnCommittedPayload{Status: "failed"})
 			} else if mode == "complete" || mode == "isolated" {
 				select {
 				case out := <-sent:
-					if out.Type != protocol.TurnFinish || !strings.Contains(string(out.Payload), "succeeded") {
+					if m.ContextReceipt == "" || out.ContextReceipt != m.ContextReceipt || out.Type != protocol.TurnFinish || !strings.Contains(string(out.Payload), "succeeded") {
 						t.Fatal(string(out.Payload))
 					}
 				case <-time.After(3 * time.Second):

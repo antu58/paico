@@ -14,22 +14,7 @@ import (
 // Only the final frame authorizes work. Never hold the connection
 // writer or an account lock while reading the next batch of history.
 func (x *hostTurn) sendPiece(m protocol.Message, final bool, valid ...func() bool) bool {
-	x.delivery.Lock()
-	defer x.delivery.Unlock()
-	l := x.n.host
-	live := func() bool {
-		if len(valid) != 0 && !valid[0]() {
-			return false
-		}
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		return l.turns[x.frame.TurnID] == x
-	}
-	if x.abort != nil || !x.delivery.send(x.n, m, final, live) {
-		return false
-	}
-	x.pendingDelivery = !final
-	return true
+	return x.delivery.send(x.n, m, &x.pendingDelivery, final, valid...)
 }
 
 func contextHeader(d protocol.TurnStartPayload) protocol.TurnStartPayload {
@@ -43,11 +28,18 @@ func contextSources(ctx context.Context, q querier, user string) string {
 	return stamp
 }
 
-// xmin changes on edits and reclassification. Include the visible set,
-// not just its largest position, so deletes and lost grants invalidate it.
+// Recheck the current suffix, checkpoint and its visible references.
+// xmin changes on edits or reclassification. Deleted rows disappear.
 func contextRevision(ctx context.Context, q querier, c callContext, through int64) string {
+	base := contextBase(ctx, q, c)
+	ids := []string{base.through}
+	for _, ref := range base.snapshot.Refs {
+		ids = append(ids, ref.ID)
+	}
 	var stamp string
-	must(q.QueryRowContext(ctx, `SELECT md5(coalesce(string_agg(m.id||':'||m.xmin::text||':'||origin.xmin::text,',' ORDER BY m.position),''))`+contextSource+` AND ($5::bigint=0 OR m.position<=$5)`, append(contextArgs(c), through)...).Scan(&stamp))
+	must(q.QueryRowContext(ctx, `SELECT md5(coalesce((SELECT m.id||':'||m.xmin::text FROM session_messages m WHERE m.session_id=$1 AND `+contextRecord+` ORDER BY m.position DESC LIMIT 1),'')
+ ||':'||coalesce(string_agg(m.id||':'||m.xmin::text||':'||origin.xmin::text,',' ORDER BY m.position),''))`+contextSource+`
+ AND ($5::bigint=0 OR m.position<=$5) AND (m.position>$6 OR m.id=ANY($7))`, append(contextArgs(c), through, base.position, pq.Array(ids))...).Scan(&stamp))
 	return stamp
 }
 
@@ -82,7 +74,8 @@ func (a *app) projectContext(ctx context.Context, j *foregroundJob, data *protoc
 	if contextSources(ctx, t, p.UserID) != stamp || !x.call.workspaceLive(ctx, t) {
 		return "", context.Canceled
 	}
-	rows, err := t.QueryContext(ctx, `SELECT m.id,`+ownerExchangeComplete+contextSource+` AND m.id<>$2 AND m.role='user' ORDER BY m.position DESC`, contextArgs(x.call)...)
+	base := contextBase(ctx, t, x.call)
+	rows, err := t.QueryContext(ctx, `SELECT m.id,`+ownerAnswered+contextSource+` AND m.id<>$2 AND m.role='user' AND m.position>$5 ORDER BY m.position DESC`, append(contextArgs(x.call), base.position)...)
 	must(err)
 	for rows.Next() {
 		var mid string
@@ -167,18 +160,22 @@ func (a *app) projectContext(ctx context.Context, j *foregroundJob, data *protoc
 	}
 	// A probe can temporarily narrow a model without changing its name.
 	// The watermark belongs to the session, independent of host cache and reconnects.
-	changed := x.previous.Engine != "" && x.previous.EngineGeneration != x.offer.EngineGeneration
 	normal := contextBudget(x.contextWindow, 0)
-	prior, _ := a.contextWindows.Load(j.session)
-	if prior == nil || changed || prior.(int) < normal {
-		a.contextWindows.Store(j.session, normal)
-	}
-	x.temporary = x.retryBudget > 0 || len(x.pendingInputs) > 0 || changed || prior != nil && prior.(int) > normal
+	var previous int
+	err = t.QueryRowContext(ctx, `SELECT queue_input->>'context_budget' FROM session_messages
+ WHERE session_id=$1 AND role='user' AND queue_input->>'context_generation'=$2::bigint::text
+ AND queue_input->>'context_budget' ~ '^[1-9][0-9]{0,8}$' ORDER BY position DESC LIMIT 1`, j.session, x.offer.EngineGeneration).Scan(&previous)
+	mustUnlessNoRows(err)
+	x.normalBudget = max(normal, previous)
+	// Existing sessions without a successful sample (including upgrades)
+	// need one observation before a smaller view can become permanent.
+	unconfirmed := x.previous.Engine != "" && (err == sql.ErrNoRows || x.previous.EngineGeneration != x.offer.EngineGeneration)
+	x.temporary = x.retryBudget > 0 || len(x.pendingInputs) > 0 || unconfirmed || previous > normal
 	x.transientBudget = contextBudget(x.contextWindow, fixed-len(data.Input))
 	if imageCount == 0 && len(data.Input) < 4096 {
 		x.transientBudget = 0
 	}
-	data.History = a.ownerContext(ctx, t, x, mask, budget, wire)
+	data.History = a.historyFrom(ctx, t, x, mask, base, budget, wire)
 	if x.inputOverflow != "" {
 		return "", x.inputOverflow
 	}
@@ -199,7 +196,7 @@ func (a *app) projectContext(ctx context.Context, j *foregroundJob, data *protoc
 func (a *app) deliverContext(ctx context.Context, j *foregroundJob, data protocol.TurnStartPayload, stamp, revision string) error {
 	x := j.host
 	valid := func() bool {
-		return ctx.Err() == nil && contextSources(ctx, a.db, j.p.UserID) == stamp && contextRevision(ctx, a.db, x.call, 0) == revision && x.call.workspaceLive(ctx, a.db)
+		return ctx.Err() == nil && contextSources(ctx, a.db, j.p.UserID) == stamp && contextRevision(ctx, a.db, x.call, 0) == revision && x.call.workspaceLive(ctx, a.db) && ctx.Err() == nil
 	}
 	if x.maxContextBytes == 0 {
 		frame := hostEnvelope(protocol.TurnStart, x.frame, data)
@@ -223,11 +220,6 @@ func (a *app) deliverContext(ctx context.Context, j *foregroundJob, data protoco
 		}
 	}
 	return nil
-}
-
-func earlyFailure(m protocol.Message) bool {
-	var v protocol.TurnFinishPayload
-	return m.Type == protocol.TurnFinish && json.Unmarshal(m.Payload, &v) == nil && v.Seq > 0 && (v.Status == "failed" || v.Status == "canceled")
 }
 
 // Re-offer only the same lease after an explicit first-call refusal. A

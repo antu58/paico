@@ -103,7 +103,17 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 	}
 	must(ws.SetReadDeadline(time.Time{}))
 	var sendMu sync.Mutex
-	send := func(m protocol.Message) error { sendMu.Lock(); defer sendMu.Unlock(); return ws.WriteJSON(m) }
+	// Like the kernel, the peer can echo a receipt only after reading the last fragment.
+	var receipts sync.Map
+	send := func(m protocol.Message) error {
+		sendMu.Lock()
+		defer sendMu.Unlock()
+		if m.ContextReceipt == "" {
+			v, _ := receipts.Load(m.RequestID)
+			m.ContextReceipt, _ = v.(string)
+		}
+		return ws.WriteJSON(m)
+	}
 	go func() {
 		tick := time.NewTicker(15 * time.Second)
 		defer tick.Stop()
@@ -123,6 +133,9 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 			var m protocol.Message
 			if ws.ReadJSON(&m) != nil {
 				return
+			}
+			if m.Type == protocol.TurnContext && m.ContextReceipt != "" {
+				receipts.Store(m.RequestID, m.ContextReceipt)
 			}
 			if v, ok := hostObservers.Load(a); ok && (m.Type == "dispatch" && m.Job != nil && len(m.Job.Images) > 0 || m.Type == protocol.TurnStart || m.Type == protocol.TurnContext || m.Type == protocol.HostToolResult || m.Type == protocol.TurnCommitted || m.Type == protocol.UpkeepResult) {
 				v.(chan hostPacket) <- hostPacket{m, send}

@@ -85,7 +85,7 @@ func (r contextRow) sentences(visit func(contextQuote)) {
 
 func (s *contextSnapshot) decode(raw []byte) bool {
 	*s = contextSnapshot{}
-	if json.Unmarshal(raw, s) == nil && s.Version == 1 && s.Refs != nil && len(s.Refs) <= quoteBudget {
+	if json.Unmarshal(raw, s) == nil && (s.Version == 1 || s.Version == 2) && s.Refs != nil && len(s.Refs) <= quoteBudget {
 		seen := map[string]bool{}
 		left := quoteBudget
 		for _, ref := range slices.Backward(s.Refs) {
@@ -175,6 +175,11 @@ func (a *app) resolveQuotes(ctx context.Context, t *sql.Tx, c callContext, mask 
 		})
 	}
 	must(rows.Err())
+	// A legacy snapshot cannot attest its replacement links. With any
+	// evidence missing, even a surviving decision may have been revoked.
+	if s.Version == 1 && len(quotes) != len(s.Refs) {
+		return nil, true
+	}
 	// Never turn a revoked correction back into permission for the old action.
 	active := map[string]bool{}
 	for i, q := range slices.Backward(quotes) {
@@ -283,7 +288,7 @@ func snapshotQuotes(quotes []contextQuote, gap bool) (contextSnapshot, []context
 		chosen = append(chosen, q)
 	}
 	slices.SortStableFunc(chosen, earlier)
-	snap := contextSnapshot{Version: 1, Refs: []contextRef{}, Gap: gap}
+	snap := contextSnapshot{Version: 2, Refs: []contextRef{}, Gap: gap}
 	for _, q := range chosen {
 		snap.Refs = append(snap.Refs, q.contextRef)
 	}

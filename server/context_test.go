@@ -15,6 +15,10 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func (a *app) ownerContext(ctx context.Context, t *sql.Tx, x *hostTurn, mask sourceMask, budget, wire int) []json.RawMessage {
+	return a.historyFrom(ctx, t, x, mask, contextBase(ctx, t, x.call), budget, wire)
+}
+
 func (f topicTest) contextMessage(session, content string) string {
 	mid := id()
 	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'user',$3,clock_timestamp(),'{"owner_workbench":true}')`, mid, session, content)
@@ -315,7 +319,7 @@ func TestContextCompaction(t *testing.T) {
 		f.fact(`SELECT 1 WHERE NOT EXISTS (SELECT FROM notification_intents n JOIN session_messages m ON m.id=n.message_id WHERE m.session_id=$1 AND m.queue_input ? 'context_compaction')`, f.origin)
 	}
 	check(1, false)
-	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND (queue_input#>>'{context_compaction,summarized_messages}')::int BETWEEN 40 AND 48 AND queue_input#>>'{context_snapshot,version}'='1' AND NOT (queue_input->>'context_snapshot' LIKE '%重建索引%')`, f.origin)
+	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND (queue_input#>>'{context_compaction,summarized_messages}')::int BETWEEN 40 AND 48 AND queue_input#>>'{context_snapshot,version}'='2' AND NOT (queue_input->>'context_snapshot' LIKE '%重建索引%')`, f.origin)
 	delta := get(f.p, "workspace/delta?domains=sessions&message_limit=4&since="+url.QueryEscape(base.Cursor), 200)
 	if !strings.Contains(string(delta), "summarized_messages") || strings.Contains(string(delta), "context_snapshot") {
 		t.Fatal("unsafe delta")
@@ -520,7 +524,11 @@ func (f topicTest) readParts(next func(string) hostPacket) (hostPacket, protocol
 		}
 		raw.WriteString(part.Text)
 		total = part.Total
+		if (raw.Len() == total) != (piece.ContextReceipt != "") {
+			f.t.Fatal("receipt must only travel in the last fragment")
+		}
 		if raw.Len() >= total {
+			m.ContextReceipt = piece.ContextReceipt
 			break
 		}
 	}
@@ -677,7 +685,7 @@ func selectionJourney(t *testing.T, window int, interrupt bool) {
 	}
 	must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &answer})))
 	next(protocol.TurnCommitted)
-	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_compaction' AND queue_input#>>'{context_snapshot,version}'='1' AND queue_input::text NOT LIKE '%群里等等%' HAVING count(*)=1`, f.origin)
+	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_compaction' AND queue_input#>>'{context_snapshot,version}'='2' AND queue_input::text NOT LIKE '%群里等等%' HAVING count(*)=1`, f.origin)
 	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=queue_input||'{"sensitive":[]}' WHERE id=$1`, last)
 	exec(f.ctx, f.a.db, `UPDATE session_messages SET content='另一段' WHERE id=$1`, middle)
 	api.send("改敏", "queue", nil, 202)

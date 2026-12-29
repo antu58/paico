@@ -24,7 +24,8 @@ func waitContextQueue(t *testing.T, caller string) {
 	buf := make([]byte, 1<<20)
 	queueEventually(t, func() bool {
 		for _, stack := range bytes.Split(buf[:runtime.Stack(buf, true)], []byte("\n\n")) {
-			if bytes.Contains(stack, []byte(caller)) && bytes.Contains(stack, []byte("Mutex).Lock")) {
+			// A woken goroutine can still have the previous lock in its stack.
+			if bytes.Contains(stack, []byte("[sync.Mutex.Lock]")) && bytes.Contains(stack, []byte(caller)) {
 				return true
 			}
 		}
@@ -73,7 +74,9 @@ func (w *fixtureWire) Write(data []byte) (int, error) {
 }
 
 func TestContextQueuedDelivery(t *testing.T) {
-	for _, name := range []string{"control", "earlyFinish", "earlyTool", "earlyText", "earlyRefusal", "cancel", "sourceChange", "edited", "deleted"} {
+	for _, name := range []string{"control", "earlyFinish", "earlyTool", "earlyText", "earlyRefusal", "cancel", "sourceChange", "edited", "deleted",
+		"hostControl", "hostMark", "hostEdit", "hostDelete", "hostStop", "bothLocks",
+		"pairSingle", "pairFinish", "pairTool", "pairDraft", "pairRefusal", "burst"} {
 		t.Run(name, func(t *testing.T) {
 			f := topicTest{newCollaborationFixture(t)}
 			f.contextModel("long", 200000)
@@ -101,16 +104,52 @@ func TestContextQueuedDelivery(t *testing.T) {
 			}
 			var first, last protocol.TurnContextPayload
 			func() {
-				n.mu.Lock()
-				defer n.mu.Unlock()
-				n.host.mu.Unlock()
 				must(json.Unmarshal(prefix.Payload, &first))
 				if first.Offset != 0 || len(first.Text) >= first.Total || strings.Contains(first.Text, marker) {
 					t.Fatal("expected only the prefix on the wire")
 				}
-				waitContextQueue(t, "(*nodeConn).send(")
+				if !strings.HasPrefix(name, "host") {
+					n.mu.Lock()
+					n.host.mu.Unlock()
+					waitContextQueue(t, "(*nodeConn).send(")
+					if name == "bothLocks" {
+						n.host.mu.Lock()
+						n.mu.Unlock()
+					} else {
+						defer n.mu.Unlock()
+					}
+				}
+				if strings.HasPrefix(name, "host") || name == "bothLocks" {
+					defer n.host.mu.Unlock()
+					waitContextQueue(t, "(*hostTurn).sendPiece")
+					if !n.mu.TryLock() {
+						t.Fatal("validation held connection writer")
+					}
+					n.mu.Unlock()
+				}
 				text := "premature"
 				switch name {
+				case "pairSingle", "pairFinish", "pairTool", "pairDraft", "pairRefusal", "burst":
+					send(protocol.TurnStream, protocol.TurnStreamPayload{Seq: 1, Text: &text})
+					waitContextQueue(t, "(*app).hostTurnFrame")
+					// The first response is still in the ordered reader. All
+					// subsequent frames precede the final outbound write.
+					switch name {
+					case "pairFinish":
+						send(protocol.TurnFinish, protocol.TurnFinishPayload{Seq: 2, Status: "succeeded", Text: &text})
+					case "pairTool":
+						read("message_id", mid)
+					case "pairDraft":
+						send(protocol.TurnStream, protocol.TurnStreamPayload{Seq: 2, Text: &text})
+					case "pairRefusal":
+						send(protocol.TurnFinish, protocol.TurnFinishPayload{Seq: 2, Status: "failed", Code: "MODEL_TIMEOUT"})
+					case "burst":
+						for i := range 48 {
+							send(protocol.TurnStream, protocol.TurnStreamPayload{Seq: int64(i + 2), Text: &text})
+						}
+						read("message_id", mid)
+						send(protocol.TurnFinish, protocol.TurnFinishPayload{Seq: 50, Status: "succeeded", Text: &text})
+					}
 				case "earlyFinish":
 					send(protocol.TurnFinish, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &text})
 				case "earlyTool":
@@ -119,7 +158,7 @@ func TestContextQueuedDelivery(t *testing.T) {
 					send(protocol.TurnStream, protocol.TurnStreamPayload{Seq: 1, Text: &text})
 				case "earlyRefusal":
 					send(protocol.TurnFinish, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: "MODEL_TIMEOUT"})
-				case "cancel":
+				case "cancel", "hostStop":
 					var stopped stoppedChatTurn
 					tx(f.ctx, f.a.db, func(db *sql.Tx) {
 						userLock(f.ctx, db, f.p.UserID)
@@ -128,11 +167,11 @@ func TestContextQueuedDelivery(t *testing.T) {
 					f.a.finishStoppedChat(f.p, f.origin, stopped)
 					go f.a.cancelHost(f.p, m.TurnID)
 					waitContextQueue(t, "(*app).cancelHost")
-				case "sourceChange":
+				case "sourceChange", "hostMark", "bothLocks":
 					f.markContext(mid)
-				case "edited":
+				case "edited", "hostEdit":
 					exec(f.ctx, f.a.db, "UPDATE session_messages SET content='revised' WHERE id=$1", mid)
-				case "deleted":
+				case "deleted", "hostDelete":
 					exec(f.ctx, f.a.db, "DELETE FROM session_messages WHERE id=$1", mid)
 				}
 				if strings.HasPrefix(name, "early") {
@@ -140,7 +179,7 @@ func TestContextQueuedDelivery(t *testing.T) {
 				}
 			}()
 			switch name {
-			case "cancel", "sourceChange", "edited", "deleted", "earlyRefusal":
+			case "cancel", "sourceChange", "edited", "deleted", "earlyRefusal", "hostMark", "hostStop", "hostDelete", "hostEdit", "bothLocks", "pairRefusal":
 				next(protocol.TurnCancel)
 				queueEventually(t, func() bool {
 					return !exists(f.ctx, f.a.db, "SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", f.origin, m.TurnID)
@@ -151,14 +190,25 @@ func TestContextQueuedDelivery(t *testing.T) {
 			if last.Offset != len(first.Text) || last.Total != first.Total || last.Offset+len(last.Text) != last.Total || !strings.Contains(last.Text, marker) {
 				t.Fatal("missing or incomplete final piece")
 			}
+			if name == "control" {
+				// Even after delivery a response without this exact receipt is stale.
+				stale := hostEnvelope(protocol.TurnStream, m.Message, protocol.TurnStreamPayload{Seq: 1, Text: new("wrong receipt")})
+				stale.ContextReceipt = id()
+				must(m.send(stale))
+			}
 			// A later legitimate query must be the first result, after the early
 			// frame has passed through the same ordered socket read loop.
-			read("query", "question")
-			result := next(protocol.HostToolResult)
-			if !bytes.Contains(result.Payload, []byte(`"matches"`)) {
-				t.Fatalf("premature read returned %s", result.Payload)
+			if name != "pairFinish" {
+				read("query", "question")
+				result := next(protocol.HostToolResult)
+				if !bytes.Contains(result.Payload, []byte(`"matches"`)) {
+					t.Fatalf("premature read returned %s", result.Payload)
+				}
 			}
 			stream := f.a.chatStreams.get(f.p.UserID, f.origin, m.TurnID)
+			if stream == nil {
+				t.Fatal("premature finish ended the stream")
+			}
 			stream.mu.Lock()
 			draft := string(stream.current)
 			stream.mu.Unlock()
@@ -166,7 +216,7 @@ func TestContextQueuedDelivery(t *testing.T) {
 				t.Fatal("premature draft", draft)
 			}
 			answer := "real answer"
-			send(protocol.TurnFinish, protocol.TurnFinishPayload{Seq: 2, Status: "succeeded", Text: &answer})
+			send(protocol.TurnFinish, protocol.TurnFinishPayload{Seq: 51, Status: "succeeded", Text: &answer})
 			next(protocol.TurnCommitted)
 			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' AND status='sent' AND content=$3 HAVING count(*)=1", f.origin, m.TurnID, answer)
 		})
@@ -186,7 +236,8 @@ func (f topicTest) contextProbe(mid string) (callContext, *contextPreparation) {
 }
 
 func TestContextQueuedSelection(t *testing.T) {
-	for _, name := range []string{"control", "earlySuccess", "earlyRefusal", "routeWhileQueued", "markWhileQueued", "cancelWhileQueued"} {
+	for _, name := range []string{"control", "earlySuccess", "pairSingle", "pair", "earlyRefusal", "pairRefusal", "wrongReceipt",
+		"routeWhileQueued", "markWhileQueued", "cancelWhileQueued", "hostControl", "hostMark"} {
 		t.Run(name, func(t *testing.T) {
 			f := topicTest{newCollaborationFixture(t)}
 			mid := f.contextMessage(f.origin, "名单不要公开。")
@@ -200,13 +251,22 @@ func TestContextQueuedSelection(t *testing.T) {
 			choice := `{"pick":[["constraints",1]],"replace":[]}`
 			reply := hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "succeeded", Seq: 1, Text: &choice})
 			func() {
-				c.host.n.mu.Lock()
-				defer c.host.n.mu.Unlock()
+				lock := &c.host.n.mu
+				if strings.HasPrefix(name, "host") {
+					lock = &c.host.n.host.mu
+				}
+				lock.Lock()
+				defer lock.Unlock()
 				waitContextQueue(t, "(*nodeConn).send(")
 				switch name {
-				case "earlySuccess":
+				case "earlySuccess", "pairSingle", "pair", "pairRefusal":
 					must(m.send(reply))
 					waitContextQueue(t, "(*app).hostFrame")
+					if name == "pair" {
+						must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "succeeded", Seq: 2, Text: &choice})))
+					} else if name == "pairRefusal" {
+						must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "failed", Seq: 2, Code: "MODEL_TIMEOUT"})))
+					}
 				case "earlyRefusal":
 					must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: "MODEL_TIMEOUT"})))
 					select {
@@ -216,23 +276,28 @@ func TestContextQueuedSelection(t *testing.T) {
 					}
 				case "routeWhileQueued":
 					f.contextModel("another", 32000)
-				case "markWhileQueued":
+				case "markWhileQueued", "hostMark":
 					f.markContext(mid)
 				case "cancelWhileQueued":
 					cancel()
 					<-done
 				}
 			}()
-			if name == "control" || name == "earlySuccess" {
+			success := name == "control" || name == "hostControl"
+			if success || name == "earlySuccess" || name == "pair" || name == "pairSingle" || name == "wrongReceipt" {
 				next(protocol.TurnContext)
-				if name == "earlySuccess" {
-					reply = hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "failed", Seq: 2})
+				if name == "wrongReceipt" {
+					reply.ContextReceipt = id()
+					must(m.send(reply))
+				}
+				if !success {
+					reply = hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "failed", Seq: 3})
 				}
 				must(m.send(reply))
 			}
 			next(protocol.TurnCancel)
 			<-done
-			if p.ready.Load() != (name == "control") {
+			if p.ready.Load() != success {
 				t.Fatal("invalid background result admitted", p.ready.Load())
 			}
 		})

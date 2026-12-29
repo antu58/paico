@@ -55,6 +55,7 @@ type hostTurn struct {
 	cancelTool      context.CancelFunc // guarded by hostLink.mu
 	gap             bool
 	contextWindow   int
+	normalBudget    int
 	maxContextBytes int
 	pendingDelivery bool // protected by delivery
 	cancelBuild     context.CancelFunc
@@ -65,7 +66,6 @@ type hostTurn struct {
 	retryBudget     int
 	retryJob        *foregroundJob
 	historyTokens   int
-	abort           error // protected by delivery
 }
 
 func (a *app) turnRoute(ctx context.Context, q querier, j *foregroundJob) (*hostTurn, hostError) {
@@ -262,8 +262,8 @@ func (a *app) startHost(j *foregroundJob) {
 					return
 				}
 				x.delivery.Lock()
-				if x.abort != nil {
-					failure = x.abort
+				if x.delivery.abort != nil {
+					failure = x.delivery.abort
 				}
 				x.delivery.Unlock()
 				if header {
@@ -563,7 +563,7 @@ func (x *hostTurn) live(ctx context.Context, q querier) bool {
 	return x.connected() && exists(ctx, q, liveHostTurn, x.leaseArgs()...)
 }
 
-func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message, received ...time.Time) {
+func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message) {
 	l := n.host
 	l.mu.Lock()
 	x := l.turns[m.TurnID]
@@ -571,25 +571,7 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 	if x == nil || x.n != n || !matchesHost(m, x.frame) {
 		return
 	}
-	// A refusal must interrupt a queued write, not wait for its completion.
-	failed := earlyFailure(m)
-	if failed && x.cancelBuild != nil {
-		x.cancelBuild()
-	}
-	x.delivery.Lock()
-	if x.pendingDelivery {
-		if failed {
-			var v protocol.TurnFinishPayload
-			must(json.Unmarshal(m.Payload, &v))
-			v.SanitizeFailure()
-			x.abort = turnFailure{modelFailure(strings.ToLower(v.Code)), n.TrustedCloud}
-		}
-		x.delivery.Unlock()
-		return
-	}
-	premature := len(received) != 0 && received[0].Before(x.delivery.sentAt)
-	x.delivery.Unlock()
-	if premature && !failed {
+	if !x.delivery.accepts(n, m, &x.pendingDelivery, x.cancelBuild) {
 		return
 	}
 	p := x.call.Actor
@@ -649,7 +631,7 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 			}
 			a.deviceUsage(ctx, deviceUsage{p.UserID, "chat", "chat:" + m.TurnID, model, *v.Usage})
 		}
-		reply := chatModelReply{}
+		reply := chatModelReply{normalBudget: x.normalBudget}
 		if ok {
 			reply.Text = *v.Text
 			if len(x.receipts) > 0 {

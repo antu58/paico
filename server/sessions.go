@@ -297,7 +297,6 @@ func (a *app) deleteCheckedSession(ctx context.Context, p actor, key string, op 
 	})
 	a.cancelPreparation(key)
 	a.contextPlans.Delete(key)
-	a.contextWindows.Delete(key)
 	a.invalidateHost(p, "", bot, key)
 	if endedTurn.Valid {
 		a.chatStreams.finish(p.UserID, key, endedTurn.String, "canceled", "")
@@ -466,8 +465,8 @@ func committedCard(ctx context.Context, q querier, session, turn string) bool {
 
 func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) (bool, string) {
 	content, thinking := reply.Text, reply.Thinking
-	var active bool
-	err := t.QueryRowContext(ctx, `SELECT true FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4 AND (NOT $5 OR active_turn_expires_at IS NULL OR active_turn_expires_at>clock_timestamp()) FOR UPDATE`, p.UserID, p.Subject, key, turn, succeeded).Scan(&active)
+	var generation int64
+	err := t.QueryRowContext(ctx, `SELECT coalesce(active_turn_generation,engine_generation) FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4 AND (NOT $5 OR active_turn_expires_at IS NULL OR active_turn_expires_at>clock_timestamp()) FOR UPDATE`, p.UserID, p.Subject, key, turn, succeeded).Scan(&generation)
 	if err == sql.ErrNoRows {
 		return false, ""
 	}
@@ -521,7 +520,13 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	must(err)
 	// Deletion while a reply is in flight is final; never recreate the row.
 	if n != 0 {
-		exec(ctx, t, `UPDATE session_messages SET status='sent',error='',history_audience=$3 WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sent','sending')`, key, turn, reply.historyAudience)
+		// The input outlives a hidden or deleted answer. Commit its window
+		// and completion evidence together with the reply, without a new event.
+		state := "{}"
+		if reply.normalBudget > 0 && strings.TrimSpace(content) != "" {
+			state = string(mustJSON(map[string]any{"context_generation": generation, "context_budget": reply.normalBudget}))
+		}
+		exec(ctx, t, `UPDATE session_messages SET status='sent',error='',history_audience=$3,queue_input=queue_input||$4::jsonb WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sent','sending')`, key, turn, reply.historyAudience, state)
 		if strings.TrimSpace(content) != "" {
 			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,reply_to_message_id,turn_id,created_at,history_audience,important,queue_input) VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),$5,clock_timestamp(),$6,$7,jsonb_strip_nulls(jsonb_build_object('thinking_ms',$8::bigint)))`, replyID, key, content, thinking, turn, reply.historyAudience, important, reply.thinkingMS)
 		} else {
