@@ -279,16 +279,7 @@ func (d *deviceOperations) handleProbeAgents(request protocol.Message) {
 				b.mu.Unlock()
 			}
 			response.Tools = d.config.discovery.scanTools(ctx, false)
-			var entry *protocol.ModelRegistration
-			if len(request.Payload) > 0 && (json.Unmarshal(request.Payload, &entry) != nil || entry == nil) {
-				response.Error = protocol.AgentProbeUnavailable
-				_ = d.conn.Send(response)
-				return
-			}
-			response.DetectedEngines, response.AgentProbes = scanAgentModels(ctx, d.config, false, cache, entry)
-			if response.AgentProbes == nil {
-				response.Error = protocol.AgentProbeUnavailable
-			}
+			response.DetectedEngines, response.AgentProbes = reportAgentProbesWithCache(ctx, d.config, false, cache)
 			if d.ctx.Err() != nil {
 				return
 			}

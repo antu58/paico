@@ -25,27 +25,6 @@ internal class HostClient(val sync: HostSync, val endpoint: Endpoint, val extens
             thinking = choice.thinking.takeUnless { it == "off" && value.thinking == null },
             speed = choice.speed.takeUnless { it == "standard" && value.speed == null }) != value) throw ApiFailure(409)
     }
-    suspend fun registerModel(host: HostNode, value: ModelSelection, name: String): ModelOption {
-        fun current() = !failed && sync.current?.nodes?.get(host.id) === host
-        require(current() && value.engine in host.registrationEngines && validProviderName(name))
-        require(validProviderKey(value.provider) && validModelKey(value.model))
-        val entries = host.modelCatalog.orEmpty()
-        require(entries.customSource(value.source))
-        val item = entries.option(value)
-        require(item?.accepts(value) ?: (value.thinking == null && value.speed == null))
-        val body = value.wire().apply { addProperty("provider_name", name.trim()) }
-        val row = endpoint.request("/api/v1/nodes/${host.id}/models", "PUT", body).asJsonObject.modelOption()
-        fun valid(level: String?, suggestion: String?, levels: List<String>, fallback: String) =
-            (level == null || level in levels && (suggestion == null || level == suggestion)) &&
-                (suggestion == null || suggestion in levels || levels.isEmpty() && suggestion == fallback)
-        // An early node.updated retires the write lease, not this PUT receipt.
-        check(!failed && sync.current != null && value.engine in sync.baseline?.nodes?.get(host.id)?.registrationEngines.orEmpty() &&
-            row.custom_provider && row.source == value.source && row.model == value.model && row.provider_label == name.trim() &&
-            valid(value.thinking, row.thinking, row.thinking_levels, "off") &&
-            valid(value.speed, row.speed, row.speed_levels, "standard"))
-        return row
-    }
-
     var authorizeManagedModel: ((HostNode, HostPai) -> Boolean)? = null
     val selectedNode = mutableStateOf("")
     var guide by mutableStateOf(GuideStep.Pending)

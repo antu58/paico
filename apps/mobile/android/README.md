@@ -140,7 +140,7 @@ adb pull "/sdcard/Download/paico-tests/${RUN_DIR##*/}" "$RUN_DIR/android"
 
 ### 电脑存储
 
-运行 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.StorageBreakdownTest --tests com.paico.mobile.NodeTelemetryTest`。按定向截图步骤在手机、平板选择 `HostFlowUiTest#deviceDetailOrder`，核对设备信息、存储、默认模型、智能体、第三方工具及环境变量，远端设备不提供本机清理和授权。`ModelPickerUiTest#registrationOnlyOnDesktop` 与 `ModelPickerUiTest#registerDeviceModel` 核对从默认执行弹层进入渠道管理。另选 `StorageBreakdownUiTest#volumesAndQuota`、`NodeScreenUiTest#deviceNavigation`。检查多盘同名、极小用量、接近满额、超额、部分缺失、拔盘和离线。仅使用合成快照，不扫描设备。
+运行 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.StorageBreakdownTest --tests com.paico.mobile.NodeTelemetryTest`。按定向截图步骤在手机、平板选择 `HostFlowUiTest#deviceDetailOrder`，核对设备信息、存储、默认模型、智能体、第三方工具及环境变量，远端设备不提供本机清理和授权。另选 `StorageBreakdownUiTest#volumesAndQuota`、`NodeScreenUiTest#deviceNavigation`。检查多盘同名、极小用量、接近满额、超额、部分缺失、拔盘和离线。仅使用合成快照，不扫描设备。
 
 ### 环境变量
 

@@ -27,16 +27,6 @@ class ModelPickerTest {
         assertFalse(model.accepts(choice.copy(permission = "unknown")))
     }
 
-    @Test fun registrationReadback() {
-        val row = option.copy(custom_provider = true)
-        val blank = choice.copy(thinking = null, speed = null)
-        assertEquals(blank, row.readback(blank))
-        assertEquals(choice, row.readback(choice))
-        assertEquals(choice, row.copy(thinking = "high", speed = "fast").readback(blank))
-        assertEquals("Model", row.readback(blank)
-            .presentation(listOf(row.copy(thinking_levels = emptyList(), speed_levels = emptyList())), true, "desktop").text)
-    }
-
     @Test fun localizedLevelsAndEffectiveEngine() {
         val keys = "off minimal low medium high xhigh max none auto priority fast normal standard default flex batch turbo unknown".split(" ")
         assertEquals("关闭 极低 低 中 高 极高 最大 无 自动 快速 快速 标准 标准 标准 弹性 批量 极速 unknown", keys.joinToString(" ") { levelLabel(it, false) })
@@ -169,22 +159,6 @@ class ModelPickerTest {
         assertEquals("low", read().value.thinking)
         assertEquals("Model · High · Fast", choice.presentation(listOf(option), true, "desktop",
             shown.copy(value = choice.copy(engine = "pi-agent"))).text)
-    }
-
-    @Test fun registrationErrorsAreLocal() {
-        for (en in listOf(false, true)) {
-            val messages = listOf("HOST_MODEL_UNSUPPORTED", "HOST_MODEL_UNAVAILABLE", "HOST_FORBIDDEN",
-                "HOST_NOT_FOUND", "HOST_MANAGED", "PAI_HOST_OFFLINE", "INVALID_INPUT", "unrecognized").map {
-                val message = modelRegistrationError(it, en)
-                assertFalse(message.contains(it))
-                assertEquals(!en, message.any { c -> c in '一'..'龥' })
-                message
-            }
-            assertEquals(8, messages.distinct().size)
-        }
-        assertTrue(validProviderName("好".repeat(60)))
-        assertFalse(validProviderName("a\rb"))
-        assertFalse(validProviderName("x".repeat(61)))
     }
 
     @Test fun speedWrap() {

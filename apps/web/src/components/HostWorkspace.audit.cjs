@@ -70,20 +70,9 @@ const server=http.createServer(async(req,res)=>{
     return send({main_session:state.sessions[0],items:[],has_more:false});
   if(brands && req.method==="PATCH" && path==="/api/v1/nodes/"+state.nodes[0].node_id){
     const input=JSON.parse(body);
-    assert.deepEqual(input,{default_worker_model:{engine:"codex",provider:"openai",model:"gpt-6.3-astra",thinking:"high",speed:"standard"}});
+    if(input.default_chat_model)assert.deepEqual(input,{default_chat_model:{engine:"codex",provider:"channel-7",model:"gpt-6.3-sol",thinking:"high",speed:"standard"}});
+    else assert.deepEqual(input,{default_worker_model:{engine:"codex",provider:"openai",model:"gpt-6.3-astra",thinking:"high",speed:"standard",permission:"review"}});
     return send(Object.assign(state.nodes[0],input));
-  }
-  if(brands && req.method==="PUT" && path==="/api/v1/nodes/"+state.nodes[0].node_id+"/models"){
-    const desk=state.nodes[0],input=JSON.parse(body);
-    if(input.provider==="channel-8"){
-      assert.deepEqual(input,{engine:"codex",provider:"channel-8",provider_name:"Studio",model:"studio-1"});
-      const added={...desk.model_catalog[0],provider:"channel-8",provider_label:"Studio",model:"studio-1",model_label:"Studio 1",speed:"standard"};
-      desk.model_catalog.push(added);
-      return send(added);
-    }
-    assert.deepEqual(input,{engine:"codex",provider:"channel-7",provider_name:"Orange",model:"gpt-6.3-sol",thinking:"high",speed:"fast"});
-    for(const m of desk.model_catalog)if(m.engine===input.engine && m.provider===input.provider)m.provider_label=input.provider_name;
-    return send(desk.model_catalog[0]);
   }
   if(toolbox && path.endsWith("/cli/codex")){
     assert.deepEqual(JSON.parse(body),{action:"logout"});
@@ -1181,7 +1170,6 @@ async function audit(origin,electron) {
         desk.device_type=server?"server":"desktop";
         if(server)desk.agents[0].model=dark?"  ":"";
         desk.model_catalog=[];
-        Object.assign(desk.capabilities,{configure_agents:true,register_models:true});
         desk.tools=[{id:"github",name:"GitHub",manageable:true,installed:!server,logged_in:false,status:server?"not_installed":"signed_out"}];
         await page.setViewportSize({width:1120,height:1000});
         await go(dark);
@@ -1192,7 +1180,6 @@ async function audit(origin,electron) {
         await add.scrollIntoViewIfNeeded();
         const label=[electron?"electron":"chrome",desk.device_type,dark?"dark":"light"].join("-");
         await shot(label);
-        assert.equal(await page.locator(".model-register").count(),0);
         assert.equal(await page.locator(".device-tool").count(),server?0:1);
         assert.equal(await add.locator("xpath=ancestor::section").locator(".section-empty").count(),0);
         const positions=await page.evaluate(()=>[".node-detail-main .agent-help",".node-add-tool",".device-secrets"].map(s=>document.querySelector(s).getBoundingClientRect().top));
@@ -1252,11 +1239,12 @@ async function audit(origin,electron) {
         const google={provider:"google",engine:"agy",model:"gemini-3-pro"};
         const worker={provider:"openai",engine:"pi-agent",model:"gpt-6.3-astra"};
         const common={supports_chat:true,supports_worker:true,thinking_levels:["high"],speed_levels:["standard","fast"]};
-        Object.assign(desk.capabilities,{configure_agents:true,register_models:true});
+        Object.assign(desk.capabilities,{configure_agents:true,configure_chat:true});
         Object.assign(desk,{default_chat_model:{...chat,thinking:"high",speed:"fast"},default_worker_model:{...worker,thinking:"high",speed:"standard"},
           model_catalog:[{...common,...chat,provider_label:"飞天橙子",model_label:chat.model,custom_provider:true,thinking:"high",speed:"fast"},
             {...common,...chat,provider_label:"飞天橙子",model:"second",model_label:"Second",custom_provider:true},
-            {...common,...worker,engine:"codex",provider_label:"OpenAI",model_label:worker.model},
+            {...common,...worker,engine:"codex",provider_label:"OpenAI",model_label:worker.model,
+              permissions:[{key:"review",label:"需要确认",label_en:"Ask for approval"}]},
             {...common,...worker,provider_label:"OpenAI",model_label:worker.model},
             {...common,...chat,engine:"pi-agent",provider_label:"飞天橙子",model_label:chat.model},
             {...common,...worker,provider:"xai",provider_label:"xAI",model:"grok-4",model_label:"Grok 4"},
@@ -1285,7 +1273,6 @@ async function audit(origin,electron) {
       });
       if(agentLogin){
         Object.assign(desk.tools[0],{logged_in:false,status:"logged_out",supports_remote_login:true,account_label:""});
-        const initialCatalog=structuredClone(desk.model_catalog);
         const probe=desk.agent_probes[0];
         const dialog=page.locator("dialog[open]");
         const cancel=dialog.getByRole("button",{name:/取消登录|Cancel sign-in/});
@@ -1332,8 +1319,8 @@ async function audit(origin,electron) {
           const prefix=(electron?"electron":"web")+(dark?"-en-dark":"-zh-light");
           await page.setViewportSize(dark?{width:820,height:540}:{width:1360,height:920});
           if(brands){
-            desk.model_catalog=structuredClone(initialCatalog);
-            desk.default_worker_model.engine="pi-agent";
+            desk.default_chat_model.speed="fast";
+            desk.default_worker_model={...desk.default_worker_model,engine:"pi-agent",permission:undefined};
           }
           Object.assign(probe,{status:"needs_login",runnable:false,available:false});
           await go(dark);
@@ -1349,6 +1336,7 @@ async function audit(origin,electron) {
             const rows=page.locator(".device-models .model-row");
             await rows.nth(1).click();
             await visible(".model-fields select");
+            assert.equal(await page.locator("dialog .text-button").count(),0);
             await shot(prefix+"-worker");
             const fields=page.locator(".model-fields select");
             for(const [index,name] of ["channels","models"].entries()){
@@ -1368,12 +1356,14 @@ async function audit(origin,electron) {
             assert.equal(await channels.getAttribute("data-mark"),"codex");
             await fields.nth(1).selectOption(JSON.stringify(["codex","openai","gpt-6.3-astra"]));
             await fields.nth(2).selectOption("high");
+            await fields.nth(3).selectOption("review");
             assert.equal(await page.locator(".model-fields [role=switch]").getAttribute("aria-checked"),"false");
             await shot(prefix+"-same-name");
             await page.locator("dialog .primary").click();
             await rows.nth(1).locator('[data-mark="codex"]').waitFor();
             await rows.nth(1).click();
             assert.equal(await channels.inputValue(),"codex");
+            assert.equal(await fields.nth(3).inputValue(),"review");
             await shot(prefix+"-switched");
             await channels.selectOption("pi-agent");
             await fields.nth(1).click();
@@ -1384,42 +1374,19 @@ async function audit(origin,electron) {
             assert.equal(await fields.count(),3);
             await shot(prefix+"-unsupported");
             await page.keyboard.press("Escape");
-            const register=page.locator(".model-register");
-            await page.locator(".device-models .model-row").last().click();
-            await register.click();
-            await channels.selectOption("codex");
-            await page.locator('input[name="provider"]').fill("channel-8");
-            await page.locator('input[name="provider_name"]').fill("Studio");
-            await page.locator('input[name="model"]').fill("studio-1");
-            await shot(prefix+"-register");
-            await page.locator("dialog .primary").click();
-            const receipt=page.locator("dialog .model-value");
-            await receipt.waitFor();
-            assert.match(await receipt.innerText(),/Studio 1/);
-            assert.doesNotMatch(await receipt.innerText(),/标准|Standard/);
-            assert.equal(await receipt.locator(".model-fast").count(),0);
-            await shot(prefix+"-receipt");
-            await page.keyboard.press("Escape");
-            await page.locator(".device-models .model-row").last().click();
-            await register.click();
-            await channels.selectOption("codex");
-            await fields.nth(1).selectOption("channel-7");
-            await page.locator('input[name="provider_name"]').fill("Orange");
-            await page.locator('input[name="model"]').fill("gpt-6.3-sol");
+            await rows.first().click();
             const speed=page.locator(".model-fields [role=switch]");
-            assert.equal(await speed.getAttribute("aria-checked"),"false");
+            assert.equal(await speed.getAttribute("aria-checked"),"true");
+            assert.equal(await page.locator("dialog .text-button").count(),0);
+            await shot(prefix+"-chat");
             await speed.click();
-            assert(await speed.evaluate(el=>el.getBoundingClientRect().bottom<=el.closest(".modal-body").getBoundingClientRect().bottom));
-            await shot(prefix+"-rename");
             await page.locator("dialog .primary").click();
-            await receipt.waitFor();
-            assert.equal(await receipt.locator(".model-fast").count(),1);
+            await rows.first().locator(".model-fast").waitFor({state:"detached"});
+            await rows.first().click();
+            assert.equal(await speed.getAttribute("aria-checked"),"false");
             await page.keyboard.press("Escape");
-            await rows.first().locator(".service-mark").waitFor();
             assert.equal(desk.default_worker_model.engine,"codex");
-            assert.equal(desk.model_catalog[1].provider_label,"Orange");
-            assert.equal(desk.model_catalog[4].provider_label,"飞天橙子");
-            assert.equal(desk.default_chat_model.provider,"channel-7");
+            assert.equal(desk.default_chat_model.speed,"standard");
             await shot(prefix+"-readback");
             await start("Codex");
             await visible('dialog [data-mark="codex"]');

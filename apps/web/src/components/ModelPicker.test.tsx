@@ -10,7 +10,7 @@ import {DeviceModels,HostModels,ModelWriters} from "./ModelPicker";
 import {modelBrand} from "./ServiceMark";
 import {levelLabel} from "../api/agentModels";
 
-vi.mock("../api",()=>({api:{hostCommands:{chooseModel:vi.fn(),registerModel:vi.fn()}}}));
+vi.mock("../api",()=>({api:{hostCommands:{chooseModel:vi.fn()}}}));
 it("localizes every model level, including future unknowns",()=>{
   const keys="off minimal low medium high xhigh max none auto priority fast normal standard default flex batch turbo unknown".split(" ");
   expect(keys.map(k=>levelLabel(k,"zh"))).toEqual("关闭 极低 低 中 高 极高 最大 无 自动 快速 快速 标准 标准 标准 弹性 批量 极速 unknown".split(" "));
@@ -409,66 +409,6 @@ it("prefers effective labels even when the catalog no longer lists that model",(
   expect(rows()[0].title).toBe("Codex · New title · Fast");
 });
 
-it("closes registration on either capability loss, allows only custom renames and keeps errors local",async()=>{
-  const sample=http.complete.body, desk=sample.nodes[0], refresh=vi.fn(async()=>{});
-  const patch=vi.spyOn(api.hostCommands!,"chooseModel");
-  const draw=(register?:boolean,configure?:boolean,host_revision=desk.host_revision,device_type=desk.device_type)=>{
-    const state=decodeHosts({...sample,nodes:[{...desk,device_type,host_revision,capabilities:{...desk.capabilities,configure_agents:configure,register_models:register},
-      model_catalog:[{...option,custom_provider:true},{...option,provider:"openai",provider_label:"OpenAI"}]}]});
-    act(()=>root.render(<RefreshHostContext.Provider value={refresh}><HostModels node={state.nodes[0]} lang="en"/></RefreshHostContext.Provider>));
-  };
-  const add=()=>document.querySelector<HTMLButtonElement>(".model-register")!;
-  const register=async()=>{
-    expect(add()).toBeNull();
-    await click(rows()[1]);
-    expect(add().closest("dialog")).toBeTruthy();
-    await click(add());
-  };
-  draw(true,true,desk.host_revision,"server");
-  expect(add()).toBeNull();
-  for(const v of [false,undefined]){
-    draw(true,true);await register();
-    draw(v,true);
-    expect(add()).toBeNull();
-    expect(document.querySelector("dialog")).toBeNull();
-    draw(true,v);
-    expect(add()).toBeNull();
-  }
-  draw(true,true);
-  await register();
-  expect(fields()[0].textContent).not.toContain("OpenAI");
-  pick(0,1);
-  expect(fields()[0].value).toBe("codex");
-  expect(fields()[1].selectedOptions[0].text).toBe("New channel");
-  const input=(name:string,value:string)=>act(()=>{
-    const el=document.querySelector<HTMLInputElement>('dialog input[name="'+name+'"]')!;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(el,value);
-    el.dispatchEvent(new Event("input",{bubbles:true}));
-  });
-  input("provider","openai");input("provider_name","New");input("model","test");
-  expect(save().disabled).toBe(true);
-  input("provider","channel-7");input("model","test");
-  const put=vi.mocked(api.hostCommands!.registerModel);
-  put.mockRejectedValueOnce(new Error("private-detail"));
-  await click(save());
-  expect(put).toHaveBeenCalledWith(expect.anything(),{engine:"codex",provider:"channel-7",model:"test",provider_name:"New"},expect.any(AbortSignal));
-  expect(document.querySelector('dialog [role="alert"]')?.textContent).toBeTruthy();
-  expect(document.body.textContent).not.toContain("private-detail");
-  expect(document.querySelector<HTMLInputElement>('dialog input[name="model"]')?.value).toBe("test");
-  put.mockResolvedValueOnce({...option,custom_provider:true,model:"test",model_label:"Verified",provider_label:"New",
-    provider:"channel-7",thinking_levels:[],speed_levels:[]});
-  let finish!:()=>void;
-  refresh.mockImplementationOnce(()=>new Promise<void>(resolve=>{finish=resolve;}));
-  await click(save());
-  expect(refresh).toHaveBeenCalledOnce();
-  draw(true,true,"echo");
-  expect(document.querySelector('dialog [role="alert"]')).toBeNull();
-  expect(save().disabled).toBe(true);
-  await act(async()=>finish());
-  expect(document.querySelector("dialog .model-value")?.textContent).toBe("Verified");
-  expect(patch).not.toHaveBeenCalled();
-});
-
 it("uses permission keys and labels from the selected execution adapter only",async()=>{
   const permissions=[{key:"native_a",label:"甲",label_en:"Fixture A",default:true},{key:"native_b",label:"乙",label_en:"Fixture B"}];
   const write=vi.fn();
@@ -533,16 +473,14 @@ it("keeps authoritative inherited labels even when a retired chat override and a
 it.each([0,1])("keeps editor %i stable during an early revision echo",async index=>{
   let finish!:()=>void;
   const write=vi.fn(()=>new Promise<void>(resolve=>{finish=resolve;}));
-  const registration={node:decodeHosts(http.complete.body).nodes[0],refresh:async()=>{}};
-  const draw=(rev:string)=>act(()=>{root.render(<DeviceModels {...props} host_revision={rev} onSave={write} registration={registration}/>);});
+  const draw=(rev:string)=>act(()=>{root.render(<DeviceModels {...props} host_revision={rev} onSave={write}/>);});
   draw("v1");
   await click(rows()[index]);
+  expect(document.querySelector("dialog .text-button")).toBeNull();
   if(index===0)pick(2,2);else {pick(0,2);pick(1,1);}
   await click(save());
   expect(write).toHaveBeenCalledTimes(1);
-  const entry=document.querySelector<HTMLButtonElement>(".model-register");
-  if(index===1)expect(entry?.matches(":disabled")).toBe(true);
-  else expect(entry).toBeNull();
+  expect(save().disabled).toBe(true);
   draw("v2");
   expect(document.querySelector("dialog")?.textContent).not.toContain("Settings changed");
   await click(save());

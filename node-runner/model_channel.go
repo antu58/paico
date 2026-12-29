@@ -1,11 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"net/url"
-	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -65,62 +62,4 @@ func activeCodexChannel() (codexChannel, bool) {
 		}
 	}
 	return c, true
-}
-
-// Preferences never introduce a new model, provider or capability. Scope them
-// to the owner and node, and revalidate each row on every discovery snapshot.
-func (c config) modelPreferences(probes []protocol.AgentProbeStatus, entry *protocol.ModelRegistration) bool {
-	if c.StateDir == "" {
-		return entry == nil
-	}
-	file := filepath.Join(c.StateDir, "models-"+hash([]byte(c.UserID+"\x00"+c.NodeID))+".json")
-	var saved []protocol.ModelRegistration
-	raw, err := readPrivateState(c.StateDir, file, 1<<20)
-	if err == nil {
-		if json.Unmarshal(raw, &saved) != nil {
-			return false
-		}
-	} else if !os.IsNotExist(err) {
-		return false
-	}
-	for i := range saved {
-		saved[i].Speed = protocol.ModelSpeed(saved[i].Speed)
-	}
-	if entry != nil {
-		entry.Speed = protocol.ModelSpeed(entry.Speed)
-		if !protocol.PublicLabel(entry.ProviderName) || !slices.ContainsFunc(probes, func(p protocol.AgentProbeStatus) bool {
-			return p.Available && p.Runnable && slices.ContainsFunc(p.Models, func(m protocol.AgentModelCapability) bool { return m.Accepts(*entry) })
-		}) {
-			return false
-		}
-		saved = slices.DeleteFunc(saved, func(v protocol.ModelRegistration) bool {
-			return v.Engine == entry.Engine && v.Provider == entry.Provider && v.Model == entry.Model
-		})
-		saved = append(saved, *entry)
-		raw, _ = json.Marshal(saved)
-		if len(raw) > 1<<20 || writePrivateFile(c.StateDir, file, raw) != nil {
-			return false
-		}
-	}
-	for _, p := range probes {
-		for i := range p.Models {
-			m := &p.Models[i]
-			if !m.CustomProvider {
-				continue
-			}
-			for _, v := range saved {
-				if v.Engine != m.Engine || v.Provider != m.Provider || !protocol.PublicLabel(v.ProviderName) {
-					continue
-				}
-				m.ProviderLabel = v.ProviderName
-				if m.Accepts(v) {
-					if v.Thinking != "" {
-						m.Thinking = v.Thinking
-					}
-					m.Speed = v.Speed
-				}
-			}
-		}
-	}
-	return true
 }

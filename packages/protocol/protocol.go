@@ -577,7 +577,6 @@ type Message struct {
 	WorkerSteerSupported        bool                `json:"worker_steer_supported,omitempty"`
 	WorkerLiveProgressSupported bool                `json:"worker_live_progress_supported,omitempty"`
 	ManagedCLISupported         bool                `json:"managed_cli_supported,omitempty"`
-	RegisterModels              bool                `json:"register_models,omitempty"`
 	ProbeAgentsSupported        bool                `json:"probe_agents_supported,omitempty"`
 	LiveProgress                *WorkerLiveProgress `json:"live_progress,omitempty"`
 	SupportsWorkerUsage         bool                `json:"supports_worker_usage,omitempty"`

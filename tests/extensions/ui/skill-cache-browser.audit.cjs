@@ -25,7 +25,7 @@ async function audit({page,app,open,shot},lang,width,theme,filled,desktop) {
     Object.assign(node,base,{node_id:id,name:"MacBook Pro",alias:"",os_version:"macOS 15.4",
       model_catalog:filled?[{...model,model_label:"Model A",thinking_levels:[],supports_chat:true,supports_worker:true}]:[],
       ...(filled && {default_chat_model:model,default_worker_model:model}),
-      capabilities:{...base.capabilities,configure_agents:true,register_models:true},
+      capabilities:{...base.capabilities,configure_agents:true},
       metrics:{cpu_percent:18,memory_used_bytes:12*2**30,memory_total_bytes:32*2**30,disks},
       tools:[{id:"github",name:"GitHub",manageable:true,installed:false,logged_in:false,status:"not_installed",supports_remote_login:false}]});
     state.nodes.push({...node,node_id:"desk-remote",name:"Ubuntu",os_version:"Ubuntu 24.04",device_type:"server",
@@ -111,13 +111,10 @@ async function audit({page,app,open,shot},lang,width,theme,filled,desktop) {
   await loc(".node-title-row .node-more").click();
   assert(await loc(".node-menu .device-delete").isDisabled());
   await page.keyboard.press("Escape");
-  assert.equal(await loc(".model-register").count(),0);
   await loc(".model-row").last().click();
-  await loc("dialog .model-register").waitFor();
+  await loc("dialog .model-fields").waitFor();
+  assert.equal(await loc("dialog .text-button").count(),0);
   await photo("picker");
-  await loc(".model-register").click();
-  await loc("dialog select").first().waitFor();
-  await photo("channels");
   await page.keyboard.press("Escape");
   if(!desktop){
     assert.equal(await more.count()+await folders.count(),0);

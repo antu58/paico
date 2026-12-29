@@ -1,6 +1,6 @@
 import {authorizedFetch,authGeneration} from "./auth";
 import {supportedLevels} from "./agentModels";
-import {matchesOption,modelOption,setupStatus,selection,type ModelSelection,type HostSnapshot} from "./hostSnapshot";
+import {matchesOption,setupStatus,selection,type ModelSelection,type HostSnapshot} from "./hostSnapshot";
 
 export type HostNode = HostSnapshot["nodes"][number];
 export type ChatChoice = {engine:string; model:string; thinking:string};
@@ -42,20 +42,6 @@ export function validName(name:string) {
   return !!name.trim() && Array.from(name.trim()).length<=60 && !/\p{Cc}/u.test(name.trim());
 }
 
-export function canRegisterModels(node:HostNode) {
-  return node.owned && node.online && node.model_catalog!==null && ["desktop","server"].includes(node.device_type) &&
-    node.capabilities.configure_agents===true && node.capabilities.register_models===true;
-}
-
-export function validProviderName(name:string) {
-  return typeof name==="string" && validName(name) && !/[\p{Cc}\u2028\u2029]/u.test(name);
-}
-
-// Same public ID grammar as ValidAgentModelID. Provider keys additionally exclude '/'.
-export function validModelId(id:string) {
-  return typeof id==="string" && /^[A-Za-z0-9_][A-Za-z0-9_.:/+@-]{0,199}$/.test(id) && !/\.\.|:\/\/|^.:\//.test(id);
-}
-
 // Only write selection fields, never labels, inheritance, or legacy read aliases.
 function modelBody({provider,model,engine,thinking,speed,permission}:ModelSelection) {
   return {provider,model,engine,thinking,speed,permission};
@@ -68,9 +54,6 @@ function confirmedModel(raw:unknown,requested:ModelSelection|null) {
     (saved.thinking===requested.thinking || !requested.thinking && saved.thinking==="off") &&
     saved.permission===requested.permission && (saved.speed===requested.speed || !requested.speed && saved.speed==="standard");
 }
-
-const registrationCodes=["INVALID_INPUT","HOST_MODEL_UNSUPPORTED","HOST_MODEL_UNAVAILABLE",
-  "HOST_FORBIDDEN","HOST_NOT_FOUND","HOST_MANAGED","PAI_HOST_OFFLINE"];
 
 export function hostCommands(base:string,current:Current) {
   const root=base.replace(/\/$/,"")+"/api/v1/";
@@ -106,30 +89,6 @@ export function hostCommands(base:string,current:Current) {
         throw Error("Setup unavailable");
       const {status}=await send("bots/"+id+"/retry-setup","POST",undefined,signal);
       if(status<200 || status>=300)throw Error("Retry failed");
-    },
-    async registerModel(node:HostNode,value:ModelSelection & {provider_name:string},signal:AbortSignal) {
-      const {engine,provider,model,provider_name,thinking,speed}=value;
-      const sameSource=(m:ModelSelection)=>m.engine===engine && m.provider===provider;
-      const allowed=(host:HostNode)=>canRegisterModels(host) && host.agents.some(a=>a.engine===engine && a.enabled) &&
-        !host.model_catalog?.some(m=>sameSource(m) && m.custom_provider!==true);
-      if(!current()?.nodes.includes(node) || !allowed(node))
-        throw Object.assign(Error("Registration unavailable"),{code:"HOST_MODEL_UNAVAILABLE"});
-      const option=node.model_catalog?.find(m=>sameSource(m) && m.model===model);
-      if(!engine || !validModelId(provider) || provider.includes("/") || !validModelId(model) || !validProviderName(provider_name) ||
-         (option ? !matchesOption(value,option) : thinking!==undefined || speed!==undefined))
-        throw Object.assign(Error("Invalid registration"),{code:"INVALID_INPUT"});
-      const body={...modelBody(value),provider_name:provider_name.trim()};
-      const {status,data}=await send("nodes/"+node.node_id+"/models","PUT",body,signal);
-      if(status!==200)throw Object.assign(Error("Registration rejected"),{status,
-        code:registrationCodes.includes(data?.code) ? data.code : undefined});
-      const saved=modelOption(data);
-      const live=current()?.nodes.find(n=>n.node_id===node.node_id);
-      if(!live || live.host_revision!==node.host_revision || !allowed(live) ||
-         !saved.custom_provider || !sameSource(saved) || saved.model!==model || saved.provider_label!==body.provider_name ||
-         (thinking && (saved.thinking!==thinking || !saved.thinking_levels.includes(thinking))) ||
-         (speed && (saved.speed!==speed || !saved.speed_levels.includes(speed))))
-        throw Error("Registration unconfirmed");
-      return saved;
     },
     async deviceModel(node:HostNode,target:"chat"|"worker",value:ModelSelection,signal:AbortSignal) {
       const host=current()?.nodes.find(n=>n.node_id===node.node_id);

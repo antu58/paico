@@ -61,7 +61,6 @@ type nodeConn struct {
 	workerPermissions     bool
 	nativeExecution       bool
 	managedCLISupported   bool
-	registerModels        bool
 	probeAgentsSupported  bool
 	reportedEngines       map[string]bool
 	liveProgressSupported bool
@@ -216,7 +215,6 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		workerPermissions:     personal && m.WorkerPermissions,
 		nativeExecution:       personal && m.NativeExecution,
 		managedCLISupported:   personal && m.ManagedCLISupported,
-		registerModels:        personal && m.ProbeAgentsSupported && m.RegisterModels,
 		probeAgentsSupported:  personal && m.ProbeAgentsSupported,
 		toolSupported:         hardwareDevice(caps.DeviceType) && len(m.Tools) > 0,
 		reportedEngines:       reported,

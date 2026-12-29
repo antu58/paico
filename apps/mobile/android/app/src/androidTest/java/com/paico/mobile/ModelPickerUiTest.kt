@@ -70,33 +70,6 @@ class ModelPickerUiTest {
         assertEquals(listOf(saved, null), writes)
     }
 
-    @Test fun registrationOnlyOnDesktop() {
-        val type = mutableStateOf("server")
-        compose.setContent {
-            LinearTheme(en) {
-                Column(Modifier.systemBarsPadding()) {
-                    ModelDefaults(en, emptyList(), null, null, true, deviceType = type.value,
-                        registrationEngines = listOf("codex"), register = { _, _ -> item })
-                }
-            }
-        }
-        tag("model-register").assertDoesNotExist()
-        shot("server-defaults")
-        fun cancel() = compose.onNodeWithText(if (en) "Cancel" else "取消").performClick()
-        tag("model-worker").performClick()
-        tag("model-register").assertDoesNotExist()
-        cancel()
-        compose.runOnIdle { type.value = "desktop" }
-        tag("model-register").assertDoesNotExist()
-        shot("desktop-defaults")
-        tag("model-chat").performClick()
-        tag("model-register").assertDoesNotExist()
-        cancel()
-        tag("model-worker").performClick()
-        tag("model-register").performScrollTo().assertIsDisplayed()
-        shot("desktop-worker-empty")
-    }
-
     @Test fun brandMatrix() {
         val models = listOf("gpt-4o", "gemini-3-pro", "claude-sonnet-4", "deepseek-chat", "qwen3",
             "kimi-k2", "grok-4", "minimax-m2")
@@ -216,88 +189,6 @@ class ModelPickerUiTest {
             compose.onNodeWithText(if (en) "Cancel" else "取消").performClick()
         }
         assertEquals(0, writes)
-    }
-
-    @Test fun registerDeviceModel() {
-        val source = mutableStateOf(item.copy(provider = "channel-7", provider_label = "Original", model = "gpt-6.3-sol", custom_provider = true))
-        val selected = initial.copy(provider = source.value.provider, model = source.value.model)
-        val allow = mutableStateOf(true)
-        var attempts = 0
-        compose.setContent {
-            LinearTheme(en) {
-                Column(Modifier.systemBarsPadding()) {
-                    ModelDefaults(en, listOf(source.value, source.value.copy(model = "sibling",
-                        model_label = "Fixed", thinking_levels = emptyList(), speed_levels = emptyList()), item.copy(provider = "openai")),
-                        selected, selected.copy(model = "sibling"), true, deviceType = "desktop",
-                        registrationEngines = listOf("codex"),
-                        register = if (!allow.value) null else { value, name ->
-                            if (value.provider == "channel-8") {
-                                assertEquals(ModelSelection("channel-8", "local-model", engine = "codex"), value)
-                                source.value.copy(provider = value.provider, provider_label = name, model = value.model,
-                                    model_label = "Local", thinking = "high", speed = "standard")
-                            } else {
-                                assertEquals(selected, value)
-                                assertEquals("飞天橙子", name)
-                                if (++attempts == 1) error("fixture service internals")
-                                source.value = source.value.copy(provider_label = name)
-                                source.value
-                            }
-                        }) { _, _ -> error("Must not patch defaults") }
-                }
-            }
-        }
-        fun open() {
-            tag("model-register").assertDoesNotExist()
-            tag("model-worker").performClick()
-            tag("model-register").performScrollTo().performClick()
-        }
-        open()
-        val name = tag("model-public-name")
-        choose("agent", 0)
-        tag("model-channel").performClick()
-        shot("register-channel")
-        tag("channel-1").performClick()
-        tag("model-provider-key").performTextReplacement("openai")
-        name.performTextReplacement("Orange")
-        tag("model-identifier").performTextReplacement("local-model")
-        tag("model-register-confirm").assertIsNotEnabled()
-        tag("model-provider-key").performTextReplacement("channel-8")
-        tag("model-identifier").performTextReplacement("local-model")
-        androidx.test.espresso.Espresso.closeSoftKeyboard()
-        tag("model-speed").assertDoesNotExist()
-        shot("register-new")
-        tag("model-register-confirm").performClick()
-        tag("model-readback").assertContentDescriptionEquals("Codex · Local")
-        shot("register-readback")
-        tag("model-register-done").performClick()
-        open()
-        choose("agent", 0)
-        choose("channel", 0)
-        choose("name", 1)
-        fixed("thinking")
-        fixed("speed")
-        tag("model-register-confirm").assertIsEnabled()
-        shot("register-fixed")
-        choose("name", 0)
-        choose("thinking", 1)
-        tag("model-speed").performClick()
-        name.performTextReplacement("飞天橙子")
-        androidx.test.espresso.Espresso.closeSoftKeyboard()
-        tag("model-register-confirm").performClick()
-        name.assertTextContains("飞天橙子")
-        compose.onNodeWithText("fixture service internals", substring = true).assertDoesNotExist()
-        shot("register-error")
-        tag("model-register-confirm").performClick()
-        compose.waitForIdle()
-        assertEquals(2, attempts)
-        tag("model-register-done").performClick()
-        name.assertDoesNotExist()
-        for (id in listOf("model-chat", "model-worker")) tag(id).assertExists()
-        shot("register-saved")
-        open()
-        compose.runOnIdle { allow.value = false }
-        tag("model-register").assertDoesNotExist()
-        name.assertDoesNotExist()
     }
 
     @Test fun brandAndSpeed() {

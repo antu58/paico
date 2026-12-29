@@ -98,11 +98,6 @@ func HasPermission(modes []PermissionMode, key string) bool {
 
 var providerLabels = map[string]string{"openai": "OpenAI", "openai-codex": "OpenAI Codex", "anthropic": "Anthropic", "google": "Google", "alibaba": "Alibaba Cloud", "moonshot": "Moonshot AI", "deepseek": "DeepSeek"}
 
-type ModelRegistration struct {
-	ModelSelection
-	ProviderName string `json:"provider_name"`
-}
-
 func PublicLabel(s string) bool {
 	return s != "" && s == strings.TrimSpace(s) && utf8.RuneCountInString(s) <= 60 &&
 		!strings.ContainsAny(s, "/\\\u2028\u2029") && !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
@@ -129,11 +124,6 @@ func AppendThinkingLevel(levels []string, level string) []string {
 
 func (m ModelOption) SupportsThinking(level string) bool {
 	return level == "" || ValidThinkingLevel(level) && slices.Contains(m.ThinkingLevels, level)
-}
-
-func (m ModelOption) Accepts(r ModelRegistration) bool {
-	return m.CustomProvider && m.Engine == r.Engine && m.Provider == r.Provider && m.Model == r.Model &&
-		m.SupportsThinking(r.Thinking) && m.SupportsSpeed(r.Speed)
 }
 
 func SuggestedLevel(levels []string, neutral string, preferences ...string) string {

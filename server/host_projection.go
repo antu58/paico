@@ -203,9 +203,6 @@ func (r hostRoster) node(row map[string]json.RawMessage) {
 	}
 	c := h.Capabilities
 	caps := map[string]bool{"chat": c.Chat, "worker": c.Worker, "memory_read": c.MemoryRead, "manage_cli": c.ManageCLI, "configure_chat": c.ConfigureChat, "probe_agents": c.ProbeAgents, "configure_agents": c.ConfigureAgents, "move": false}
-	if c.ConfigureAgents && h.conn != nil && h.conn.registerModels {
-		caps["register_models"] = true
-	}
 	row["capabilities"] = mustJSON(caps)
 }
 func (h *hostSnapshot) storage(bot string, epoch int64) string {

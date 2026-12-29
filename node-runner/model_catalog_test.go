@@ -102,30 +102,6 @@ esac
 	}
 }
 
-func TestModelChannelRegistration(t *testing.T) {
-	c := config{StateDir: t.TempDir(), UserID: "owner", NodeID: "desk", discovery: &agentDiscovery{}}
-	p := protocol.AgentProbeStatus{Engine: "pi-agent", Available: true, Runnable: true, Models: []protocol.AgentModelCapability{
-		{ID: "one/same", ModelOption: protocol.ModelOption{CustomProvider: true}, SupportedThinkingLevels: []string{"low", "high"}}, {ID: "two/same", ModelOption: protocol.ModelOption{CustomProvider: true}}, {ID: "openai/same"}}}
-	p.PopulateModels()
-	entry := protocol.ModelRegistration{ModelSelection: protocol.ModelSelection{Engine: p.Engine, Provider: "one", Model: "same", Thinking: "high"}, ProviderName: "飞天橙子"}
-	for _, bad := range []string{"missing", "openai", "two"} {
-		wrong := entry
-		wrong.Provider = bad
-		if c.modelPreferences([]protocol.AgentProbeStatus{p}, &wrong) {
-			t.Fatal("unverified capability")
-		}
-	}
-	if !c.modelPreferences([]protocol.AgentProbeStatus{p}, &entry) {
-		t.Fatal("valid request rejected")
-	}
-	p.Models[0].ProviderLabel = "one"
-	p.Models[0].Thinking = "low"
-	c.modelPreferences([]protocol.AgentProbeStatus{p}, nil)
-	if p.Models[0].ProviderLabel != "飞天橙子" || p.Models[0].Thinking != "high" || p.Models[1].ProviderLabel != "two" {
-		t.Fatal(p.Models)
-	}
-}
-
 func TestOpenCodeProviderCatalog(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fixture")

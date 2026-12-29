@@ -79,7 +79,6 @@ struct HostDevice: Decodable, Equatable {
 
     struct Capabilities: Decodable, Equatable {
         let chat, memory_read, worker, move: Bool?
-        var register_models: Bool?
         fileprivate(set) var manage_cli, probe_agents, configure_agents, configure_chat: Bool?
     }
     struct Agent: Codable, Equatable {

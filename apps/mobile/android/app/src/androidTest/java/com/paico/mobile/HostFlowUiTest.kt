@@ -158,7 +158,6 @@ class HostFlowUiTest : HostFlowFixture() {
         desk.add("metrics", gson.toJsonTree(NodeMetrics(cpu_percent = 22.0, memory_used_bytes = 8*gib, memory_total_bytes = 32*gib,
             disks = listOf(DeviceDisk("1", "System", 66*gib, 256*gib, 190*gib), DeviceDisk("2", "External", 80*gib, 128*gib, 48*gib)))))
         desk.add("tools", gson.toJsonTree(listOf(DeviceTool.preview(DeviceTool.State.NotInstalled))))
-        desk.obj("capabilities")!!.addProperty("register_models", true)
         val chat = ModelSelection("openai", "nova", engine = "codex")
         val row = ModelOption("openai", "OpenAI", "nova", "Nova", emptyList(), emptyList(), true, true, "codex")
         desk.add("model_catalog", gson.toJsonTree(listOf(row, row.copy(model = "atlas", model_label = "Atlas"))))
@@ -181,7 +180,6 @@ class HostFlowUiTest : HostFlowFixture() {
         compose.onAllNodesWithTag("storage-breakdown").assertCountEquals(2)
         compose.onNodeWithText("macOS 系统权限").assertDoesNotExist()
         compose.onNodeWithText("清理缓存").assertDoesNotExist()
-        tag("model-register").assertDoesNotExist()
         val actions = listOf("manage-agents", "device-tool-add", "secret-add").map(::tag)
         val order = listOf(compose.onNodeWithText("设备信息"), compose.onNodeWithText("存储空间"),
             compose.onNodeWithText("System"), compose.onNodeWithText("External"), tag("model-chat"), tag("model-worker")) + actions
@@ -193,7 +191,7 @@ class HostFlowUiTest : HostFlowFixture() {
         }
         shot("detail-actions")
         tag("model-worker").performScrollTo().performClick()
-        tag("model-register").performScrollTo().assertIsDisplayed()
+        tag("model-save").performScrollTo().assertIsDisplayed()
         shot("detail-worker")
         compose.onNodeWithText("取消").performClick()
         compose.runOnIdle { model.changeAppearance(Appearance.dark); model.changeLanguage(Language.en) }

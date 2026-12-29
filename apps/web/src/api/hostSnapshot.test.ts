@@ -230,12 +230,3 @@ it("keeps catalog suggestions separate from effective labels and reads legacy ef
     }
   }
 });
-
-it("allows registration only with an explicit physical grant",()=>{
-  const raw=fixture();
-  for(const [device_type,grant,expected] of [["desktop",undefined,false],["desktop",1,false],["server",true,true],["cloud",true,false]] as const){
-    const state=decodeHosts({...raw,nodes:[{...raw.nodes[0],device_type,capabilities:{register_models:grant}}],
-      bots:[{...raw.bots[0],effective_chat:null}]});
-    expect(state.nodes[0].capabilities.register_models).toBe(expected);
-  }
-});

@@ -67,7 +67,7 @@ internal fun nodeDetailSections(node: Node, details: HostNode? = null): List<Nod
     add(NodeDetailSection.DeviceInfo)
     if (node.workPaused) return@buildList
     if (node.hasDeviceStorage) add(NodeDetailSection.Storage)
-    if (details != null && (details.hasModels || (details.deviceType == "desktop" && details.registrationEngines.isNotEmpty()) ||
+    if (details != null && (details.hasModels ||
             details.effectiveChatModel != null || details.effectiveWorkerModel != null)) add(NodeDetailSection.Models)
     if (node.isCloud || !node.isTemporary && node.supports_agents) add(NodeDetailSection.Agents)
     if (!node.isCloud && node.showsDeviceTools) add(NodeDetailSection.ThirdPartyTools)
