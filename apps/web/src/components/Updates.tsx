@@ -25,7 +25,7 @@ function Controls({zh,beta,checking,locked,retry,partial,toggle,check,children}:
   return <div className="updates">
     <div className="profile-card">
       <div className="profile-item"><Info/><strong>{desktop?.isDesktop ? zh ? "当前版本" : "Current version" : zh ? "Web 版本" : "Web version"}</strong>
-        <span className="muted">{desktop?.isDesktop ? desktop.appVersion || "—" : version}{desktop?.appBuild != null && ` (${desktop.appBuild})`}</span>
+        <span className="muted">{desktop?.isDesktop ? desktop.appVersion || "—" : version} ({desktop?.isDesktop ? desktop.appBuild : import.meta.env.WEB_BUILD})</span>
       </div>
       <button className="profile-item power-switch" role="switch" aria-checked={beta} disabled={locked || saving} onClick={change}>
         <ArrowDownCircle/><strong>{zh ? "接收 Beta 版更新" : "Receive Beta Updates"}</strong><span className="power-switch-knob"/>

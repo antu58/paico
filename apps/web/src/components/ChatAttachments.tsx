@@ -5,7 +5,8 @@ import type { AttachmentDraft } from "../api/attachmentDrafts";
 import { formatStorage } from "../api/storage";
 import { imageMimeTypes } from "../api/attachments";
 import { DialogSurface } from "./overlays";
-import { Filename, ImagePreview } from "./PreviewSurface";
+import { Filename, ImagePreview, TextPreview, PreviewSurface } from "./PreviewSurface";
+import { PdfPreview } from "./FilePreview";
 
 type ContentApi = Pick<SkiffApi,"attachmentContent">;
 
@@ -45,26 +46,38 @@ export function AttachmentImage({attachment,file,api,compact=false}:{attachment?
   </>;
 }
 
-export function AttachmentFile({attachment,api,onError}:{attachment:Attachment;api:ContentApi;onError:(message:string)=>void}) {
-  const [loading,setLoading]=useState(false);
-  async function download() {
-    if(loading)return;
-    setLoading(true);
-    try {
-      const data=await api.attachmentContent(attachment.id);
-      const url=URL.createObjectURL(data);
-      const link=document.createElement("a");
-      link.href=url;
-      // Always download arbitrary files; do not navigate to an executable HTML/SVG blob.
-      link.download=attachment.filename;
-      document.body.append(link);link.click();link.remove();
-      setTimeout(()=>URL.revokeObjectURL(url),1000);
-    } catch (error) {onError(error instanceof Error?error.message:String(error));}
-    finally {setLoading(false);}
-  }
-  return <button className="attachment-file" type="button" disabled={loading} onClick={()=>void download()} aria-label={`下载文件 ${attachment.filename}`} title={attachment.filename}>
-    <FileText size={19}/><span className="attachment-file-details"><strong><Filename name={attachment.filename}/></strong><small>{formatStorage(attachment.size_bytes)}</small></span>{loading?<LoaderCircle className="attachment-spinner" size={15}/>:<Download size={15}/>}
-  </button>;
+export function AttachmentFile({attachment,api,onError,zh=true}:{attachment:Attachment;api:ContentApi;onError:(message:string)=>void;zh?:boolean}) {
+  const [open,setOpen]=useState(false);
+  const [file,setFile]=useState<{blob:Blob;text?:string}>();
+  const name=attachment.filename;
+  const pdf=/\.pdf$/i.test(name);
+  useEffect(()=>{
+    if(!open)return;
+    const controller=new AbortController();
+    const {signal}=controller;
+    void api.attachmentContent(attachment.id,signal).then(async blob=>{
+      const text=pdf?undefined:await blob.slice(0,1024*1024).text();
+      if(!signal.aborted)setFile({blob,text:text?.includes("\0")?undefined:text});
+    }).catch(error=>{if(!signal.aborted){setOpen(false);onError(String(error));}});
+    return ()=>controller.abort();
+  },[open,attachment.id]);
+  const close=()=>{setOpen(false);setFile(undefined);};
+  const props={title:name,filename:true,zh,close,actions:file&&<button aria-label={zh?"下载":"Download"} onClick={()=>{
+    const link=document.createElement("a");
+    link.href=URL.createObjectURL(file.blob);
+    link.download=name; link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+  }}><Download size={16}/></button>};
+  return <>
+    <button type="button" className="attachment-file file-link" onClick={()=>setOpen(true)} aria-label={(zh?"预览文件 ":"Preview file ")+name}>
+      <FileText size={17}/><Filename name={name}/><small>{formatStorage(attachment.size_bytes)}</small>
+    </button>
+    {open && (file && pdf
+      ? <PdfPreview {...props} size={file.blob.size} read={async(start,end)=>({bytes:new Uint8Array(await file.blob.slice(start,end+1).arrayBuffer())})}
+          fail={()=>{close();onError(zh?"无法预览 PDF":"Could not preview PDF");}}/>
+      : file?.text!==undefined ? <TextPreview {...props} text={file.text} truncated={file.blob.size>1024*1024}/>
+      : <PreviewSurface {...props}>{file?(zh?"不支持此预览":"Preview unavailable"):(zh?"读取中…":"Loading…")}</PreviewSurface>)}
+  </>;
 }
 
 export function ClearedFile({name,mime,zh}:{name:string;mime?:string;zh:boolean}) {
@@ -81,11 +94,13 @@ export function ClearedFile({name,mime,zh}:{name:string;mime?:string;zh:boolean}
 
 export function MessageAttachments({attachments,api,onError,zh=true}:{attachments?:Attachment[];zh?:boolean;api:ContentApi;onError:(message:string)=>void}) {
   if (!attachments?.length) return null;
-  return <div className="message-attachments">{attachments.map(attachment=>attachment.cleared
+  const photos=attachments.filter(a=>!a.cleared&&a.kind==="image");
+  return <div className="message-attachments">
+    {!!photos.length&&<div className="message-photos">{photos.map(a=>
+      <AttachmentImage key={a.id} attachment={a} api={api}/>)}</div>}
+    {attachments.filter(a=>a.cleared||a.kind!=="image").map(attachment=>attachment.cleared
     ? <ClearedFile key={attachment.id} name={attachment.filename} mime={attachment.mime_type} zh={zh}/>
-    : attachment.kind==="image"
-    ? <AttachmentImage key={attachment.id} attachment={attachment} api={api}/>
-    : <AttachmentFile key={attachment.id} attachment={attachment} api={api} onError={onError}/>)}</div>;
+    : <AttachmentFile zh={zh} key={attachment.id} attachment={attachment} api={api} onError={onError}/>)}</div>;
 }
 
 export function TextDraftIcon({name,zh,file,api,id}:{name:string;zh:boolean;file?:File;api?:ContentApi;id?:string}) {

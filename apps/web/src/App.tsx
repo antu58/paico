@@ -12,7 +12,6 @@ import {EmptyDevices} from "./components/HostDevices";
 import { watchSystemZone } from "./api/systemZone";
 import { lazy, Suspense, createRef, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import {
-  ArrowDownCircle,
   Bell,
   MessageCircle,
   Sparkles,
@@ -89,7 +88,7 @@ import { Empty, IconButton } from "./components/ui";
 import { Drawer, useMediaQuery } from "./components/overlays";
 import { ToastProvider, useToast } from "./components/Toast";
 import { AppIcon } from "./components/AppIcon";
-import { currentLanguage, useLanguagePreference, useThemePreference, type Lang } from "./preferences";
+import { currentLanguage, useLanguagePreference, useMessageSize, useThemePreference, type Lang } from "./preferences";
 import { useSystemFavicon } from "./app-icon";
 
 import type { Creation } from "./components/WorkspaceDialogs";
@@ -319,6 +318,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [creation, setCreation] = useState<Creation | null>(null);
   const pendingTaskChat = useRef<AbortController | null>(null);
   useEffect(() => () => pendingTaskChat.current?.abort(), [page, state?.account?.user_id]);
+  const messageSize = useMessageSize();
   const [theme, setTheme, resolvedTheme] = useThemePreference();
   useSystemFavicon();
   const railCovered = !!railMenu || !!settingsTab || accountCenterOpen;
@@ -1837,7 +1837,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   };
   const profileProps = {
     hostSlots:api.hosts ? hostExtensions(api.hosts) : undefined,
-    lang, preview: api.mode === "preview", language, theme, setTheme, regionBusy,
+    lang, preview: api.mode === "preview", language, theme, setTheme, regionBusy, messageSize,
     setLanguage: (value: typeof language) => void saveLanguage(value==="system"?null:value==="zh"?"zh-CN":"en-US"),
     account: state.account, accountName: accountProfile?.name ?? state.account.name,
     accountEmail: accountProfile ? accountProfile.email || accountProfile.phone || "" : state.account.email,
@@ -2042,9 +2042,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         </>}
         <h2 className="profile-label">{lang==="zh"?"偏好设置":"Preferences"}</h2>
         <ProfilePreferences {...profileProps}/>
-        <button className="profile-item profile-card" onClick={()=>openSettings("updates")}>
-          <ArrowDownCircle/>{lang==="zh"?"更新":"Updates"}<ChevronRight size={17}/>
-        </button>
         <h2 className="profile-label">{lang==="zh"?"关于":"About"}</h2>
         <ProfileAbout lang={lang}/>
         {(api.mode === "preview" || desktop?.isDesktop) && <button className="profile-item profile-card" onClick={()=>openSettings("device")}>

@@ -280,7 +280,14 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
         await shot(id+"-dispatched");
         await scroll.evaluate(el=>{
           const line=el.querySelector("#message-plan15 .message-content");
-          el.scrollTop+=line.getBoundingClientRect().top-el.getBoundingClientRect().top+4;
+          const edge=el.parentElement.querySelector(".chat-top-edge");
+          const bounds=edge.getBoundingClientRect();
+          const layers=Array.from(edge.children,child=>getComputedStyle(child));
+          if (bounds.height<el.parentElement.querySelector(".compact-chat-heading").offsetHeight ||
+              Math.abs(bounds.top-el.getBoundingClientRect().top)>1 || getComputedStyle(edge).pointerEvents!=="none" ||
+              new Set(layers.filter(layer=>layer.maskImage.includes("gradient") && layer.backdropFilter.includes("blur("))
+                .map(layer=>layer.backdropFilter)).size<3) throw Error("Missing progressive chat blur");
+          el.scrollTop+=line.getBoundingClientRect().top-(bounds.top+bounds.height/2);
         });
         assert(await scroll.evaluate(el=>el.scrollTop>0 && el.scrollTop+el.clientHeight<el.scrollHeight &&
           getComputedStyle(el).maskImage.includes("linear-gradient")));

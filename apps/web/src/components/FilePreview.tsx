@@ -5,7 +5,7 @@ import type {PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask} from "pdfjs-d
 import workerUrl from "pdfjs-dist/build/pdf.worker.mjs?worker&url";
 import {previewKind, type ResourceFile} from "../api/messageResources";
 import type {ResourceClient} from "../api/resourceRequests";
-import {ImagePreview, PreviewSurface, ZoomControls} from "./PreviewSurface";
+import {ImagePreview, PreviewSurface, TextPreview, ZoomControls} from "./PreviewSurface";
 import {ResourceVideo} from "./ResourceVideo";
 
 type Props = {
@@ -47,6 +47,7 @@ export function FilePreview({id,file,title,client,local,zh,reason,close}: Props)
     {failure ? <PreviewSurface {...surface}><span role="alert">{reason(failure)}</span></PreviewSurface>
       : kind==="pdf" ? <PdfPreview {...surface} size={file.size_bytes} read={read} fail={fail}/>
       : kind==="image" ? <ImagePreview {...surface} src={data?.image} onError={()=>fail("UNSUPPORTED")}/>
+      : data?.text && !data.truncated && /\.html?$/i.test(title) ? <TextPreview {...surface} text={data.text}/>
       : <PreviewSurface {...surface}>
         {kind==="video" ? <ResourceVideo size={file.size_bytes} read={read} fail={fail} zh={zh}/> :
           !data ? loading : <>
@@ -62,11 +63,12 @@ export function FilePreview({id,file,title,client,local,zh,reason,close}: Props)
 }
 
 type PdfProps = Pick<Props,"title"|"zh"|"close"> & {
+  actions?: React.ReactNode;
   size:number; fail:(code:string)=>void;
   read:(start:number,end:number,signal:AbortSignal)=>Promise<{bytes:Uint8Array}>;
 };
 
-function PdfPreview({read,size,fail,...surface}:PdfProps) {
+export function PdfPreview({read,size,fail,...surface}:PdfProps) {
   const [doc,setDoc]=useState<PDFDocumentProxy>();
   const [page,setPage]=useState(1);
   const [zoom,setZoom]=useState(1);
@@ -113,7 +115,7 @@ function PdfPreview({read,size,fail,...surface}:PdfProps) {
     }).catch(()=>{if(!disposed)fail("UNSUPPORTED");});
     return ()=>{disposed=true;render?.cancel();node.width=node.height=0;};
   },[doc,page,zoom]);
-  return <PreviewSurface {...surface} actions={<ZoomControls zoom={zoom} setZoom={setZoom} zh={zh}/>}>
+  return <PreviewSurface {...surface} actions={<>{surface.actions}<ZoomControls zoom={zoom} setZoom={setZoom} zh={zh}/></>}>
     {doc && <div className="file-pages">
       <button aria-label={zh?"上一页":"Previous page"} disabled={page===1} onClick={()=>setPage(page-1)}><ChevronLeft size={16}/></button>
       <span>{page} / {doc.numPages}</span>

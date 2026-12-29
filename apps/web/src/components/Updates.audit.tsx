@@ -4,11 +4,16 @@ import "../styles.css";
 import { SettingsDialog } from "./SettingsDialog";
 import { ToastProvider } from "./Toast";
 
+import { useMessageSize } from "../preferences";
+
 const english = location.search.includes("en");
 const lang = english ? "en" : "zh";
 document.documentElement.dataset.theme = english ? "dark" : "light";
 document.documentElement.lang = lang;
-createRoot(document.getElementById("root")!).render(<ToastProvider lang={lang}>
-  <SettingsDialog lang={lang} preview={false} close={()=>{}} language={lang}
+function Settings() {
+  return <ToastProvider lang={lang}>
+  <SettingsDialog messageSize={useMessageSize()} lang={lang} preview={false} close={()=>{}} language={lang}
     setLanguage={()=>{}} theme="system" setTheme={()=>{}}/>
-</ToastProvider>);
+</ToastProvider>;
+}
+createRoot(document.getElementById("root")!).render(<Settings/>);

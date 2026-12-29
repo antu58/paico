@@ -57,6 +57,7 @@ export default defineConfig(({ mode }) => {
   const pool = "localStorage" in globalThis && process.allowedNodeEnvironmentFlags.has("--no-experimental-webstorage")
     ? { execArgv: ["--no-experimental-webstorage"] } : {};
   return {
+    define: { "import.meta.env.WEB_BUILD": JSON.stringify(process.env.BUILD_NUMBER || Math.floor(Date.now()/1000)) },
     test: { poolOptions: { forks: pool, threads: pool } },
     base: env.VITE_BASE_PATH || "/",
     // noVNC uses top-level await to probe WebCodecs support.

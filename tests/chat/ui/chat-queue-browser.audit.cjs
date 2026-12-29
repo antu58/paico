@@ -41,7 +41,7 @@ async function prepare(page, theme, lang) {
   assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
 }
 const runningOnly=process.argv[2]==="running";
-async function checkRunning(page, input, tab, panel, check, capture, floating) {
+async function checkRunning(page, input, tab, panel, check, capture) {
   if (runningOnly) {
     await page.locator("#message-ask .message-reply").click();
     await page.locator(".composer-quote").waitFor();
@@ -53,41 +53,24 @@ async function checkRunning(page, input, tab, panel, check, capture, floating) {
   const initial=await anchor();
   if (runningOnly) assert.equal(initial[0],220);
   await tab("device").click();
-  const sheet=page.locator(".running-sheet");
-  if (floating) {
-    await panel.locator(".runtime-stop").waitFor();
-    assert.equal(await sheet.count(),0);
-    await check();await capture("floating");
-    return;
-  }
-  await sheet.waitFor();
-  assert.equal(await sheet.locator("section").count(),2);
-  assert.deepEqual(await anchor(),initial);
+  await panel.locator("[data-kind=device] .runtime-stop").waitFor();
+  await check();
   await capture("running");
-  await sheet.locator("header button").click();
-  assert.deepEqual(await input.evaluate(el=>[document.activeElement===el,el.value,el.selectionStart,el.selectionEnd]),[true,"Draft 草稿",1,4]);
+  await tab("collaboration").click();
+  await panel.locator("[data-kind=collaboration] .runtime-stop").waitFor();
+  assert.equal(await panel.locator("[data-kind=device]").count(),0);
   assert.deepEqual(await anchor(),initial);
-  for (const action of ["escape","backdrop","drag"]) {
-    await tab("collaboration").click();
-    await sheet.waitFor();
-    if (action==="escape") await page.keyboard.press("Escape");
-    if (action==="backdrop") await page.mouse.click(30,50);
-    if (action==="drag") {
-      const box=await sheet.boundingBox();
-      await page.mouse.move(160,box.y+30);await page.mouse.down();
-      await page.mouse.move(160,box.y+120,{steps:6});await page.mouse.up();
-    }
-    await sheet.waitFor({state:"detached"});
-    assert.deepEqual(await anchor(),initial);
+  await tab("collaboration").click();
+  await panel.waitFor({state:"detached"});
+  assert.deepEqual(await input.evaluate(el=>[el.value,el.selectionStart,el.selectionEnd]),["Draft 草稿",1,4]);
+  for (const kind of ["collaboration","device"]) {
+    await tab(kind).click();
+    await panel.locator(".runtime-stop").click();
+    await tab(kind).waitFor({state:"detached"});
   }
-  await tab("device").click();
-  await sheet.locator("[data-kind=collaboration] .runtime-stop").click();
-  await tab("collaboration").waitFor({state:"detached"});
-  assert.equal(await sheet.locator("section").count(),1);
-  await capture("single");
-  await sheet.locator(".runtime-stop").click();
-  await sheet.waitFor({state:"detached"});
+  assert.deepEqual(await anchor(),initial);
   if (runningOnly) {
+    await tab("queue").click();
     await panel.locator(".queued-turn").waitFor();
     await page.locator(".composer-quote").waitFor();
     await page.evaluate(()=>{
@@ -99,21 +82,10 @@ async function checkRunning(page, input, tab, panel, check, capture, floating) {
       document.documentElement.style.fontSize="22px";
     });
     await tab("device").click();
-    await sheet.waitFor();
-    const box=await sheet.boundingBox();
-    await page.mouse.move(160,box.y+30);await page.mouse.down();
-    await page.mouse.move(160,box.y-70,{steps:5});await page.mouse.up();
-    assert.ok((await sheet.boundingBox()).height>box.height);
-    const last=sheet.locator(".runtime-stop").last();
+    const last=panel.locator(".runtime-stop").last();
     await last.scrollIntoViewIfNeeded();
-    assert.equal(await sheet.locator(".running-groups").evaluate(el=>el.scrollTop>0),true);
+    assert.equal(await panel.evaluate(el=>el.scrollTop>0),true);
     await capture("large");
-    await page.setViewportSize({width:844,height:390});
-    await sheet.waitFor({state:"detached"});
-    await tab("device").click();
-    await panel.locator(".runtime-stop").first().waitFor();
-    await page.setViewportSize({width:390,height:844});
-    await panel.locator(".runtime-stop").first().waitFor({state:"detached"});
     assert.equal(await input.inputValue(),"Draft 草稿");
   }
 }
@@ -157,7 +129,7 @@ async function review(page,lang,prefix) {
     await page.locator(".composer").waitFor();
     const wide=await page.evaluate(()=>innerWidth>=768);
     const capture=async name=>{
-      if (process.env.SKIFF_QA_CASE==="all" || ["running","floating"].includes(name))
+      if (process.env.SKIFF_QA_CASE==="all" || ["running","large"].includes(name))
         await page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
     };
     const stop=page.getByRole("button",{name:lang==="en"?"Stop response":"停止回复",exact:true});
@@ -229,7 +201,7 @@ async function review(page,lang,prefix) {
     }
     if(scene==="multi"){
       await stop.waitFor();
-      assert.equal(await dots.count(),0);
+      assert.equal(await dots.count(),1);
       assert.equal(await page.locator(".queued-turn").count(),1);
       if(wide){
         const mark=page.locator(".session-tabs .session-status-ring");
@@ -253,7 +225,7 @@ async function review(page,lang,prefix) {
       await check();assert.equal(await page.locator(".user-message").count(),1);
       await capture("multi");
       if (runningOnly) {
-        await checkRunning(page, input, tab, panel, check, capture, wide || prefix.startsWith("electron"));
+        await checkRunning(page, input, tab, panel, check, capture);
         continue;
       }
       await input.fill("先通知，@开");
@@ -271,17 +243,7 @@ async function review(page,lang,prefix) {
       await input.fill("");
       await tab("queue").click();await panel.waitFor({state:"detached"});
       assert.equal(await stop.isVisible(),true);
-      if (!wide && !prefix.startsWith("electron")) {
-        await checkRunning(page, input, tab, panel, check, capture, false);
-        continue;
-      }
-      for(const kind of ["device","collaboration"]){
-        await tab(kind).click();await check();await capture(kind);
-      }
-      await panel.locator(".runtime-stop").click();
-      await tab("collaboration").waitFor({state:"detached"});
-      await tab("device").click();await panel.locator(".runtime-stop").click();
-      await tab("device").waitFor({state:"detached"});
+      await checkRunning(page, input, tab, panel, check, capture);
     } else {
       const card=page.locator(".worker-decision-card");
       const choice=card.locator(".decision-option").first(), confirm=card.locator("button.primary");

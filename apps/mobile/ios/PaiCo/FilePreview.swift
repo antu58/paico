@@ -39,9 +39,9 @@ extension MessageResourceControls {
         return kind
     }
 
-    func openFile(_ item: MessageResource.Item, card: MessageResource, state: AppState, sessionID: String, owner: UUID) {
+    func openFile(_ item: MessageResource.Item, card: MessageResource, state: AppState, sessionID: String, owner: UUID, kind: FilePreview.Kind? = nil) {
         stop()
-        guard let kind = fileKind(item) else { return }
+        guard let kind = kind ?? fileKind(item) else { return }
         errors[item.key] = nil
         let preview = FilePreview(item, card: card, state: state, sessionID: sessionID, owner: owner)
         filePreview = preview
@@ -190,6 +190,7 @@ final class FilePreview {
 }
 
 struct FilePreviewScreen: View {
+    @State private var source = false
     @Bindable var preview: FilePreview
     @EnvironmentObject private var p: Preferences
     let close: () -> Void
@@ -220,7 +221,8 @@ struct FilePreviewScreen: View {
                 case .source(let text, let truncated):
                     VStack(spacing: 0) {
                         if truncated { notice.padding() }
-                        FileSource(text: text)
+                        if !truncated && !source && preview.item.isHTML { StaticPage(html: text) }
+                        else { FileSource(text: text) }
                     }
                 }
             }
@@ -229,6 +231,9 @@ struct FilePreviewScreen: View {
             .background(LinearStyle.canvas.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if preview.item.isHTML, case .source(_, false) = preview.content {
+                    ToolbarItem(placement: .topBarLeading) { SourceButton(source: $source) }
+                }
                 ToolbarItem(placement: .principal) {
                     Text(verbatim: preview.item.name).font(.headline).lineLimit(1).truncationMode(.middle)
                 }
@@ -266,7 +271,7 @@ struct FilePreviewScreen: View {
     }
 }
 
-private struct FileSource: UIViewRepresentable {
+struct FileSource: UIViewRepresentable {
     let text: String
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()

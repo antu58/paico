@@ -212,6 +212,7 @@ final class TabletChatWindow {
 
 extension EnvironmentValues {
     @Entry var tabletChatWindow: TabletChatWindow?
+    @Entry fileprivate var chatPhoto: Binding<BotChat.Photo?>?
 }
 
 @MainActor
@@ -398,11 +399,13 @@ struct BotChat: View {
     var openTopic: ((String) -> Void)?
     var showsBackButton = false
     @State private var selected: String?
-    private struct Photo: Identifiable {
+    fileprivate struct Photo: Identifiable {
         let id: String
         let title: String
         let image: CGImage
     }
+    @State private var resource: ResourceRoute?
+    @State private var document: Attachment?
     @State private var photo: Photo?
     @State private var photoZoom = PreviewZoom()
     @State private var detailsSheet = false
@@ -450,6 +453,11 @@ struct BotChat: View {
         [bot.displayName(chinese: p.chinese), current?.channelLabel(p)].compactMap { $0 }.joined(separator: " · ")
     }
 
+    private var navigationBackground: Visibility {
+        if #available(iOS 26.0, *) { return .automatic }
+        return showsConversationToolbar ? .hidden : .automatic
+    }
+
     private var inlinePortrait: Bool {
         if #available(iOS 26.0, *) { return verticalSize != .compact }
         return false
@@ -464,20 +472,6 @@ struct BotChat: View {
     var body: some View {
         let phone = UIDevice.current.userInterfaceIdiom == .phone
         VStack(spacing: 0) {
-            if showsConversationToolbar && !inlinePortrait {
-                // Shorter bars need a little room below the native controls.
-                Color.clear.frame(height: verticalSize == .compact ? 15 : 5)
-                    .overlay(alignment: .bottom) { portrait }
-                    .allowsHitTesting(false)
-            }
-            if showsConversationToolbar, let current {
-                let tabs = SessionTabBar(active: SessionTab(botID: bot.id, sessionID: current.id), choose: choose)
-                if #available(iOS 26.0, *), phone {
-                    tabs.scrollEdgeEffectHidden(for: .top)
-                } else {
-                    tabs
-                }
-            }
             Group {
                 if let current {
                     if current.window != nil || !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system || $0.isSystemNotice || $0.tool_steps != nil }) || !runningWork.workers.isEmpty || replying || state.liveChatStreams.message(for: current.id) != nil {
@@ -553,8 +547,22 @@ struct BotChat: View {
                     }
             }
         }
-        .onChange(of: selected) { photo = nil }
-        .onChange(of: state.draftGeneration) { photo = nil }
+        .chatTopBar(enabled: showsConversationToolbar) {
+            VStack(spacing: 0) {
+                if !inlinePortrait {
+                    // Shorter bars need a little room below the native controls.
+                    Color.clear.frame(height: verticalSize == .compact ? 15 : 5)
+                        .overlay(alignment: .bottom) { portrait }
+                        .allowsHitTesting(false)
+                }
+                if let current {
+                    SessionTabBar(active: SessionTab(botID: bot.id, sessionID: current.id), choose: choose)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .onChange(of: selected) { photo = nil; resource = nil; document = nil }
+        .onChange(of: state.draftGeneration) { photo = nil; resource = nil; document = nil }
         .sheet(item: $runningTask) { task in
             // The chat already lives inside the selected tab's navigation stack.
             // Keep this detail independent of changes to that tab's selection.
@@ -570,7 +578,7 @@ struct BotChat: View {
         }
         .navigationTitle(showsConversationToolbar && inlinePortrait ? headerTitle : "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(showsConversationToolbar ? .hidden : .automatic, for: .navigationBar)
+        .toolbarBackground(navigationBackground, for: .navigationBar)
         .toolbar {
             if showsConversationToolbar && inlinePortrait {
                 ToolbarItem(placement: .principal) {
@@ -655,9 +663,11 @@ struct BotChat: View {
             }
         }
         .onDisappear {
+            // A native full-screen cover hides the presenting view without leaving its conversation.
+            guard resource == nil, document == nil, photo == nil else { return }
             visible = false
             if let selected {
-                let preserve = photo != nil || camera || showPhotos || importing || detailsSheet
+                let preserve = camera || showPhotos || importing || detailsSheet
                 if !preserve { state.invalidateUpload(sessionID: selected) }
                 state.cancelDraftFocus(for: selected)
                 state.leaveConversation(selected, owner: activationOwner, preserveComposer: preserve)
@@ -692,7 +702,9 @@ struct BotChat: View {
                 else { state.leaveConversation(selected, owner: activationOwner, preserveComposer: true) }
             }
         }
-        .fullScreenCover(item: $photo) { item in
+        .fullScreenCover(item: $resource) { ResourcePage(route: $0) }
+        .fullScreenCover(item: $document) { AttachmentPage(item: $0) }
+        .fullScreenCover(item: $photo, onDismiss: { photoZoom = PreviewZoom() }) { item in
             NavigationStack {
                 ZoomedRaster(image: item.image, zoom: $photoZoom)
                     .accessibilityLabel(item.title)
@@ -999,21 +1011,32 @@ struct BotChat: View {
                                     .foregroundStyle(SkiffTheme.ink)
                             }
                         }
-                        ForEach(message.attachments ?? []) { attachment in
-                            AttachmentRow(attachment: attachment) { image in
-                                guard selected == session.id, visible else { return }
-                                photoZoom = PreviewZoom()
-                                photo = Photo(id: attachment.id, title: attachment.filename, image: image)
-                            }
+                        let attachments = message.attachments ?? []
+                        let photos = attachments.filter { $0.isImage && $0.cleared != true }
+                        if !photos.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(photos) { attachment in
+                                        AttachmentRow(attachment: attachment, showImage: { image in
+                                            guard selected == session.id, visible else { return }
+                                            photo = Photo(id: attachment.id, title: attachment.filename, image: image)
+                                        })
+                                    }
+                                }
+                            }.frame(height: 96)
+                        }
+                        ForEach(attachments.filter { !$0.isImage || $0.cleared == true }) { attachment in
+                            AttachmentRow(attachment: attachment, showFile: { document = attachment })
                         }
                         ForEach(Array((message.local_files ?? []).enumerated()), id: \.offset) { _, file in
                             if file.cleared == true { ClearedFile(name: file.name) }
                             else { DeviceFileChip(file: file) }
                         }
                         if let card = message.resource {
-                            MessageResourceView(sessionID: session.id, card: card, owner: state.draftGeneration, bodyText: text) {
+                            MessageResourceView(sessionID: session.id, card: card, owner: state.draftGeneration, present: {
                                 bottomScroll.pause(session.id)
-                            }
+                                resource = $0
+                            })
                             .id([state.draftGeneration.uuidString, session.id, card.id, session.topic_status ?? ""])
                         }
                         if let card = message.task_card {
@@ -1122,6 +1145,7 @@ struct BotChat: View {
                     // Include the floating controls in both the measured content and the scroll target.
                     Color.clear.frame(height: 48 - spacing).id("timeline-bottom")
                 }
+                .environment(\.chatPhoto, $photo)
                 .padding(.horizontal, 16)
                 .padding(.top, 20)
                 .frame(maxWidth: 772, alignment: .leading)
@@ -1157,11 +1181,7 @@ struct BotChat: View {
                                               end: { bottomScroll.endUserScroll(session.id, legacyMomentum: $0, scroll: scroll) }))
             .scrollDismissesKeyboard(.interactively)
             .id(timelineOrigin)
-            .clipped()
-            .overlay(alignment: .top) {
-                LinearGradient(colors: [SkiffTheme.canvas, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 20).allowsHitTesting(false)
-            }
+            .chatScrollEdge()
             .overlay(alignment: .bottom) {
                 LinearGradient(colors: [.clear, SkiffTheme.canvas], startPoint: .top, endPoint: .bottom)
                     .frame(height: 24).allowsHitTesting(false)
@@ -1245,7 +1265,7 @@ struct BotChat: View {
                         ZStack(alignment: .topTrailing) {
                             Group {
                                 if let attachment = slot.attachment {
-                                    AttachmentThumbnail(attachment: attachment, size: 64, square: true)
+                                    AttachmentThumbnail(attachment: attachment, size: 64)
                                 } else {
                                     ProgressView().controlSize(.small)
                                 }
@@ -1414,7 +1434,7 @@ struct BotChat: View {
     private var activityOverlay: some View {
         VStack(spacing: 0) {
             if let current {
-                ChatActivityBar(session: current, work: runningWork, composer: composerRef, select: openActivity, mentioning: !candidates.isEmpty, locate: locateQuestion)
+                ChatActivityBar(session: current, work: runningWork, select: openActivity, mentioning: !candidates.isEmpty, locate: locateQuestion)
                     .id(current.id)
             }
             mentionPanel
@@ -1754,13 +1774,8 @@ private struct ChatActivityBar: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var active: ChatActivity.Kind?
-    @State private var showingWork = false
-    @State private var destination: ChatActivity?
-    @State private var selection: NSRange?
-    @State private var sheetHeight: CGFloat = 0
     let session: Conversation
     let work: ConversationBackgroundWork
-    let composer: TabletComposer.Reference
     let select: (String, String?) -> Void
     let mentioning: Bool
     let locate: ([ChatMessage]) -> Void
@@ -1829,86 +1844,6 @@ private struct ChatActivityBar: View {
         }
     }
 
-    private func workRow(_ item: ChatActivity) -> some View {
-        let details = description(item)
-        let status = switch item {
-        case .device(let worker): p.activityStatus(worker.status)
-        case .collaboration(let order): order.status == "running" ? p.text("协作中", "Collaborating") : p.activityStatus(order.status)
-        }
-        return HStack(spacing: 4) {
-            Button {
-                destination = item
-                showingWork = false
-            } label: {
-                HStack(spacing: 10) {
-                    Group {
-                        if case .collaboration(let order) = item {
-                            if let peer = state.workspace.bots.first(where: { $0.id == order.to_bot_id }) {
-                                MemberAvatar(bot: peer, size: 26)
-                            } else { Image(systemName: "person.2") }
-                        } else { Image(systemName: "laptopcomputer") }
-                    }.frame(width: 28).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(details.title.split(whereSeparator: \.isWhitespace).joined(separator: " "))
-                            .font(.subheadline.weight(.medium)).lineLimit(2).truncationMode(.tail)
-                        Text(details.name + " · " + status).font(.footnote).foregroundStyle(SkiffTheme.muted)
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(SkiffTheme.muted)
-                }.padding(.vertical, 10).frame(minHeight: 68).contentShape(Rectangle())
-            }.accessibilityIdentifier("skiff-activity-" + item.id)
-            stop(item, name: details.name)
-        }
-    }
-
-    private func workSheet(_ rows: [ChatActivity]) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                ForEach([ChatActivity.Kind.device, .collaboration], id: \.self) { kind in
-                    let group = rows.filter { $0.kind == kind }
-                    if !group.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(kind == .device ? p.text("设备执行", "Device execution") : p.text("派派协作", "Pai collaboration"))
-                                .font(.footnote.weight(.medium)).foregroundStyle(SkiffTheme.muted)
-                                .accessibilityAddTraits(.isHeader)
-                            VStack(spacing: 0) {
-                                ForEach(group) { item in
-                                    if item.id != group.first?.id { Divider().padding(.leading, 38) }
-                                    workRow(item)
-                                }
-                            }.padding(.leading, 13).padding(.trailing, 4)
-                                .background(SkiffTheme.floatingBg, in: RoundedRectangle(cornerRadius: 16))
-                        }
-                    }
-                }
-            }.buttonStyle(.plain).foregroundStyle(SkiffTheme.ink)
-                .padding(.horizontal, 16).padding(.vertical, 12)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .navigationTitle(p.text("正在运行", "Running")).navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                SkiffSheetButton(.close) { showingWork = false }.accessibilityIdentifier("skiff-running-close")
-            }
-        }
-        .skiffSheetNavigation(background: SkiffTheme.card)
-        .presentationDetents([sheetHeight > 0 && sheetHeight < 330 ? .height(sheetHeight + 68) : .medium, .large])
-        .presentationDragIndicator(.visible)
-    }
-
-    private func dismissed() {
-        defer { destination = nil; selection = nil }
-        if let destination { open(destination) }
-        else if let selection, let editor = composer.editor, !editor.isFirstResponder {
-            // Resume editing outside UIKit’s interactive dismissal transaction.
-            DispatchQueue.main.async { [weak editor] in
-                guard let editor, editor.window != nil else { return }
-                editor.becomeFirstResponder()
-                editor.selectedRange = selection
-            }
-        }
-    }
-
     private func queuedRow(_ message: ChatMessage) -> some View {
         HStack(spacing: 4) {
             Text("↳")
@@ -1948,10 +1883,7 @@ private struct ChatActivityBar: View {
         default: LinearStyle.adaptive(dark: 0x272C38, light: 0xE2E5EE)
         }
         return Button {
-            if kind != .queue && UIDevice.current.userInterfaceIdiom == .phone {
-                if let editor = composer.editor, editor.isFirstResponder { selection = editor.selectedRange }
-                showingWork = true
-            } else { active = selected ? nil : kind }
+            active = selected ? nil : kind
         } label: {
             HStack(spacing: compact ? 2 : 5) {
                 if kind != .queue { ProgressView().controlSize(.mini).tint(SkiffTheme.statusRunning) }
@@ -2022,8 +1954,6 @@ private struct ChatActivityBar: View {
         }
         .font(.system(size: 12)).buttonStyle(.plain).foregroundStyle(SkiffTheme.inkMuted)
         .frame(maxWidth: 740).padding(.bottom, kinds.isEmpty && questions.isEmpty ? 0 : 4)
-        .sheet(isPresented: $showingWork, onDismiss: dismissed) { workSheet(rows) }
-        .onChange(of: rows.isEmpty) { _, empty in if empty { showingWork = false } }
     }
 }
 
@@ -2064,18 +1994,17 @@ struct DeviceFileChip: View {
 struct AttachmentThumbnail: View {
     @EnvironmentObject private var state: AppState
     var attachment: Attachment
-    var size: CGFloat = 190
-    var square = false
+    var size: CGFloat = 96
     @State private var image: CGImage?
     var body: some View {
         Group {
             if let image {
-                Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: square ? .fill : .fit)
-                    .frame(maxWidth: size, maxHeight: size)
+                Image(decorative: image, scale: 1).resizable()
+                    .frame(width: size, height: size)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             } else {
                 Image(systemName: "photo")
-                    .frame(width: size, height: min(size, 110))
+                    .frame(width: size, height: size)
                     .foregroundStyle(SkiffTheme.muted)
                     .background(SkiffTheme.card, in: RoundedRectangle(cornerRadius: 8))
             }
@@ -2084,7 +2013,11 @@ struct AttachmentThumbnail: View {
             image = nil
             guard attachment.size_bytes <= 20 * 1024 * 1024,
                   let data = try? await state.attachmentData(attachment), !Task.isCancelled else { return }
-            image = try? attachmentRaster(data, for: attachment, edge: Int(size * 3))
+            // Crop the pixels, not an overflowing view whose hit and accessibility frames survive clipping.
+            guard let raster = try? attachmentRaster(data, for: attachment, edge: Int(size * 3)) else { return }
+            let side = min(raster.width, raster.height)
+            image = raster.cropping(to: CGRect(x: (raster.width - side) / 2, y: (raster.height - side) / 2,
+                                               width: side, height: side))
         }
     }
 }
@@ -2125,6 +2058,7 @@ struct AttachmentRow: View {
     @EnvironmentObject private var state: AppState
     var attachment: Attachment
     @State private var preview = false
+    var showFile: (() -> Void)?
     var showImage: ((CGImage) -> Void)?
     @State private var file: URL?
     @State private var loading = false
@@ -2133,7 +2067,8 @@ struct AttachmentRow: View {
         else { available }
     }
     private var available: some View {
-        Button {
+        func open() {
+            if let showFile { showFile(); return }
             let owner = state.draftGeneration
             Task {
                 loading = true; defer { loading = false }
@@ -2154,25 +2089,39 @@ struct AttachmentRow: View {
                     }
                 } catch { state.error = error }
             }
-        } label: {
+        }
+        return Group {
             if attachment.isImage {
-                AttachmentThumbnail(attachment: attachment).accessibilityLabel(attachment.filename)
-            } else {
-                HStack(spacing: 10) {
-                    Image(systemName: "doc")
-                        .font(.system(size: 14))
-                        .foregroundStyle(SkiffTheme.muted)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(attachment.filename).font(.system(size: 12.5, weight: .medium)).foregroundStyle(SkiffTheme.ink).lineLimit(2)
-                        Text(attachment.sizeLabel).font(.system(size: 11)).foregroundStyle(SkiffTheme.muted)
+                let thumbnail = AttachmentThumbnail(attachment: attachment)
+                thumbnail
+                    .contentShape(Rectangle())
+                    .onTapGesture(coordinateSpace: .local) { point in
+                        // SwiftUI can deliver nearby taps outside the content shape.
+                        let side = thumbnail.size
+                        if CGRect(x: 0, y: 0, width: side, height: side).contains(point) { open() }
                     }
-                    Spacer(minLength: 6)
-                    if loading { ProgressView().controlSize(.small) }
-                    else { Image(systemName: "arrow.down.circle").foregroundStyle(SkiffTheme.muted) }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(attachment.filename)
+                    .accessibilityAddTraits(.isImage)
+                    .accessibilityAction(.default, open)
+            } else {
+                Button(action: open) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "doc")
+                            .font(.system(size: 14))
+                            .foregroundStyle(SkiffTheme.muted)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(attachment.filename).underline().font(.subheadline).foregroundStyle(SkiffTheme.inkMuted).lineLimit(2)
+                            Text(attachment.sizeLabel).font(.system(size: 11)).foregroundStyle(SkiffTheme.muted)
+                        }
+                        Spacer(minLength: 6)
+                        if loading { ProgressView().controlSize(.small) }
+                        else if showFile == nil { Image(systemName: "arrow.down.circle").foregroundStyle(SkiffTheme.muted) }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(SkiffTheme.canvas, in: RoundedRectangle(cornerRadius: 8))
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(SkiffTheme.canvas, in: RoundedRectangle(cornerRadius: 8))
             }
         }
         .buttonStyle(.plain)
@@ -3492,6 +3441,11 @@ enum NativeMarkdown {
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
+    static func imagePath(_ source: String, origin: String) -> String? {
+        let path = source.hasPrefix(origin + "/") ? String(source.dropFirst(origin.count)) : source
+        return path.wholeMatch(of: #/\/api\/(?:v1\/attachments\/[a-zA-Z0-9_-]+\/content|(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:png|jpe?g|gif|webp))/#) == nil ? nil : path
+    }
+
     static func inline(_ source: String) -> AttributedString {
         var value = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(source)
         for run in value.runs {
@@ -3701,6 +3655,47 @@ private struct ReplyStyle: Equatable {
     }
 }
 
+private struct ChatMarkdownImage: View {
+    @Environment(\.chatPhoto) private var photo
+    @EnvironmentObject private var state: AppState
+    let url: URL
+    let alt: String
+    @State private var image: CGImage?
+
+    var body: some View {
+        if let photo, let path = NativeMarkdown.imagePath(url.absoluteString, origin: state.gateway.origin),
+           let session = state.conversations.first(where: { $0.id == state.activeConversation }) {
+            let file = path.hasSuffix("/content") ? session.visibleHistory.messages.lazy.flatMap { $0.attachments ?? [] }.first {
+                $0.content_url == path && $0.isImage && $0.deleting != true && $0.cleared != true
+            } : nil
+            let title = alt == "\u{FFFC}" || alt.isEmpty ? url.lastPathComponent : alt
+            VStack(alignment: .leading) {
+                if let image {
+                    Button { photo.wrappedValue = .init(id: path, title: title, image: image) } label: {
+                        Image(decorative: image, scale: 1).resizable().scaledToFit()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: title))
+                    .accessibilityIdentifier("chat-markdown-image")
+                    .frame(maxWidth: 320, maxHeight: 144, alignment: .leading)
+                } else { Text(verbatim: title) }
+            }
+            .task(id: [path, file?.id, session.id, state.draftGeneration.uuidString]) {
+                image = nil
+                let raster: CGImage?
+                if let file {
+                    guard let data = try? await state.attachmentData(file) else { return }
+                    raster = try? attachmentRaster(data, for: file, edge: 2048)
+                } else {
+                    guard !state.preview else { return }
+                    raster = try? await state.auth.chatImage(path)
+                }
+                if !Task.isCancelled { image = raster }
+            }
+        } else if alt != "\u{FFFC}" { Text(verbatim: alt) }
+    }
+}
+
 private struct MarkdownInline: View, Equatable {
     let source: String
     let reply: ReplyStyle?
@@ -3708,8 +3703,8 @@ private struct MarkdownInline: View, Equatable {
     var reading = false
     var list = false
 
-    private var text: Text {
-        var value = NativeMarkdown.inline(source)
+    private func text(_ input: AttributedString) -> Text {
+        var value = input
         for run in value.runs {
             let intent = run.inlinePresentationIntent
             if intent?.contains(.code) == true {
@@ -3736,7 +3731,22 @@ private struct MarkdownInline: View, Equatable {
     }
 
     var body: some View {
-        StreamingText(text: text, streaming: tail, tintCode: reply != nil && source.contains("`"))
+        let value = NativeMarkdown.inline(source)
+        let tint = reply != nil && source.contains("`")
+        if value.runs.contains(where: { $0.imageURL != nil }) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(value.runs[\.imageURL].enumerated()), id: \.offset) { _, part in
+                    let span = AttributedString(value[part.1])
+                    if let url = part.0 {
+                        ChatMarkdownImage(url: url, alt: String(span.characters))
+                    } else {
+                        StreamingText(text: text(span), streaming: tail && part.1.upperBound == value.endIndex, tintCode: tint)
+                    }
+                }
+            }
+        } else {
+            StreamingText(text: text(value), streaming: tail, tintCode: tint)
+        }
     }
 }
 
@@ -3976,7 +3986,7 @@ struct UserMessageBody: View {
         let plain = parsed.allSatisfy { if case .paragraph = $0 { true } else { false } }
         let blocks = plain ? [MarkdownBlock.paragraph(content)] : parsed
         let document = MarkdownText(content: content, parsed: blocks).fixedSize(horizontal: false, vertical: true)
-        let line = fontHeight + 3
+        let line = fontHeight * p.messageScale + 3
         MessageBodyLimit(height: 8 * line) {
             ViewThatFits(in: .vertical) {
                 document
@@ -4025,6 +4035,8 @@ struct UserMessageBody: View {
 }
 
 struct MarkdownText: View {
+    @EnvironmentObject private var p: Preferences
+    @ScaledMetric(relativeTo: .callout) private var bodySize: CGFloat = 16
     let content: String
     var reading = false
     var reply = false
@@ -4057,10 +4069,10 @@ struct MarkdownText: View {
     var body: some View {
         Group {
             if reply {
-                let style = ReplyStyle(scale: replySize / 13.5)
-                document(style).font(.system(size: replySize)).lineSpacing(5 * style.scale).foregroundStyle(SkiffTheme.replyInk)
+                let style = ReplyStyle(scale: replySize * p.messageScale / 13.5)
+                document(style).font(.system(size: replySize * p.messageScale)).lineSpacing(5 * style.scale).foregroundStyle(SkiffTheme.replyInk)
             } else {
-                document(nil).lineSpacing(reading ? 4 : 3)
+                document(nil).font(.system(size: bodySize * p.messageScale)).lineSpacing(reading ? 4 : 3)
             }
         }
         .task(id: streaming ? content : nil) {

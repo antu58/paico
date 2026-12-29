@@ -18,6 +18,21 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+internal fun androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, MainActivity>.waitForChatKeyboard() {
+    val view = activity.window.decorView
+    val input = onNodeWithTag("composer-input")
+    var last = androidx.compose.ui.geometry.Rect.Zero
+    var since = 0L
+    waitUntil(5_000) {
+        val bounds = input.fetchSemanticsNode().boundsInWindow
+        val now = android.os.SystemClock.uptimeMillis()
+        val inset = view.rootWindowInsets.getInsets(WindowInsets.Type.ime()).bottom
+        if (bounds != last || inset == 0 || bounds.bottom > view.height - inset + 1) since = now
+        last = bounds
+        now - since >= 250
+    }
+}
+
 @RunWith(AndroidJUnit4::class)
 class RunningBookmarkUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
@@ -54,10 +69,9 @@ class RunningBookmarkUiTest {
         val layouts = mutableListOf<TextLayoutResult>()
         row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         val title = layouts.first { it.layoutInput.text.text.contains(longTask.takeLast(24)) }
-        val lines = if (compose.onAllNodesWithTag("running-close").fetchSemanticsNodes().isEmpty()) 1 else 2
         captureUxScreenshot("summaries")
-        assertEquals(lines, title.lineCount)
-        assertTrue(title.isLineEllipsized(lines - 1))
+        assertEquals(1, title.lineCount)
+        assertTrue(title.isLineEllipsized(0))
         row.assertIsDisplayed()
         val short = compose.onNodeWithTag("running-worker-w-queued").assertTextContains("整理目录", substring = true)
         assertEquals(row.fetchSemanticsNode().boundsInRoot.center.y, stop.fetchSemanticsNode().boundsInRoot.center.y, 1f)
@@ -65,7 +79,6 @@ class RunningBookmarkUiTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("stop-w-running").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithTag("stop-w-queued").assertIsDisplayed()
         short.performClick()
-        if (lines == 2) compose.onNodeWithTag("running-close").assertDoesNotExist()
     }
 
     @Test fun rotatePhoneSheet() {
@@ -80,7 +93,7 @@ class RunningBookmarkUiTest {
         try {
             compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-            compose.onNodeWithTag("running-close").assertIsDisplayed()
+            compose.onNodeWithTag("runtime-device").assertIsDisplayed()
             compose.onNodeWithTag("stop-w-running").performScrollTo().assertIsDisplayed()
             captureUxScreenshot("running-landscape")
         } finally {
@@ -116,11 +129,8 @@ class RunningBookmarkUiTest {
         bookmark.assertIsDisplayed().assertTextContains(label, substring = true).performClick()
         sheet.assertIsDisplayed()
         compose.onNodeWithTag("stop-w-queued").assertIsDisplayed()
-        val phone = instrumentation.targetContext.resources.configuration.smallestScreenWidthDp < 600
-        val close = compose.onNodeWithTag("running-close")
-        if (phone) close.assertIsDisplayed() else close.assertDoesNotExist()
         shot("panel")
-        if (phone) close.performClick() else bookmark.performClick()
+        bookmark.performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("stop-w-running").fetchSemanticsNodes().isEmpty() }
         sheet.assertDoesNotExist()
         open("s-1")
@@ -132,13 +142,11 @@ class RunningBookmarkUiTest {
         compose.waitUntil(5_000) { imeVisible() }
         input.assertIsFocused()
         shot("keyboard")
-        if (phone) {
-            bookmark.performClick()
-            close.assertIsDisplayed()
-            androidx.test.espresso.Espresso.pressBack()
-            compose.waitUntil(5_000) { compose.onAllNodesWithTag("running-close").fetchSemanticsNodes().isEmpty() && imeVisible() }
-            input.assertIsFocused().assertTextContains("Check")
-        }
+        bookmark.performClick()
+        sheet.assertIsDisplayed()
+        bookmark.performClick()
+        sheet.assertDoesNotExist()
+        input.assertIsFocused().assertTextContains("Check")
         val longDraft = "Check the latest revision. 请保留未发送的草稿。\n".repeat(6)
         input.performTextReplacement(longDraft)
         input.assertTextContains(longDraft).assertIsFocused()
@@ -154,7 +162,8 @@ class RunningBookmarkUiTest {
             assertTrue(control.fetchSemanticsNode().boundsInWindow.bottom <= keyboardTop + 1f)
         }
         input.performTextReplacement("Check")
-        compose.onNodeWithTag("chat-history").performTouchInput { click(Offset(3f, height * 0.5f)) }
+        compose.waitForChatKeyboard()
+        compose.onNodeWithTag("chat-history").performTouchInput { click(Offset(9.dp.toPx(), height * 0.7f)) }
         compose.waitUntil(5_000) { !imeVisible() }
         input.assertIsNotFocused().assertTextContains("Check")
         shot("keyboard-dismissed")

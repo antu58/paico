@@ -441,8 +441,6 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
         if (!previous.containsAll(ids)) active = "queue"
         previous = ids
     }
-    val phone = !LocalWide.current && LocalConfiguration.current.smallestScreenWidthDp < 600
-    var showingWork by rememberSaveable(chat.id, phone, work.isEmpty()) { mutableStateOf(false) }
     val items = buildList {
         work.workers.forEach { worker ->
             val record = model.workspace.workers.find { it.id == worker.id }
@@ -467,8 +465,7 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
             }) { model.cancelCollaboration(order.id) })
         }
     }
-    if (phone && showingWork && items.isNotEmpty()) RunningSheet(model, items) { showingWork = false }
-    val rows = if (phone) emptyList() else items.filter { it.kind == active }
+    val rows = items.filter { it.kind == active }
     val queued = if (active == "queue") queue else emptyList()
     LaunchedEffect(active, rows.isEmpty(), queued.isEmpty()) {
         if (active.isNotEmpty() && rows.isEmpty() && queued.isEmpty()) active = ""
@@ -552,8 +549,7 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
                     else -> if (dark) Color(0xFF272C38) else Color(0xFFE2E5EE)
                 }
                 Row(Modifier.testTag("runtime-$kind").semantics { this.selected = selected }.clickable(role = Role.Button) {
-                    if (phone && kind != "queue") showingWork = true
-                    else active = if (selected) "" else kind
+                    active = if (selected) "" else kind
                 }
                     .padding(vertical = 10.dp).activitySurface(fill).heightIn(min = 28.dp).padding(horizontal = if (compact) 4.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 5.dp)) {
@@ -592,56 +588,15 @@ private data class ActivityControl(
 )
 
 @Composable
-private fun RunningSheet(model: AppModel, items: List<ActivityControl>, close: () -> Unit) {
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = LocalConfiguration.current.screenHeightDp < 480)
-    ModalBottomSheet(onDismissRequest = close, sheetState = sheet, containerColor = linear.navigation, tonalElevation = 0.dp) {
-        ToastDialogHost()
-        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            Text(model.t("正在运行", "Running"), Modifier.padding(horizontal = 48.dp).semantics { heading() },
-                style = MaterialTheme.typography.titleMedium, color = linear.ink)
-            LinearIconAction("×", model.t("关闭", "Close"), Modifier.align(Alignment.CenterEnd).testTag("running-close"), onClick = close)
-        }
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
-            items.groupBy { it.kind }.forEach { (kind, group) ->
-                Text(if (kind == "device") model.t("设备执行", "Device execution") else model.t("派派协作", "Pai collaboration"),
-                    Modifier.padding(top = 14.dp, bottom = 8.dp).semantics { heading() },
-                    style = MaterialTheme.typography.labelMedium, color = linear.muted)
-                Column(Modifier.clip(RoundedCornerShape(16.dp)).background(linear.floating).padding(start = 14.dp, end = 4.dp)) {
-                    group.forEachIndexed { index, item ->
-                        if (index > 0) HorizontalDivider(Modifier.padding(start = 36.dp, end = 10.dp), color = linear.hairline)
-                        ControlRow(model, item, close)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ControlRow(model: AppModel, item: ActivityControl, close: (() -> Unit)? = null) {
+private fun ControlRow(model: AppModel, item: ActivityControl) {
     val device = item.kind == "device"
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (close == null) ActivitySpinner()
-        Row(Modifier.weight(1f).heightIn(min = if (close == null) 48.dp else 68.dp)
-            .testTag(if (device) "running-worker-${item.id}" else "running-collaboration-${item.id}")
-            .clickable(role = Role.Button) { close?.invoke(); item.open() },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (close == null) {
-                Text("${item.name} · ${item.title}", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-            } else {
-                if (device) NodeTypeIcon(item.node ?: Node("", "", false, emptyList(), "desktop"), Modifier.size(26.dp))
-                else Avatar(model, item.peer, size = 26.dp)
-                val status = if (!device && item.status == "running") model.t("协作中", "Collaborating")
-                    else taskActivityStatusLabel(model, item.status)
-                Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(item.title.trim().replace(Regex("\\s+"), " "), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = linear.ink)
-                    Text("${item.name} · $status", style = MaterialTheme.typography.bodySmall, color = linear.muted)
-                }
-                Text("›", color = linear.muted)
-            }
-        }
+        ActivitySpinner()
+        Text("${item.name} · ${item.title}", maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall, color = linear.secondary,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                .testTag(if (device) "running-worker-${item.id}" else "running-collaboration-${item.id}")
+                .clickable(role = Role.Button, onClick = item.open).wrapContentHeight())
         val label = if (device) model.t("停止 ${item.name} 执行", "Stop ${item.name} execution")
             else model.t("停止与${item.name}的协作", "Stop collaboration with ${item.name}")
         StopControl(item.id, label, !item.pending, item.stop)

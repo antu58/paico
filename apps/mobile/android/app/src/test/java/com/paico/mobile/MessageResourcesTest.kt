@@ -23,6 +23,40 @@ class MessageResourcesTest {
     private fun message(value: String, role: String = "assistant") =
         json("id" to "a", "content" to "报告", "role" to role, "resource_card" to row(value))
 
+    @Test fun chatImageSources() {
+        val origin = "https://example.invalid"
+        for (path in listOf("/api/photo.png", "/api/v1/attachments/photo-1/content")) {
+            assertEquals(path, chatImagePath(path, origin))
+            assertEquals(path, chatImagePath(origin + path, origin))
+        }
+        for (url in listOf("file:///api/a.png", "//example.invalid/api/a.png", "$origin.other/api/a.png",
+            "/api/../a.png", "/api/a.svg", "/api/a.png?next=x", "/api/v1/attachments/x/content#x")) {
+            assertNull(chatImagePath(url, origin))
+        }
+    }
+
+    @Test fun markdownImageUsesBoundedSameOriginReader() = runBlocking {
+        MockWebServer().use { server ->
+            val client = auth(server)
+            val path = "/api/photo.png"
+            for (forbidden in listOf("https://example.invalid$path", "/api/v1/attachments/x/content", "/api/me")) {
+                assertTrue(runCatching { client.chatImageContent(forbidden) }.isFailure)
+            }
+            assertEquals(0, server.requestCount)
+            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/next"))
+            server.enqueue(MockResponse().setHeader("Content-Type", "image/svg+xml").setBody("<svg/>"))
+            repeat(2) { assertTrue(runCatching { client.chatImageContent(path) }.isFailure) }
+            server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody("png"))
+            assertEquals("png", client.chatImageContent(path).decodeToString())
+            assertEquals(3, server.requestCount)
+            repeat(3) {
+                val request = server.takeRequest()
+                assertEquals(path, request.path)
+                assertNotNull(request.getHeader("Authorization"))
+            }
+        }
+    }
+
     @Test fun longDownloadNamesPreserveExtension() {
         val file = card(files).items.single()
         for (base in listOf("a", "设计", "x😀")) {
@@ -34,6 +68,14 @@ class MessageResourcesTest {
         }
         assertEquals("received-file", file.copy(name = "../..").filename)
         assertEquals("plan.txt", file.copy(name = "x\\plan.txt").filename)
+    }
+
+    @Test fun legacyHTML() {
+        for (marker in listOf("{}", "null", """{"schema":1}""")) {
+            val page = card(artifact.replace("\"version\":2", "\"version\":2,\"canvas\":$marker")).items.last()
+            assertEquals("design.html", page.name)
+            assertNull(page.canvas)
+        }
     }
 
     @Test fun samplesAndFallback() {

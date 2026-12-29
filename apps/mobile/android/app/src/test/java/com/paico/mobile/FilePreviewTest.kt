@@ -68,10 +68,12 @@ class FilePreviewTest {
         val short = item.copy(preview_kind = "text")
         enqueue(MockResponse().setBody("text").setHeader("Content-Type", "text/plain").setHeader("X-Preview-Truncated", "true"))
         assertTrue(client.previewText(short.card(), short).truncated)
-        val document = fileMarkdown("[go](https://example.test) ![a](file:///tmp/x) <script>alert(1)</script>")
+        val document = fileMarkdown("[go](https://example.test) ![a](/api/photo.png) ![b](file:///tmp/x) <script>alert(1)</script>")
         val first = document.first().firstChild as org.commonmark.node.Link
         assertTrue(first.destination.isBlank())
-        assertTrue((first.next.next as org.commonmark.node.Image).destination.isBlank())
+        val images = generateSequence(first.next) { it.next }.filterIsInstance<org.commonmark.node.Image>().toList()
+        assertEquals(2, images.size)
+        assertTrue(images.all { it.destination.isBlank() })
         enqueue(MockResponse().setBody("text").setHeader("Content-Type", "text/html"))
         assertTrue(runCatching { client.previewText(short.card(), short) }.isFailure)
     }

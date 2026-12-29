@@ -52,12 +52,12 @@
 ## 文件引用卡异地预览与下载
 
 - [自动] `PaiCoUITests/testChatImageZoom`：本人图片全屏双击放大、再次双击复位，捏合放大后关闭重开恢复原尺寸，按画面中的图片高度核验。
-- [实拍复核] `PaiCoUITests/testChatImagePreview`：iPhone、iPad 深浅色逐张核对本人单图、多图和收到的图片，刷新后全屏仍在、标题与图片匹配，主动关闭回原会话与阅读位置，可再次打开。
+- [实拍复核] `PaiCoUITests/testChatImagePreview`：iPhone、iPad 深浅色逐张核对本人单图、横竖图并排及收到的图片。分别点 96 pt 方图中心、间隙、右侧空白，核对文件名与无操作。点聊天 Markdown 内嵌图，刷新后全屏仍在、标题与图片匹配，主动关闭回原会话与阅读位置，可再次打开。
 - [人工必核] UI（视觉橙实施时补齐实拍）：深浅主题逐张核对 Markdown、图片、视频拖动、PDF 和代码全屏预览、超长日志截断提示及 HTML/SVG 源码隔离；不支持类型无预览入口，异地下载与原件一致。iPhone 与 iPad 核对横竖屏返回、原生保存和切后台再进入，不提供桌面定位。
 
 ## 作品画布
 
-- [实拍复核] `MessageResourceTests/testStandaloneCard`，深浅色、宽窄屏逐张核对已授权 HTML 直接展示，单行标题无文件壳，内容增减自适应、长页内部滚动，切全屏和返回保持交互，回到正文后高度复原，源码只读，外联被拦截。
+- [实拍复核] `MessageResourceTests/testStandaloneCard`，深浅色、宽窄屏核对文件链接按需打开独立预览，源码只读，切回预览不退页，外联被拦截。
 
 - [自动] `MessageResourceTests/testCanvasBoundary`、`testCanvasDebounce`、`testCanvasHandoff`：原生受控沙箱渲染，非法作品回退；快拖合并，重试不替换已冻结状态。
 - [实拍复核] `MessageResourceTests/testCanvasHostedCard`、`testCanvasViewer`、`testCanvasCore`：iPhone / iPad 逐张核对作品原卡、全屏预览与返回，深浅色按钮和整数滑杆不遮挡、选择保留。
@@ -75,7 +75,7 @@
 
 从 [Apple 端命令](../../../apps/mobile/ios/README.md#签名与测试) 选 `PaiCoTests/MessageResourceTests` 下对应方法，独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.file881`，仅在获准后串行使用已有设备。
 
-- [自动] `testFilesPreview` 和 `testFilePreviewPolicy` 核对旧文件卡经鉴权补读一次，未知类型、none 和未授权旧卡无预览，下载不加预览参数。HTML、SVG、XML 即使错误声明图片或 Markdown 也只显示源码，正文与 Markdown 不加载图片、链接或本地资源，UTF-8 尾端安全截断，大小、响应头或实际响应体超限任一命中均显示 1 MiB 提示。服务端误传全量文本时也只取首段，旧卡补读的设备不匹配或迟到结果不得开启预览。
+- [自动] `testFilesPreview` 和 `testFilePreviewPolicy` 核对旧文件卡经鉴权补读一次，未知类型、none 和未授权旧卡无预览，下载不加预览参数。HTML、SVG、XML 即使错误声明图片或 Markdown 也只显示源码，独立文件正文与 Markdown 不加载图片、链接或本地资源，UTF-8 尾端安全截断，大小、响应头或实际响应体超限任一命中均显示 1 MiB 提示。服务端误传全量文本时也只取首段，旧卡补读的设备不匹配或迟到结果不得开启预览。
 - [自动] `testFilePreviewScope`、`testFilesCancellationAndLogout` 验证换文件、切号、离线、切会话、撤权和迟到回复清空内容、停止读取，重新打开须重新授权，响应类型不符或图片解码失败明确报错。视频仅接受带有正确 Content-Range、Content-Length 和 Accept-Ranges: bytes 的 206 分段。
 - [实拍复核] `testFilePreviewScreens`、`testFilesBatchDownload` 逐图检查 iPhone、iPad 中英深浅色、分栏、大字下文件名保留扩展名、来源和大小清楚、触区至少 44 pt，无定位入口。iPad 用真实宿主窗口分别按 1210 × 834、834 × 1210 pt 渲染工作台分栏，断言窗口、预览宽高和草稿，不能只发起转屏请求。核对图像缩放、PDF 翻页和缩放（小尺寸 PDF 内容应按原比例铺满页面，避免居中缩成小块）、Markdown 标题列表代码、只读等宽文本、长文截断、离线与撤权状态，关闭后回到原窗口。
 - [实拍复核] 启动 `python3 tests/chat/ui/ios-file-preview.py "$RUN_DIR"` 的本地静音视频服务，按输出设置测试变量，运行 `testFilePreviewVideo`。逐图复核全屏原生播放和关闭，核对播放、暂停、尚未完整缓冲时拖动到远处并跳段读取、离线清场，206 分片及 416 响应均可追溯，鉴权只在请求头中。

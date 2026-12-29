@@ -1,21 +1,16 @@
 package com.paico.mobile
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,11 +26,7 @@ import kotlinx.coroutines.*
 
 private enum class ArtifactIcon(val path: String) {
     Document("M6 2H14L19 7V22H5V2Z M14 2V7H19 M9 12H15 M9 16H15"),
-    Eye("M2 12Q12 -2 22 12Q12 26 2 12Z M9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12"),
-    Source("M7 7L2 12L7 17 M17 7L22 12L17 17 M14 4L10 20"),
     Download("M12 3V16 M7 11L12 16L17 11 M4 20H20"),
-    Expand("M4 10V4H10 M4 4L10 10 M20 14V20H14 M20 20L14 14"),
-    Close("M5 5L19 19 M19 5L5 19"),
     Chevron("M6 9L12 15L18 9")
 }
 
@@ -67,36 +58,26 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
     var active by remember(card.rev) { mutableStateOf(card.items.last()) }
     val candidate = message?.takeIf { it.canvasEligible && card.kind == "artifact" && active == card.items.last() && active.canvas != null }
     val host = if (candidate != null) model.canvasFor(session) else null
-    val inline = host != null && canvasMode(active.canvas) == "standalone"
-    val shell = if (inline) Modifier.fillMaxWidth() else Modifier.widthIn(max = 520.dp).fillMaxWidth()
-        .clip(LinearTokens.lg).background(linear.raised).padding(horizontal = 12.dp, vertical = 4.dp)
+    val shell = Modifier.widthIn(max = 520.dp).fillMaxWidth()
     Column(shell.testTag("resource-${card.id}")) {
         if (card.kind == "transfer") {
             TransferContent(model, session, card, busy)
             return@Column
         }
         var menu by remember { mutableStateOf(false) }
-        var preview by remember(card.rev) { mutableStateOf<ResourceItem?>(null) }
-        var content by remember(card.rev) { mutableStateOf(ResourcePreview()) }
+        var preview by remember(card.rev) { mutableStateOf<ResourcePreview?>(null) }
         val errors = remember(card.rev) { mutableStateMapOf<ResourceItem, Pair<String, String>>() }
-        fun inspect(item: ResourceItem) {
-            if (preview == item) {
-                preview = null
-                content = ResourcePreview()
+        fun inspect() {
+            val item = active
+            if (host != null) {
+                model.canvasWindow = CanvasWindow(CanvasKey(model.draftAccountScope, session, card.id, item.version))
                 return
             }
             model.resourceRequest(session, card) { client ->
                 errors.remove(item)
-                preview = null
-                try {
-                    content = withContext(Dispatchers.IO) { client.preview(card, item) }
-                    preview = item
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    errors[item] = resourceError(e)
-                    throw e
-                }
+                try { preview = withContext(Dispatchers.IO) { client.preview(card, item) } }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { errors[item] = resourceError(e); throw e }
             }
         }
         fun download(items: List<ResourceItem>) {
@@ -143,105 +124,30 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                         card.items.asReversed().forEach { item ->
                             LinearDropdownItem("v${item.version}", {
                                 menu = false
-                                if (active != item) {
-                                    val showingSource = preview != null
-                                    active = item
-                                    preview = null
-                                    content = ResourcePreview()
-                                    if (item.mime_type != "text/html" || (showingSource && item.canvas == null)) inspect(item)
-                                }
+                                active = item
                             }, selected = item == active)
                         }
                     }
                 }
             }
-            if (!inline) Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 ArtifactGlyph(ArtifactIcon.Document)
-                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                    if (card.title.isNotBlank() && card.title.trim() != body?.trim() && card.title != active.name) {
-                        Text(card.title, color = linear.ink, style = MaterialTheme.typography.titleSmall,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    Text(active.name, style = MaterialTheme.typography.bodyMedium, color = linear.ink,
-                        maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                Text(active.name, Modifier.weight(1f).testTag("resource-open-${card.id}")
+                    .clickable(enabled = !busy, onClick = ::inspect).padding(horizontal = 8.dp, vertical = 14.dp),
+                    style = MaterialTheme.typography.bodyMedium, color = linear.link,
+                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                    maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                if (size > 1) Versions()
+                ArtifactAction(ArtifactIcon.Download, model.t("下载", "Download"), "download-${active.id}", !busy) {
+                    download(listOf(active))
                 }
-                Versions()
             }
-            key(active) {
-                val item = active
-                val info = listOf(item.device_name, fileSizeLabel(item.size_bytes)).filter { it.isNotBlank() }
-                val error = errors[item] ?: item.error_code.takeIf { it.isNotBlank() }?.let(::resourceError)
-                error?.let { Text(model.t(it.first, it.second), color = linear.danger, style = MaterialTheme.typography.labelMedium) }
-                var closed by remember(host, item) { mutableStateOf(false) }
-                var full by remember { mutableStateOf(false) }
-                val html = item.mime_type == "text/html"
-                val surface = if (candidate != null && !closed && preview == null) host?.mountedSurface(candidate, item) else null
-                val doc = surface?.doc
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (inline) {
-                        Text(card.title.takeUnless { it.isBlank() || it == item.name } ?: model.t("预览", "Preview"),
-                            Modifier.weight(1f), color = linear.ink, style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (size > 1) Versions()
-                    } else Text(info.joinToString(" · "), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = linear.muted)
-                    if (candidate != null && host != null && (closed || preview != null)) {
-                        ArtifactAction(ArtifactIcon.Eye, model.t("返回预览", "Back to preview"), "canvas-return", !busy) {
-                            if (preview != null) inspect(item)
-                            closed = false
-                        }
-                    }
-                    if (preview == null) {
-                        ArtifactAction(if (html) ArtifactIcon.Source else ArtifactIcon.Eye,
-                            if (html) model.t("查看源码", "View source") else model.t("预览", "Preview"),
-                            "preview-${item.id}", !busy) { inspect(item) }
-                    }
-                    ArtifactAction(ArtifactIcon.Download, model.t("下载", "Download"), "download-${item.id}", !busy) {
-                        download(listOf(item))
-                    }
-                    if (doc != null || preview == item) {
-                        val viewport = rememberImageViewport(surface?.key, doc?.hash)
-                        ArtifactAction(ArtifactIcon.Expand, model.t("全屏", "Full screen"),
-                            if (doc != null) "canvas-expand" else "resource-expand", !busy) {
-                            if (surface != null && doc != null) model.canvasWindow = CanvasWindow(surface.key, doc.hash, viewport)
-                            else full = true
-                        }
-                        if (!inline) ArtifactAction(ArtifactIcon.Close, model.t("关闭预览", "Close preview"), "resource-close", !busy) {
-                            if (preview == item) inspect(item)
-                            closed = true
-                        }
-                    }
-                }
-                if (doc != null && surface != null) CanvasPanel(model, surface, item)
-                else if (html && preview == null && !closed && !busy) {
-                    if (surface?.loading == true) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else if (surface != null) LinearTextButton(surface::reload) {
-                        Text(model.t("安全预览失败，重试", "Safe preview failed. Retry"))
-                    } else Text(model.t("安全预览不可用，可查看源码", "Safe preview unavailable. Source available."),
-                        style = MaterialTheme.typography.labelMedium, color = linear.muted)
-                }
-                if (preview == item) key(item) {
-                    val viewport = rememberImageViewport(session, card.id, item)
-                    val image = content.bitmap?.asImageBitmap()
-                    val source = content.text.ifEmpty { model.t("空文件", "Empty file") }
-                    val blocks = remember(source) { resourceTextBlocks(source) }
-                    val compact = rememberLazyListState()
-                    val expanded = rememberLazyListState()
-                    if (image == null) Text(if (html) model.t("只读源码", "Read-only source") else model.t("纯文本预览", "Plain text preview"),
-                        color = linear.muted, style = MaterialTheme.typography.labelMedium)
-                    @Composable fun Source(fullscreen: Boolean) {
-                        LazyColumn((if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(max = 160.dp)
-                            .background(linear.canvas, LinearTokens.md)).testTag(if (fullscreen) "resource-full-source" else "resource-source"),
-                            state = if (fullscreen) expanded else compact, contentPadding = PaddingValues(8.dp)) {
-                            items(blocks) { block -> Text(block, style = LinearTokens.mono, color = linear.ink) }
-                        }
-                    }
-                    if (image == null) Source(false)
-                    else Image(image, item.name, Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 240.dp)
-                        .testTag("resource-bitmap")
-                        .clickable { full = true })
-                    if (full) ResourceFullscreen(if (inline) card.title else item.filename, model.t("退出全屏", "Exit full screen"), { full = false }) {
-                        if (image == null) Source(true) else ZoomableImage(image, item.name, viewport)
-                    }
+            errors[active]?.let { Text(model.t(it.first, it.second), color = linear.danger) }
+            preview?.let { value ->
+                ResourceFullscreen(active.filename, model.t("关闭", "Close"), { preview = null }) {
+                    val image = value.bitmap
+                    if (image != null) ZoomableImage(image.asImageBitmap(), active.name, remember { ImageViewport() })
+                    else FileDocument(model, FileText(value.text, false), html = active.isHTML)
                 }
             }
         }

@@ -93,7 +93,7 @@ class CanvasCoreUiTest {
         fun shot(scene: String) { compose.waitForIdle(); canvasShot(scene) }
         fun open(name: String) {
             val resource = "resource-" + arg(name)
-            val expand = hasTestTag("canvas-expand") and hasAnyAncestor(hasTestTag(resource))
+            val expand = hasTestTag("resource-open-" + arg(name))
             // A real drag releases the transcript's follow-bottom mode before jumping to an older row.
             tag("chat-history").performTouchInput { swipeDown() }
             compose.waitForIdle()
@@ -134,7 +134,7 @@ class CanvasCoreUiTest {
             shot("edited")
         }
         back()
-        shot("inline")
+        shot("links")
         assertTrue(reads.get() >= 3)
         if (action == "deliver" || retry) {
             compose.waitUntil(10_000) { model.canSubmitChat(arg("bot")) }
@@ -203,7 +203,7 @@ class CanvasWindowUiTest {
             canvasShot("$name-$scene")
         }
         val resource = "resource-$message"
-        val expand = hasTestTag("canvas-expand") and hasAnyAncestor(hasTestTag(resource))
+        val expand = hasTestTag("resource-open-$message")
         tag("chat-history").performTouchInput { swipeDown() }
         compose.waitForIdle()
         tag("chat-history").performScrollToKey(message)

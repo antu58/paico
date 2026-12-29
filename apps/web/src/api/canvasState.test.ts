@@ -254,6 +254,17 @@ it("relays only recent, undelivered saves, once, without creating edits on resto
   expect(await state.freeze("old")).toBeUndefined();
 });
 
+it("keeps an explicitly finished edit only for its live session and revision",async()=>{
+  const {state,entry}=setup();
+  entry.edit('{"radius":9}');
+  entry.detach(true);
+  entry.edit('{"radius":12}');
+  const frozen=(await state.freeze("send"))!;
+  expect(frozen.payload("u","s","send")[0].state).toEqual({radius:9});
+  state.revoke(work.message_id);
+  expect(()=>frozen.payload("u","s","send")).toThrow();
+});
+
 it("caps the batch at three and blocks detached, expired or stale-version retries",async()=>{
   vi.useFakeTimers();
   const latest=vi.fn(()=>true);

@@ -59,21 +59,24 @@ internal suspend fun ResourceClient.previewText(card: MessageResource, file: Res
     require(file.previewKind in setOf("text", "markdown"))
     lateinit var value: FileText
     readPreview(card, file, null) { input, header ->
-        val bytes = ByteArray(textLimit)
-        var count = 0
-        while (count < bytes.size) {
-            val n = input.read(bytes, count, bytes.size - count)
-            if (n < 0) break
-            count += n
-        }
-        val truncated = header || file.size_bytes > textLimit
-        val output = CharBuffer.allocate(count)
-        // With endOfInput=false the UTF-8 decoder leaves an incomplete final code point unread.
-        val result = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, count), output, !truncated)
-        if (result.isError) throw ApiFailure(415, json("code" to "UNSUPPORTED"))
-        value = FileText(output.flip().toString(), truncated)
+        value = input.readFileText(header || file.size_bytes > textLimit)
     }
     return value
+}
+
+internal fun java.io.InputStream.readFileText(truncated: Boolean): FileText {
+    val bytes = ByteArray(textLimit)
+    var count = 0
+    while (count < bytes.size) {
+        val n = read(bytes, count, bytes.size - count)
+        if (n < 0) break
+        count += n
+    }
+    val output = CharBuffer.allocate(count)
+    // Leave an incomplete final code point unread when the prefix is truncated.
+    val result = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes, 0, count), output, !truncated)
+    if (result.isError) throw ApiFailure(415, json("code" to "UNSUPPORTED"))
+    return FileText(output.flip().toString(), truncated)
 }
 
 // Parse bounded chunks. Strip all destinations before using the chat renderer.

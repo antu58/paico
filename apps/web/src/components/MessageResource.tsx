@@ -8,7 +8,7 @@ import type { Message, Node } from "../api/models";
 import { previewKind, type ResourceCard, type ResourceFile, type TransferStatus } from "../api/messageResources";
 import { actions, previewLimit, type Action, type ResourceClient, type ResourceEntry } from "../api/resourceRequests";
 import { Modal } from "./overlays";
-import { Filename, ImagePreview, PreviewSurface } from "./PreviewSurface";
+import { Filename, ImagePreview, TextPreview } from "./PreviewSurface";
 import { useToast } from "./Toast";
 import { ClearedFile } from "./ChatAttachments";
 import { FilePreview } from "./FilePreview";
@@ -47,8 +47,7 @@ function save(name: string, data: BlobPart[]) {
 
 type Preview = {file: ResourceEntry; text?: string; image?: string};
 
-// Only decode raster signatures. Markup, including disguised HTML/SVG,
-// reaches the renderer solely as a literal text node.
+// Only decode raster signatures as images. HTML is isolated by TextPreview.
 async function preview(file: ResourceEntry, bytes: Uint8Array): Promise<Preview> {
   const png = [137,80,78,71,13,10,26,10].every((value, i) => bytes[i] === value);
   const jpeg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
@@ -76,7 +75,7 @@ async function preview(file: ResourceEntry, bytes: Uint8Array): Promise<Preview>
   throw Error("UNSUPPORTED");
 }
 
-export function MessageResource({card, canvas, body, client, update, zh, nodes, localNodeId, offline}: {
+export function MessageResource({card, canvas, client, update, zh, nodes, localNodeId, offline}: {
   canvas?: {message:Message; client?:CanvasClient; owner:string; session:string};
   localNodeId?:string; offline?:boolean;
   card: ResourceCard; body: string; client: ResourceClient; update: (next: ResourceCard) => void; zh: boolean; nodes: Node[];
@@ -85,8 +84,7 @@ export function MessageResource({card, canvas, body, client, update, zh, nodes, 
   const [confirm, setConfirm] = useState(false);
   const [version, setVersion] = useState<number>();
   const [view, setView] = useState<Preview>();
-  const [collapsed, setCollapsed] = useState(false);
-  const [expanded, setExpanded] = useState(false);
+  const [opened, setOpened] = useState(false);
   const [issues, setIssues] = useState(new Map<ResourceEntry, string>());
   const [busy, setBusy] = useState("");
   const active = useRef<AbortController | null>(null);
@@ -95,7 +93,7 @@ export function MessageResource({card, canvas, body, client, update, zh, nodes, 
   const t = (cn: string, en: string) => zh ? cn : en;
   const reason = (code: string) => errors.get(code)?.[zh ? 0 : 1] ?? t("操作失败，请重试", "Failed. Try again.");
 
-  const closeView = () => { setView(undefined); setExpanded(false); };
+  const closeView = () => { setView(undefined); setOpened(false); };
   async function run(label: string, work: (signal: AbortSignal) => Promise<void>) {
     if (active.current || !client.current()) return;
     active.current = new AbortController();
@@ -158,12 +156,11 @@ export function MessageResource({card, canvas, body, client, update, zh, nodes, 
     return next;
   });
   const inspect = (file: ResourceEntry) => run(t("读取中…","Loading…"), async signal => {
-    closeView();
     failure(file);
     try {
       if (file.size_bytes > previewLimit) throw Error("TOO_LARGE");
       const result = await preview(file, await client.bytes(card.id, file, signal));
-      if (!signal.aborted && client.current()) setView(result);
+      if (!signal.aborted && client.current()) { setView(result); setOpened(true); }
     } catch (e) {
       if (!signal.aborted && client.current()) failure(file, (e as Error).message || "unknown");
       throw e;
@@ -227,76 +224,37 @@ export function MessageResource({card, canvas, body, client, update, zh, nodes, 
   if(card.status==="cleared")return <ClearedFile name={current.name} mime={current.mime_type} zh={zh}/>;
   const spec = canvas?.client && canvasSpec(canvas.message);
   const canPreview = spec && spec.version === current.version;
-  const html = current.mime_type === "text/html";
   const name = safeFilename(current.name);
   const source = t("查看源码","View source");
   const eye = t("预览","Preview");
   const saveLabel = t("下载","Download");
   const downloadButton = <button disabled={!!busy} aria-label={saveLabel+" "+name} title={saveLabel}
     onClick={()=>download([current])}><Download/></button>;
-  const inspectButton = <button disabled={!!busy} aria-label={(html?source:eye)+" "+name} title={html?source:eye}
-    onClick={()=>inspect(current)}>{html?<CodeXml/>:<Eye/>}</button>;
-  const resume = () => { closeView(); setCollapsed(false); };
-  const previewButton = <button disabled={!!busy} aria-label={eye+" "+name} title={eye} onClick={resume}><Eye/></button>;
-  const fallback = <div className="artifact-actions">
-    {html && !canPreview && <small>{t("无法安全预览","Safe preview unavailable.")}</small>}
-    {canPreview && collapsed && previewButton}
-    {inspectButton}{downloadButton}
-  </div>;
-  const versions = <label className="artifact-version">
-        <select value={current.version} disabled={!!busy || card.versions.length === 1} aria-label={t("版本","Version")} onChange={event => {
-          const chosen = card.versions[event.target.selectedIndex];
-          setVersion(chosen.version);
-          resume();
-          if (chosen.version !== spec?.version && chosen.mime_type !== "text/html") void inspect(chosen);
-        }}>{card.versions.map(v => <option key={v.version} value={v.version}>v{v.version}</option>)}</select>
-        {card.versions.length > 1 && <ChevronDown aria-hidden/>}
-      </label>;
-  if (canPreview && spec.mode==="standalone" && canvas?.client) {
-    const title = card.title && card.title !== current.name ? card.title : t("预览","Preview");
-    const actions = <>
-      {card.versions.length>1 && versions}
-      {view ? previewButton : inspectButton}{downloadButton}
-    </>;
-    return <section className="inline-canvas" aria-busy={!!busy}>
-      <CanvasResource spec={spec} client={canvas.client} owner={canvas.owner} session={canvas.session}
-        zh={zh} title={title} actions={actions} source={view?.text}>
-        <div className="preview-toolbar"><bdi>{title}</bdi>{actions}</div>
-        {view ? <pre>{view.text}</pre> : <small role="status">{t("无法安全预览","Safe preview unavailable.")}</small>}
-      </CanvasResource>
-      {progress}
-      {issues.has(current) && <small role="alert" className="resource-error">{issues.get(current)}</small>}
-    </section>;
-  }
+  const toggle = view
+    ? <button aria-label={eye} onClick={()=>setView(undefined)}><Eye/>{eye}</button>
+    : <button disabled={!!busy} aria-label={source+" "+name} onClick={()=>inspect(current)}><CodeXml/>{t("源码","Source")}</button>;
   return <section className="message-resource artifact-resource" aria-busy={!!busy}>
     <div className="file-line">
       <FileText/>
-      <div className="resource-meta">
-        {card.title && card.title !== body && card.title !== current.name && <strong>{card.title}</strong>}
-        <Filename name={name}/>
-        <small>{formatStorage(current.size_bytes)}</small>
-        {issues.has(current) && <small className="resource-error">{issues.get(current)}</small>}
-      </div>
-      {versions}
+      <button className="file-link" disabled={!!busy} aria-label={eye+" "+name}
+        onClick={()=>canPreview?setOpened(true):inspect(current)}><Filename name={name}/></button>
+      {card.versions.length>1 && <label className="artifact-version">
+        <select value={current.version} disabled={!!busy} aria-label={t("版本","Version")} onChange={event=>{
+          closeView(); setVersion(Number(event.target.value));
+        }}>{card.versions.map(v=><option key={v.version} value={v.version}>v{v.version}</option>)}</select>
+        <ChevronDown aria-hidden/>
+      </label>}
+      {downloadButton}
     </div>
     {progress}
-    {view ? <div className={expanded ? "resource-preview" : "resource-preview resource-compact"}>
-      {view.image
-        ? <><div className="artifact-actions">{downloadButton}</div>
-            <ImagePreview src={view.image} title={name} zh={zh} close={closeView}/></>
-        : <PreviewSurface title={html?t("只读源码","Read-only source"):t("纯文本预览","Plain text preview")} zh={zh} close={closeView}
-            actions={<>{canPreview && previewButton}{downloadButton}
-              {!html && <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>{expanded ? t("收起","Collapse") : t("展开","Expand")}</button>}
-            </>}>
-            <pre>{view.text || t("空文件","Empty file")}</pre>
-          </PreviewSurface>}
-    </div> : spec && canPreview && canvas?.client && !collapsed
+    {issues.has(current) && <small role="alert" className="resource-error">{issues.get(current)}</small>}
+    {opened && (spec && canPreview && canvas?.client
       ? <CanvasResource spec={spec} client={canvas.client} owner={canvas.owner} session={canvas.session}
-          zh={zh} close={()=>setCollapsed(true)} actions={<>{inspectButton}{downloadButton}</>}>
-          <small role="status">{t("无法安全预览","Safe preview unavailable.")}</small>
-          {fallback}
+          zh={zh} title={name} close={closeView} actions={<>{toggle}{downloadButton}</>} source={view?.text}>
+          <small role="status">{t("预览载入失败","Preview failed")}</small>
         </CanvasResource>
-      : fallback}
+      : view?.image ? <ImagePreview src={view.image} title={name} zh={zh} close={closeView}/>
+      : <TextPreview title={name} text={view?.text??""} zh={zh} close={closeView} actions={downloadButton}/>)}
   </section>;
 }
 
@@ -389,13 +347,11 @@ function FileList({card,client,zh,localNodeId,nodes,offline,busy,issues,download
       return <div className="file-entry" key={file.id}>
         <div className="file-line">
           <Icon size={21}/>
-          <div className="resource-meta"><Filename name={name}/>
+          <div className="resource-meta">{kind ? <button className="file-link" aria-expanded={selected===file.id} disabled={disabled} aria-label={preview+" "+name} onClick={event=>{trigger.current=event.currentTarget;select(file.id);}}><Filename name={name}/></button> : <Filename name={name}/>}
             <small>{formatStorage(file.size_bytes)} · {file.device_name}{down(file) && " · "+reason("NODE_OFFLINE")}</small>
             {issues.has(file) && <small className="resource-error">{issues.get(file)}</small>}
           </div>
           <div className="file-actions">
-            {kind && <button disabled={disabled} aria-label={preview+" "+name} title={preview} aria-expanded={selected===file.id}
-              onClick={event=>{trigger.current=event.currentTarget;select(selected===file.id?"":file.id);}}><Eye size={17}/></button>}
             <button disabled={disabled} aria-label={label+" "+name} title={label}
               onClick={()=>{if(bridge)void reveal(bridge,file);else {select("");download([file]);}}}>
               {bridge ? <><FolderOpen size={16}/>{label}</> : <Download size={17}/>}

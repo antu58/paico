@@ -68,6 +68,8 @@ it("synchronizes the beta channel switch with the native preference", async () =
   await render("zh", false, "general");
   expect(document.body.textContent).not.toContain("自动更新");
   expect(document.querySelector(".account-center-nav,.profile-identity")).toBeNull();
+  expect(button("检查更新", document)).toBeUndefined();
+  await click(button("派派协作", document));
   const toggle = button("接收 Beta 版更新", document);
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   await click(button("检查更新",document));

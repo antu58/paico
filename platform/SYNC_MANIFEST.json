@@ -10,7 +10,7 @@
   ],
   "exporter": 2,
   "file_count": 265,
-  "sha256": "f4d011e8d5aae3390ae881fbf3daa19cf95ac14c2dbac895685918e68dfec746",
+  "sha256": "7944a6635a099fba70bf22a60fc3b009926a4e1de5c03c3b23bba386019cc40b",
   "source_sha256": "04f8d246689c288f2d9c14742b2b461951ed8253ae08eeba087219833029d7f5",
   "adjustments": {
     "file-platform/cmd/file-service/main.go": [
@@ -34,6 +34,10 @@
     "gateway/internal/gateway/gateway.go": [
       "100644",
       "9f7ac9311448c89a80b074c720ab875f91adcc0001692d55b3fb2d54b06c3057"
+    ],
+    "gateway/internal/gateway/gateway_test.go": [
+      "100644",
+      "2824ee25b2552f552d049a971e8c017bea0207c415d530c7b27cfc16d8592b21"
     ],
     "gateway/internal/gateway/operation_auth_test.go": [
       "100644",

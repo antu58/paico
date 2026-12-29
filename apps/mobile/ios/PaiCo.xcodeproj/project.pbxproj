@@ -210,6 +210,16 @@
 			"isa" = "PBXBuildFile";
 			"fileRef" = "2AD9303F74EE1D685D7E9CBC";
 		};
+		"941BBC4815074611AAD10D41" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "ChatTopEdge.swift";
+			"sourceTree" = "<group>";
+		};
+		"58BA72F912674690A37CC21D" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "941BBC4815074611AAD10D41";
+		};
 		"08E639495B517AA3049ED5BE" = {
 			"isa" = "PBXFileReference";
 			"lastKnownFileType" = "sourcecode.swift";
@@ -368,6 +378,7 @@
                 "58ABC7FAF594BFC60FFDBDAE",
                 "2AD9303F74EE1D685D7E9CBC",
 				"08E639495B517AA3049ED5BE",
+				"941BBC4815074611AAD10D41",
 				"5B9077101BDC1A58F2BA0064",
 				"112303E22C9D60A79A3C39B3",
 				"911795FF873C93245F7FB31E",
@@ -668,6 +679,7 @@
                 "8FEC5107243A92F9EECE08CA",
                 "F0F34F7D9E8E2CB22C05EBC7",
 				"464FF16A5CA2413006813036",
+				"58BA72F912674690A37CC21D",
 				"141DDA98BEDE8ECB7664156C",
 				"833392E5B976CCDDC7C8F8A5",
 				"EAD3DEBADC87B359856912B6",

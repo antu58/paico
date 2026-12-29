@@ -73,10 +73,10 @@ class TransferSettingsUiTest {
                 compose.onNodeWithTag("tablet-user-menu-trigger").performClick()
                 compose.onNodeWithTag("tablet-user-Settings").performClick()
             } else compose.onNodeWithTag("nav-Me").performClick()
-            val entry = compose.onNodeWithTag(if (wide) "updates-check" else "settings-updates")
+            val entry = compose.onNodeWithTag("settings-updates")
             entry.performScrollTo().assertIsDisplayed()
             captureUxScreenshot("update-entry-$lang")
-            if (!wide) entry.performClick()
+            entry.performClick()
             val toggle = compose.onNodeWithContentDescription(model.t("接收 Beta 版更新", "Receive Beta Updates"))
             val check = compose.onNodeWithTag("updates-check")
             compose.onNodeWithText("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})").assertIsDisplayed()
@@ -86,7 +86,7 @@ class TransferSettingsUiTest {
             check.performClick()
             compose.onNodeWithText(model.t("已是最新版本", "Up to date")).assertIsDisplayed()
             captureUxScreenshot("update-current-$lang")
-            var betaBuild = 11
+            var betaBuild = BuildConfig.VERSION_CODE + 1
             compose.runOnIdle {
                 val id = "a".repeat(32)
                 model.releaseTransport = Transport { path, _, _, _ ->
@@ -95,7 +95,7 @@ class TransferSettingsUiTest {
                     HttpReply(json("has_update" to true, "force_update" to false, "latest" to json(
                         "platform" to "android", "arch" to "universal", "release_id" to channel,
                         "channel" to channel, "version" to BuildConfig.VERSION_NAME,
-                        "build_number" to if (beta) betaBuild else 12,
+                        "build_number" to if (beta) betaBuild else BuildConfig.VERSION_CODE + 2,
                         "release_notes" to model.t("启动更快了。", "Faster startup."),
                         "artifacts" to listOf(json("id" to id, "filename" to "test.apk", "kind" to "apk", "arch" to "any",
                             "size_bytes" to 42, "sha256" to "b".repeat(64),
@@ -110,7 +110,7 @@ class TransferSettingsUiTest {
             }
             captureUxScreenshot("update-stable-$lang")
             if (lang == Language.zh) toggle.performClick()
-            compose.runOnIdle { betaBuild = 13 }
+            compose.runOnIdle { betaBuild = BuildConfig.VERSION_CODE + 3 }
             check.performClick()
             compose.onNodeWithText(" · Beta", substring = true).assertIsDisplayed()
             val download = compose.onNodeWithText(model.t("下载更新", "Download update"))
@@ -135,7 +135,10 @@ class TransferSettingsUiTest {
             compose.onNodeWithText(model.t("检查更新失败", "Could not check for updates")).assertIsDisplayed()
             captureUxScreenshot("update-check-failure-$lang")
             if (lang == Language.zh) toggle.performClick()
-            if (wide) compose.onNodeWithContentDescription(model.t("关闭设置", "Close settings")).performClick()
+            if (wide) {
+                compose.onNodeWithContentDescription(model.t("返回设置", "Back to settings")).performClick()
+                compose.onNodeWithContentDescription(model.t("关闭设置", "Close settings")).performClick()
+            }
             else compose.onNodeWithContentDescription(model.t("返回", "Back")).performClick()
         }
     }
@@ -173,8 +176,11 @@ class TransferSettingsUiTest {
         compose.runOnIdle {
             assertEquals(1, calls)
             model.changeBetaUpdates(true)
+            model.changeMessageSize(130)
             val restored = AppModel(compose.activity.application, model.gateway, model.releaseTransport)
             assertTrue(restored.betaUpdates)
+            assertEquals(130, restored.messageSize)
+            model.changeMessageSize(100)
             model.changeBetaUpdates(false)
         }
         compose.waitUntil { model.updateCheck == UpdateCheck.Current }
@@ -238,10 +244,10 @@ class TransferSettingsUiTest {
                 captureUxScreenshot("p2p-$theme-user-menu")
                 compose.onNodeWithTag("tablet-user-Settings").performClick()
                 compose.onNodeWithTag("tablet-settings-dialog").assertIsDisplayed()
-                compose.onNodeWithText("General").assertIsDisplayed()
+                compose.onNodeWithText("Preferences").assertIsDisplayed()
                 compose.onNodeWithText("Language").assertIsDisplayed()
                 compose.onNodeWithText("Appearance").assertIsDisplayed()
-                compose.onNodeWithTag("updates-check").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("settings-updates").performScrollTo().assertIsDisplayed()
                 captureUxScreenshot("p2p-$theme-settings")
                 compose.onNodeWithText("Appearance").performClick()
                 compose.onNodeWithText(if (appearance == Appearance.dark) "Light" else "Dark").performClick()
@@ -253,7 +259,7 @@ class TransferSettingsUiTest {
                 compose.onNodeWithTag("tablet-settings-privacy").performScrollTo().performClick()
                 compose.onNodeWithText("PaiCo privacy policy").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Back to settings").performClick()
-                compose.onNodeWithText("General").assertIsDisplayed()
+                compose.onNodeWithText("Preferences").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Close settings").performClick()
                 compose.onNodeWithTag("tablet-settings-dialog").assertDoesNotExist()
             } else {

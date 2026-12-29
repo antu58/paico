@@ -177,7 +177,6 @@ struct CanvasDocument {
     let delivered: Int
     var expires: Date
     var height: CGFloat { max(48, min(scroll.contentSize.height, 360)) }
-    var pageHeight: CGFloat? { page?.size.height }
 
     init(_ document: CanvasDocument, message: String, version: Int, origin: String) {
         mode = document.mode
@@ -367,7 +366,7 @@ struct CanvasDocument {
     func refresh(_ message: String? = nil) {
         let pending = state.pendingLeases
         for id in Set(watchers.keys).union(pending.keys) where message == nil || id == message {
-            if let controls = watchers[id]?(), !controls.original, controls.version == nil, controls.preview == nil {
+            if let controls = watchers[id]?(), controls.version == nil, controls.preview == nil {
                 load(id, controls)
             } else if let lease = pending[id] {
                 // An off-screen edit may have been delivered by another client. Refresh only its watermark.
@@ -483,19 +482,7 @@ extension AppState {
 }
 
 // A separate ephemeral browsing context per grant. Never reuse the app's web configuration.
-// Isolated WebKit world only. The author's page has no native message handler.
-@MainActor @Observable private final class ArtifactSize: NSObject, WKScriptMessageHandler {
-    var height: CGFloat = 176
-
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, let value = message.body as? Int else { return }
-        let limit = min(560, (message.webView?.window?.bounds.height ?? 800) * 0.6)
-        height = max(96, min(CGFloat(value), limit))
-    }
-}
-
 @MainActor private final class ArtifactPage: UIView, WKNavigationDelegate, WKUIDelegate {
-    let size = ArtifactSize()
     private let web: WKWebView
     private let source: String
     private var initial: WKNavigation?
@@ -513,21 +500,7 @@ extension AppState {
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsLinkPreview = false
-        web.configuration.userContentController.add(size, contentWorld: .defaultClient, name: "height")
         web.configuration.userContentController.addUserScript(WKUserScript(source: """
-            addEventListener('DOMContentLoaded', () => {
-              const root = document.documentElement
-              let pending
-              const measure = () => {
-                pending ||= setTimeout(() => {
-                  pending = 0
-                  if (root.clientHeight) webkit.messageHandlers.height.postMessage(Math.max(root.offsetHeight,
-                    root.scrollHeight > root.clientHeight ? root.scrollHeight : 0))
-                }, 80)
-              }
-              new ResizeObserver(measure).observe(root)
-              addEventListener('resize', measure)
-            }, {once:true})
             addEventListener('click', e => {
               if (e.composedPath().some(n => n instanceof HTMLInputElement && n.type === 'file')) e.preventDefault()
             }, true)

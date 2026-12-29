@@ -16,9 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -30,7 +27,7 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 // Only presentation metadata crosses activity recreation. The replacement surface needs its own GET.
-internal class CanvasWindow(val key: CanvasKey, val hash: String, val viewport: ImageViewport)
+internal class CanvasWindow(val key: CanvasKey) { var hash: String? = null }
 
 // A host is tied to one authenticated repository, owner and conversation. It never accepts document bytes.
 internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClient,
@@ -155,6 +152,7 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
         fun matches(row: Message, resource: ResourceItem) = mounted && row == message && item == resource
 
         fun detach(): Boolean {
+            releasePage()
             if (grant != null && current()) {
                 grant = null
                 doc = null
@@ -272,7 +270,7 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
     }
 }
 
-// Inline and fullscreen share one verified instance. A short landscape viewport can unmount the row.
+// The conversation owns the surface even if its message row scrolls off screen.
 @Composable
 internal fun CanvasHost.mountedSurface(message: Message, item: ResourceItem): CanvasHost.Surface? {
     var surface by remember(this, message, item) { mutableStateOf<CanvasHost.Surface?>(null) }
@@ -291,37 +289,36 @@ internal fun CanvasOverlay(model: AppModel, chat: Conversation) {
     val message = chat.messages.firstOrNull { it.id == window.key.message && it.canvasEligible } ?: return
     val item = message.resource?.items?.lastOrNull()?.takeIf { it.version == window.key.version && it.canvas != null } ?: return
     val held = host.mountedSurface(message, item) ?: return
-    val doc = held.doc?.takeIf { it.hash == window.hash } ?: return
-    ResourceFullscreen(if (doc.html != null) message.resource.title else item.filename, model.t("退出全屏", "Exit full screen"), { model.canvasWindow = null }) {
-        val single = doc.blocks.singleOrNull()
-        if (doc.html != null) ArtifactPage(model, held, doc.html, Modifier.fillMaxSize())
-        else if (single?.bitmap != null) ZoomableImage(single.bitmap.asImageBitmap(), single.text, window.viewport)
-        else CanvasContent(held, Modifier.fillMaxSize())
-    }
-}
-
-// Closed display list. The only events originate in native Button and Slider controls.
-@Composable
-internal fun CanvasPanel(model: AppModel, surface: CanvasHost.Surface, item: ResourceItem) {
-    val max = (LocalConfiguration.current.screenHeightDp * .55f).coerceIn(104f, 460f).dp
-    if (surface.conflict || surface.unsaved || canvasMode(item.canvas) == "snapshot") Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(when {
-            surface.conflict -> model.t("作品已在别处修改", "Changed on another device")
-            surface.unsaved -> model.t("更改未保存", "Changes not saved")
-            canvasMode(item.canvas) == "snapshot" -> model.t("网页快照", "Page snapshot")
-            else -> ""
-        }, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = linear.secondary)
-        if (surface.conflict) LinearTextButton(surface::reload) { Text(model.t("载入新版", "Reload")) }
-    }
-    val html = surface.doc?.html
-    if (html == null) CanvasContent(surface, Modifier.fillMaxWidth().heightIn(max = max))
-    else {
-        val density = LocalDensity.current
-        var height by remember(surface) { mutableStateOf(176.dp) }
-        val limit = (LocalConfiguration.current.screenHeightDp * .6f).coerceIn(96f, 560f).dp
-        if (model.canvasWindow?.key == surface.key) Spacer(Modifier.height(height))
-        else ArtifactPage(model, surface, html, Modifier.fillMaxWidth().heightIn(96.dp, limit)
-            .onSizeChanged { height = with(density) { it.height.toDp() } })
+    val doc = held.doc
+    var source by remember(window) { mutableStateOf(false) }
+    ResourceFullscreen(item.filename, model.t("关闭", "Close"), { model.canvasWindow = null }, actions = {
+        if (item.isHTML) LinearTextButton({ source = !source }, Modifier.testTag("resource-source-toggle")) {
+            Text(if (source) model.t("预览", "Preview") else model.t("源码", "Source"))
+        }
+    }) {
+        val single = doc?.blocks?.singleOrNull()
+        when {
+            source || (doc == null && !held.loading) -> {
+                var text by remember { mutableStateOf<String?>(doc?.html) }
+                var error by remember { mutableStateOf(false) }
+                if (text == null) LaunchedEffect(window) {
+                    try {
+                        text = withContext(Dispatchers.IO) { requireNotNull(model.fileClient).preview(message.resource, item).text }
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { error = true }
+                }
+                if (error) Text(model.t("读取失败", "Could not read file"))
+                else text?.let { FileDocument(model, FileText(it, false), html = !source && item.isHTML) } ?: FileLoading()
+            }
+            doc == null -> FileLoading()
+            doc.html != null -> ArtifactPage(model, held, doc.html, Modifier.fillMaxSize())
+            single?.bitmap != null -> ZoomableImage(single.bitmap.asImageBitmap(), single.text, remember { ImageViewport() })
+            else -> Column {
+                if (held.conflict) LinearTextButton(held::reload) { Text(model.t("载入新版", "Reload")) }
+                else if (held.unsaved) Text(model.t("更改未保存", "Changes not saved"))
+                CanvasContent(held, Modifier.fillMaxSize())
+            }
+        }
     }
 }
 
@@ -361,6 +358,25 @@ private fun CanvasContent(surface: CanvasHost.Surface, modifier: Modifier) {
 
 // A data: document has an opaque origin. Keep it attached to just one slot at a time.
 @Suppress("SetJavaScriptEnabled", "DEPRECATION")
+// No canvas authority: disable script, external navigation, file access and network loads.
+@Composable
+internal fun StaticPage(html: String) {
+    AndroidView(modifier = Modifier.fillMaxSize().testTag("artifact-page"), factory = { context ->
+        WebView(context).apply {
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.blockNetworkLoads = true
+            settings.setSupportMultipleWindows(true)
+            setOnLongClickListener { true }
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+            }
+            val policy = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><meta name="viewport" content="width=device-width">"""
+            loadDataWithBaseURL(null, policy + html, "text/html", "UTF-8", null)
+        }
+    }, onRelease = { it.destroy() })
+}
+
 @Composable
 private fun ArtifactPage(model: AppModel, surface: CanvasHost.Surface, html: String, modifier: Modifier) {
     if (surface.pageFailed) {
@@ -415,9 +431,7 @@ private fun ArtifactPage(model: AppModel, surface: CanvasHost.Surface, html: Str
                 loadUrl(initial)
             }
             (page.parent as? ViewGroup)?.removeView(page)
-            val full = model.canvasWindow?.key == surface.key
-            addView(page, ViewGroup.LayoutParams.MATCH_PARENT,
-                if (full) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(page, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
     }, onRelease = { it.removeAllViews() })
 }

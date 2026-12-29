@@ -396,20 +396,23 @@ extension PreviewRepository {
                 if ProcessInfo.processInfo.arguments.contains("--preview-images") {
                     let images = [UIColor.systemTeal, .systemOrange, .systemIndigo, .systemGreen].enumerated().map { offset, color in
                         let n = offset + 1
-                        let data = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 88)).pngData { context in
+                        let size = n == 2 ? CGSize(width: 88, height: 320) : CGSize(width: 320, height: 88)
+                        let data = UIGraphicsImageRenderer(size: size).pngData { context in
                             color.setFill()
-                            context.fill(CGRect(x: 0, y: 0, width: 320, height: 88))
+                            context.fill(CGRect(origin: .zero, size: size))
                         }
                         let id = "photo-\(n)"
                         previewAttachmentBytes[id] = data
                         return Attachment(id: id, filename: id + ".png", mime_type: "image/png",
-                                          size_bytes: Int64(data.count), kind: "image", content_url: "")
+                                          size_bytes: Int64(data.count), kind: "image", content_url: "/api/v1/attachments/\(id)/content")
                     }
                     state.conversations[index].messages[0].attachments = [images[0]]
                     var pair = ChatMessage(user: true, content: "Pair")
                     pair.attachments = Array(images[1...2])
                     var reply = ChatMessage(user: false, content: "Reply image")
-                    reply.attachments = [images[3]]
+                    if ProcessInfo.processInfo.arguments.contains("--preview-markdown-image") {
+                        reply.content = "Before ![QA sample](/api/v1/attachments/photo-3/content) after"
+                    } else { reply.attachments = [images[3]] }
                     state.conversations[index].messages += [pair, reply]
                     previewChatTasks["preview-recent"] = Task { [weak state] in
                         for await _ in NotificationCenter.default.notifications(named: UIApplication.willEnterForegroundNotification) {

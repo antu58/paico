@@ -1,3 +1,4 @@
+import { ChatTopEdge, readingTop } from "./ChatTopEdge";
 import { RiverEmpty } from "./RiverEmpty";
 import { PanelToggle } from "./WorkspaceTitleBar";
 import {composerTyping} from "../api/visibility";
@@ -663,7 +664,7 @@ export function BotView({
         const view=scroll.current;
         const row=position.row && document.getElementById(position.row);
         view.scrollTop=row && view.contains(row) ? view.scrollTop + row.getBoundingClientRect().top
-          - view.getBoundingClientRect().top - (position.offset ?? 0) : position.top;
+          - readingTop(view) - (position.offset ?? 0) : position.top;
       }
     }
     const anchor=prepend.current, view=scroll.current;
@@ -686,7 +687,7 @@ export function BotView({
       if (!width || !height) return;
       if (pinned.current) view.scrollTop = view.scrollHeight;
       else if (reading?.row.isConnected) {
-        view.scrollTop += reading.row.getBoundingClientRect().top - view.getBoundingClientRect().top - reading.offset;
+        view.scrollTop += reading.row.getBoundingClientRect().top - readingTop(view) - reading.offset;
       }
     });
     const onScroll = () => {
@@ -698,7 +699,7 @@ export function BotView({
       readingEarlier?.(pinned.current?undefined:id);
       if(pinned.current){positions.delete(id);return;}
       // Find the first visible turn without walking the entire transcript.
-      const rows = view.firstElementChild!.children, top = view.getBoundingClientRect().top;
+      const rows = view.firstElementChild!.children, top = readingTop(view);
       let lo = 0, hi = rows.length;
       while (lo < hi) {
         const mid = (lo + hi) >>> 1;
@@ -979,6 +980,7 @@ export function BotView({
         {sessionTabs}
         {session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
         <HostIssue id={bot.bot_id} lang={lang}/>
+        <ChatTopEdge/>
         <div className="chat-scroll" ref={scroll} onScroll={({currentTarget:view})=>{
           if(!loadHistory || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || nearTail(view))return;
           const anchor={id:session.session_id,before:session.next_before_cursor,height:view.scrollHeight,top:view.scrollTop};
@@ -1163,7 +1165,7 @@ export function BotView({
         </div> : !readOnly && session && composerDraft && <Composer draft={composerDraft} field={composerInput} session={session} state={state} lang={lang}>
           {(input, mentions) => <>
           {(hasActivity || mentions.panel) && <ComposerOverlay scroll={scroll}>
-            {hasActivity && <ActivityBar key={session.session_id} phone={phone}
+            {hasActivity && <ActivityBar key={session.session_id}
               items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
                 id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
                 action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id,

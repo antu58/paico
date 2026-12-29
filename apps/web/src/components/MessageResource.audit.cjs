@@ -136,6 +136,7 @@ function fixture(card, lang, live, scenario, gallery) {
         return res.end(bytes);
       } catch { return json({},502); }
     }
+    if(scenario==="artifact/legacy" && suffix==="versions/1")return res.end(inlineHTML);
     if(scenario==="artifact/inline"){
       if(suffix==="versions/1/canvas")return json({schema:1,owner:"fixture",session_id:session.id,message_id:card.id,
         version:1,mode:"standalone",assets:[],state:{},state_rev:0,delivered_rev:0,edit_id:"",saved_at:null,surface:[],
@@ -251,7 +252,7 @@ function audit(name, spec, action) {
         await page.reload();
       }
       await page.locator("[data-auth-state=signed-in]").waitFor();
-      const card = page.locator(".message-resource, .inline-canvas");
+      const card = page.locator(".message-resource");
       if (width < 768) {
         const conversation=page.locator(".sidebar-pai-main:visible").first();
         await card.or(conversation).first().waitFor();
@@ -263,7 +264,7 @@ function audit(name, spec, action) {
       assert.equal(await page.evaluate(()=>localStorage.getItem("skiff.language")),lang);
       if (desktop) await page.locator(".toast-close").first().click({timeout:1000}).catch(()=>{});
       assert.equal(await card.count(),1);
-      if(name!=="live/download"&&name!=="artifact/inline")assert.deepEqual(calls,[]);
+      if(name!=="live/download")assert.deepEqual(calls,[]);
       if (!live && name!=="artifact/inline") assert.ok((await page.locator(".assistant-message").innerText()).includes(lang==="zh"?"报告":"report"));
       const shot = async id => {
         assert.ok(await card.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
@@ -286,13 +287,13 @@ function audit(name, spec, action) {
 }
 
 audit("files/preview",files,async ({page,card,calls,shot})=>{
-  await card.locator("button:has(.lucide-eye)").press("Enter");
+  await card.locator(".file-link").press("Enter");
   await card.locator("pre").waitFor();
   assert.equal(await card.locator("pre").innerText(),"hello");
   assert.deepEqual(calls,[["GET","files/f",""]]);
   await shot("preview");
   await card.locator("button:has(.lucide-x)").press("Enter");
-  assert.equal(await page.locator(".resource-preview").count(),0);
+  assert.equal(await page.locator(".preview-surface").count(),0);
 });
 
 const longName = "../财务报表-Q4-Annual-review-detailed-financial-summary-final-revision.txt";
@@ -314,7 +315,7 @@ audit("files/boundary",{kind:"files",items:Array.from({length:10},(_,i)=>({...fi
 audit("artifact/boundary",{kind:"artifact",versions:Array.from({length:50},(_,i)=>({name:"source.txt",version:i+1,mime_type:"text/plain",size_bytes:65536}))},
   async ({card,calls,shot})=>{
     assert.equal(await card.locator("option").count(),50);
-    await card.locator("button:has(.lucide-eye)").click();
+    await card.locator(".file-link").click();
     assert.equal((await card.locator("pre").textContent()).length,65536);
     assert.deepEqual(calls,[["GET","versions/50",""]]);
     await shot("fifty");
@@ -407,21 +408,17 @@ audit("transfer/retry",{kind:"transfer",operation:"move",target_node_id:"cloud",
 const artifact = {kind:"artifact",versions:[1,2].map(version=>({version,name:"design.svg",mime_type:"image/png",size_bytes:Buffer.byteLength(payload[version])}))};
 audit("artifact/version",artifact,
   async ({page,card,calls,shot})=>{
-    const inspect=card.locator("button:has(.lucide-eye)");
+    const inspect=card.locator(".file-link");
     await inspect.click();
-    await card.locator("pre").waitFor();
-    await card.locator(".resource-preview button[aria-expanded]").click();
-    assert.equal(await card.locator("pre").innerText(),hostile);
-    assert.equal(await card.locator("iframe,script,image,img,object,a").count(),0);
-    assert.equal(await page.evaluate(()=>window.escaped),undefined);
-    await card.getByRole("button",{name:/^(全屏|Full screen)$/}).click();
     const full = card.locator("dialog:modal");
+    assert.equal(await page.evaluate(()=>window.escaped),undefined);
     assert.equal(await full.locator("pre").innerText(),hostile);
     assert.equal(await full.locator("iframe,script,image,img,object,a").count(),0);
     await shot("source-full");
-    await full.getByRole("button",{name:/^(退出全屏|Exit full screen)$/}).click();
+    await full.getByRole("button",{name:/^(关闭预览|Close preview)$/}).click();
     await shot("source");
     await card.locator("select").selectOption("1");
+    await inspect.click();
     await card.getByText("old",{exact:true}).waitFor();
     assert.deepEqual(calls,[["GET","versions/2",""],["GET","versions/1",""]]);
     await shot("version");
@@ -432,7 +429,7 @@ audit("artifact/download",artifact,async ({page,card,app,calls,dir,shot})=>{
   const path = join(dir,"version.bin"), url=page.url();
   await downloadTo(page,app,path,card.locator("button:has(.lucide-download)"));
   assert.equal(readFileSync(path,"utf8"),"old");
-  assert.deepEqual(calls,[["GET","versions/1",""],["GET","versions/1",""]]);
+  assert.deepEqual(calls,[["GET","versions/1",""]]);
   assert.equal(page.url(),url);
   assert.equal(page.context().pages().length,1);
   await shot("download");
@@ -440,31 +437,22 @@ audit("artifact/download",artifact,async ({page,card,app,calls,dir,shot})=>{
 
 audit("files/image",{kind:"files",items:[{...file,id:"png",preview_kind:"image",name:"pixel.png",size_bytes:pixel.length}]},
   async ({page,card,shot,calls})=>{
-    await card.locator("button:has(.lucide-eye)").click();
-    const image = card.locator(".resource-preview img");
+    const draft = page.locator(".composer textarea");
+    await draft.fill("A draft");
+    const chat = page.locator(".chat-scroll");
+    const anchor = await chat.evaluate(e=>e.scrollTop);
+    const trigger = card.locator(".file-link");
+    await trigger.press("Enter");
+    const full = card.locator("dialog:modal");
+    const image=full.locator("img");
     await image.waitFor();
     assert.equal(await image.evaluate(img=>img.naturalWidth),160);
     assert.match(await image.getAttribute("src"),/^blob:/);
-    const draft = page.locator(".composer textarea");
-    await draft.fill("A draft");
-    await card.locator("button:has(.lucide-plus)").click();
-    const expand = card.getByRole("button",{name:/^(全屏|Full screen)$/});
-    await expand.focus();
-    const chat = page.locator(".chat-scroll");
-    const anchor = await chat.evaluate(e=>e.scrollTop);
-    const node = await image.elementHandle();
-    await expand.press("Enter");
-    const full = card.locator("dialog:modal");
-    await full.waitFor();
-    assert.ok(await full.evaluate(e=>e.clientWidth===innerWidth && e.clientHeight===innerHeight));
-    assert.equal(await image.evaluate(img=>img.style.width),"200%");
-    await full.locator("button:has(.lucide-minus)").click();
+    await full.locator("button:has(.lucide-plus)").click();
     await shot("image-full");
     await page.keyboard.press("Escape");
     await full.waitFor({state:"detached"});
-    assert.ok(await image.evaluate((img,original)=>img===original,node));
-    assert.equal(await image.evaluate(img=>img.style.width),"");
-    assert.ok(await expand.evaluate(e=>e===document.activeElement));
+    assert.ok(await trigger.evaluate(e=>e===document.activeElement));
     assert.equal(await chat.evaluate(e=>e.scrollTop),anchor);
     assert.equal(await draft.inputValue(),"A draft");
     assert.deepEqual(calls,[["GET","files/png",""]]);
@@ -539,20 +527,20 @@ audit("artifact/reconnect",{kind:"artifact",versions:[{version:1,name:"design.ht
     const report = rev=>({schema:1,id:"m",kind:"artifact",title:"Design",rev,
       versions:[{version:rev,name:"draft-"+rev+".html",size_bytes:3,mime_type:"text/html"}]});
     publish(report(3),"message.created");
-    await card.getByText("draft-3",{exact:true}).waitFor();
+    await card.locator(".file-link[aria-label*=draft-3]").waitFor();
     const stale = page.waitForResponse(r=>r.url().includes("/workspace/delta"));
     publish(report(2),"session.updated");
     await stale;
     await shot("stale");
-    assert.equal(await card.locator("select").inputValue(),"3");
+    assert.equal(await card.locator(".file-link[aria-label*=draft-3]").count(),1);
     publish(report(4));
-    await card.getByText("draft-4",{exact:true}).waitFor();
+    await card.locator(".file-link[aria-label*=draft-4]").waitFor();
     assert.equal(await card.count(),1);
     await shot("reconnected");
   });
 
 audit("files/switch",files,async ({page,card,calls,shot,release})=>{
-  await card.locator("button:has(.lucide-eye)").click();
+  await card.locator(".file-link").click();
   await card.locator('[role="status"]').waitFor();
   await shot("loading");
   await page.evaluate(async desktop=>{
@@ -570,13 +558,13 @@ audit("files/switch",files,async ({page,card,calls,shot,release})=>{
   release();
   await shot("switched");
   assert.equal(await card.locator("pre").count(),0);
-  assert.equal(await card.locator(".resource-preview").count(),0);
+  assert.equal(await card.locator(".preview-surface").count(),0);
   assert.equal(calls.length,1);
 });
 
 audit("files/gallery",files,async({page,card,shot,gallery})=>{
   await card.locator(".resource-summary").click();
-  const previews=card.locator("button:has(.lucide-eye)");
+  const previews=card.locator(".file-link");
   assert.equal(await previews.count(),5);
   await shot("files");
   for(const button of await card.locator("button").all()){
@@ -587,14 +575,11 @@ audit("files/gallery",files,async({page,card,shot,gallery})=>{
   await draft.fill("A draft");
   for(const [i,selector] of [".markdown h1","img","canvas","pre"].entries()){
     await previews.nth(i).click();
-    const panel=card.locator(".resource-preview");
+    const panel=card.locator(".preview-surface:modal");
     await panel.locator(selector).waitFor();
     assert.equal(await panel.locator("a,script,iframe,object,svg[onload]").count(),0);
     if(i===0)assert.equal(await panel.locator("img").count(),0);
     if(i===3)assert.match(await panel.innerText(),/1 MiB/);
-    const expand=panel.getByRole("button",{name:/^(全屏|Full screen)$/});
-    await expand.click();
-    await panel.locator("dialog:modal").waitFor();
     assert.ok(await panel.locator(".preview-toolbar .resource-name").evaluate(name=>
       name.lastChild.textContent.startsWith(".") && name.scrollWidth<=name.clientWidth+1));
     if(i===2){
@@ -617,8 +602,7 @@ audit("files/gallery",files,async({page,card,shot,gallery})=>{
     }
     await shot("full-"+i);
     await page.keyboard.press("Escape");
-    await expand.waitFor();
-    await panel.locator(".lucide-x").click();
+    await panel.waitFor({state:"detached"});
     assert.ok(await previews.nth(i).evaluate(e=>e===document.activeElement));
     assert.equal(await draft.inputValue(),"A draft");
   }
@@ -628,7 +612,7 @@ audit("files/gallery",files,async({page,card,shot,gallery})=>{
 });
 
 audit("files/movie",files,async({page,card,shot,gallery})=>{
-  await card.locator("button:has(.lucide-eye)").click();
+  await card.locator(".file-link").click();
   let cancelled=0;
   page.on("requestfailed",req=>{
     if(new URL(req.url()).pathname.endsWith("/files/clip"))cancelled++;
@@ -636,7 +620,6 @@ audit("files/movie",files,async({page,card,shot,gallery})=>{
   const video=card.locator("video");
   await video.evaluate(v=>v.play());
   await page.waitForFunction(()=>document.querySelector("video")?.currentTime>0.1);
-  await card.getByRole("button",{name:/^(全屏|Full screen)$/}).click();
   await video.evaluate(v=>v.pause());
   const box=await video.boundingBox();
   const timeline=box.y+box.height-22;
@@ -649,7 +632,6 @@ audit("files/movie",files,async({page,card,shot,gallery})=>{
   await shot("seek");
   assert.ok(gallery.ranges.some(r=>r.start>gallery.items[0].size_bytes/2));
   await page.keyboard.press("Escape");
-  await card.locator(".resource-preview .lucide-x").click();
   assert.equal(await card.locator("video").count(),0);
   const status=await page.evaluate(async()=>{
     return (await fetch("/api/v1/message-resources/m/files/clip?preview=1",{headers:{Authorization:"Bearer synthetic",Range:"bytes=999999999-999999999"}})).status;
@@ -667,7 +649,7 @@ audit("files/reveal",{kind:"files",items:[
   const reveal=card.getByRole("button",{name:/^(Show in folder|在文件夹中打开)/});
   await reveal.waitFor();
   assert.equal(await card.locator(".lucide-download").count(),1);
-  assert.equal(await card.locator(".lucide-eye").count(),2);
+  assert.equal(await card.locator(".file-link").count(),2);
   await reveal.click();
   assert.deepEqual(await page.evaluate(()=>window.reveals),[["m","f","desk-1"]]);
   await shot("local");
@@ -685,7 +667,7 @@ audit("files/legacy",{kind:"files",items:[{...file,preview_kind:undefined},{...f
   async({card,calls,shot})=>{
     const toggle=card.locator(".resource-summary");
     await toggle.click();
-    const preview=card.locator("button:has(.lucide-eye)");
+    const preview=card.locator(".file-link");
     await preview.waitFor();
     await toggle.click();
     await toggle.click();
@@ -696,10 +678,9 @@ audit("files/legacy",{kind:"files",items:[{...file,preview_kind:undefined},{...f
   });
 
 audit("files/offline",files,async({page,card,calls,shot})=>{
-  const button=card.locator("button:has(.lucide-eye)");
+  const button=card.locator(".file-link");
   await button.click();
   await card.locator("pre").waitFor();
-  await card.getByRole("button",{name:/^(全屏|Full screen)$/}).click();
   await page.evaluate(()=>{
     Object.defineProperty(navigator,"onLine",{value:false,configurable:true});
     window.dispatchEvent(new Event("offline"));
@@ -717,49 +698,52 @@ audit("files/offline",files,async({page,card,calls,shot})=>{
   assert.equal(calls.length,2);
 });
 
+audit("artifact/legacy",{kind:"artifact",versions:[{name:"old.html",version:1,mime_type:"text/html",
+  size_bytes:Buffer.byteLength(inlineHTML),canvas:{}}]},async({card,calls,shot})=>{
+    assert.equal(await card.locator("iframe").count(),0);
+    await card.locator(".file-link").click();
+    const dialog=card.locator("dialog:modal");
+    const frame=dialog.locator("iframe");
+    assert.equal(await frame.getAttribute("sandbox"),"");
+    const button=frame.contentFrame().getByRole("button");
+    await button.click();
+    assert.equal(await button.innerText(),"Start");
+    await shot("static");
+    await dialog.getByRole("button",{name:/^(源码|Source)$/}).click();
+    assert.equal(await dialog.locator("pre").textContent(),inlineHTML);
+    await dialog.getByRole("button",{name:/^(预览|Preview)$/}).click();
+    await button.waitFor();
+    assert.deepEqual(calls,[["GET","versions/1",""]]);
+  });
+
 audit("artifact/inline",{kind:"artifact",versions:[{name:"demo.html",version:1,mime_type:"text/html",
   size_bytes:Buffer.byteLength(inlineHTML),canvas:{schema:1,kind:"html",complete:true,mode:"standalone",assets:[]}}]},
   async ({page,card,shot,calls,app,dir,lang})=>{
     const frame=card.locator("iframe.artifact-page");
+    assert.equal(await frame.count(),0);
+    await card.locator(".file-link").click();
+    await page.locator("dialog.preview-surface:modal").waitFor();
     await frame.waitFor();
     assert.equal(await frame.getAttribute("sandbox"),"allow-scripts");
     const inner=frame.contentFrame().frameLocator("iframe");
     const button=inner.getByRole("button");
     await button.waitFor();
-    assert.equal(await card.locator(".file-line,select,.resource-name,.lucide-x").count(),0);
-    assert.equal(await card.locator(".preview-toolbar button").count(),3);
-    const title=lang==="zh"?"设计稿":"Design";
-    assert.equal(await page.locator(".assistant-message").getByText(title,{exact:true}).count(),1);
     assert.equal(await button.evaluate(()=>document.body.dataset.blocked),"yes");
     assert.ok(await button.evaluate(()=>{
       try { return !navigator.serviceWorker; } catch (e) { return e.name==="SecurityError"; }
     }));
     assert.ok(await button.evaluate(()=>!window.skiffDesktop&&!window.require&&!window.open&&!window.RTCPeerConnection&&origin==="null"));
-    const resize=(min,max)=>page.waitForFunction(([min,max])=>{
-      const h=document.querySelector(".artifact-page")?.offsetHeight;return h>=min && h<=max;
-    },[min,max],{timeout:3000});
-    await resize(110,180);
-    await shot("inline");
     await button.click();
-    await card.getByRole("button",{name:/^(全屏|Full screen)$/}).click();
-    assert.equal(await button.innerText(),"Active");
-    await resize(600,820);
     await shot("full");
-    await card.getByRole("button",{name:/^(退出全屏|Exit full screen)$/}).click();
-    assert.equal(await button.innerText(),"Active");
-    await button.evaluate(()=>document.body.style.height="2000px");
-    await resize(400,560);
-    assert.ok(await button.evaluate(()=>document.body.scrollHeight>innerHeight));
-    await button.evaluate(()=>document.body.style.height="");
-    await resize(110,180);
     assert.ok(calls.every(([method,path])=>method==="GET"&&path==="versions/1/canvas"));
     await card.locator("button:has(.lucide-code-xml)").click();
     assert.equal(await card.locator("pre").textContent(),inlineHTML);
+    assert.equal(await page.locator("dialog.preview-surface:modal").count(),1);
     await shot("source");
     await card.locator("button:has(.lucide-eye)").click();
     await button.waitFor();
     const path=join(dir,"original.bin");
-    await downloadTo(page,app,path,card.locator("button:has(.lucide-download)"));
+    await downloadTo(page,app,path,card.locator("dialog button:has(.lucide-download)"));
     assert.equal(readFileSync(path,"utf8"),inlineHTML);
     assert.equal(await button.innerText(),"Active");
     await button.evaluate(()=>{location.href="/leak"});

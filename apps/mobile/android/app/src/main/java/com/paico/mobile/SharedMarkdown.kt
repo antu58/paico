@@ -97,7 +97,14 @@ private fun StringBuilder.appendSummary(node: MarkdownNode) {
     }
 }
 
-/** Only explicit taps on absolute web URLs may leave the app. No HTML, image fetches, or embedded browser. */
+internal val LocalChatMarkdown = staticCompositionLocalOf<AppModel?> { null }
+
+private val chatImage = Regex("""/api/(?:v1/attachments/[a-zA-Z0-9_-]+/content|(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(?:png|jpe?g|gif|webp))""")
+
+internal fun chatImagePath(source: String, origin: String): String? =
+    source.removePrefix(origin).takeIf(chatImage::matches)
+
+/** Only explicit taps on absolute web URLs may leave the app. */
 internal fun safeMarkdownUrl(value: String): String? = runCatching {
     val uri = URI(value)
     value.takeIf {
@@ -123,7 +130,13 @@ private fun AnnotatedString.Builder.appendInline(node: MarkdownNode, link: SpanS
             if (url == null) children()
             else withLink(LinkAnnotation.Url(url, TextLinkStyles(style = link))) { children() }
         }
-        // HTML is inert plain text; image alt text is rendered without retrieving the image.
+        is org.commonmark.node.Image -> {
+            pushStringAnnotation("image", node.destination)
+            val start = length
+            children()
+            if (length == start) append("\uFFFC")
+            pop()
+        }
         is HtmlInline -> append(node.literal)
         else -> children()
     }
@@ -196,7 +209,22 @@ private fun InlineMarkdown(node: MarkdownNode, modifier: Modifier = Modifier, we
         else SpanStyle(fontFamily = FontFamily.Monospace, fontSize = if (node is Heading) style.fontSize else 12.5.sp, background = linear.raised)
     val strong = SpanStyle(fontWeight = FontWeight.SemiBold, color = if (reply) linear.ink else Color.Unspecified)
     val rendered = remember(node, link, inlineCode, strong) { buildAnnotatedString { appendInline(node, link, inlineCode, strong) } }
-    MarkdownLine(rendered, streaming, modifier, style, weight, wrap)
+    val model = LocalChatMarkdown.current
+    val images = rendered.getStringAnnotations("image", 0, rendered.length)
+    if (model == null || images.isEmpty()) {
+        MarkdownLine(rendered, streaming, modifier, style, weight, wrap)
+        return
+    }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        var start = 0
+        for (image in images) {
+            if (image.start < start) continue
+            if (image.start > start) MarkdownLine(rendered.subSequence(start, image.start), false, style = style, weight = weight, wrap = wrap)
+            ChatMarkdownImage(model, image.item, rendered.text.substring(image.start, image.end))
+            start = image.end
+        }
+        if (start < rendered.length) MarkdownLine(rendered.subSequence(start, rendered.length), streaming, style = style, weight = weight, wrap = wrap)
+    }
 }
 
 // Source spans distinguish blank lines inside a list or fence from top-level boundaries.
