@@ -148,7 +148,7 @@ func TestWorkspaceDeltaCollaborationAttention(t *testing.T) {
 		return read("/api/v1/workspace/delta?since=" + url.QueryEscape(cursor(r)))
 	}
 	first := delta(snapshot)
-	check := func(r map[string]json.RawMessage, status string, needs bool) {
+	check := func(r map[string]json.RawMessage, status string, needs bool, note string) {
 		t.Helper()
 		var ids []string
 		must(json.Unmarshal(r["session_ids"], &ids))
@@ -176,11 +176,15 @@ func TestWorkspaceDeltaCollaborationAttention(t *testing.T) {
 			Messages      []struct {
 				Card struct {
 					Kind, Status string
+					Note         string `json:"progress_note"`
 				} `json:"task_card"`
 			}
 		}
 		must(json.Unmarshal(r["sessions"], &sessions))
 		for _, s := range sessions {
+			if note != "" && (len(s.Messages) != 1 || s.Messages[0].Card.Note != note) {
+				t.Fatal("missing progress on collaboration anchor")
+			}
 			if s.ID == target && (s.Source != f.bots[0] || s.Collaboration != c["id"]) {
 				t.Fatal("target source", s)
 			}
@@ -189,17 +193,21 @@ func TestWorkspaceDeltaCollaborationAttention(t *testing.T) {
 			}
 		}
 	}
-	check(first, "queued", false)
+	check(first, "queued", false, "")
 	f.attention(target, true)
 	beforeStart := delta(first)
-	check(beforeStart, "queued", true)
+	check(beforeStart, "queued", true, "")
 	f.attention(target, false)
 	first = delta(beforeStart)
-	check(first, "queued", false)
-	f.claim()
+	check(first, "queued", false, "")
+	job, token := f.claim()
 	f.attention(target, true)
 	waiting := delta(first)
-	check(waiting, "running", true)
+	check(waiting, "running", true, "")
 	f.attention(target, false)
-	check(delta(waiting), "running", false)
+	running := delta(waiting)
+	check(running, "running", false, "")
+	f.direct(token, "update_collaboration_progress", map[string]any{"collaboration_id": job.ID, "progress_note": "核对中"}, 200)
+	change := read("/api/v1/workspace/delta?message_limit=48&since=" + url.QueryEscape(cursor(running)))
+	check(change, "running", false, "核对中")
 }

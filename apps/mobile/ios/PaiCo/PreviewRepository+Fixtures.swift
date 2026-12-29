@@ -711,6 +711,7 @@ extension PreviewRepository {
         var send = HandoffCard(id: "peer", kind: "request", task_code: "T-137", task_id: "release", created_at: now,
                                created_seq: 1, from_name: ella.name, to_name: dev.name, from_kind: "pai", to_kind: "pai",
                                status: "running", description: raw, need_callback: true, title: title, from_bot_id: ella.id, to_bot_id: dev.id)
+        send.request_preview = "### 交接要点"
         var run = send
         run.id = "run"; run.to_kind = "device"; run.to_bot_id = nil; run.to_name = "MacBook Pro"
         run.title = t("整理本周发布资料，复核各端安装包版本和更新说明并汇总测试结果", "Review release notes, compare desktop and mobile builds and summarize test results")

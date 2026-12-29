@@ -328,6 +328,18 @@ final class ChatCardSummaryTests: XCTestCase {
         var peer = device
         peer.from_kind = "pai"
         peer.from_name = "橙子"
+        peer.reply_preview = "### 已核对\n" + String(repeating: "规范", count: 6000)
+        XCTAssertEqual(peer.foldedSummary, "已核对")
+        peer.reply_preview = nil
+        var queued = peer
+        queued.kind = "request"
+        queued.status = "pending"
+        queued.outcome = nil
+        queued.description = "请核对 token=QA1063CANARY 完成情况。"
+        XCTAssertEqual(queued.foldedSummary, "")
+        queued.request_preview = "请核对 token=[redacted]"
+        XCTAssertEqual(queued.foldedSummary, "请核对 token=[redacted]")
+        XCTAssertEqual(NativeMarkdown.summary("排队中 · [资料](file:///fixture)"), "排队中 · 资料")
         peer.outcome = "failed"
         XCTAssertTrue(peer.isReference)
         XCTAssertEqual(peer.referenceHint(chinese: false), "Work could not be completed")

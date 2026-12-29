@@ -19,15 +19,57 @@ import (
 // execution results through the messages that initiated each worker.
 const chatSessionOwner = `user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL)`
 const chatSessionRecent = ` ORDER BY last_message_at DESC,id ASC`
-const chatSessionColumns = `id,user_id,bot_id,revision,turn_revision,title,is_main,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
+
+// A 120-character card title holds at most 60 pairs. PostgreSQL has no
+// recursive regex; allow truncation at any depth in the shorter topic title.
+func plainPreviewSQL(expr string) string {
+	target := `[^()]*`
+	for range sessionTitleLimit {
+		target = `(?:[^()]|\(` + target + `(?:\)|$))*`
+	}
+	return `trim(regexp_replace(regexp_replace(regexp_replace(` + expr + `,
+		'!?\[([^]]*)\]\(` + target + `(?:\)|$)','\1','g'),'file://[^[:space:]<>]+','','gi'),'[[:space:]]+',' ','g'))`
+}
+
+const sessionLocale = `(SELECT lower(split_part(coalesce(preferred_locale,'zh'),'-',1))='zh' AS zh
+                       FROM users WHERE id=bot_sessions.user_id)`
+
+// Look up only the newest message, never an older card behind a normal reply.
+// Requests have a card_id on the receiving side; senders and receipts use origin_message_id.
+var sessionPreview = `coalesce((
+ SELECT concat_ws(' · ', CASE coalesce(original.status,c.status)
+   WHEN 'pending' THEN CASE WHEN zh THEN '排队中' ELSE 'Queued' END
+   WHEN 'running' THEN CASE WHEN zh THEN '进行中' ELSE 'In progress' END
+   WHEN 'done' THEN CASE WHEN zh THEN '已完成' ELSE 'Completed' END
+   WHEN 'failed' THEN CASE WHEN zh THEN '失败' ELSE 'Failed' END
+   WHEN 'canceled' THEN CASE WHEN zh THEN '已取消' ELSE 'Canceled' END END,
+   nullif(left(` + plainPreviewSQL("c.title") + `,120),''))
+ FROM (SELECT id,role,content,queue_input->>'card_id' AS card_id FROM session_messages
+       WHERE session_id=bot_sessions.id ORDER BY position DESC LIMIT 1) m
+ JOIN task_cards c ON c.user_id=bot_sessions.user_id AND c.kind<>'decision' AND
+   ((c.id=m.card_id AND c.target_session_id=bot_sessions.id) OR c.origin_message_id=m.id)
+ LEFT JOIN task_cards original ON (original.user_id,original.id)=(c.user_id,c.reply_to_card_id)
+ CROSS JOIN LATERAL ` + sessionLocale + ` locale
+ WHERE m.role='assistant' AND m.content='' AND
+   (last_message_preview='' OR c.id=m.card_id OR (c.from_kind='pai' AND c.to_kind='pai'))
+ LIMIT 1),CASE WHEN collaboration_id IS NOT NULL THEN ` + plainPreviewSQL("last_message_preview") + `
+               ELSE last_message_preview END) AS last_message_preview`
+
+var sessionTitleSQL = `CASE WHEN bot_sessions.collaboration_id IS NULL THEN bot_sessions.title
+    ELSE coalesce(nullif(` + plainPreviewSQL("bot_sessions.title") + `,''),
+        CASE WHEN ` + sessionLocale + ` THEN '协作话题' ELSE 'Collaboration topic' END) END`
+
+var chatSessionColumns = `id,user_id,bot_id,revision,turn_revision,` + sessionTitleSQL + ` AS title,
+    is_main,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
     ` + eventbus.SessionStatusSQL + ` AS status,chat_engine,chat_provider,chat_model,chat_thinking,
     CASE chat_speed WHEN 'priority' THEN 'fast' WHEN 'default' THEN 'standard' WHEN 'normal' THEN 'standard' ELSE chat_speed END AS chat_speed,active_turn_id,deleting_at,unread_count,needs_you,last_read_at,last_message_at,
-    last_message_preview,created_at,updated_at,live.runtime_activity,
+    ` + sessionPreview + `,created_at,updated_at,live.runtime_activity,
     ` + sessionDraftAttachments
 
 const chatSessionFrom = eventbus.SessionFromSQL
 const deliveryCards = eventbus.DeliveryCardsSQL
-const chatSessionSelect = "SELECT " + chatSessionColumns + chatSessionFrom
+
+var chatSessionSelect = "SELECT " + chatSessionColumns + chatSessionFrom
 
 var publicSessionMessageColumns = `m.id,m.session_id,m.position,m.role,m.content,
     CASE WHEN d.kind='task-question' AND d.payload_json#>'{card,worker_decision,options,0}' IS NOT NULL THEN NULL ELSE ` + replyKind + ` END AS reply_kind,` + publicQuote + ` AS quote,

@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HandoffCard } from "../api/models";
+import { AllSessions } from "./SessionList";
+import { emptySession } from "../api/sessions";
 import { previewSeed } from "../api/seed";
 import { CardHistory, Handoff } from "./Handoff";
 
@@ -40,7 +42,7 @@ it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s"
   const zh=lang==="zh";
   const current=dev;
   const request={...card,from_bot_id:ella.bot_id,to_kind:"pai",to_bot_id:dev.bot_id,
-    title:"**Release**",description:"### Notes\n- **Check** [file](file:///fixture)\n\n| A | B |\n|---|---|\n| 1 | 2 |\n"+"testing ".repeat(300)};
+    title:"**Release**",request_preview:"### Notes",description:"### Notes\n- **Check** [file](file:///fixture)\n\n| A | B |\n|---|---|\n| 1 | 2 |\n"+"testing ".repeat(300)};
   const props={lang,bots,api:{attachmentContent:vi.fn()}};
   act(()=>root.render(<>
     <Handoff {...props} current={current} card={request}/>
@@ -48,8 +50,12 @@ it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s"
     <Handoff {...props} current={ella} card={{...card,id:"device"}}/>
     <Handoff {...props} current={ella} card={{...card,id:"update",kind:"receipt",from_kind:"device",from_name:"Mac",to_kind:"pai"}}/>
   </>));
-  expect(host.textContent).toContain(zh?"收到 艾拉 的协作 · T-101":"Received from Ella · T-101");
-  expect(host.textContent).toContain(zh?"交办给 开发派派 · Release":"Delegated to Dev Pai · Release");
+  for (const id of ["a","send"]) {
+    const button=host.querySelector(`[data-card-id="${id}"] .activity-toggle`)!;
+    expect(button.textContent).toContain(zh?"艾拉 → 开发派派":"Ella → Dev Pai");
+    expect(button.textContent).toContain("Release");
+    expect(button.textContent).toContain("Notes");
+  }
   expect(host.textContent).toContain(zh?"调用 Mac":"Using Mac");
   expect(host.textContent).toContain(zh?"收到 Mac 回执":"Update from Mac");
   expect(host.querySelectorAll('.avatar-size-16[data-variant="transparent"]')).toHaveLength(2);
@@ -59,6 +65,47 @@ it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s"
   expect(host.textContent).not.toMatch(/###|file:|\*\*|[|]/);
   await toggle();
   expect(host.querySelector(".activity-content")).toBeNull();
+});
+
+it("shows the latest empty anchor in topics, with only a short reply on the folded card",async()=>{
+  const reply="已核对两种布局。";
+  const receipt:HandoffCard={...card,kind:"receipt",outcome:"done",to_kind:"pai",to_name:"B",title:"横排图规范",
+    description:"",reply_preview:reply,need_callback:false};
+  const session={...emptySession("topic","B","横排图规范"),source_bot_id:"missing",
+    messages:[{role:"assistant" as const,content:"",task_card:receipt,message_id:"a",created_at:card.created_at}]};
+  const taskCards=vi.fn(async()=>({cards:[{...receipt,description:reply+"规范".repeat(6000)+"全文末尾"}]}));
+  act(()=>root.render(<>
+    <AllSessions sessions={[session]} select={vi.fn()} mutate={vi.fn()}/>
+    <Handoff card={receipt} lang="zh" api={{attachmentContent:vi.fn(),taskCards}}/>
+  </>));
+  expect(host.querySelector(".all-session-text small")?.textContent).toBe("已完成 · 横排图规范");
+  expect(host.querySelector(".activity-toggle")?.textContent).toContain(reply);
+  expect(taskCards).not.toHaveBeenCalled();
+  await toggle();
+  expect(host.textContent).toContain("全文末尾");
+});
+
+it("never copies an unfiltered request into a folded card and simplifies cached topic links",async()=>{
+  const request={...card,to_kind:"pai",status:"pending",progress_note:"",description:"请核对 token=QA1063CANARY 完成情况。"};
+  const session={...emptySession("topic","B"),collaboration_id:"a",last_message_preview:"排队中 · 复核 [资料](file:///fixture)"};
+  act(()=>root.render(<>
+    <AllSessions sessions={[session]} select={vi.fn()} mutate={vi.fn()}/>
+    <Handoff card={request} lang="zh" api={{attachmentContent:vi.fn()}}/>
+    <Handoff card={{...request,id:"b",request_preview:"请核对 token=[redacted] 完成情况。"}} lang="zh" api={{attachmentContent:vi.fn()}}/>
+  </>));
+  expect(host.textContent).not.toContain("QA1063CANARY");
+  expect(host.textContent).toContain("请核对 token=[redacted] 完成情况。");
+  expect(host.querySelector(".all-session-text small")?.textContent).toBe("排队中 · 复核 资料");
+  await toggle();
+  expect(host.querySelector(".activity-content")?.textContent).toContain("QA1063CANARY");
+});
+
+it("keeps a status without a title and does not replace a newer message with a card",()=>{
+  const anchor={role:"assistant" as const,content:"",message_id:"a",created_at:card.created_at,task_card:{...card,status:"canceled"}};
+  const session={...emptySession("topic","B"),messages:[anchor]};
+  const next={...session,session_id:"next",last_message_preview:"后续回复",messages:[anchor,{...anchor,message_id:"b",task_card:undefined,content:"后续回复"}]};
+  act(()=>root.render(<AllSessions sessions={[session,next]} select={vi.fn()} mutate={vi.fn()}/>));
+  expect([...host.querySelectorAll(".all-session-text small")].map(el=>el.textContent)).toEqual(["已取消","后续回复"]);
 });
 
 it("discloses the dispatched model and native effort only on expansion",async()=>{

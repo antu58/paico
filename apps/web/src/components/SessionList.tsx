@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import type { DraftText, DraftPreviews } from "../api/chatDrafts";
 import { MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { SessionChannel } from "./SessionChannel";
-import { SessionSource } from "./CollaborationCard";
+import { SessionPreview } from "./CollaborationCard";
 import { type Bot, type Session } from "../api/models";
 import { needsDeleteConfirmation, sessionDisplayTitle } from "../api/sessions";
 import { CompactTime } from "./ui";
@@ -109,9 +109,7 @@ export function AllSessions({
   function preview(session: Session) {
     const text = draftPreviews?.get(session.session_id);
     if (text) return <small><DraftPreview text={text} lang={lang}/></small>;
-    if (session.source_bot_id) return <SessionSource sourceId={session.source_bot_id} bots={bots} lang={lang} showTitle/>;
-    const summary = session.last_message_preview?.trim();
-    return summary && summary !== sessionDisplayTitle(session,lang).trim() ? <small title={summary}>{summary}</small> : null;
+    return <SessionPreview session={session} bots={bots} lang={lang}/>;
   }
   async function remove(session: Session, confirmed = false) {
     const hasLocalDraft = draftPreviews?.has(session.session_id) || draftSessionIds.includes(session.session_id);

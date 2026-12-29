@@ -112,6 +112,10 @@ var chatCardProjection = cardFields + `
     CASE WHEN ` + referenceCard + ` THEN '' ELSE ` + cardPreview("c.description") + ` END AS description,
     CASE WHEN NOT (` + referenceCard + `) THEN ` + cardProgress + ` END AS progress_note,
     CASE WHEN NOT c.need_callback AND NOT ` + chatResult + ` THEN ` + resultPreview + ` END AS result_summary,
+    CASE WHEN c.kind='request' AND c.from_kind='pai' AND c.to_kind='pai' THEN
+        (SELECT queue_input->>'request_preview' FROM session_messages WHERE (session_id,id)=(c.target_session_id,c.id)) END AS request_preview,
+    CASE WHEN c.from_kind='pai' AND c.to_kind='pai' AND coalesce(original.status,c.status)='done'
+        THEN split_part(ltrim(left(coalesce(original.result_summary,c.result_summary),121),E' \t\r\n'),chr(10),1) END AS reply_preview,
     CASE WHEN ` + chatResult + ` AND w.failure IS NOT NULL THEN w.failure->>'reason'
     WHEN ` + chatResult + ` AND coalesce(original.status,c.status) IN ('failed','canceled')
         AND (NOT (` + deviceFailureReceipt + `) OR ` + hasDetail + `)

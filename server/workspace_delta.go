@@ -210,6 +210,9 @@ func readWorkspaceChanges(ctx context.Context, t *sql.Tx, before, after workspac
 		CASE WHEN resource_type='task' THEN ARRAY(
 			SELECT d.session_id || '/' || d.id FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
 			WHERE d.user_id=e.user_id AND d.task_id=e.resource_id AND d.kind='item-decision' AND d.status='pending'
+		) WHEN resource_type='collaboration' THEN ARRAY(
+			SELECT anchor FROM task_cards c, unnest(ARRAY[c.origin_session_id||'/'||c.origin_message_id,c.target_session_id||'/'||c.id]) anchor
+			WHERE c.user_id=e.user_id AND c.id=e.resource_id AND anchor IS NOT NULL
 		) END FROM event_outbox e
 		WHERE user_id=$1 AND transaction_id >= pg_snapshot_xmin($2::pg_snapshot)
 		AND transaction_id < pg_snapshot_xmax($3::pg_snapshot)
@@ -226,7 +229,7 @@ func readWorkspaceChanges(ctx context.Context, t *sql.Tx, before, after workspac
 		if count > workspaceDeltaLimit || !selection.apply(resource, id, session) {
 			return false
 		}
-		// Pending owner cards project the current task text and version.
+		// Refresh projected decisions and both collaboration anchors, even on progress-only events.
 		for _, card := range cardSessions {
 			sid, mid, _ := strings.Cut(card, "/")
 			selection.addSession(sid)

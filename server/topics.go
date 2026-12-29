@@ -18,7 +18,8 @@ const topicBusy = "TOPIC_BUSY: active work or pending decision"
 const topicDenied = "TOPIC_ACCESS_DENIED: private owner conversation required"
 const mainProtected = "MAIN_SESSION_FIXED: main session cannot be archived or deleted"
 const topicState = `CASE WHEN is_main THEN NULL WHEN closed_at IS NULL THEN 'active' ELSE 'archived' END AS topic_status`
-const topicSelect = `SELECT ` + chatSessionColumns + `,` + topicState + chatSessionFrom + `WHERE user_id=$1 AND id=$2`
+
+var topicSelect = `SELECT ` + chatSessionColumns + `,` + topicState + chatSessionFrom + `WHERE user_id=$1 AND id=$2`
 
 func requireNotMain(ctx context.Context, q querier, user, key string) {
 	require(!exists(ctx, q, `SELECT FROM bot_sessions WHERE user_id=$1 AND id=$2 AND is_main`, user, key), 409, mainProtected)

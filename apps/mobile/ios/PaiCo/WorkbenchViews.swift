@@ -1554,6 +1554,16 @@ struct BotAvatar: View {
     }
 }
 
+private extension Conversation {
+    @MainActor func topicPreview(_ p: Preferences) -> String? {
+        let stored = NativeMarkdown.summary(last_message_preview ?? "")
+        if !stored.isEmpty && stored != displayTitle(chinese: p.chinese) { return stored }
+        guard let last = messages.last, last.content.isEmpty, let card = last.task_card else { return nil }
+        let title = NativeMarkdown.summary(card.title ?? "")
+        return p.status(card.displayStatus) + (title.isEmpty ? "" : " · " + title)
+    }
+}
+
 private struct ConversationPreview: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -1567,6 +1577,8 @@ private struct ConversationPreview: View {
                     .foregroundStyle(SkiffTheme.muted)
                     .lineLimit(1)
             }
+        } else if let summary = conversation.topicPreview(p) {
+            Text(summary).lineLimit(1)
         } else if let source = state.workspace.bots.first(where: { $0.id == conversation.source_bot_id }) {
             Text(p.text("来自 ", "From ") + source.displayName(chinese: p.chinese))
         }
@@ -1585,10 +1597,15 @@ struct SidebarSessionLabel: View {
             Text("#").font(.body.weight(selected ? .semibold : .regular))
                 .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.weak)
                 .frame(width: SidebarGeometry.avatarSize).accessibilityHidden(true)
-            Text(conversation.displayTitle(chinese: p.chinese))
-                .font(.subheadline.weight(selected ? .semibold : conversation.unread ? .medium : .regular))
-                .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.inkMuted)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(conversation.displayTitle(chinese: p.chinese))
+                    .font(.subheadline.weight(selected ? .semibold : conversation.unread ? .medium : .regular))
+                    .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.inkMuted)
+                if conversation.collaboration_id != nil || conversation.messages.last?.task_card != nil,
+                   let summary = conversation.topicPreview(p) {
+                    Text(summary).font(.caption).foregroundStyle(SkiffTheme.muted)
+                }
+            }.lineLimit(1)
             Spacer(minLength: 0)
             if status == .completedRead && state.hasTextDraft(conversation) {
                 Text(p.text("[草稿]", "[Draft]")).font(.caption2.weight(.medium))

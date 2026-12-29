@@ -27,7 +27,7 @@ import { Avatar, IconButton } from "./ui";
 import type { DraftPreviews } from "../api/chatDrafts";
 import { DraftPreview } from "./SessionList";
 import { SessionMore } from "./SessionTitle";
-import { SessionSource } from "./CollaborationCard";
+import { SessionPreview } from "./CollaborationCard";
 import type { Mutate } from "./BotView";
 import { DeviceIcon } from "./NodeActions";
 import { DeviceNotice, useDeviceConnection, EmptyDevices, deviceAvailability, hostDeviceName, useDeviceDisplay } from "./HostDevices";
@@ -206,7 +206,7 @@ export function WorkspaceSidebar({
                 <Hash className="sidebar-hash" size={14} aria-hidden/>
                 <span className="session-label">
                   <span className="session-name">{preview ? <DraftPreview text={preview} lang={lang}/> : sessionDisplayTitle(s,lang)}</span>
-                  <SessionSource sourceId={s.source_bot_id} bots={state.bots} lang={lang}/>
+                  {!preview && <SessionPreview compact session={s} bots={state.bots} lang={lang}/>}
                 </span>
                 <SessionChannel session={s} lang={lang}/>
                 <SidebarStatus status={status} unread={s.unread_count} lang={lang}/>

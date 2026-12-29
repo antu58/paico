@@ -29,7 +29,7 @@ class ReferenceReceiptUiTest {
             "两端均能在断网后继续查看历史记录。", "已补充升级步骤和兼容性说明。", "文案校对完成，可以安排发布。").joinToString("\n")
         val request = HandoffCard("receive", "request", "T-137", "task", "艾拉", "开发派派", "pai", "pai", null,
             "### 交接要点\n- **说明** [文档](file:///fixture)\n\n| 平台 | 状态 |\n|---|---|\n| 桌面 | 通过 |\n\n" + summary,
-            null, "", 1, null, null, "running", null, null, true, title = "复核发布说明", from_bot_id = "secretary", to_bot_id = "bot-2")
+            null, "", 1, null, null, "running", null, null, true, title = "复核发布说明", from_bot_id = "secretary", to_bot_id = "bot-2", request_preview = "### 交接要点")
         val run = request.copy(id = "run", to_kind = "device", model = "gpt-6.3-astra", thinking = "max", to_bot_id = null, to_name = "MacBook Pro",
             title = "整理本周发布资料，复核各端安装包版本和更新说明并汇总测试结果", description = "正在核对更新记录，检查各端发布说明。")
         fun messages(vararg cards: HandoffCard) = cards.map {
@@ -106,7 +106,7 @@ class ReferenceReceiptUiTest {
                 if (details.isDisplayed()) toggle("run").performClick()
                 continue
             }
-            toggle("send").assertTextContains(if (zh) "交办给 开发派派" else "Delegated to 开发派派", substring = true)
+            toggle("send").assertTextContains(if (zh) "艾拉 → 开发派派" else "Ella → 开发派派", substring = true)
             toggle("device").assertTextContains(if (zh) "收到 MacBook Pro 回执" else "Update from MacBook Pro", substring = true)
             compose.onNodeWithText("### Evidence", substring = true).assertDoesNotExist()
             captureUxScreenshot("$scene-send")
@@ -116,7 +116,8 @@ class ReferenceReceiptUiTest {
             captureUxScreenshot("$scene-receipt")
             toggle("peer").performClick()
             open("bot-2", "s-2")
-            toggle("receive").assertTextContains(if (zh) "收到 艾拉 的协作 · T-137" else "Received from Ella · T-137", substring = true)
+            toggle("receive").assertTextContains(if (zh) "艾拉 → 开发派派 · T-137" else "Ella → 开发派派 · T-137", substring = true)
+                .assertTextContains("复核发布说明").assertTextContains("交接要点")
             val details = compose.onNodeWithTag("activity-task-receive")
             details.assertDoesNotExist()
             captureUxScreenshot("$scene-receive")

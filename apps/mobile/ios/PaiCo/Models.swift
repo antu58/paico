@@ -1592,6 +1592,13 @@ struct HandoffCard: Codable, Identifiable, Equatable {
         return kind == "request" && from_kind == "pai" && ["device", "pai"].contains(to_kind)
             && (status == "canceled" || (!need_callback && ["done", "failed"].contains(status)))
     }
+    var request_preview, reply_preview: String?
+    var foldedSummary: String {
+        let text = [reply_preview, reason, active ? progress_note : nil, request_preview]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? ""
+        let line = text.prefix { !$0.isNewline }
+        return NativeMarkdown.summary(String(line.prefix(120))) + (line.count > 120 ? "…" : "")
+    }
     var referenceBody: String { receipt ? description : result_summary ?? "" }
 
     func referenceHint(chinese: Bool) -> String {

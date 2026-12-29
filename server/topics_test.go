@@ -275,6 +275,99 @@ func (f topicTest) relay(t *testing.T) {
 	f.action("topics.send", args, 409)
 }
 
+func TestCollaborationTopicPreview(t *testing.T) {
+	f := topicFixture(t, "请协作核对项目")
+	f.main()
+	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='zh-CN' WHERE id=$1", f.p.UserID)
+	card := f.send(f.sender, f.bots[1], map[string]any{"title": "设置与横排图规范"}, 202)["collaboration"].(map[string]any)
+	target := card["target_session_id"].(string)
+	preview := func(want string) {
+		t.Helper()
+		rows := f.request("GET", "bots/"+f.bots[1]+"/topics?status=active", nil, 200)["items"].([]any)
+		if got := rows[0].(map[string]any)["last_message_preview"]; got != want {
+			t.Errorf("topic preview = %q, want %q", got, want)
+		}
+	}
+	preview("排队中 · 设置与横排图规范")
+	j, _ := f.claim()
+	preview("进行中 · 设置与横排图规范")
+	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='en-US' WHERE id=$1", f.p.UserID)
+	preview("In progress · 设置与横排图规范")
+	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='zh-CN' WHERE id=$1", f.p.UserID)
+	body := "已核对两种布局。\n" + strings.Repeat("规范", 6000)
+	if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: body}, nil) {
+		t.Fatal("completion")
+	}
+	preview("已完成 · 设置与横排图规范")
+	f.fact(`SELECT FROM (`+chatSessionSelect+`WHERE id=$1) s WHERE last_message_preview='已完成 · 设置与横排图规范'`, f.origin)
+	f.fact(`SELECT FROM (SELECT `+publicSessionMessageColumns+` FROM session_messages m`+messageDecision+`
+		WHERE m.id=$2 AND m.queue_input->>'card_id'=m.id) r WHERE content='' AND task_card->>'reply_preview'='已核对两种布局。'
+		AND task_card->>'result_summary' IS NULL`, f.p.UserID, j.ID)
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND result_summary=$2", j.ID, body)
+	exec(f.ctx, f.a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','下一条')", id(), target)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET last_message_preview='下一条' WHERE id=$1", target)
+	preview("下一条")
+}
+
+func TestCollaborationPreviewPrivacy(t *testing.T) {
+	f := topicFixture(t, "检查交接")
+	f.main()
+	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='zh-CN' WHERE id=$1", f.p.UserID)
+	body := "请核对 token=QA1063CANARY 完成情况。\n仅详情可见"
+	title := "复核 [资料](file:///" + strings.Repeat("路径", 40) + ")"
+	c := f.send(f.sender, f.bots[1], map[string]any{"title": title, "body": body}, 202)["collaboration"].(map[string]any)
+	target := c["target_session_id"]
+	for _, id := range []any{c["id"], c["origin_message_id"]} {
+		var row struct {
+			Card struct {
+				Preview string `json:"request_preview"`
+			} `json:"task_card"`
+		}
+		must(json.Unmarshal(one(f.ctx, f.a.db, "SELECT "+publicSessionMessageColumns+" FROM session_messages m"+messageDecision+" WHERE m.id=$2", f.p.UserID, id), &row))
+		if row.Card.Preview != "请核对 token=[redacted] 完成情况。" {
+			t.Error("expected a scrubbed first line on both anchors")
+		}
+	}
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND description=$2", c["id"], body)
+	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE title='复核 资料' AND last_message_preview='排队中 · 复核 资料'", target)
+	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE bot_id=$1 AND collaboration_id=$2) s WHERE last_message_preview LIKE '% · 复核 资料'", f.bots[0], c["id"])
+	for raw, want := range map[string]string{
+		"[旧资料](file:///" + strings.Repeat("长", 130) + ")": "排队中 · 旧资料",
+		"FILE:///fixture": "排队中",
+		"[链接](https://example.org) file:///fixture": "排队中 · 链接",
+	} {
+		exec(f.ctx, f.a.db, "UPDATE task_cards SET title=$2 WHERE id=$1", c["id"], raw)
+		f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE last_message_preview=$2", target, want)
+	}
+}
+
+func TestCollaborationTopicLinks(t *testing.T) {
+	for _, tc := range []struct{ locale, raw, title, preview string }{
+		{"zh-CN", "FILE:///fixture", "协作话题", "排队中"},
+		{"en-US", "file:///project(1)/internal-note.txt", "Collaboration topic", "Queued"},
+		{"zh-CN", "复核 [资料](file:///project(v2)/internal-note.txt)", "复核 资料", "排队中 · 复核 资料"},
+		{"zh-CN", "看 [甲](file:///a(b(c))/报告(1).txt) 和 [乙](https://example.org)", "看 甲 和 乙", "排队中 · 看 甲 和 乙"},
+		{"zh-CN", "看 [甲](file:///a(b(c(d(e))))/" + strings.Repeat("字", 50) + ".txt)", "看 甲", "排队中 · 看 甲"},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			f := topicFixture(t, "核对")
+			f.main()
+			exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale=$2 WHERE id=$1", f.p.UserID, tc.locale)
+			f.send(f.sender, f.bots[1], map[string]any{"title": tc.raw}, 202)
+			page := f.request("GET", "bots/"+f.bots[1]+"/topics?status=active", nil, 200)
+			row := page["items"].([]any)[0].(map[string]any)
+			if row["title"] != tc.title || row["last_message_preview"] != tc.preview {
+				t.Errorf("title=%q preview=%q", row["title"], row["last_message_preview"])
+			}
+			opts := parseSearchOptions(tc.title, "sessions", f.bots[1], "", "", 10)
+			hits := f.a.workspaceSearch(f.ctx, f.p, opts, nil).Sessions
+			if len(hits) != 1 || hits[0].Title != tc.title || hits[0].LastMessagePreview != tc.preview {
+				t.Errorf("search disagrees with topic page: %+v", hits)
+			}
+		})
+	}
+}
+
 func TestTopicsCollaboration(t *testing.T) {
 	f := topicFixture(t, "请协作核对项目")
 	f.main()
