@@ -46,7 +46,7 @@ it.each(["model","sales"])("restricts %s navigation, hash and requests", async r
   vi.stubGlobal("matchMedia", () => ({matches:false,addEventListener:vi.fn(),removeEventListener:vi.fn()}));
   vi.stubGlobal("ResizeObserver", class { observe(){} disconnect(){} });
   const fetcher=vi.fn().mockResolvedValueOnce(Response.json({access_token:"fixture"}))
-    .mockResolvedValueOnce(Response.json({is_admin:false,paico_roles:[role]}))
+    .mockResolvedValueOnce(Response.json({id:'operator',is_admin:false,paico_roles:[role]}))
     .mockResolvedValueOnce(Response.json({invite_codes:[],total:0}));
   vi.stubGlobal("fetch",fetcher);
   history.replaceState(null,"","/operations/?code=fixture&state=state");
@@ -171,6 +171,36 @@ it.each(["#skiff-cloud-agents-panel","#skiff-cloud-storage-panel"])("keeps retir
   } finally { await act(async()=>root.unmount()); }
 });
 
+it("keeps the shell mounted while Recommended skills renews after a rejected bearer", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  vi.stubGlobal("matchMedia",()=>({matches:false, addEventListener:vi.fn(), removeEventListener:vi.fn()}));
+  history.replaceState(null,"","/operations/?code=demo&state=demo");
+  sessionStorage.setItem("paico.operations.pending",JSON.stringify({state:"demo",verifier:"demo",created:Date.now()}));
+  let grants=0;
+  vi.stubGlobal("fetch", vi.fn(async(url:string|URL,init:RequestInit)=>{
+    const name=new URL(url,location.origin).pathname;
+    if(name==="/oauth2/token")return Response.json({access_token:"sample"+(++grants),expires_in:900});
+    if(name==="/identity-api/api/me")return Response.json({id:"demo",is_admin:true});
+    if(name==="/admin/users")return Response.json({users:[],total:0,offset:0});
+    if(new Headers(init.headers).get("Authorization")==="Bearer sample1")return new Response(null,{status:401});
+    return Response.json({skills:[{id:"guide",name:"整理文档",slug:"organize",scope:"both",enabled:true}]});
+  }));
+  const host=document.createElement("div");
+  const root=createRoot(host);
+  try {
+    await act(async()=>root.render(<IdentityPage/>));
+    const nav=host.querySelector("nav");
+    await act(async()=>{
+      history.replaceState(null,"","#skiff-skills-panel");
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    expect(host.textContent).toContain("整理文档");
+    expect(host.querySelector("nav")).toBe(nav);
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    expect(grants).toBe(2);
+  } finally {await act(async()=>root.unmount());}
+});
+
 it("restores the registration bookmark only for admins and clears the whole panel on loss of access", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({matches:false, addEventListener:vi.fn(), removeEventListener:vi.fn()}));
@@ -194,7 +224,8 @@ it("restores the registration bookmark only for admins and clears the whole pane
     expect(host.querySelector("code")?.textContent).toBe("sample-owned");
     denied = true;
     await act(async () => { window.dispatchEvent(new Event("focus")); });
-    expect(host.textContent).toMatch(/^404 · (页面不存在|Page not found)$/);
+    expect(host.textContent).toMatch(/重新登录|Sign in again/);
+    expect(host.querySelector("a")?.getAttribute("href")).toBe("/");
     expect(host.querySelector("nav,code,button,dialog")).toBeNull();
     expect(sessionStorage.length).toBe(0);
   } finally { await act(async () => root.unmount()); }
