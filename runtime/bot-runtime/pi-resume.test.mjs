@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {once} from "node:events";
 import {createServer} from "node:http";
-import {readFile,rm,writeFile} from "node:fs/promises";
+import {readFile,rm,writeFile,mkdtemp} from "node:fs/promises";
 import {join} from "node:path";
 import {piHistory,piRPC,piInputBudget} from "./pi-rpc.mjs";
 import {piHome} from "./pi-models.mjs";
@@ -45,9 +45,9 @@ test("686 locked Codex RPC: same-API switch strips signatures, keeps paired call
     if(previous===undefined)delete process.env.SKIFF_CALLBACK_URL;else process.env.SKIFF_CALLBACK_URL=previous;
     server.closeAllConnections();server.close();await rm(home,{recursive:true,force:true});
   });
-  const run=async(model,ref)=>{
-    await rm(join(home,"agent"),{recursive:true,force:true});
-    return piRPC({home,ref,model,prompt:"remember "+model,images:[],control:new AbortController(),ctx:{timeout:8000,mcpToolNames:[]},
+  const run=async(model,ref,prompt="remember "+model,fitPrompt,base=home)=>{
+    await rm(join(base,"agent"),{recursive:true,force:true});
+    return piRPC({home:base,ref,model,prompt,fitPrompt,images:[],control:new AbortController(),ctx:{timeout:8000,mcpToolNames:[]},
       account:{provider:"openai-codex",protocol:"openai-codex-responses",apiKey:key,thinking:"off"}});
   };
   const {ref}=await run("fixture-a");
@@ -63,13 +63,21 @@ test("686 locked Codex RPC: same-API switch strips signatures, keeps paired call
     [["function_call","call_686"],["function_call_output","call_686"]]);
   assert.equal((await run("fixture-a",ref)).ref,ref);
   assert.match(JSON.stringify(requests.at(-1).input),/remember fixture-b/);
+  // 40K CJK costs ~40K tokens but 120K bytes. Resume without double-injecting history.
+  const before=requests.length;
+  assert.equal((await run("fixture-a",ref,"字".repeat(40000))).ref,ref);
+  assert.equal(requests.length,before+1);
   const count=requests.length,data=await readFile(path,"utf8");
+  assert.deepEqual(await run("fixture-a",ref,"full injection",()=>{throw Error("cannot combine projections")}),{history_need_handoff:true});
+  await assert.rejects(run("fixture-a",undefined,"字".repeat(300000),undefined,await mkdtemp(join(home,"projection-"))),{publicCode:"cli_input_too_large"});
+  assert.equal(requests.length,count);
   assert.ok(!data.includes(token(1))&&!data.includes(token(2)));
   const rows=data.trim().split("\n").map(JSON.parse);
   const usage=rows.findLast(e=>e.message?.role==="assistant").message.usage;
   usage.input=130000;usage.totalTokens=130001;
   await writeFile(path,rows.map(e=>JSON.stringify(e)).join("\n")+"\n");
   assert.deepEqual(await run("fixture-b",ref),{history_need_handoff:true});
+  assert.deepEqual(await run("fixture-a",ref),{history_need_handoff:true});
   assert.equal(requests.length,count);
   for(const window of [64000,128000])assert.ok(piInputBudget(window,1)<window-20000);
   assert.equal(piInputBudget(undefined,0),0);

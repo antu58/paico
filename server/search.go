@@ -114,15 +114,13 @@ func (a *app) searchRedact(s string) string {
 	return searchCredentialURL.ReplaceAllString(a.receiptSafeText(s), "${1}[redacted]@")
 }
 
-// Redaction markers are presentation text, never searchable data. Preserve
-// their code point width for offset calculations while excluding them from
-// ranking and matches (query validation rejects NUL).
+// Keep code-point offsets stable without treating a redaction as a match.
+var hiddenMarker = regexp.MustCompile(`(?i)\[(?:redacted(?:_secret:[^\]]*)?|已脱敏|private path)\]`)
+
 func searchFold(s string) string {
-	// Mask both current and historical placeholders without shifting rune offsets.
-	for _, marker := range []string{"[redacted]", "[已脱敏]"} {
-		s = strings.ReplaceAll(s, marker, strings.Repeat("\x00", len([]rune(marker))))
-	}
-	return strings.ToLower(s)
+	return strings.ToLower(hiddenMarker.ReplaceAllStringFunc(s, func(marker string) string {
+		return strings.Repeat("\x00", utf8.RuneCountInString(marker))
+	}))
 }
 
 func matchesSearch(text string, terms []string) bool {

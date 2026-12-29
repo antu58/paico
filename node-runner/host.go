@@ -297,7 +297,10 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 		}
 		frame["codex"] = ch
 	}
-	if err = enc.Encode(frame); err != nil {
+	if err = sendChatStartup(enc, frame); err != nil {
+		if _, capacity := err.(host.RuntimeFailure); capacity {
+			return "", err
+		}
 		return "", chatFailure("write_error")
 	}
 	for frame := range proc.frames {
@@ -351,6 +354,25 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 	default:
 		return "", chatFailure("read_error")
 	}
+}
+
+func sendChatStartup(enc *json.Encoder, frame any) error {
+	raw, err := json.Marshal(frame)
+	if err != nil {
+		return err
+	}
+	if len(raw) > protocol.MaxContextBytes+(1<<20) {
+		return host.RuntimeFailure{Code: protocol.CodeHostContextCapacity, Stage: "setup"}
+	}
+	if len(raw) <= protocol.MaxHostFrameBytes {
+		return enc.Encode(json.RawMessage(raw))
+	}
+	for part := range protocol.ContextParts(raw) {
+		if err := enc.Encode(part); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Runs on the local controlling terminal only. Never forward login I/O over WS.

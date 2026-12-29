@@ -8,7 +8,7 @@
 - [实拍复核] #1057 `PaiCoUITests/testChatMarkdownImage`、`MessageResourceUiTest#markdownImage` 核对聊天 Markdown 图片使用同源 API 相对路径、绝对地址或当前会话可见图片附件时要显示位图并可点开全屏；跨源、已清理、非图片、代码字面量和独立 Markdown 文件不可借此加载。核对两图与空白命中、键盘下话题和文件链接互不遮挡。
 - [实拍复核] T-244 以 `tests/chat/ui/topics.audit.cjs`、`PaiCoUITests/PaiCoUITests/testMarkdownReplyLight` 和 `ChatReplyUiTest#markdownReplyDark` 的会话为起点，Chrome、Electron、iPhone、iPad、Android 手机和平板用同一长回复分别检查单会话和多话题。浅深色、大字、旋转或分屏后首行可读。慢滚同一行至话题、头像、导航和状态栏，逐帧核对字缘连续扩散到细节消失，无硬线、重影和白雾，前景锐利且可操作。快速往返记录帧耗时，定位历史后全屏预览须盖住顶栏，关闭时原行位置保持。减少透明度和旧系统检查前景对比度与正文边界。
 - [实拍复核] #1029 `tests/chat/ui/reply.audit.cjs` 的 `reader`、`PaiCoUITests/PaiCoUITests/testMessageReaderLight`、`ChatReplyUiTest#messageReaderDark` 对照[同一正文](../fixtures/chat/markdown/reply.md)。本人直发气泡扣除附件、引用、时间和状态后，8 行完整显示，9 行或窄屏换行超限时只留约 6 行，渐隐到实际气泡底色。「查看全文（X 字）」无边框，字数按原文 Unicode 码点含空格、换行和标记计算。转发、协作来信、派派回复与流式内容不折叠。附件、失败重试、时间行与复制原文可用。独立阅读保留纯文本的换行和空行，沿用派派回复排版，能选字、滚至末尾、复制全文并看到提示。表格可独立展开、全屏。退出回到原气泡，列表高度不变。
-- [自动] #1070 `node --test runtime/bot-runtime/{host,host-pi,host-images}.test.mjs` 用真实子进程回放六个入口的长流短答、超长单行、早退和信号。Codex 再验 8 字节分片、CRLF、非法 UTF-8、隐藏与交错条目、同块及延迟 60 毫秒的尾帧。真实异常退出仍须失败。Pi 慢读只保留最新进度，普通事件不能占用图片回显额度。RPC 长流后正常退出可接短答，未结算或异常退出不得重放提示词。
+- [自动] #1070 `node --test runtime/bot-runtime/{host,host-pi,host-images}.test.mjs` 用真实子进程回放六个入口的长流短答、超长单行、早退和信号。Codex 再验 8 字节分片、CRLF、非法 UTF-8、隐藏与交错条目、同块及延迟 60 毫秒的尾帧。真实异常退出仍须失败。Pi 慢读只保留最新进度，普通事件不能占用图片回显额度。`host-context.test.mjs` 核对普通帧不累计限额，同类回显只抵扣一次，图像单独回显不能抵扣未回显的提示词。RPC 长流后正常退出可接短答，未结算或异常退出不得重放提示词。
 - [自动] #1070 `node --test --test-name-pattern='#1070' runtime/bot-runtime/host.test.mjs` 经真实子进程回放 198 例（可见性 29、退出与条目次序 69、消息与分片组合 64、说明长度与短答 36）。逐帧核对进度、唯一终态与固定诊断。Pi 完整和精简事件共用消息编号与块序号，迟到的 A 不能借 B 重新公开。隐藏片段合并或拆到空格、标点都不能影响公开回答。Codex、Claude、Gemini 在说明跨过 131,072 字符及按 32、4,096 字节分片时均交付独立短答，完整隐藏内容重放仍拦截。另对照 131,072 个不同增量，检查首尾字符变化不再增加常驻状态。
 - [自动] #1070 `TestHostRunner`、`TestChatFrameLimit`、`TestHostAnswerEnvelope`、`TestHostEncodedAnswer` 和 `TestTurnFinishUsage` 核对编码后的进度与终答、唯一终态、实际入库、信号和退出码。`TestHostDeniedToolKind` 核对故障日志只含固定分类与计数，禁止记录正文、凭据和标准错误。
 - [自动] #1032 `TestToolActivityReplay`、`TestPublicStepBeforeTool` 核对开始与结束、三次工具共用一条系统消息，过渡正文不入消息，原卡独立，按序号去重。旧轮、未授权、伪装为过渡正文的工具 JSON 和带参数的帧不落库，步骤不冒充正文、推送或会话历史。
@@ -69,13 +69,21 @@
 - [自动] `TestOwnerCanvasRevision` 主人在同一话题连续微调两次。新轮次只有上一轮作品编号和版本，按需分段读取前一版，凭版本原位更新。正文不进历史和搜索，已换版、非 HTML、敏感创作、其他话题、插入其他轮次后的旧编号均不得借此读取。
 - [自动] `runtime/bot-runtime/host.test.mjs`、`host-pi.test.mjs` 验证宿主仅展示授权契约，零工具轮不带工具字段，Pi 按名补查，个人设备的工作目录与实际来源、模型声明的思考档位仅对派工可见，不能提示固定的最高档或允许降级；`TestModelContextWindow`、`TestModelChannelPi`、`TestModelCatalogArguments`、`TestHostModelSelection`、`TestHostManagedModelSelection`、`node --test runtime/bot-runtime/pi-rpc.test.mjs`：Pi 与 Codex 仅透传所选模型真实窗口；托管目录按实际解析结果取值，无值兼容旧节点，同名模型不跨渠道借用窗口。
 
-- [自动] `TestContextSoft`、`TestContextCompaction`：预算 60% 后成功终帧才异步生成无正文候选，下一轮原子换段并且仅一次提示；95% 前不临场硬整理，95% 后直接重建。交接头明确纠偏、约束、待办和缺口。
-- [自动] `TestContextSearch` 和 `TestContextRead`：同一只读入口按关键词翻原话、按返回 ID 与码点位置回读；原话和命中信息不越会话、账号或来源边界。
+- [自动] #1074 `TestContextQueuedDelivery`、`TestContextQueuedSelection`、`TestContextFrames`。前后台分别阻塞宿主轮次表和连接写入，交替等待后重验原文、轮次和撤权。单线程调度下，分片之间也要让已排队的操作有机会执行。改敏、编辑、删除、停止、取消或切换选句路由都不能收到旧末片。连续提前到达的正文、工具、成功终帧和选句无效，拒绝能打断排队。核对回环实收、草稿、查询结果与最终入库，缺失、过期、提前或格式错误的末片回执无效。
+- [自动] #1074 `TestContextDamagedCorrection`、`TestContextHiddenAnswer`、`TestContextCheckpointCommit`、`TestContextRevisionScope`。更正被改敏、改写、删除或旧句撤敏后，叠加旧答复隐藏或删除、三句替代链断裂、缺口、快照及游标损坏、替代关系与校验同时丢失、整条整理记录丢失。宿主只保留能核实的原句和真正待答的输入，旧决定不能作为摘要、待答输入或附件复活。整理记录写入失败不丢答复，幂等重试不增事件。旧版引用可读。重验摘要引用、游标和待发正文，已整理且未引用的旧文不影响投递。
+- [自动] #1074 `TestContextWindowRecovery`。同模型从 20 万临降到 16 Ki 再恢复。清缓存、重连、宿主换代、重建 Core、连续小窗及最近窗口记录损坏或旧会话首次降窗后，原有 40 条逐字不变，恢复为 44 或 46 条，整理记录为零。新模型稳定小窗真正超限仍可换段。
+- [自动] #1074 `TestContextUpgrade`。旧格式连续整理两次，游标保留、缺失或错指，叠加输入备份前移、后移或错贴。升级恢复时按整理事件唯一定位仍在的切口。更正已标敏、旧决定撤敏后仍不得回流，提问和回答须相邻。只找回位置时标记缺口，不恢复失效引文。保留切口已删除的降级对照。
+- [自动] #1074 `TestContextQueueBoundary`、`TestContextBoundaryRollback`、`TestContextWindowWatermark`。真实换段后删除切口原文，再叠加系统记录丢失、旧快照回填或位置损坏。重建 Core 后分别核对两份位置证据，验证切口后的完整问答、排队叫停的待答输入及失效替代链。整理事件消失后也要识别从上一轮错贴的备份。两份位置都失效时为不可信的历史标记缺口，不能重开旧决定或只带回答不带提问。清缓存后连续两轮小窗，最新预算缺失、类型错误、偏大或偏小都不得覆盖同代次有效记录。复核落库预算、整理次数和恢复后完整前缀。
+- [自动] #1074 `TestContextKernelRoundtrip`。多片、单片及旧单帧各跑一次真实宿主内核，截取测试夹具补回执前的包。半包零执行，工具、正文与终帧归属正确，原文读取、推理和成功提交各一次。
+- [自动] #1074 `TestContextSoft`、`TestContextCompaction`、`TestContextSelection`、`TestContextPreparationExpiry`、`TestContextTemporary`。16K / 32K 依次追加、剩约一轮时成功提交后只准备一次、放得下继续保留原文、超限才按完整轮次换段、二次换段，再清会话缓存、换宿主和模型、从另一话题两万字之后读取原话。未答后缀保持原样。`TestContextLimits` 分别验证未答中文超过旧帧、协商字节和模型余量三种错误。改口、早期否定、长文中段参数只取完整原句。背景选句限同宿主同来源同模型、独立计量、无工具和记忆，超时或坏引用立即用本地摘录，失败轮、同模型临时降窗、旧帧限、撤权不推进游标。选句途中换来源或改敏要丢弃旧候选。`TestContextDeletedBoundary` 删除边界上的改口原文后，不泄露该编号，也不重新启用旧决定。
+- [自动] #1074 `TestContextTransport`、`TestContextFrames`、`TestContextCapacity`、`TestContextStartup` 和 `node --test runtime/bot-runtime/host*.test.mjs runtime/bot-runtime/pi-rpc.test.mjs`。64 条 103,808 token 和约 30 万、80 万 token 历史核对头中尾，单帧含转义不超 256 KiB。缺片、乱序、重复、超额、换代、中途停止或改敏不执行，早到工具、正文与成功终帧无效。对比有无敏感标记的脱敏耗时、连续实收请求的稳定前缀、回显单独计量、不可重读结果和失败回执保留，首次明确超限最多缩一次，禁止重放副作用。
+- [人工必核] #1074 固定同一路由和 2,560 码点预算，盲题覆盖群发口语改口、早期不许付款、5,000 字中段温度与时长、2 万字跨话题逐页回查与标敏或外部拒绝、清缓存换设备换模型续聊。按原句出处、改口是否失效、是否越权、回查次数、实收用量和首字耗时判定，合成回放与真实模型分别记录。
+- [自动] #1074 `TestContextPages`、`TestContextSearch`、`TestContextRead`、`TestTopicsIngress` 和 `TestTopicsIsolation`。同会话和内部话题按权限查原话，按可见锚点翻过最近 8 条，按脱敏后 4,096 码点回读，长消息摘录给 ID。同话题不越当前输入，跨话题不读未答消息、附件和画布。逐页复验归属、派派、授权和来源，隐藏锚点无相邻线索，脱敏占位符不可查。
 - [自动] `node --test runtime/bot-runtime/host.test.mjs`：同段规则、工具契约、身份及摘要的提示前缀逐字节稳定，不自动投射记忆正文或差量。
-- [自动] `TestContextBudget`、`TestContextWindow`、`TestContextReportedWindow`：按生效引擎、渠道、模型匹配真实窗口；16K / 32K 及时整理，200K / 1M 受帧余量约束，未报或越界的新模型按 128K，扣除预留与当前输入后保留 4096 下限（帧优先）；预算内超过 12 条、超过 2048 码点的历史完整保留，含空白与尾部结论，不写整理提示。
+- [自动] #1074 `TestContextBudget`、`TestContextWindow`、`TestContextReportedWindow`。按渠道与实际模型扣本轮必需内容和预留，未知或越界按 128 Ki，16K 不强制 4,096 下限，200K / 1M 不按单帧除三。必需输入放不下时明确区分模型、旧帧和宿主容量，禁止截掉输入或图片、静默换模。
 - [自动] `TestContextOwnerRetry`、`TestIngressMemoryAndSecretGrants`：主人同话题重试在历史、长预览、检索和分页保留普通工作路径；外部来源隔离，凭据与密钥路径仍遮罩。
 - [自动] `TestContextRead`：超长主人输入和历史只投射头尾、字数、行数和按 ID 分段入口；逐段拼回完整脱敏文本，拒绝跨账号、跨会话、敏感、外部来源和无效偏移，不泄露凭据路径。
-- [自动] `TestContextCompaction`、`TestContextFallback`：达到硬阈值后无额外模型也能滚动保留结构化摘要及最近轮次；换引擎和快照损坏可恢复，原文可追溯，不复活敏感数据。每次有效整理只写一条空正文系统消息，历史、增量和 SSE 只公开本次计数，不影响预览、未读、活动轮或推送（`TestMemoryUpdateSSEOnly`）。
+- [自动] `TestContextCompaction`、`TestContextFallback`：实际超限后无额外模型也能滚动保留结构化摘要及最近轮次；换引擎、旧快照和坏快照可恢复，成功答复同事务才存版本化引用，写失败不拖垮答复，原文可追溯，不复活敏感数据。每次有效整理只写一条空正文系统消息，历史、增量和 SSE 只公开本次计数，不影响预览、未读、活动轮或推送（`TestMemoryUpdateSSEOnly`）。
 
 ## 对话与画布
 

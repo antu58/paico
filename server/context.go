@@ -3,16 +3,13 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/protocol"
-	"github.com/lib/pq"
 )
 
 // Host v1 has no tokenizer. Reserve room for local rules,
@@ -23,22 +20,8 @@ func contextBudget(contextWindow int, fixed int) int {
 	if window == 0 {
 		window = 128 << 10
 	}
-	// Leave space for the summary and envelope. Large fixed payloads must
-	// not by themselves evict the latest exchange.
-	tokens := max(4096, window-(20<<10)-fixed/2)
-	return max(0, min(tokens, (protocol.MaxHostFrameBytes-(16<<10)-fixed)/3))
-}
-
-func contextTokens(raw []byte) int {
-	// Approximate three ASCII bytes or one CJK character per token. Escaped
-	// syntax and dense punctuation (logs, code) are more expensive than prose.
-	units := len(raw)
-	for _, b := range raw {
-		if b < 128 && b != ' ' && !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9') {
-			units++
-		}
-	}
-	return (units + 2) / 3
+	// The host checks its rendered contracts and identity before inference.
+	return max(0, window-min(20<<10, window/2)-(fixed+1)/2)
 }
 
 // Only direct owner turns receive this context. Keep working paths, not credential locations.
@@ -93,6 +76,7 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 	result := map[string]any{}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, c.Actor.UserID)
+		requireWorkspaceTurn(ctx, t, c)
 		source, _ := c.directInput(ctx, t)
 		require(c.pass().direct && source != "", 403, "context unavailable")
 		// Only grant this message's managed copies. The host opens its pinned
@@ -109,299 +93,75 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 			result = map[string]any{"text_upload": key, "filename": name, "sha256": hash, "offset": offset, "code": "HOST_UPDATE_REQUIRED"}
 			return
 		}
-		args := []any{c.Session, source, welcomeMessageID(c.Actor.UserID), c.Actor.UserID}
-		mask := a.sourceMask(ctx, t, c.Actor.UserID)
-		if i["query"] != nil {
-			query := strings.ToLower(i.str("query"))
-			require(query != "" && !strings.ContainsRune(query, 0) && i["offset"] == nil, 400, "invalid query")
-			rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content`+contextSource+` AND strpos(lower(m.content),$5)>0 ORDER BY m.position DESC`, append(args, query)...)
-			must(err)
-			defer rows.Close()
-			matches := []map[string]any{}
-			for len(matches) < 8 && rows.Next() {
-				var mid, role, text string
-				must(rows.Scan(&mid, &role, &text))
-				text = a.contextText(mask, text)
-				lower := strings.ToLower(text)
-				if pos := strings.Index(lower, query); pos >= 0 {
-					offset := utf8.RuneCountInString(lower[:pos])
-					matches = append(matches, map[string]any{"message_id": mid, "role": role, "offset": offset, "excerpt": textPreview(string([]rune(text)[offset:]), 160)})
-				}
-			}
-			must(rows.Err())
-			result["matches"] = matches
-			return
-		}
-		args = append(args, safeID(i.str("message_id")))
-		var text string
-		err := t.QueryRowContext(ctx, `SELECT m.content`+contextSource+` AND m.id=$5`, args...).Scan(&text)
-		if err == sql.ErrNoRows && c.host != nil && c.host.previousOwner != "" && c.host.live(ctx, t) {
-			err = t.QueryRowContext(ctx, `SELECT v.body`+previousCanvases+` AND m.id=$4`,
-				c.Actor.UserID, c.Session, c.host.previousOwner, i.str("message_id")).Scan(&text)
-			result["untrusted"] = true
-		}
-		mustUnlessNoRows(err)
-		require(err == nil, 403, "context unavailable")
-		// Scrub the entire source first; a range must not expose a credential prefix.
-		body := []rune(a.contextText(mask, text))
-		offset := intField(i, "offset", 0)
-		require(offset >= 0 && offset <= len(body), 400, "invalid offset")
-		end := min(offset+4096, len(body))
-		result["content"] = string(body[offset:end])
-		if end < len(body) {
-			result["next_offset"] = end
-		}
-		if result["untrusted"] == true {
-			return
-		}
-		var prev string
-		err = t.QueryRowContext(ctx, `SELECT m.id`+contextSource+` AND m.position<(SELECT position FROM session_messages WHERE session_id=$1 AND id=$5) ORDER BY m.position DESC LIMIT 1`, args...).Scan(&prev)
-		mustUnlessNoRows(err)
-		if prev != "" {
-			result["previous_message_id"] = prev
-		}
+		result = a.messagePage(ctx, t, c, i, contextSource, []any{c.Session, source, welcomeMessageID(c.Actor.UserID), c.Actor.UserID})
 	})
 	return result
 }
 
-// Deterministic extractive compression needs neither a second model call under
-// the account lock nor a CLI transcript. Persist section references, not quoted
-// text: re-check visibility and redact again on every turn (including restart).
-var contextSections = map[string]*regexp.Regexp{
-	"goals":              regexp.MustCompile(`(?i)需求|目标|希望|请|goal|request`),
-	"progress":           regexp.MustCompile(`(?i)已完成|通过|已实现|进展|completed|done|passed`),
-	"decisions":          regexp.MustCompile(`(?i)决策|决定|结论|采用|选定|decid|decision|conclusion`),
-	"pitfalls_and_fixes": regexp.MustCompile(`(?i)错误|报错|失败|修复|修法|坑|error|failed|fix|workaround`),
-	"active_and_todo":    regexp.MustCompile(`(?i)待办|当前|下一步|进行中|todo|pending|next step|in progress`),
-	"corrections":        regexp.MustCompile(`(?i)纠偏|更正|改口|改为|不是.+而是|correction|instead|actually`),
-	"gaps":               regexp.MustCompile(`(?i)缺口|待确认|未验证|缺少|阻塞|blocked|missing|unverified|unknown`),
-	"constraints":        regexp.MustCompile(`(?i)禁止|不得|必须|红线|约束|限制|must|never|constraint|do not`),
-}
-
-type contextRow struct {
-	id, role, text string
-	unanswered     bool
-	position       int64
-	raw            json.RawMessage
-}
-
-// Consume newest first. Keep specific evidence per section plus an initial
-// request and a recent exchange even when the transcript has no headings.
-type contextEvidence struct {
-	ID   string `json:"message_id"`
-	Role string `json:"role"`
-	Text string `json:"text"`
-}
-
-type contextSummary map[string][]contextEvidence
-
-func (s contextSummary) add(row contextRow) {
-	for name, re := range contextSections {
-		if name == "goals" && row.role != "user" || name != "goals" && len(s[name]) >= 2 {
-			continue
-		}
-		match := re.FindStringIndex(row.text)
-		if match == nil {
-			continue
-		}
-		start := strings.LastIndexByte(row.text[:match[0]], '\n') + 1
-		if match[0]-start > 96 {
-			start = match[0]
-		}
-		line, _, _ := strings.Cut(row.text[start:], "\n")
-		// Preserve both the original goal and the latest change of direction.
-		if len(s[name]) == 2 {
-			s[name] = s[name][:1]
-		}
-		s[name] = append(s[name], contextEvidence{row.id, row.role, textPreview(line, 160)})
+// The caller supplies an already authorized source. Anchors and neighbors
+// resolve inside exactly that source, including after a visibility change.
+func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input, source string, args []any) map[string]any {
+	mask := a.sourceMask(ctx, t, c.Actor.UserID)
+	page := map[string]any{"session_id": args[0], "untrusted": true}
+	denied := topicDenied
+	if source == contextSource {
+		denied = "context unavailable"
 	}
-}
-
-// Prepared only after a successful reply. No database calls, model calls or
-// transcript text in the cache; a missed checkpoint simply leaves the suffix live.
-type contextPlan struct {
-	user, base, through string
-	position            int64
-	ids                 []string
-	count               int
-}
-
-func (a *app) prepareContext(user, session, base string, older []contextRow) {
-	plan := &contextPlan{user: user, base: base, through: older[0].id, position: older[0].position, count: len(older)}
-	selected := contextSummary{}
-	first := ""
-	for _, r := range older {
-		if r.role == "user" {
-			first = r.id
+	if i["query"] != nil {
+		query := strings.ToLower(i.str("query"))
+		require(query != "" && !strings.ContainsRune(query, 0), 400, "invalid query")
+		var before int64
+		if i["before_message_id"] != nil {
+			err := t.QueryRowContext(ctx, `SELECT m.position`+source+` AND m.id=$5`, append(args, i.str("before_message_id"))...).Scan(&before)
+			mustUnlessNoRows(err)
+			require(err == nil, 403, denied)
 		}
-		selected.add(r)
-	}
-	plan.ids = []string{plan.through, first}
-	for _, section := range selected {
-		for _, entry := range section {
-			plan.ids = append(plan.ids, entry.ID)
+		rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content`+source+` AND ($5::bigint=0 OR m.position<$5) ORDER BY m.position DESC`, append(args, before)...)
+		must(err)
+		defer rows.Close()
+		matches := []map[string]any{}
+		for len(matches) < 8 && rows.Next() {
+			var mid, role, text string
+			must(rows.Scan(&mid, &role, &text))
+			text = a.contextText(mask, text)
+			lower := searchFold(text)
+			if pos := strings.Index(lower, query); pos >= 0 {
+				offset := utf8.RuneCountInString(lower[:pos])
+				matches = append(matches, map[string]any{"message_id": mid, "role": role, "offset": offset, "excerpt": textPreview(string([]rune(text)[offset:]), 160)})
+			}
 		}
+		must(rows.Err())
+		page["matches"] = matches
+		if len(matches) == 8 {
+			page["before_message_id"] = matches[7]["message_id"]
+		}
+		return page
 	}
-	a.contextPlans.Store(session, plan)
-	time.AfterFunc(10*time.Minute, func() { a.contextPlans.CompareAndDelete(session, plan) })
-}
-
-func (a *app) ownerContext(ctx context.Context, t *sql.Tx, c callContext, mask sourceMask, budget, percent int) []json.RawMessage {
-	if budget == 0 && c.host == nil {
-		return []json.RawMessage{}
-	}
-	var cursor string
-	var snapshot []byte
+	mid := i.str("message_id")
+	var text, role string
 	var position int64
-	err := t.QueryRowContext(ctx, `SELECT h.id,h.position,m.queue_input->'context_snapshot' FROM session_messages m
- JOIN session_messages h ON h.session_id=m.session_id AND h.id=m.queue_input->>'context_cursor'
- WHERE m.session_id=$1 AND m.role='system' AND m.queue_input ? 'context_compaction' ORDER BY m.position DESC LIMIT 1`, c.Session).Scan(&cursor, &position, &snapshot)
+	err := t.QueryRowContext(ctx, `SELECT m.content,m.role,m.position`+source+` AND m.id=$5`, append(args, mid)...).Scan(&text, &role, &position)
+	if err == sql.ErrNoRows && source == contextSource && c.host != nil && c.host.previousOwner != "" && c.host.live(ctx, t) {
+		err = t.QueryRowContext(ctx, `SELECT v.body`+previousCanvases+` AND m.id=$4`, c.Actor.UserID, c.Session, c.host.previousOwner, mid).Scan(&text)
+		role = "assistant"
+	}
 	mustUnlessNoRows(err)
-	var refs map[string][]string
-	valid := json.Unmarshal(snapshot, &refs) == nil && len(refs) == len(contextSections)
-	var ids []string
-	summary := contextSummary{}
-	for name := range contextSections {
-		summary[name] = []contextEvidence{}
-		entries, ok := refs[name]
-		valid = valid && ok && len(entries) <= 2
-		ids = append(ids, entries...)
+	require(err == nil, 403, denied)
+	body := []rune(a.contextText(mask, text))
+	offset := intField(i, "offset", 0)
+	require(offset >= 0 && offset <= len(body), 400, "invalid offset")
+	end := min(offset+4096, len(body))
+	page["message_id"], page["role"], page["content"] = mid, role, string(body[offset:end])
+	if end < len(body) {
+		page["next_offset"] = end
 	}
-	var prepared int
-	if v, ok := a.contextPlans.LoadAndDelete(c.Session); ok {
-		plan := v.(*contextPlan)
-		if plan.user == c.Actor.UserID && plan.base == cursor {
-			valid = valid || cursor == ""
-			cursor, position, prepared = plan.through, plan.position, plan.count
-			ids = append(ids, plan.ids...)
+	if position > 0 {
+		var prev string
+		err = t.QueryRowContext(ctx, `SELECT m.id`+source+` AND m.position<$5 ORDER BY m.position DESC LIMIT 1`, append(args, position)...).Scan(&prev)
+		mustUnlessNoRows(err)
+		if prev != "" {
+			page["previous_message_id"] = prev
 		}
 	}
-	args := []any{c.Session, c.SourceMessageID, welcomeMessageID(c.Actor.UserID), c.Actor.UserID, position}
-	// The indexed suffix is the only uncompressed pool. Stream old imports rather
-	// than retaining a full session in RAM. A malformed snapshot replays its prefix.
-	query := `SELECT m.id,m.role,m.content,m.position,m.role='user' AND NOT ` + ownerExchangeComplete + contextSource + ` AND m.id<>$2 AND m.position>$5 ORDER BY m.position DESC`
-	rows, err := t.QueryContext(ctx, query, args...)
-	must(err)
-	defer rows.Close()
-	var recent []contextRow
-	var used, keep, count int
-	through := cursor
-	scan := func(rows *sql.Rows) contextRow {
-		var r contextRow
-		must(rows.Scan(&r.id, &r.role, &r.text, &r.position, &r.unanswered))
-		r.text = a.contextText(mask, r.text)
-		return r
-	}
-	var first, latest contextRow
-	fold := func(r contextRow) {
-		if latest.id == "" {
-			latest = r
-		}
-		if r.role == "user" {
-			first = r
-		}
-		summary.add(r)
-	}
-	// Pin the unanswered owner suffix until a complete exchange. It must
-	// never be abbreviated or moved behind a compaction cursor.
-	pin := c.host != nil
-	for rows.Next() {
-		r := scan(rows)
-		if pin && r.role == "user" && !r.unanswered {
-			c.host.previousOwner = r.id
-			pin = false
-		}
-		if count > 0 {
-			fold(r)
-			count++
-			continue
-		}
-		body := r.text
-		if pin && r.unanswered {
-			c.host.pendingInputs = append(c.host.pendingInputs, r.id)
-		} else {
-			body = contextPreview(r.id, r.text)
-		}
-		r.raw = mustJSON(map[string]string{"role": r.role, "content": body})
-		used += contextTokens(r.raw) + 8
-		recent = append(recent, r)
-		// Keep the latest message and aim for at least two exchanges.
-		// Hysteresis leaves room for the next turn without another event.
-		if pin && r.unanswered && used > budget {
-			c.host.inputOverflow = true
-			return nil
-		}
-		if pin || len(recent) == 1 || used <= budget*2/5 || len(recent) <= 4 && used <= budget*2/3 {
-			keep = len(recent)
-		}
-		if used*100 < budget*percent || len(recent) == keep {
-			continue
-		}
-		through = recent[keep].id
-		count = len(recent) - keep
-		for _, old := range recent[keep:] {
-			fold(old)
-		}
-		recent = recent[:keep]
-	}
-	must(rows.Err())
-	if c.host != nil && count == 0 && used*100 >= budget*60 && keep < len(recent) {
-		older := slices.Clone(recent[keep:])
-		c.host.prepareContext = func() { a.prepareContext(c.Actor.UserID, c.Session, cursor, older) }
-	}
-	count += prepared
-	if cursor != "" {
-		q := `SELECT m.id,m.role,m.content,m.position,false` + contextSource + ` AND m.position<=$5`
-		if valid {
-			q += ` AND m.id=ANY($6)`
-			args = append(args, pq.Array(ids))
-		}
-		prior, e := t.QueryContext(ctx, q+` ORDER BY m.position DESC`, args...)
-		must(e)
-		defer prior.Close()
-		for prior.Next() {
-			fold(scan(prior))
-		}
-		must(prior.Err())
-	}
-	out := make([]json.RawMessage, 0, len(recent)+1)
-	if through != "" {
-		for name, r := range map[string]contextRow{"goals": first, "active_and_todo": latest} {
-			if len(summary[name]) == 0 && r.id != "" {
-				summary[name] = append(summary[name], contextEvidence{r.id, r.role, textPreview(r.text, 160)})
-			}
-		}
-		out = append(out, mustJSON(map[string]any{"role": "summary", "sections": summary, "source": map[string]string{"tool": "context.read", "message_id": through}}))
-		if count > 0 {
-			refs = map[string][]string{}
-			for name, entries := range summary {
-				refs[name] = make([]string, 0, len(entries))
-				for _, entry := range entries {
-					refs[name] = append(refs[name], entry.ID)
-				}
-			}
-			recordContext(ctx, t, c, through, count, refs)
-		}
-	}
-	slices.Reverse(recent)
-	for _, r := range recent {
-		out = append(out, r.raw)
-	}
-	return out
-}
-
-func recordContext(ctx context.Context, t *sql.Tx, c callContext, through string, count int, refs map[string][]string) {
-	key := digest("context:" + c.Session + ":" + through)[:32]
-	payload := mustJSON(map[string]any{"context_cursor": through, "context_snapshot": refs, "context_compaction": map[string]int{"summarized_messages": count}})
-	exec(ctx, t, `SAVEPOINT compact`)
-	_, err := t.ExecContext(ctx, `INSERT INTO session_messages(id,session_id,role,content,created_at,engine_switch,queue_input)
- VALUES($1,$2,'system','',clock_timestamp(),'null',$3) ON CONFLICT DO NOTHING`, key, c.Session, payload)
-	if err == nil {
-		_, err = t.ExecContext(ctx, `UPDATE event_outbox e SET payload=e.payload || jsonb_build_object('created_at',m.created_at,'context_compaction',m.queue_input->'context_compaction')
- FROM session_messages m WHERE m.id=$1 AND e.user_id=$2 AND e.transaction_id=pg_current_xact_id() AND e.type='message.created' AND e.resource_id=m.id`, key, c.Actor.UserID)
-	}
-	if err != nil {
-		exec(ctx, t, `ROLLBACK TO compact`)
-	}
-	exec(ctx, t, `RELEASE compact`)
+	return page
 }

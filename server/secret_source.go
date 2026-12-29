@@ -66,9 +66,11 @@ func (tags sourceTags) match(key []byte, text string) string {
 	mac := hmac.New(sha256.New, key)
 	var hash [sha256.Size]byte
 	var encoded [sha256.Size * 2]byte
+	var prefix [6]byte
 	for i := 0; i+6 <= len(text); i++ {
 		mac.Reset()
-		mac.Write([]byte(text[i : i+6]))
+		copy(prefix[:], text[i:i+6])
+		mac.Write(prefix[:])
 		hex.Encode(encoded[:], mac.Sum(hash[:0]))
 		for _, tag := range tags[string(encoded[:])] {
 			if tag.Size >= 6 && tag.Size <= len(text)-i && sourceTag(key, text[i:i+tag.Size]).Full == tag.Full {

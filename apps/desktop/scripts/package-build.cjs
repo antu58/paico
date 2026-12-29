@@ -41,7 +41,7 @@ function bundleHost(resources, windows = false, nodeSource = process.execPath) {
   copyFileSync(join(root, "runtime/bot-runtime/actions/catalog.json"), join(dir, "actions/catalog.json"));
   const entry = join(dir, "host.mjs");
   copyFileSync(join(root, "runtime/bot-runtime/host.mjs"), entry);
-  copyFileSync(join(root, "runtime/bot-runtime/public.mjs"), join(dir, "public.mjs"));
+  for (const file of ["public.mjs", "host-context.mjs"]) copyFileSync(join(root, "runtime/bot-runtime", file), join(dir, file));
   const runtime = join(root, "runtime/bot-runtime");
   npm(["ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"], runtime);
   execFileSync(process.execPath, ["bundle-web.mjs", join(dir, "web")], { cwd: runtime, windowsHide: true });

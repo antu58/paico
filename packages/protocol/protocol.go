@@ -633,4 +633,5 @@ type Message struct {
 	Rows               uint16                   `json:"rows,omitempty"`
 	Cols               uint16                   `json:"cols,omitempty"`
 	Error              string                   `json:"error,omitempty"`
+	ContextReceipt     string                   `json:"context_receipt,omitempty"` // Last turn.context only, echoed by that turn.
 }

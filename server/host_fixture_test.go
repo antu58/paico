@@ -87,7 +87,7 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 	done := make(chan struct{})
 	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(done)
-		a.nodeSocket(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
+		a.nodeSocket(fixtureUpgrade{w}, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
 	})))
 	t.Cleanup(srv.Close)
 	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1)+"/ws/node", nil)
@@ -104,9 +104,15 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 	}
 	must(ws.SetReadDeadline(time.Time{}))
 	var sendMu sync.Mutex
+	// Like the kernel, the peer can echo a receipt only after reading the last fragment.
+	var receipts sync.Map
 	send := func(m protocol.Message) error {
 		sendMu.Lock()
 		defer sendMu.Unlock()
+		if m.ContextReceipt == "" {
+			v, _ := receipts.Load(m.RequestID)
+			m.ContextReceipt, _ = v.(string)
+		}
 		return (host.Socket{Conn: ws}).WriteJSON(m)
 	}
 	go func() {
@@ -129,7 +135,10 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 			if ws.ReadJSON(&m) != nil {
 				return
 			}
-			if v, ok := hostObservers.Load(a); ok && (m.Type == "dispatch" && m.Job != nil && len(m.Job.Images) > 0 || m.Type == protocol.TurnStart || m.Type == protocol.HostToolResult || m.Type == protocol.TurnCommitted || m.Type == protocol.UpkeepResult) {
+			if m.Type == protocol.TurnContext && m.ContextReceipt != "" {
+				receipts.Store(m.RequestID, m.ContextReceipt)
+			}
+			if v, ok := hostObservers.Load(a); ok && (m.Type == "dispatch" && m.Job != nil && len(m.Job.Images) > 0 || m.Type == protocol.TurnStart || m.Type == protocol.TurnContext || m.Type == protocol.HostToolResult || m.Type == protocol.TurnCommitted || m.Type == protocol.UpkeepResult) {
 				v.(chan hostPacket) <- hostPacket{m, send}
 			}
 			var reply protocol.Message
@@ -171,7 +180,9 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 				}
 				continue
 			case protocol.TurnOffer:
-				reply = hostEnvelope(protocol.TurnReady, m, protocol.TurnReadyPayload{OK: true})
+				size, _ := contextLimits.Load(a)
+				limit, _ := size.(int)
+				reply = hostEnvelope(protocol.TurnReady, m, protocol.TurnReadyPayload{OK: true, MaxContextBytes: limit})
 			default:
 				continue
 			}
@@ -222,7 +233,7 @@ func (a *app) startTestCard(t *testing.T, j *collaborationJob) (protocol.TurnSta
 	}
 }
 
-var hostObservers sync.Map
+var hostObservers, contextLimits sync.Map
 
 type hostPacket struct {
 	protocol.Message

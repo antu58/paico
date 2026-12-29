@@ -27,9 +27,14 @@ type ModelResolution struct {
 	Source            string `json:"source"`
 }
 
+const (
+	MinContextWindow = 4096
+	MaxContextWindow = 16 << 20
+)
+
 // Unknown or implausible token counts are equivalent to an omitted window.
 func CleanContextWindow(n int) int {
-	if n < 4096 || n > 16<<20 {
+	if n < MinContextWindow || n > MaxContextWindow {
 		return 0
 	}
 	return n

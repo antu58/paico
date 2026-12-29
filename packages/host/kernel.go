@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"os"
@@ -24,35 +23,40 @@ import (
 )
 
 type RuntimeFailure struct {
-	Code        string                   `json:"code"`
-	Stage       string                   `json:"stage"`
-	ExitCode    *int                     `json:"exit_code"`
-	ToolKind    string                   `json:"tool_kind"`
-	Diagnostics *protocol.CLIDiagnostics `json:"diagnostics"`
+	HistoryTokens int                      `json:"history_tokens,omitempty"`
+	Code          string                   `json:"code"`
+	Stage         string                   `json:"stage"`
+	ExitCode      *int                     `json:"exit_code"`
+	ToolKind      string                   `json:"tool_kind"`
+	Diagnostics   *protocol.CLIDiagnostics `json:"diagnostics"`
 }
 
 func (f RuntimeFailure) Error() string { return f.Code }
 
 // Run receives no socket, account credential, executable name or Worker capability.
 type Runtime struct {
-	Web            *WebTools
-	Search         func(context.Context, protocol.TurnEngine, protocol.ToolCallPayload) protocol.ToolResultPayload
-	Invalidate     func(bot, session string)
-	ContainsSecret func(string) bool
-	Ready          func(protocol.TurnEngine) bool
-	Run            func(context.Context, protocol.TurnStartPayload, string, *protocol.TokenUsage, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error)
+	MaxContextBytes int
+	Web             *WebTools
+	Search          func(context.Context, protocol.TurnEngine, protocol.ToolCallPayload) protocol.ToolResultPayload
+	Invalidate      func(bot, session string)
+	ContainsSecret  func(string) bool
+	Ready           func(protocol.TurnEngine) bool
+	Run             func(context.Context, protocol.TurnStartPayload, string, *protocol.TokenUsage, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error)
 }
 type reservation struct {
 	frame protocol.Message
 	offer protocol.TurnOfferPayload
 }
 type localTurn struct {
-	memory   *memoryTurn
-	ctx      context.Context
-	frame    protocol.Message
-	cancel   context.CancelFunc
-	tool     chan protocol.ToolResultPayload
-	finished bool
+	body        *contextBody
+	contextSize int
+	isolated    bool
+	memory      *memoryTurn
+	ctx         context.Context
+	frame       protocol.Message
+	cancel      context.CancelFunc
+	tool        chan protocol.ToolResultPayload
+	finished    bool
 }
 type Kernel struct {
 	ctx              context.Context
@@ -132,6 +136,8 @@ func (k *Kernel) Close() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.invalidate("", "")
+	clear(k.turns)
+	clear(k.offers)
 	for _, p := range k.stores {
 		p.close()
 	}
@@ -148,7 +154,7 @@ func (k *Kernel) reply(m protocol.Message, kind string, v any) error {
 	if err != nil {
 		return err
 	}
-	frame := protocol.Message{Type: kind, RequestID: m.RequestID, ConnectionID: k.generation, BotID: m.BotID, HostEpoch: m.HostEpoch, SessionID: m.SessionID, TurnID: m.TurnID, Payload: payload}
+	frame := protocol.Message{Type: kind, RequestID: m.RequestID, ContextReceipt: m.ContextReceipt, ConnectionID: k.generation, BotID: m.BotID, HostEpoch: m.HostEpoch, SessionID: m.SessionID, TurnID: m.TurnID, Payload: payload}
 	if !frame.FitsHostFrame() {
 		return errHostFrameTooLarge
 	}
@@ -247,7 +253,7 @@ func (k *Kernel) invalidate(bot, session string) {
 }
 func (k *Kernel) Handle(m protocol.Message) bool {
 	switch m.Type {
-	case protocol.HostInvalidate, protocol.HostSync, protocol.PaiSetup, protocol.PaiPrepare, protocol.TurnOffer, protocol.TurnStart, protocol.TurnCancel, protocol.HostToolResult, protocol.TurnCommitted, protocol.UpkeepResult:
+	case protocol.HostInvalidate, protocol.HostSync, protocol.PaiSetup, protocol.PaiPrepare, protocol.TurnOffer, protocol.TurnStart, protocol.TurnContext, protocol.TurnCancel, protocol.HostToolResult, protocol.TurnCommitted, protocol.UpkeepResult:
 	default:
 		return false
 	}
@@ -261,6 +267,11 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 	}
 	if m.Type == protocol.HostInvalidate {
 		k.invalidate(m.BotID, m.SessionID)
+		for _, t := range k.turns {
+			if t.body != nil && (m.BotID == "" || m.BotID == t.frame.BotID) && (m.SessionID == "" || m.SessionID == t.frame.SessionID) {
+				k.rejectBody(t, protocol.CodeHostChanged)
+			}
+		}
 		return true
 	}
 	if m.Type == protocol.HostSync {
@@ -324,6 +335,9 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			k.stopNight(m.BotID)
 		}
 		answer := protocol.TurnReadyPayload{OK: valid}
+		if valid {
+			answer.MaxContextBytes = k.contextLimit()
+		}
 		if !valid {
 			answer.Code = protocol.CodeHostAgentUnavailable
 		}
@@ -341,68 +355,44 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		}
 		ctx, cancel := context.WithDeadline(k.ctx, data.ExpiresAt)
 		t := &localTurn{ctx: ctx, frame: m, cancel: cancel, tool: make(chan protocol.ToolResultPayload, 1)}
-		data.BotID, data.SessionID = m.BotID, m.SessionID
-		data.MemoryRules, data.Soul = "", ""
-		if isolatedQuestion(data.Origin) {
-			data.MemoryMode, data.AllowedTools = "", []string{}
-			for _, raw := range data.History {
-				var msg struct{ Content string }
-				if json.Unmarshal(raw, &msg) != nil || !p.safe(msg.Content) {
-					cancel()
-					k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: "RUNTIME_FAILED", Stage: "setup"}, "")
-					return true
-				}
-			}
-		} else if data.MemoryMode == "read_only" || data.MemoryMode == "read_write" {
-			var err error
-			// Retain the local privacy guard and edit fence. Conversation prompts pull facts through memory.
-			t.memory, _, err = p.beginMemory(m.TurnID, data.MessageID, nil)
-			if err != nil {
-				cancel()
-				k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable, Stage: "setup"}, "")
-				return true
-			}
-			if role, e := p.load(soul); e == nil && p.safe(role) {
-				data.Soul = role
-				t.memory.observe(role)
-				// A generated SOUL contains the display summary when no persona was set.
-				var profile map[string]json.RawMessage
-				var summary string
-				if strings.HasPrefix(role, "# ") && json.Unmarshal(data.Profile, &profile) == nil &&
-					json.Unmarshal(profile["summary"], &summary) == nil && summary != "" && strings.HasSuffix(role, "\n"+summary+"\n") {
-					delete(profile, "summary")
-					data.Profile = marshal(profile)
-				}
-			}
-			var in struct {
-				Message string
-				Canvas  json.RawMessage `json:"untrusted_canvas_states"`
-			}
-			if json.Unmarshal(data.Input, &in) != nil || in.Canvas != nil || !p.safe(in.Message) {
-				data.MemoryMode = "read_only"
-			}
-		}
-		memoryTools(&data)
-		if t.memory != nil && len(t.memory.known) > 0 && slices.Contains(data.AllowedTools, "read_memory_index") {
-			data.MemoryRules += fmt.Sprintf("已有长期记忆。memory {} 索引含 %d 条。写作改稿包含内部查阅，须核对未重申的格式偏好，明确禁查除外。零匹配不算核对。本轮只覆盖冲突部分。", len(t.memory.known))
-		}
+		t.frame.Payload = nil
+		t.isolated = protocol.IsolatedQuestion(data.Origin)
 		k.turns[m.TurnID] = t
 		context.AfterFunc(ctx, func() {
 			k.mu.Lock()
 			defer k.mu.Unlock()
 			if k.turns[m.TurnID] == t {
-				k.invalidate(m.BotID, m.SessionID)
+				if t.body != nil && k.ctx.Err() == nil {
+					k.rejectBody(t, protocol.CodeHostTimeout)
+					return
+				}
+				if !t.isolated {
+					k.invalidate(m.BotID, m.SessionID)
+				}
 				delete(k.turns, m.TurnID)
 			}
 		})
-		k.wg.Go(func() { k.run(ctx, t, data) })
+		if data.BodyFollows {
+			if k.contextLimit() == 0 || !k.hasContextRoom(t, 0) {
+				k.rejectBody(t, protocol.CodeHostContextCapacity)
+				return true
+			}
+			t.body = &contextBody{engine: data.TurnEngine, origin: data.Origin, expires: data.ExpiresAt}
+		} else {
+			k.startRuntime(t, p, data)
+		}
 	default:
 		t := k.turns[m.TurnID]
 		if t == nil || !sameTurn(m, t.frame) {
 			return true
 		}
 		switch m.Type {
+		case protocol.TurnContext:
+			k.acceptContext(t, p, m)
 		case protocol.HostToolResult:
+			if t.body != nil {
+				return true
+			}
 			var v protocol.ToolResultPayload
 			if json.Unmarshal(m.Payload, &v) == nil {
 				select {
@@ -417,7 +407,9 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			}
 			k.commit(m, t, v)
 		case protocol.TurnCancel:
-			k.invalidate(m.BotID, m.SessionID)
+			if !t.isolated && t.body == nil {
+				k.invalidate(m.BotID, m.SessionID)
+			}
 			t.cancel()
 			delete(k.turns, m.TurnID)
 		}
@@ -520,8 +512,57 @@ func validCanvasInput(d protocol.TurnStartPayload) bool {
 	return true
 }
 
-func isolatedQuestion(origin string) bool {
-	return origin == protocol.SessionTitleOrigin
+func (k *Kernel) startRuntime(t *localTurn, p *primary, data protocol.TurnStartPayload) {
+	m := t.frame
+	data.BotID, data.SessionID = m.BotID, m.SessionID
+	data.MemoryRules, data.Soul, data.MemoryCount = "", "", 0
+	if protocol.IsolatedQuestion(data.Origin) {
+		data.MemoryMode, data.AllowedTools = "", []string{}
+		for _, raw := range data.History {
+			var msg struct{ Content string }
+			if json.Unmarshal(raw, &msg) != nil || !p.safe(msg.Content) {
+				t.cancel()
+				delete(k.turns, m.TurnID)
+				k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: "RUNTIME_FAILED", Stage: "setup"}, "")
+				return
+			}
+		}
+	} else if data.MemoryMode == "read_only" || data.MemoryMode == "read_write" {
+		var err error
+		// Retain the local privacy guard and edit fence. Conversation prompts pull facts through memory.
+		t.memory, _, err = p.beginMemory(m.TurnID, data.MessageID, nil)
+		if err != nil {
+			t.cancel()
+			delete(k.turns, m.TurnID)
+			k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable, Stage: "setup"}, "")
+			return
+		}
+		if role, e := p.load(soul); e == nil && p.safe(role) {
+			data.Soul = role
+			t.memory.observe(role)
+			// A generated SOUL contains the display summary when no persona was set.
+			var profile map[string]json.RawMessage
+			var summary string
+			if strings.HasPrefix(role, "# ") && json.Unmarshal(data.Profile, &profile) == nil &&
+				json.Unmarshal(profile["summary"], &summary) == nil && summary != "" && strings.HasSuffix(role, "\n"+summary+"\n") {
+				delete(profile, "summary")
+				data.Profile = marshal(profile)
+			}
+		}
+		var in struct {
+			Message string
+			Canvas  json.RawMessage `json:"untrusted_canvas_states"`
+		}
+		if json.Unmarshal(data.Input, &in) != nil || in.Canvas != nil || !p.safe(in.Message) {
+			data.MemoryMode = "read_only"
+		}
+	}
+	memoryTools(&data)
+	if t.memory != nil && slices.Contains(data.AllowedTools, "read_memory_index") {
+		data.MemoryCount = len(t.memory.known)
+		data.MemoryRules += "若已有长期记忆，memory {} 提供索引。写作改稿包含内部查阅，须核对未重申的格式偏好，明确禁查除外。零匹配不算核对。本轮只覆盖冲突部分。"
+	}
+	k.wg.Go(func() { k.run(t.ctx, t, data) })
 }
 
 type discoveryKey struct{}
@@ -568,6 +609,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	}
 	m := t.frame
 	var seq int64
+	var invoked bool
 	var saved []protocol.Credential
 	var filter *devicesecrets.Matcher
 	defer func() {
@@ -586,7 +628,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	stream := func(text string) {
 		// After a secret save even two innocent-looking fragments could
 		// combine to reveal the value. Wait for the filtered final answer.
-		if isolatedQuestion(d.Origin) || len(saved) != 0 || ctx.Err() != nil || text == previous || unsafe(text, false) {
+		if protocol.IsolatedQuestion(d.Origin) || len(saved) != 0 || ctx.Err() != nil || text == previous || unsafe(text, false) {
 			return
 		}
 		seq++
@@ -617,10 +659,12 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		_ = k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, StepID: op, Tool: name, Status: status})
 	}
 	ctx = context.WithValue(ctx, discoveryKey{}, func(op string) {
+		invoked = true
 		activity(op, "find_actions", "running")
 		activity(op, "find_actions", "succeeded")
 	})
 	tool := func(v protocol.ToolCallPayload) (out protocol.ToolResultPayload, err error) {
+		invoked = true
 		if committed != nil || !slices.Contains(d.AllowedTools, v.Tool) || ctx.Err() != nil {
 			return out, os.ErrPermission
 		}
@@ -776,6 +820,9 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			end.Code = "MODEL_TIMEOUT"
 		case errors.As(err, &f):
 			end.Code, end.Stage, end.ExitCode, end.Diagnostics = f.Code, f.Stage, f.ExitCode, f.Diagnostics
+			if f.Code == "CLI_INPUT_TOO_LARGE" && f.HistoryTokens > 0 && d.Origin == "owner_workbench" && seq == 0 && !invoked && !usage.Valid() {
+				end.HistoryTokens = f.HistoryTokens
+			}
 		case err == nil && ctx.Err() == nil:
 			end.Code = "EMPTY_REPLY"
 		}

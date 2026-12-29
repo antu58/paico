@@ -37,7 +37,7 @@ func roundTripHost(t *testing.T, raw []byte, v any) {
 func TestHostV1Frames(t *testing.T) {
 	payloads := map[string]any{
 		HostSync: HostSyncPayload{}, HostState: HostStatePayload{}, PaiPrepare: PaiPreparePayload{}, PaiPrepared: PaiPreparedPayload{},
-		TurnOffer: TurnOfferPayload{}, TurnReady: TurnReadyPayload{}, TurnStart: TurnStartPayload{}, TurnCancel: TurnCancelPayload{}, TurnStream: TurnStreamPayload{}, TurnFinish: TurnFinishPayload{}, TurnCommitted: TurnCommittedPayload{},
+		TurnOffer: TurnOfferPayload{}, TurnReady: TurnReadyPayload{}, TurnStart: TurnStartPayload{}, TurnContext: TurnContextPayload{}, TurnCancel: TurnCancelPayload{}, TurnStream: TurnStreamPayload{}, TurnFinish: TurnFinishPayload{}, TurnCommitted: TurnCommittedPayload{},
 		HostToolCall: ToolCallPayload{}, HostToolResult: ToolResultPayload{}, MemoryChanged: MemoryChangedPayload{}, UpkeepContext: UpkeepContextPayload{}, UpkeepResult: UpkeepResultPayload{},
 	}
 	var frames []json.RawMessage
@@ -191,6 +191,32 @@ func TestHostV1SSE(t *testing.T) {
 	for _, event := range strings.Fields("node.registered node.updated node.deleted node.agent.updated bot.created bot.updated bot.deleted profile.updated chat.stream.start chat.stream.delta chat.stream.snapshot chat.stream.end message.created") {
 		if !seen[event] {
 			t.Fatal(event)
+		}
+	}
+}
+
+func TestContextParts(t *testing.T) {
+	for _, text := range []string{strings.Repeat("\"\\", 80000), strings.Repeat("甲🙂<>&", 30000)} {
+		body, err := json.Marshal(TurnStartPayload{History: []json.RawMessage{}, Soul: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var joined bytes.Buffer
+		for part := range ContextParts(body) {
+			encoded, err := json.Marshal(part)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := Message{Type: TurnContext, ConnectionID: strings.Repeat("a", 32), RequestID: strings.Repeat("b", 32), BotID: strings.Repeat("c", 32), HostEpoch: 1, SessionID: strings.Repeat("d", 32), TurnID: strings.Repeat("e", 32), Payload: encoded}
+			wire, err := json.Marshal(m)
+			var decoded TurnContextPayload
+			if err != nil || len(wire)+1 > MaxHostFrameBytes || json.Unmarshal(encoded, &decoded) != nil || decoded.Offset != joined.Len() || decoded.Total != len(body) {
+				t.Fatal("invalid wire size or offset")
+			}
+			joined.WriteString(decoded.Text)
+		}
+		if !bytes.Equal(joined.Bytes(), body) {
+			t.Fatal("split code point or lost data")
 		}
 	}
 }

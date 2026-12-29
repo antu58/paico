@@ -59,38 +59,50 @@ func (a *app) proposeTopic(ctx context.Context, t *sql.Tx, c callContext, source
 // Redact before truncation so a window cannot expose a credential prefix.
 const topicHistory = ` FROM session_messages m JOIN session_messages origin ON origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)
  WHERE m.session_id=s.id AND ` + historyMessage + ` AND (` + ownerHistory + ` OR m.role='assistant' AND m.queue_input ?| array['topic_context','topic_message'])
- AND length(m.content) BETWEEN 1 AND 16384`
+ AND m.content<>''`
 
-func (a *app) topicExcerpts(ctx context.Context, t *sql.Tx, user, session string) []json.RawMessage {
-	raw := many(ctx, t, `SELECT m.role,m.content FROM bot_sessions s JOIN LATERAL (SELECT m.role,m.content,m.position`+topicHistory+` ORDER BY m.position DESC LIMIT 6) m ON true WHERE s.user_id=$1 AND s.id=$2 ORDER BY m.position`, user, session)
-	var rows []struct{ Role, Content string }
-	must(json.Unmarshal(raw, &rows))
-	mask := a.sourceMask(ctx, t, user)
-	result := make([]json.RawMessage, 0, len(rows))
-	for _, row := range rows {
-		result = append(result, mustJSON(map[string]string{"role": row.Role, "content": textPreview(a.searchRedact(mask.text(row.Content)), 512)}))
+const topicPage = ` FROM bot_sessions s JOIN LATERAL (SELECT m.id,m.role,m.content,m.position` + topicHistory + `
+ AND ($2='' OR m.position<(SELECT position FROM session_messages WHERE session_id=$1 AND id=$2))) m ON true
+ WHERE s.id=$1 AND s.bot_id=$3 AND s.user_id=$4`
+
+func (a *app) readTopic(ctx context.Context, t *sql.Tx, c callContext, i input, session, source, bot string) map[string]any {
+	if c.Session != session {
+		source = ""
 	}
-	return result
+	args := []any{session, source, bot, c.Actor.UserID}
+	if i["query"] != nil || i["message_id"] != nil {
+		return a.messagePage(ctx, t, c, i, topicPage, args)
+	}
+	raw := many(ctx, t, `SELECT * FROM (SELECT m.id,m.role,m.content,m.position`+topicPage+` ORDER BY m.position DESC LIMIT 6) recent ORDER BY position`, args...)
+	var rows []struct{ ID, Role, Content string }
+	must(json.Unmarshal(raw, &rows))
+	mask := a.sourceMask(ctx, t, c.Actor.UserID)
+	items := make([]map[string]string, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, map[string]string{"message_id": r.ID, "role": r.Role, "content": textPreview(a.contextText(mask, r.Content), 512)})
+	}
+	return map[string]any{"session_id": session, "items": items, "untrusted": true}
 }
 
-func (a *app) topicDirectory(ctx context.Context, t *sql.Tx, p actor, bot, title string, offset int, sending bool) []map[string]any {
+func (a *app) topicDirectory(ctx context.Context, t *sql.Tx, p actor, bot, title string, offset int, sending bool, session, source string) []map[string]any {
 	a.mainSession(ctx, t, p, bot)
 	match := "strpos(lower(s.title),lower($3))>0"
 	if sending {
 		match = "NOT s.is_main AND s.closed_at IS NULL AND lower(s.title)=lower($3)"
 	}
+	const allowed = topicHistory + ` AND (m.session_id<>$5 OR m.position<(SELECT position FROM session_messages WHERE session_id=$5 AND id=$6))`
 	raw := many(ctx, t, `SELECT s.id AS session_id,s.title,s.is_main,`+topicState+`,
- (SELECT m.content`+topicHistory+` AND m.role='user' ORDER BY m.position DESC LIMIT 1) AS question,
- (SELECT m.content`+topicHistory+` AND m.role='assistant' ORDER BY m.position DESC LIMIT 1) AS answer
+ (SELECT m.content`+allowed+` AND m.role='user' ORDER BY m.position DESC LIMIT 1) AS question,
+ (SELECT m.content`+allowed+` AND m.role='assistant' ORDER BY m.position DESC LIMIT 1) AS answer
  FROM bot_sessions s WHERE s.user_id=$1 AND s.bot_id=$2 AND `+internalTopic+` AND `+match+`
- ORDER BY s.is_main DESC,s.last_message_at DESC,s.id LIMIT 12 OFFSET $4`, p.UserID, bot, title, offset)
+ ORDER BY s.is_main DESC,s.last_message_at DESC,s.id LIMIT 12 OFFSET $4`, p.UserID, bot, title, offset, session, source)
 	var items []map[string]any
 	must(json.Unmarshal(raw, &items))
 	mask := a.sourceMask(ctx, t, p.UserID)
 	for _, item := range items {
 		for _, key := range []string{"title", "question", "answer"} {
 			if s, ok := item[key].(string); ok {
-				item[key] = textPreview(a.searchRedact(mask.text(s)), 120)
+				item[key] = textPreview(a.contextText(mask, s), 120)
 			}
 		}
 	}
@@ -128,7 +140,7 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 			if i["offset"] != nil {
 				must(json.Unmarshal(i["offset"], &offset))
 			}
-			rows := a.topicDirectory(ctx, t, p, firstConfigured(bot, c.Bot), title, offset, tool == "send_topic")
+			rows := a.topicDirectory(ctx, t, p, firstConfigured(bot, c.Bot), title, offset, tool == "send_topic", c.Session, source)
 			if tool == "list_topics" {
 				result = map[string]any{"items": rows}
 				return
@@ -142,7 +154,7 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 		target := topicBot(ctx, t, p, key)
 		require(bot == "" || target == bot, 403, topicDenied)
 		if tool == "read_topic" {
-			result = map[string]any{"session_id": key, "items": a.topicExcerpts(ctx, t, p.UserID, key)}
+			result = a.readTopic(ctx, t, c, i, key, source, target)
 			return
 		}
 		require(key != c.Session && exists(ctx, t, `SELECT FROM bot_sessions WHERE id=$1 AND NOT is_main AND closed_at IS NULL`, key), 409, "TOPIC_UNAVAILABLE: select a different active topic")
