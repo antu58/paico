@@ -213,6 +213,43 @@ class MessageResourceUiTest {
         shot("zoom-closed")
     }
 
+    @Test fun markdownImage() {
+        val png = java.io.ByteArrayOutputStream().also { out ->
+            Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(0xff1c8799.toInt())
+                compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+        }.toByteArray()
+        val path = "/api/v1/attachments/photo/content"
+        val photo = Attachment("photo", "photo.png", "image/png", png.size.toLong(), "image", path)
+        val rows = listOf(Message("user", "Photo", "first", attachments = listOf(photo)).wire(),
+            Message("assistant", "Before ![QA sample]($path) after", "reply").wire())
+        val fixture = PreviewEndpoint(dark)
+        start(object : Endpoint by fixture {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path.substringBefore('?') == "/api/v1/sessions/s-1/messages") return json("items" to rows)
+                return fixture.request(path, method, body).also {
+                    if (path.substringBefore('?') == "/api/v1/workspace") it.asJsonObject.rows("sessions")
+                        .first { row -> row.str("id") == "s-1" }.add("messages", gson.toJsonTree(rows))
+                }
+            }
+            override suspend fun attachmentContent(path: String): ByteArray {
+                check(path == photo.content_url)
+                return png
+            }
+        }, dark)
+        waitFor("chat-markdown-image")
+        val image = tag("chat-markdown-image")
+        val bounds = image.fetchSemanticsNode().boundsInWindow
+        assertEquals(2f, bounds.width / bounds.height, .05f)
+        shot("markdown-image")
+        image.performTouchInput { click() }
+        waitFor("resource-zoom")
+        shot("markdown-image-full")
+        androidx.test.espresso.Espresso.pressBack()
+        image.assertIsDisplayed()
+    }
+
     @Test fun fileReaders() {
         val doc = android.graphics.pdf.PdfDocument()
         val pdf = try {
@@ -240,8 +277,15 @@ class MessageResourceUiTest {
         tag("preview-bin").assertDoesNotExist()
         tag("resource-files-res").performScrollTo()
         shot("files")
-        tag("composer-input").performTextReplacement("Draft")
-        tag("preview-md").performScrollTo().performClick()
+        tag("composer-input").performTouchInput { click() }.performTextReplacement("Draft")
+        compose.waitForChatKeyboard()
+        val link = tag("preview-md").performScrollTo()
+        val node = link.fetchSemanticsNode()
+        val bounds = node.boundsInWindow
+        assertTrue(node.positionInRoot.y >= tag("chat-pane").fetchSemanticsNode().boundsInRoot.top - 1)
+        assertEquals(node.size.height.toFloat(), bounds.height, 1f)
+        assertFalse(tag("session-tab-s-1").fetchSemanticsNode().boundsInWindow.contains(bounds.center))
+        link.performTouchInput { click() }
         waitFor("file-markdown")
         compose.onNodeWithText("Report").assertIsDisplayed()
         shot("markdown")

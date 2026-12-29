@@ -86,7 +86,7 @@ class TransferSettingsUiTest {
             check.performClick()
             compose.onNodeWithText(model.t("已是最新版本", "Up to date")).assertIsDisplayed()
             captureUxScreenshot("update-current-$lang")
-            var betaBuild = 11
+            var betaBuild = BuildConfig.VERSION_CODE + 1
             compose.runOnIdle {
                 val id = "a".repeat(32)
                 model.releaseTransport = Transport { path, _, _, _ ->
@@ -95,7 +95,7 @@ class TransferSettingsUiTest {
                     HttpReply(json("has_update" to true, "force_update" to false, "latest" to json(
                         "platform" to "android", "arch" to "universal", "release_id" to channel,
                         "channel" to channel, "version" to BuildConfig.VERSION_NAME,
-                        "build_number" to if (beta) betaBuild else 12,
+                        "build_number" to if (beta) betaBuild else BuildConfig.VERSION_CODE + 2,
                         "release_notes" to model.t("启动更快了。", "Faster startup."),
                         "artifacts" to listOf(json("id" to id, "filename" to "test.apk", "kind" to "apk", "arch" to "any",
                             "size_bytes" to 42, "sha256" to "b".repeat(64),
@@ -110,7 +110,7 @@ class TransferSettingsUiTest {
             }
             captureUxScreenshot("update-stable-$lang")
             if (lang == Language.zh) toggle.performClick()
-            compose.runOnIdle { betaBuild = 13 }
+            compose.runOnIdle { betaBuild = BuildConfig.VERSION_CODE + 3 }
             check.performClick()
             compose.onNodeWithText(" · Beta", substring = true).assertIsDisplayed()
             val download = compose.onNodeWithText(model.t("下载更新", "Download update"))

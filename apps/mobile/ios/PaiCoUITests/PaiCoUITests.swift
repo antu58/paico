@@ -3516,14 +3516,24 @@ final class PaiCoUITests: XCTestCase {
             let session = app.buttons["skiff-sidebar-session-preview-recent"]
             if !session.waitForExistence(timeout: 5) { app.buttons["skiff-toggle-sidebar"].tap() }
             session.tap()
-            for (index, number) in [1, 3, 4, 1].enumerated() {
+            let close = app.buttons["Exit full screen"].firstMatch
+            let screen = app.coordinate(withNormalizedOffset: .zero)
+            for (index, number) in [1, 2, 3, 4, 1].enumerated() {
                 let name = "photo-\(number).png"
                 let thumbnail = app.images[name].firstMatch
                 XCTAssertTrue(thumbnail.waitForExistence(timeout: 5))
                 XCTAssertEqual(thumbnail.frame.width, thumbnail.frame.height, accuracy: 1)
                 let position = thumbnail.frame.midY
-                thumbnail.tap()
-                let close = app.buttons["Exit full screen"].firstMatch
+                XCTAssertEqual(thumbnail.frame.width, 96, accuracy: 1)
+                if number == 2 {
+                    let right = app.images["photo-3.png"].firstMatch.frame
+                    XCTAssertEqual(right.minX - thumbnail.frame.maxX, 6, accuracy: 1)
+                    for x in [right.minX - 3, right.maxX + 17] {
+                        screen.withOffset(CGVector(dx: x, dy: position)).tap()
+                        XCTAssertFalse(close.waitForExistence(timeout: 1))
+                    }
+                }
+                screen.withOffset(CGVector(dx: thumbnail.frame.midX, dy: position)).tap()
                 XCTAssertTrue(close.waitForExistence(timeout: 5))
                 if index == 0 {
                     XCUIDevice.shared.press(.home)
@@ -3543,6 +3553,23 @@ final class PaiCoUITests: XCTestCase {
             }
             app.terminate()
         }
+    }
+
+    @MainActor func testChatMarkdownImage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-stage2",
+                               "--preview-notifications", "--preview-session-switch", "--preview-images", "--preview-markdown-image"]
+        app.launch()
+        let session = app.buttons["skiff-sidebar-session-preview-recent"]
+        if !session.waitForExistence(timeout: 5) { app.buttons["skiff-toggle-sidebar"].tap() }
+        session.tap()
+        let image = app.descendants(matching: .any)["chat-markdown-image"].firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(image.frame.width, image.frame.height)
+        image.tap()
+        XCTAssertTrue(app.navigationBars["QA sample"].waitForExistence(timeout: 5))
+        app.buttons["Exit full screen"].tap()
+        XCTAssertTrue(image.waitForExistence(timeout: 5))
     }
 
     @MainActor func testNativeChromeSheetsAndEdgeNavigation() throws {

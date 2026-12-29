@@ -11,7 +11,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -53,33 +58,36 @@ private fun highContrastText(): Boolean {
     return enabled
 }
 
-// Expand only the lazy viewport, compensating with the same contentPadding.
-// The list's parent, item keys, first visible offset and composer stay put.
+// Only pixels extend under the header. Scroll-to, accessibility and taps use the unobscured viewport.
+@Composable
 internal fun Modifier.chatTopEdge(height: Dp, canvas: Color): Modifier {
     if (Build.VERSION.SDK_INT < 31 || height <= 0.dp) return this
-    return layout { measurable, constraints ->
-        val extra = height.roundToPx()
-        val list = measurable.measure(constraints.offset(vertical = extra))
-        layout(list.width, list.height - extra) { list.place(0, -extra) }
-    }.drawWithCache {
-        val limit = height.toPx()
-        val sample = IntSize(size.width.toInt(), minOf(size.height.toInt(), (height + 24.dp).roundToPx()))
-        val messages = obtainGraphicsLayer()
+    val messages = rememberGraphicsLayer()
+    return drawWithCache {
+        val limit = height.roundToPx()
+        val sample = IntSize(size.width.toInt(), limit + 24.dp.roundToPx())
         val edge = obtainGraphicsLayer().apply {
             clip = true
-            renderEffect = progressiveBlur(limit, density).asComposeRenderEffect()
+            renderEffect = progressiveBlur(limit.toFloat(), density).asComposeRenderEffect()
         }
         onDrawWithContent {
-            // Reuse the list display list, including LazyColumn's moving item layers.
-            // Only the cropped copy is rasterized for the blur, never a bitmap readback.
-            messages.record { this@onDrawWithContent.drawContent() }
-            drawLayer(messages)
+            drawContent()
             edge.record(size = sample) {
                 drawRect(canvas)
                 drawLayer(messages)
             }
-            drawLayer(edge)
+            translate(top = -limit.toFloat()) {
+                clipRect(bottom = limit.toFloat()) { drawLayer(messages) }
+                drawLayer(edge)
+            }
         }
+    }.clipToBounds().layout { measurable, constraints ->
+        val extra = height.roundToPx()
+        val list = measurable.measure(constraints.offset(vertical = extra))
+        layout(list.width, list.height - extra) { list.place(0, -extra) }
+    }.drawWithContent {
+        messages.record { this@drawWithContent.drawContent() }
+        drawLayer(messages)
     }
 }
 

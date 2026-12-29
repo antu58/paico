@@ -18,6 +18,21 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+internal fun androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, MainActivity>.waitForChatKeyboard() {
+    val view = activity.window.decorView
+    val input = onNodeWithTag("composer-input")
+    var last = androidx.compose.ui.geometry.Rect.Zero
+    var since = 0L
+    waitUntil(5_000) {
+        val bounds = input.fetchSemanticsNode().boundsInWindow
+        val now = android.os.SystemClock.uptimeMillis()
+        val inset = view.rootWindowInsets.getInsets(WindowInsets.Type.ime()).bottom
+        if (bounds != last || inset == 0 || bounds.bottom > view.height - inset + 1) since = now
+        last = bounds
+        now - since >= 250
+    }
+}
+
 @RunWith(AndroidJUnit4::class)
 class RunningBookmarkUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
@@ -147,7 +162,8 @@ class RunningBookmarkUiTest {
             assertTrue(control.fetchSemanticsNode().boundsInWindow.bottom <= keyboardTop + 1f)
         }
         input.performTextReplacement("Check")
-        compose.onNodeWithTag("chat-history").performTouchInput { click(Offset(3f, height * 0.5f)) }
+        compose.waitForChatKeyboard()
+        compose.onNodeWithTag("chat-history").performTouchInput { click(Offset(9.dp.toPx(), height * 0.7f)) }
         compose.waitUntil(5_000) { !imeVisible() }
         input.assertIsNotFocused().assertTextContains("Check")
         shot("keyboard-dismissed")

@@ -212,6 +212,7 @@ final class TabletChatWindow {
 
 extension EnvironmentValues {
     @Entry var tabletChatWindow: TabletChatWindow?
+    @Entry fileprivate var chatPhoto: Binding<BotChat.Photo?>?
 }
 
 @MainActor
@@ -398,7 +399,7 @@ struct BotChat: View {
     var openTopic: ((String) -> Void)?
     var showsBackButton = false
     @State private var selected: String?
-    private struct Photo: Identifiable {
+    fileprivate struct Photo: Identifiable {
         let id: String
         let title: String
         let image: CGImage
@@ -703,7 +704,7 @@ struct BotChat: View {
         }
         .fullScreenCover(item: $resource) { ResourcePage(route: $0) }
         .fullScreenCover(item: $document) { AttachmentPage(item: $0) }
-        .fullScreenCover(item: $photo) { item in
+        .fullScreenCover(item: $photo, onDismiss: { photoZoom = PreviewZoom() }) { item in
             NavigationStack {
                 ZoomedRaster(image: item.image, zoom: $photoZoom)
                     .accessibilityLabel(item.title)
@@ -1016,11 +1017,10 @@ struct BotChat: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
                                     ForEach(photos) { attachment in
-                                        AttachmentRow(attachment: attachment) { image in
+                                        AttachmentRow(attachment: attachment, showImage: { image in
                                             guard selected == session.id, visible else { return }
-                                            photoZoom = PreviewZoom()
                                             photo = Photo(id: attachment.id, title: attachment.filename, image: image)
-                                        }
+                                        })
                                     }
                                 }
                             }.frame(height: 96)
@@ -1143,6 +1143,7 @@ struct BotChat: View {
                     // Include the floating controls in both the measured content and the scroll target.
                     Color.clear.frame(height: 48 - spacing).id("timeline-bottom")
                 }
+                .environment(\.chatPhoto, $photo)
                 .padding(.horizontal, 16)
                 .padding(.top, 20)
                 .frame(maxWidth: 772, alignment: .leading)
@@ -1996,7 +1997,7 @@ struct AttachmentThumbnail: View {
     var body: some View {
         Group {
             if let image {
-                Image(decorative: image, scale: 1).resizable().scaledToFill()
+                Image(decorative: image, scale: 1).resizable()
                     .frame(width: size, height: size)
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             } else {
@@ -2010,7 +2011,11 @@ struct AttachmentThumbnail: View {
             image = nil
             guard attachment.size_bytes <= 20 * 1024 * 1024,
                   let data = try? await state.attachmentData(attachment), !Task.isCancelled else { return }
-            image = try? attachmentRaster(data, for: attachment, edge: Int(size * 3))
+            // Crop the pixels, not an overflowing view whose hit and accessibility frames survive clipping.
+            guard let raster = try? attachmentRaster(data, for: attachment, edge: Int(size * 3)) else { return }
+            let side = min(raster.width, raster.height)
+            image = raster.cropping(to: CGRect(x: (raster.width - side) / 2, y: (raster.height - side) / 2,
+                                               width: side, height: side))
         }
     }
 }
@@ -2084,7 +2089,7 @@ struct AttachmentRow: View {
             }
         } label: {
             if attachment.isImage {
-                AttachmentThumbnail(attachment: attachment).accessibilityLabel(attachment.filename)
+                AttachmentThumbnail(attachment: attachment).contentShape(Rectangle()).accessibilityLabel(attachment.filename)
             } else {
                 HStack(spacing: 10) {
                     Image(systemName: "doc")
@@ -3353,6 +3358,11 @@ enum NativeMarkdown {
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
+    static func imagePath(_ source: String, origin: String) -> String? {
+        let path = source.hasPrefix(origin + "/") ? String(source.dropFirst(origin.count)) : source
+        return path.wholeMatch(of: #/\/api\/(?:v1\/attachments\/[a-zA-Z0-9_-]+\/content|(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:png|jpe?g|gif|webp))/#) == nil ? nil : path
+    }
+
     static func inline(_ source: String) -> AttributedString {
         var value = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(source)
         for run in value.runs {
@@ -3562,6 +3572,47 @@ private struct ReplyStyle: Equatable {
     }
 }
 
+private struct ChatMarkdownImage: View {
+    @Environment(\.chatPhoto) private var photo
+    @EnvironmentObject private var state: AppState
+    let url: URL
+    let alt: String
+    @State private var image: CGImage?
+
+    var body: some View {
+        if let photo, let path = NativeMarkdown.imagePath(url.absoluteString, origin: state.gateway.origin),
+           let session = state.conversations.first(where: { $0.id == state.activeConversation }) {
+            let file = path.hasSuffix("/content") ? session.visibleHistory.messages.lazy.flatMap { $0.attachments ?? [] }.first {
+                $0.content_url == path && $0.isImage && $0.deleting != true && $0.cleared != true
+            } : nil
+            let title = alt == "\u{FFFC}" || alt.isEmpty ? url.lastPathComponent : alt
+            VStack(alignment: .leading) {
+                if let image {
+                    Button { photo.wrappedValue = .init(id: path, title: title, image: image) } label: {
+                        Image(decorative: image, scale: 1).resizable().scaledToFit()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: title))
+                    .accessibilityIdentifier("chat-markdown-image")
+                    .frame(maxWidth: 320, maxHeight: 144, alignment: .leading)
+                } else { Text(verbatim: title) }
+            }
+            .task(id: [path, file?.id, session.id, state.draftGeneration.uuidString]) {
+                image = nil
+                let raster: CGImage?
+                if let file {
+                    guard let data = try? await state.attachmentData(file) else { return }
+                    raster = try? attachmentRaster(data, for: file, edge: 2048)
+                } else {
+                    guard !state.preview else { return }
+                    raster = try? await state.auth.chatImage(path)
+                }
+                if !Task.isCancelled { image = raster }
+            }
+        } else if alt != "\u{FFFC}" { Text(verbatim: alt) }
+    }
+}
+
 private struct MarkdownInline: View, Equatable {
     let source: String
     let reply: ReplyStyle?
@@ -3569,8 +3620,8 @@ private struct MarkdownInline: View, Equatable {
     var reading = false
     var list = false
 
-    private var text: Text {
-        var value = NativeMarkdown.inline(source)
+    private func text(_ input: AttributedString) -> Text {
+        var value = input
         for run in value.runs {
             let intent = run.inlinePresentationIntent
             if intent?.contains(.code) == true {
@@ -3597,7 +3648,22 @@ private struct MarkdownInline: View, Equatable {
     }
 
     var body: some View {
-        StreamingText(text: text, streaming: tail, tintCode: reply != nil && source.contains("`"))
+        let value = NativeMarkdown.inline(source)
+        let tint = reply != nil && source.contains("`")
+        if value.runs.contains(where: { $0.imageURL != nil }) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(value.runs[\.imageURL].enumerated()), id: \.offset) { _, part in
+                    let span = AttributedString(value[part.1])
+                    if let url = part.0 {
+                        ChatMarkdownImage(url: url, alt: String(span.characters))
+                    } else {
+                        StreamingText(text: text(span), streaming: tail && part.1.upperBound == value.endIndex, tintCode: tint)
+                    }
+                }
+            }
+        } else {
+            StreamingText(text: text(value), streaming: tail, tintCode: tint)
+        }
     }
 }
 

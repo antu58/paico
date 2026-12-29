@@ -315,6 +315,22 @@ final class MessageResourceTests: XCTestCase {
         }
     }
 
+    func testChatImageSources() throws {
+        let origin = "https://example.invalid"
+        let text = NativeMarkdown.inline("Before ![QA sample](/api/photo.png) after `![ignored](/api/code.png)`")
+        let paths = text.runs.compactMap { $0.imageURL?.absoluteString }
+        XCTAssertEqual(paths, ["/api/photo.png"])
+        XCTAssertNil(FilePreview.inline("![QA sample](/api/photo.png)").imageURL)
+        for path in ["/api/photo.png", "/api/v1/attachments/photo-1/content"] {
+            XCTAssertEqual(NativeMarkdown.imagePath(path, origin: origin), path)
+            XCTAssertEqual(NativeMarkdown.imagePath(origin + path, origin: origin), path)
+        }
+        for url in ["file:///api/a.png", "//example.invalid/api/a.png", origin + ".other/api/a.png",
+                    "/api/../a.png", "/api/a.svg", "/api/a.png?next=x", "/api/v1/attachments/x/content#x"] {
+            XCTAssertNil(NativeMarkdown.imagePath(url, origin: origin))
+        }
+    }
+
     func testFilePreviewPolicy() throws {
         let controls = MessageResourceControls()
         for ext in ["html", "svg", "xml", "xhtml", "htm"] {
@@ -1224,7 +1240,7 @@ extension MessageResourceTests {
         state.setDraftText("Draft", sessionID: "s")
         state.preferences.language = dark ? .en : .zh
         window.overrideUserInterfaceStyle = dark ? .dark : .light
-        let body = MessageResourceView(sessionID: "s", card: card, owner: owner, present: { _ in }, controls: controls)
+        let body = MessageResourceView(sessionID: "s", card: card, owner: owner, present: { _ in })
             .frame(maxWidth: dark ? 286 : 460).padding()
             .environmentObject(state).environmentObject(state.preferences)
             .environment(\.locale, state.preferences.locale)

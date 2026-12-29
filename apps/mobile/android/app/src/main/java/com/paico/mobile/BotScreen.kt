@@ -1125,7 +1125,7 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
 @Composable
 private fun MessageTypography(model: AppModel, body: @Composable () -> Unit) {
     val density = LocalDensity.current
-    CompositionLocalProvider(LocalDensity provides androidx.compose.ui.unit.Density(
+    CompositionLocalProvider(LocalChatMarkdown provides model, LocalDensity provides androidx.compose.ui.unit.Density(
         density.density, density.fontScale * model.messageSize / 100f), content = body)
 }
 

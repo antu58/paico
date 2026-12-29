@@ -727,10 +727,21 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         // A content URL must be a relative path to the current gateway, with no query,
         // redirects or fragments. The bearer credential never leaves this origin.
         require(path.matches(Regex("/api/v1/attachments/[A-Za-z0-9_-]+/content")))
+        return readAttachment(path)
+    }
+
+    internal suspend fun chatImageContent(path: String): ByteArray {
+        require(chatImagePath(path, gateway.canonical) == path && !path.endsWith("/content"))
+        return readAttachment(path, image = true)
+    }
+
+    private suspend fun readAttachment(path: String, image: Boolean = false): ByteArray {
         return authorized { token -> withContext(Dispatchers.IO) {
             attachmentHttp.newCall(attachmentRequest(path, token).get().build()).execute().use { response ->
                 if (!response.isSuccessful) throw attachmentFailure(response)
                 val body = requireNotNull(response.body)
+                if (image) require(response.code == 200 && body.contentType()?.let { it.type == "image" &&
+                    it.subtype in setOf("png", "jpeg", "gif", "webp") } == true)
                 body.byteStream().use(::readBoundedAttachment)
             }
         } }

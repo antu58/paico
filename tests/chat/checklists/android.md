@@ -44,6 +44,7 @@
 ## 作品画布
 
 - [自动] `CanvasContractTest.standaloneChecksOriginalBytes` 核验内联 HTML 授权后的字节数和摘要，超限或替换不得执行。
+- [实拍复核] `MessageResourceUiTest#markdownImage` 核对聊天内嵌位图、全屏和返回；`fileReaders` 展开键盘后长文件名中心不得被话题遮住，直接点开 Markdown、源码、PDF。`RunningBookmarkUiTest` 长草稿退回短草稿后点历史空白，收键盘不丢内容。
 - [实拍复核] `MessageResourceUiTest#standaloneCard`，深浅色、宽窄屏核对文件链接按需打开独立预览，源码只读，切回预览不退页，外联被拦截。
 
 - [自动] `CanvasContractTest`、`CanvasStateTest`：原生受控沙箱渲染拒绝越界交互，冻结快照仅匹配回执可确认。

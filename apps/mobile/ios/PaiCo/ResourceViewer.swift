@@ -5,10 +5,14 @@ import UniformTypeIdentifiers
 
 // Only the first raster frame, with EXIF orientation applied. No URL or document renderer.
 func attachmentRaster(_ data: Data, for item: Attachment, edge: Int) throws -> CGImage {
-    guard item.isImage, data.count == item.size_bytes, data.count <= 20 * 1024 * 1024,
-          AppState.UploadInput.rasterMIME(data) == item.mime_type,
+    guard item.isImage, data.count == item.size_bytes else { throw SkiffError.invalidResponse }
+    return try chatRaster(data, mime: item.mime_type, edge: edge)
+}
+
+func chatRaster(_ data: Data, mime: String, edge: Int) throws -> CGImage {
+    guard data.count <= 20 * 1024 * 1024, AppState.UploadInput.rasterMIME(data) == mime,
           let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let type = CGImageSourceGetType(source) as String?, UTType(type)?.preferredMIMEType == item.mime_type,
+          let type = CGImageSourceGetType(source) as String?, UTType(type)?.preferredMIMEType == mime,
           let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int,
           (1...16384).contains(w), (1...16384).contains(h), w * h <= 48_000_000,

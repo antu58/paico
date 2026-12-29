@@ -3128,6 +3128,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         book.sessions.find { it.id == session }?.visibleMessages?.any { attachment in it.attachments } == true ||
             outbox.rows.any { it.id == session && attachment in it.attachments } ||
             attachmentDrafts[session]?.any { it.attachment == attachment } == true
+    internal suspend fun chatImageBytes(path: String) = if (preview) null else auth.chatImageContent(path)
+
     suspend fun attachmentBytes(session: String, attachment: Attachment): ByteArray? {
         if (attachment.deleting || attachment.cleared || !ownsAttachment(session, attachment)) return null
         val repo = repository ?: return null

@@ -351,6 +351,42 @@ private fun AttachmentImage(model: AppModel, sessionId: String, attachment: Atta
 }
 
 @Composable
+internal fun ChatMarkdownImage(model: AppModel, source: String, alt: String) {
+    val path = chatImagePath(source, model.gateway.canonical)
+    val session = model.viewedConversation
+    if (path == null || session.isEmpty()) {
+        if (alt != "\uFFFC") Text(alt)
+        return
+    }
+    val title = if (alt == "\uFFFC") path.substringAfterLast('/') else alt
+    val file = if (path.endsWith("/content")) model.book.sessions.find { it.id == session }?.visibleMessages
+        ?.asSequence()?.flatMap { it.attachments }?.firstOrNull {
+            it.content_url == path && it.kind == "image" && !it.cleared && !it.deleting
+        } ?: return Text(title) else null
+    key(model.accountSession, session, path, file) {
+        val bitmap by produceState<ImageBitmap?>(null) {
+            try {
+                val bytes = if (file == null) model.chatImageBytes(path) else model.attachmentBytes(session, file)
+                if (bytes != null && isChatImage(bytes)) {
+                    value = withContext(Dispatchers.IO) { decodeAttachmentBitmap(bytes, 2048) }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Leave the alternative text visible. */ }
+        }
+        val image = bitmap
+        if (image == null) Text(title) else {
+            var selected by remember { mutableStateOf(false) }
+            Image(image, title, Modifier.sizeIn(maxWidth = 320.dp, maxHeight = 144.dp)
+                .aspectRatio(image.width.toFloat() / image.height).testTag("chat-markdown-image")
+                .clickable { selected = true })
+            if (selected) ResourceFullscreen(title, model.t("关闭图片", "Close image"), { selected = false }) {
+                ZoomableImage(image, title, rememberImageViewport(path))
+            }
+        }
+    }
+}
+
+@Composable
 internal fun MessageAttachments(model: AppModel, sessionId: String, attachments: List<Attachment>) {
     if (attachments.isEmpty()) return
 
