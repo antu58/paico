@@ -2065,7 +2065,7 @@ struct AttachmentRow: View {
         else { available }
     }
     private var available: some View {
-        Button {
+        func open() {
             if let showFile { showFile(); return }
             let owner = state.draftGeneration
             Task {
@@ -2087,25 +2087,39 @@ struct AttachmentRow: View {
                     }
                 } catch { state.error = error }
             }
-        } label: {
+        }
+        return Group {
             if attachment.isImage {
-                AttachmentThumbnail(attachment: attachment).contentShape(Rectangle()).accessibilityLabel(attachment.filename)
-            } else {
-                HStack(spacing: 10) {
-                    Image(systemName: "doc")
-                        .font(.system(size: 14))
-                        .foregroundStyle(SkiffTheme.muted)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(attachment.filename).underline().font(.subheadline).foregroundStyle(SkiffTheme.inkMuted).lineLimit(2)
-                        Text(attachment.sizeLabel).font(.system(size: 11)).foregroundStyle(SkiffTheme.muted)
+                let thumbnail = AttachmentThumbnail(attachment: attachment)
+                thumbnail
+                    .contentShape(Rectangle())
+                    .onTapGesture(coordinateSpace: .local) { point in
+                        // SwiftUI can deliver nearby taps outside the content shape.
+                        let side = thumbnail.size
+                        if CGRect(x: 0, y: 0, width: side, height: side).contains(point) { open() }
                     }
-                    Spacer(minLength: 6)
-                    if loading { ProgressView().controlSize(.small) }
-                    else if showFile == nil { Image(systemName: "arrow.down.circle").foregroundStyle(SkiffTheme.muted) }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(attachment.filename)
+                    .accessibilityAddTraits(.isImage)
+                    .accessibilityAction(.default, open)
+            } else {
+                Button(action: open) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "doc")
+                            .font(.system(size: 14))
+                            .foregroundStyle(SkiffTheme.muted)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(attachment.filename).underline().font(.subheadline).foregroundStyle(SkiffTheme.inkMuted).lineLimit(2)
+                            Text(attachment.sizeLabel).font(.system(size: 11)).foregroundStyle(SkiffTheme.muted)
+                        }
+                        Spacer(minLength: 6)
+                        if loading { ProgressView().controlSize(.small) }
+                        else if showFile == nil { Image(systemName: "arrow.down.circle").foregroundStyle(SkiffTheme.muted) }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(SkiffTheme.canvas, in: RoundedRectangle(cornerRadius: 8))
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(SkiffTheme.canvas, in: RoundedRectangle(cornerRadius: 8))
             }
         }
         .buttonStyle(.plain)
