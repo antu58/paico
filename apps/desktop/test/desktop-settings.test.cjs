@@ -28,13 +28,16 @@ test("reveal only regular files contained in canonical receive directory",()=>{
  assert.throws(()=>revealableFile(dir,dir));
  }finally{cleanup();}
 });
-test("667 first chat hint survives restart and stays local to account, device and gateway",()=>{
+test("checking local setup is read-only and completion stays local to account, device and gateway",()=>{
  const {userData,cleanup}=resolveDesktopTestUserData();
  try {
    const path=join(userData,"desktop-settings.json");
    patchDesktopSettings(path,{preventSleep:true});
    assert.equal(claimSetupHint(path,"one","mac",null),false);
+   assert.equal(claimSetupHint(path,"one","mac","user-a","check"),true);
+   assert.equal(readDesktopSettings(path).setupHints,undefined);
    assert.equal(claimSetupHint(path,"one","mac","user-a"),true);
+   assert.equal(claimSetupHint(path,"one","mac","user-a","check"),false);
    assert.equal(claimSetupHint(path,"one","mac","user-b"),true);
    assert.equal(claimSetupHint(path,"one","pc","user-a"),true);
    assert.equal(claimSetupHint(path,"two","mac","user-a"),true);

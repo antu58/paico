@@ -38,7 +38,7 @@ app.whenReady().then(() => {
   ipcMain.handle("skiff:folder-permissions-list",permissions.folderPermissionsList);
   ipcMain.handle("skiff:folder-permission-check",(_,id)=>permissions.folderPermissionCheck(id));
   ipcMain.handle("skiff:open-system-privacy-settings",(_,target)=>permissions.openSystemPrivacySettings(target));
-  ipcMain.handle("skiff:claim-setup-hint",(_,user)=>claimSetupHint(join(app.getPath("userData"),"desktop-settings.json"),"fixture","node-mac",user));
+  ipcMain.handle("skiff:claim-setup-hint",(_,user,mode)=>claimSetupHint(join(app.getPath("userData"),"desktop-settings.json"),"fixture",qa.node || "node-mac",user,mode));
   const window = new BrowserWindow({width:1280,height:850,show:false,webPreferences:{
     additionalArguments:["--skiff-app-version=1.0.2","--skiff-app-build=12","--skiff-window-chrome="+JSON.stringify(require(join(dist,"window-chrome.js")).getWindowChrome("darwin"))],
     preload:join(dist,"preload.js"),sandbox:true,contextIsolation:true,nodeIntegration:false,

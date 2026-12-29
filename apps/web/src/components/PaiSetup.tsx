@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useRef,useState} from "react";
+import {useContext,useEffect,useLayoutEffect,useRef,useState} from "react";
 import {LoaderCircle} from "lucide-react";
 import {api} from "../api";
 import {cleanClientError} from "../api/clientErrors";
@@ -6,7 +6,8 @@ import {unusedAvatar} from "../api/avatars";
 import {PaiRejected,configuredForPai,readyForCreation,validName,type HostNode} from "../api/hostCommands";
 import type {Bot} from "../api/models";
 import type {Lang} from "../preferences";
-import {useHostBaseline,useHostDevices,useHostValue} from "./HostDevices";
+import {desktop} from "../desktop";
+import {AddDevice,useHostBaseline,useHostDevices,useHostValue} from "./HostDevices";
 import {deviceName,type RefreshHost} from "./HostRoute";
 import {NewPaiAvatar} from "./PaiAvatarDialog";
 import {Modal} from "./overlays";
@@ -42,6 +43,7 @@ export function CreateHostedPai({lang,close,created,refresh,bots,guide}:{
   lang:Lang;close:()=>void;created:(id:string)=>void;refresh:RefreshHost;bots:Bot[];
 }) {
   const live=useHostDevices(),baseline=useHostBaseline();
+  const addDevice=useContext(AddDevice);
   const nodes=baseline?.nodes.filter(n=>n.owned && !n.ephemeral && n.host_attached && ["desktop","server","cloud"].includes(n.device_type)).sort((a,b)=>rank(a)-rank(b))??[];
   const [avatar,setAvatar]=useState<string>();
   const [name,rename]=useState(""),[purpose,describe]=useState(""),[selected,select]=useState(guide?.preferred??"");
@@ -111,6 +113,9 @@ export function CreateHostedPai({lang,close,created,refresh,bots,guide}:{
             </option>)}
           </select>
         </label>
+        {!target && api.hosts?.deviceDisplay && addDevice && <button type="button" className="secondary" onClick={()=>{warn(false);addDevice();}}>
+          {desktop ? (zh?"配置本机智能体":"Set up a local agent") : (zh?"添加设备":"Add device")}
+        </button>}
         {warning && <small role="alert">{zh?"该设备尚未配置可用智能体，请先前往设备页启用后再选择":"This device has no available agent. Enable one in Devices before choosing it."}</small>}
         {failed==="rejected" && <small role="alert">{zh?"创建失败，请检查填写内容和所属设备后重试。":"Check your details and device, then try again."}</small>}
         {failed==="unknown" && <small role="alert">{zh?"未能确认创建结果，请检查派派列表或重试。":"Could not confirm creation. Check Chats or try again."}</small>}

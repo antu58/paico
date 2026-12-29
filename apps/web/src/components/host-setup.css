@@ -1,7 +1,7 @@
 .modal.host-onboarding[open] { --dialog-width: 490px; animation: none; }
 .host-onboarding .modal-title h2 { flex: 1; }
 .host-onboarding .modal-title button { width: 44px; height: 44px; }
-.host-onboarding :is(.primary,.secondary) { min-height: 44px; }
+.host-onboarding :is(.primary,.secondary), .host-creation > .secondary { min-height: 44px; }
 .host-step { display: grid; gap: 16px; }
 .host-step > button { justify-self: start; }
 .host-onboarding .host-step p, .host-options small { margin: 0; color: var(--muted); line-height: 1.55; font-size: 14px; }
