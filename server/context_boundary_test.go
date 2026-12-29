@@ -146,7 +146,15 @@ func TestContextQueueBoundary(t *testing.T) {
 }
 
 func TestContextBoundaryRollback(t *testing.T) {
-	for _, mode := range []string{"healthy", "staleOnly", "cutOnly", "entireRowAndCut", "staleAndCut", "staleQuotesAndCut", "unhiddenStaleAndCut", "lostBackupAndCut", "rolledBackupAndCut", "copiedOwnerAndCut"} {
+	checkContextRollback(t, false, "healthy", "staleOnly", "cutOnly", "entireRowAndCut", "staleAndCut", "staleQuotesAndCut", "unhiddenStaleAndCut", "lostBackupAndCut", "rolledBackupAndCut", "copiedOwnerAndCut")
+}
+
+func TestContextUpgrade(t *testing.T) {
+	checkContextRollback(t, true, "clean", "noCursor", "ownerOnly", "missingAndPosition", "missingAndCopy", "missingAndCopyUnhidden", "wrongAndCopy", "forwardOnly", "missingAndForward", "wrongAndForward")
+}
+
+func checkContextRollback(t *testing.T, legacy bool, modes ...string) {
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			f := topicTest{newCollaborationFixture(t)}.replay(16 << 10)
 			f.longExchanges()
@@ -155,7 +163,8 @@ func TestContextBoundaryRollback(t *testing.T) {
 				f.finish(m, "收到")
 				return x.call.SourceMessageID
 			}
-			prev := f.checkpoint(say("整理上一段"))
+			prior := say("整理上一段")
+			prev := f.checkpoint(prior)
 			const old, change = "决定周五直接群发。", "更正，先别发。"
 			first, last := say(old), say(change)
 			for range 5 {
@@ -165,6 +174,7 @@ func TestContextBoundaryRollback(t *testing.T) {
 			if x.prepare == nil || x.prepare.point.position <= f.position(last) {
 				t.Fatal("expected both decisions in selection")
 			}
+			question := f.position(x.call.SourceMessageID)
 			f.finish(m, strings.Repeat("回", (x.prepare.budget-x.prepare.history)*2/3))
 			aux, ask := f.readParts(f.next)
 			if ask.Origin != protocol.ContextSelectOrigin || len(ask.AllowedTools) != 0 || ask.Model != d.Model || aux.ConnectionID != m.ConnectionID {
@@ -187,24 +197,51 @@ func TestContextBoundaryRollback(t *testing.T) {
 			must(aux.send(hostEnvelope(protocol.TurnFinish, aux.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &pick})))
 			queueEventually(t, func() bool { return f.a.preparedContext(f.origin, prev.cursor) != nil })
 			f.contextMessage(f.origin, strings.Repeat("补", 2400))
-			owner := say("核对一下")
+			m, before, x := f.start("核对一下")
+			f.finish(m, "收到")
+			owner := x.call.SourceMessageID
 			cut := f.checkpoint(owner)
-			if prev.pos >= f.position(first) || f.position(last) >= cut.pos {
+			if prev.pos >= f.position(first) || f.position(last) >= cut.pos || cut.pos >= question || !bytes.Contains(mustJSON(before.History), []byte("继续记录")) {
 				t.Fatal("wrong exchange order")
 			}
 			f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_compaction' HAVING count(*)=2`, f.origin)
 			f.fact(`SELECT FROM session_messages m,jsonb_array_elements(m.queue_input->'context_snapshot'->'refs') ref
  WHERE m.id=$1 AND ref->>'message_id'=$2 AND ref->>'superseded_by'=$3`, cut.event, first, last+":0")
 			f.markContext(last)
-			if mode == "unhiddenStaleAndCut" {
+			unhide := mode == "unhiddenStaleAndCut" || mode == "missingAndCopyUnhidden"
+			if unhide {
 				f.markContext(first)
+			}
+			if legacy {
+				// Remove only the newer binding fields. Both original cuts,
+				// snapshots and the replacement relation still exist.
+				exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=(queue_input-'context_budget_hash')
+ #- '{context_fence,record}' #- '{context_fence,owner}' #- '{context_fence,seal}'
+ WHERE session_id=$1 AND queue_input ?| array['context_budget_hash','context_fence']`, f.origin)
+				f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_fence'
+ AND NOT (queue_input->'context_fence' ?| array['record','owner','seal']) HAVING count(*)=4`, f.origin)
+				if strings.HasPrefix(mode, "wrong") {
+					exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{context_cursor}',to_jsonb($2::text)) WHERE id=$1`, cut.event, prev.cursor)
+				} else if mode == "noCursor" || strings.HasPrefix(mode, "missing") {
+					exec(f.ctx, f.a.db, "UPDATE session_messages SET queue_input=queue_input-'context_cursor' WHERE id=$1", cut.event)
+				}
+				var moved int64
+				switch mode {
+				case "forwardOnly", "missingAndForward", "wrongAndForward":
+					moved = question
+				case "ownerOnly", "missingAndPosition":
+					moved = prev.pos
+				}
+				if moved != 0 {
+					exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{context_fence,position}',to_jsonb($2::bigint)) WHERE id=$1`, owner, moved)
+				}
 			}
 			if mode == "cutOnly" || strings.HasSuffix(mode, "AndCut") {
 				exec(f.ctx, f.a.db, "DELETE FROM session_messages WHERE id=$1", cut.cursor)
 			}
 			copied := mode == "rolledBackupAndCut" || mode == "copiedOwnerAndCut"
-			if copied {
-				exec(f.ctx, f.a.db, `UPDATE session_messages m SET queue_input=jsonb_set(m.queue_input,'{context_fence}',p.queue_input->'context_fence') FROM session_messages p WHERE m.id=$1 AND p.id=$2`, owner, prev.event)
+			if copied || strings.Contains(mode, "Copy") {
+				exec(f.ctx, f.a.db, `UPDATE session_messages m SET queue_input=jsonb_set(m.queue_input,'{context_fence}',p.queue_input->'context_fence') FROM session_messages p WHERE m.id=$1 AND p.id=$2`, owner, prior)
 			}
 			switch mode {
 			case "entireRowAndCut", "copiedOwnerAndCut":
@@ -218,7 +255,7 @@ func TestContextBoundaryRollback(t *testing.T) {
 				exec(f.ctx, f.a.db, `UPDATE session_messages m SET queue_input=m.queue_input||jsonb_build_object('context_snapshot',p.queue_input->'context_snapshot','context_fence',p.queue_input->'context_fence')
  FROM session_messages p WHERE m.id=$1 AND p.id=$2`, cut.event, prev.event)
 			}
-			if mode == "unhiddenStaleAndCut" {
+			if unhide {
 				exec(f.ctx, f.a.db, "UPDATE session_messages SET queue_input=queue_input-'sensitive' WHERE id=$1", first)
 			}
 			f = f.restartCore().replay(200000)
@@ -229,6 +266,12 @@ func TestContextBoundaryRollback(t *testing.T) {
 				t.Fatal("recovery split the last exchange")
 			}
 			lostBoth := mode == "lostBackupAndCut" || copied
+			if n := len(before.History); !lostBoth && (len(view.History) != n+2 || !bytes.Equal(mustJSON(before.History[1:]), mustJSON(view.History[1:n]))) {
+				t.Error("recovery changed the original exchanges after the cut")
+			}
+			if recovered.through == "" && len(recovered.snapshot.Refs) != 0 {
+				t.Error("position alone restored claims")
+			}
 			if recovered.position < cut.pos || !lostBoth && recovered.position != cut.pos || !strings.Contains(text, `"coverage_gap":true`) || strings.Contains(text, old) || strings.Contains(text, change) {
 				t.Errorf("cut %d -> %d, superseded=%v hidden=%v", cut.pos, recovered.position, strings.Contains(text, old), strings.Contains(text, change))
 			}

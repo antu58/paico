@@ -33,7 +33,7 @@
 | 输入框粘贴文件 | `npm --prefix apps/web test -- App.test.tsx -t 'desktop local file references|keeps archive read-only'`、`npm --prefix apps/web test -- ChatAttachments.test.tsx`。构建桌面端，设置本机 Vite preview 模式的 SKIFF_QA_URL 和 Playwright 的 NODE_PATH 后执行 `python3 tests/run.py tests/chat/ui/paste-files.audit.cjs` | 仅合成粘贴事件与临时文件，系统快捷键和文件管理器另核 |
 | 同轮结项与设备回执 | `go test -race -count=1 ./server -run '^TestDeviceHandoff(IndependentCompletion\|PendingDecision\|ReceiptHistory)$'` | 独立 PostgreSQL，核对消息、提醒与过时进度抑制 |
 | 末片排队、失效证据与临时降窗 | `go test -race -count=1 ./server -run '^TestContext(Queued.*\|DamagedCorrection\|HiddenAnswer\|CheckpointCommit\|WindowRecovery\|RevisionScope)$'` | 独立 PostgreSQL、Redis 和回环宿主，核对两种锁排队、连续早到包、答复消失、损坏快照和重建 Core 后的窗口 |
-| 切口删除、预算恢复与回执回环 | `go test -race -count=1 ./server -run '^TestContext(QueueBoundary\|BoundaryRollback\|WindowWatermark\|KernelRoundtrip)$'` | 双仓隔离库，核对换段前后原文、真实队列、同代次预算和内核发出的回复 |
+| 切口删除、升级恢复、预算与回执回环 | `go test -race -count=1 ./server -run '^TestContext(QueueBoundary\|BoundaryRollback\|Upgrade\|WindowWatermark\|KernelRoundtrip)$'` | 双仓隔离库，核对换段前后原文、真实队列、同代次预算和内核发出的回复 |
 | 长会话、分片、只读引用与滚动整理 | `go test -race -count=1 ./server ./packages/host ./packages/protocol ./node-runner ./server/notification -run '^Test(Context.*\|MemoryUpdateSSEOnly)$'` | 独立 PostgreSQL、Redis 和回环 Host；核对原文、摘要、恢复、拒绝与 SSE |
 | 主会话、话题及离线评测 | `go test -race -count=1 -v ./server -run '^TestTopic'`、`node --test runtime/bot-runtime/host-pi.test.mjs` | 隔离 PostgreSQL；`TestTopicTrajectory` 固定离线脚本 v1、无采样、每例三次重置库与宿主，按动作、拒绝码、回传和持久化结果整例判分，pass^3 须 100%，非在线模型测试。 |
 | 会话标题编辑与 AI 候选（Web / Electron） | `npm --prefix apps/web test -- SessionTitle.test.tsx`，构建两端后 `python3 tests/run.py tests/chat/ui/session-title.audit.cjs` | 隔离本机模拟生成、保存、断连和跨端变更，核验输入、错误和实拍 |

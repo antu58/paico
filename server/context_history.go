@@ -89,7 +89,7 @@ const contextRecord = `(m.role='system' AND m.queue_input ?| array['context_comp
 // An input and its compaction are consecutive checkpoint records, even
 // when another question was queued during the turn. Never skip a record
 // to borrow an older input's fence. Prior releases only had the ordering.
-func contextBackup(ctx context.Context, q querier, session, key string, recorded int64) int64 {
+func contextBackup(ctx context.Context, q querier, session, key string, recorded int64) contextFence {
 	var f contextFence
 	var raw []byte
 	var owner string
@@ -98,9 +98,9 @@ func contextBackup(ctx context.Context, q querier, session, key string, recorded
  FROM session_messages m WHERE session_id=$1 AND position<$2 AND `+contextRecord+` ORDER BY position DESC LIMIT 1`, session, recorded).Scan(&owner, &source, &raw)
 	mustUnlessNoRows(err)
 	if !f.decode(raw, key, owner) || f.Position <= 0 || f.Position >= source {
-		return 0
+		return contextFence{}
 	}
-	return f.Position
+	return f
 }
 
 func contextBase(ctx context.Context, q querier, c callContext) contextPoint {
@@ -137,17 +137,21 @@ func contextBase(ctx context.Context, q querier, c callContext) contextPoint {
 			if intact && (key == "" || fence.Record != "" || valid) {
 				pos = fence.Position
 			} else if key != "" {
-				pos = contextBackup(ctx, q, c.Session, key, recorded)
+				backup := contextBackup(ctx, q, c.Session, key, recorded)
+				if id == "" && backup.Record == "" {
+					// A legacy input may carry another cut's position. Prefer
+					// the unique surviving message identified by this event.
+					mustUnlessNoRows(q.QueryRowContext(ctx, `SELECT min(position) FROM session_messages WHERE session_id=$1 AND position<$2
+ AND left(encode(sha256(convert_to('context:'||session_id||':'||id,'UTF8')),'hex'),32)=$3 HAVING count(*)=1`, c.Session, recorded, key).Scan(&pos))
+				}
+				if pos == 0 {
+					pos = backup.Position
+				}
 				if pos != 0 {
-					valid = false // the backup restores no claims
+					valid = false // a recovered position proves no claims
 				} else if valid {
 					pos = snap.Through
 				}
-			}
-			if pos == 0 && key != "" && id == "" {
-				// Scan for a legacy cursor only if neither copy proves the cut.
-				mustUnlessNoRows(q.QueryRowContext(ctx, `SELECT position FROM session_messages WHERE session_id=$1 AND position<$2
- AND left(encode(sha256(convert_to('context:'||session_id||':'||id,'UTF8')),'hex'),32)=$3`, c.Session, recorded, key).Scan(&pos))
 			}
 			snap.Gap = true
 		}
