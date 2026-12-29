@@ -175,10 +175,10 @@ export function UsersPanel({client, profile, onError, notify, rowActions}: Panel
 
 function UserRoles({user,client,notify,onError,close}: PanelProps & {user:Profile; close:()=>void}) {
   const url = `${resourcePath(path,user.id)}/roles`;
-  const [roles,setRoles] = useState<string[]>();
+  const [roles,setRoles] = useState<string[] | null>();
   const [saving,setSaving] = useState(false);
   useEffect(() => recoverRead(signal => client.request<{roles:string[]}>(url,{signal}),
-    data => setRoles(data.roles), onError), [client,url,onError]);
+    data => setRoles(data.roles), error => { setRoles(null); onError(error); }), [client,url,onError]);
   async function save(data: FormData) {
     if (!roles || saving) return;
     setSaving(true);
@@ -194,7 +194,7 @@ function UserRoles({user,client,notify,onError,close}: PanelProps & {user:Profil
     footer={<Button type="submit" appearance="primary" disabled={!roles || saving}>{saving ? t("保存中…","Saving…") : t("保存","Save")}</Button>}>
     {roles ? [["release",t("发布权限","Releases")],["model",t("模型管理","Model management")],["sales",t("销售管理","Sales management")]].map(([role,label]) =>
       <label key={role} className="check-row"><input type="checkbox" name="role" value={role} defaultChecked={roles.includes(role)} disabled={saving} />{label}</label>)
-      : <p role="status">{t("加载中…","Loading…")}</p>}
+      : <p role="status">{roles === null ? t("暂不可用","Unavailable") : t("加载中…","Loading…")}</p>}
   </Modal>;
 }
 

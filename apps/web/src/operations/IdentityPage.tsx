@@ -95,7 +95,7 @@ export function IdentityPage({extensions,authorize=authorizeOperations}: Identit
 
 function IdentityContent({extensions, authorize, languagePreference}: IdentityProps & {authorize:typeof authorizeOperations; languagePreference: ReturnType<typeof useLanguagePreference>}) {
   const [, , lang] = languagePreference;
-  const {show} = useToast();
+  const {show,clear} = useToast();
   const [, setTheme, theme] = useThemePreference();
   const [hash, setHash] = useState(location.hash);
   const [session, setSession] = useState<Awaited<ReturnType<typeof authorizeOperations>>>();
@@ -135,11 +135,11 @@ function IdentityContent({extensions, authorize, languagePreference}: IdentityPr
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    const deny = () => { setSession(undefined); setNotFound(true); };
+    const deny = () => { clear(); setPending(undefined); setSession(undefined); setNotFound(true); };
     authorize(receipt => new Promise<void>((resolve, reject) => setPending({receipt, resolve, reject})), deny)
       .then(result => {setHash(location.hash); setSession(result);})
       .catch(deny);
-  }, [authorize]);
+  }, [authorize,clear]);
   useEffect(() => {
     const change = () => setHash(location.hash);
     window.addEventListener("hashchange", change);
