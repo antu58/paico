@@ -765,7 +765,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                     val managed = if (n.canManageExternalAgents() && canManageCli) n.detailCLIs else emptyList()
                                     val detailAgents = n.detailAgents.filter { agent -> !canManageCli || n.agent_probes.none { it.managed && it.engine == agent.engine } }
                                     managed.forEach { probe ->
-                                        Surface(shape = LinearTokens.lg, color = linear.navigation) {
+                                        Surface(shape = LinearTokens.lg, color = linear.panel) {
                                             ManagedCLIRow(model, n, probe, { openLogin(probe.engine) },
                                                 { agentEditor = it }, { resetCardsAgent = it })
                                         }
@@ -775,10 +775,10 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                             externalAgents.all { n.agentAvailability(it.first) == AgentAvailability.NotInstalled }
                                         Surface(
                                             Modifier.fillMaxWidth().testTag("device-agents-empty"),
-                                            shape = LinearTokens.lg, color = linear.panel, border = linearBorder
+                                            shape = LinearTokens.lg, color = linear.panel
                                         ) {
                                             Column(
-                                                Modifier.heightIn(min = 72.dp).padding(12.dp),
+                                                Modifier.heightIn(min = 72.dp).padding(14.dp),
                                                 verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
                                                 horizontalAlignment = Alignment.CenterHorizontally
                                             ) {

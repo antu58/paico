@@ -2523,6 +2523,42 @@ final class PaiCoUITests: XCTestCase {
             app.terminate()
         }
     }
+    @MainActor func testAgentSurface() throws {
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-zh", "--preview-" + theme]
+            app.launch()
+            let tab = app.buttons[phone ? "skiff-phone-tab-nodes" : "skiff-rail-nodes"].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 12))
+            tab.tap()
+            app.buttons["skiff-node-row-preview-mac"].tap()
+            let more = app.buttons["skiff-agent-menu-preview-codex"]
+            XCTAssertTrue(more.waitForExistence(timeout: 8))
+            screenshot("storage-" + theme)
+            if phone || !more.isHittable { app.swipeUp() }
+            XCTAssertTrue(more.isHittable)
+            screenshot("agents-" + theme)
+            let image = XCUIScreen.main.screenshot().image
+            let pixels = try XCTUnwrap(image.cgImage)
+            let scale = CGFloat(pixels.width) / app.frame.width
+            // The trailing menu ends 14 pt inside the card. Compare the last pixel with the fill.
+            let right = Int(((more.frame.maxX + 14) * scale).rounded())
+            let y = Int(more.frame.midY * scale)
+            func color(_ x: Int) throws -> Data {
+                let pixel = try XCTUnwrap(pixels.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+                return try XCTUnwrap(UIImage(cgImage: pixel).pngData())
+            }
+            more.tap()
+            XCTAssertTrue(app.buttons["查看重置卡"].waitForExistence(timeout: 5))
+            screenshot("menu-" + theme)
+            XCTAssertEqual(try color(right - 1), try color(right - Int(scale * 5)))
+            XCTAssertNotEqual(try color(right + 3), try color(right - Int(scale * 5)))
+            app.terminate()
+        }
+    }
+
     @MainActor func testCodexResetCardsAfterDefaultInBothThemes() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

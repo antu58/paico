@@ -1,5 +1,6 @@
 package com.paico.mobile
 
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -18,6 +19,34 @@ import org.junit.runner.RunWith
 class NodeScreenUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun agentSurface() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.waitUntil(10_000) { !model.loading && !model.busy }
+        compose.runOnIdle { model.enterPreview(PreviewEndpoint(false)) }
+        compose.waitUntil(10_000) { model.preview && !model.busy }
+        compose.runOnIdle { model.page = Page.Nodes }
+        compose.onNodeWithTag("node-row-demo-mac").performScrollTo().performClick()
+        val card = compose.onNodeWithTag("agent-card-codex")
+        val samples = listOf(Appearance.light, Appearance.dark).map { mode ->
+            compose.runOnIdle { model.changeAppearance(mode) }
+            card.assertExists()
+            compose.onNode(hasText("Storage") or hasText("存储空间")).performScrollTo().assertIsDisplayed()
+            captureUxScreenshot("storage-$mode")
+            card.performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("agent-quota-codex").assertIsDisplayed()
+            captureUxScreenshot("agents-$mode")
+            val pixels = card.captureToImage().toPixelMap()
+            compose.onNodeWithTag("agent-menu-codex").performClick()
+            compose.onNode(hasText("View reset cards") or hasText("查看重置卡")).assertIsDisplayed()
+            compose.mainClock.advanceTimeBy(350)
+            compose.waitForIdle()
+            captureUxScreenshot("menu-$mode")
+            androidx.test.espresso.Espresso.pressBack()
+            pixels[pixels.width / 2, 6] to pixels[pixels.width / 2, 0]
+        }
+        samples.forEach { (fill, edge) -> assertEquals(fill, edge) }
+    }
 
     @Test fun agentHelp667() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
