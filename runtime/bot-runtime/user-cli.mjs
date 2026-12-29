@@ -201,7 +201,7 @@ async function ownsListener(pid,port){
   // Match the actual socket, not just a port printed in a URL. The CLI can
   // be an npm wrapper, so include its process group (but no other sessions).
   if(process.platform==="darwin"){
-    const {stdout}=await promisify(execFile)("/usr/sbin/lsof",["-nP","-a","-g"+pid,"-iTCP:"+port,"-sTCP:LISTEN","-Fn"],{env:{},timeout:1500});
+    const {stdout}=await promisify(execFile)("/usr/sbin/lsof",["-nP","-a","-g"+pid,"-iTCP:"+port,"-sTCP:LISTEN","-Fn"],{env:{},windowsHide:true,timeout:1500});
     return stdout.split("\n").some(line=>line==="n127.0.0.1:"+port||line==="n*:"+port);
   }
   const listeners=new Set();
@@ -384,7 +384,7 @@ export class LoginManager {
     const {engine,ready}=s;
     const done=status=>serial(s.key,()=>this.finish(s,status));
     let child;
-    try{child=s.child=spawn(file,args,{cwd:s.stage.home,env,detached:true,stdio:"pipe"})}
+    try{child=s.child=spawn(file,args,{cwd:s.stage.home,env,windowsHide:true,detached:process.platform!=="win32",stdio:"pipe"})}
     catch{s.issue="spawn_failed";done("failed");return}
     let text="";
     const collect=chunk=>{

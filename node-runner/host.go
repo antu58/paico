@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -17,11 +18,46 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+// A reconnect is not a new installation. Never cache login or model state
+// here: only the bundled binaries, checked serially by the connection loop.
+type runtimeProbe struct {
+	node, module os.FileInfo
+	ready        bool
+	web          *host.WebTools
+	retry        time.Time
+}
+
+func (p *runtimeProbe) prepare(ctx context.Context, c *config) bool {
+	node, _ := os.Stat(c.HostNode)
+	module, _ := os.Stat(c.HostModule)
+	if !sameFile(node, p.node) || !sameFile(module, p.module) || (!p.ready || p.web == nil) && !time.Now().Before(p.retry) {
+		*p = runtimeProbe{node: node, module: module, ready: c.checkRuntime(ctx)}
+		if p.ready {
+			p.web = c.openPiWeb(ctx)
+		}
+		if ctx.Err() == nil {
+			p.retry = time.Now().Add(time.Minute)
+		}
+	}
+	if !p.ready {
+		// A configured path alone must not advertise a usable chat adapter.
+		c.HostModule = ""
+		return false
+	}
+	c.web = p.web
+	return true
+}
+
 func (c config) checkRuntime(ctx context.Context) bool {
 	if c.toolbox == nil || !filepath.IsAbs(c.HostNode) || !filepath.IsAbs(c.HostModule) || filepath.Base(c.HostModule) != "host.mjs" {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	timeout := 3 * time.Second
+	if runtime.GOOS == "windows" {
+		// Match the first-launch budget for newly extracted managed binaries.
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, c.HostNode, c.HostModule, "--check")
 	cmd.Env = localProcessEnv(safeEnv())

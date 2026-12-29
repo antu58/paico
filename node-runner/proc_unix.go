@@ -10,13 +10,16 @@ import (
 	"time"
 )
 
+// Electron creates the private runner group with detached:true.
+func ownDesktopTree() error { return nil }
+
 func configureProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil
 		}
-		return terminateProcessTree(cmd.Process)
+		return terminateProcessTree(cmd.Process, os.Getpid())
 	}
 }
 
@@ -68,7 +71,18 @@ func signalDescendant(pid int, start uint64, sig syscall.Signal) {
 	}
 }
 
-func terminateProcessTree(root *os.Process) error {
+// The launcher still owns the stalled child. Reuse the same birth-checked
+// tree walk from a sibling, since the runner itself cannot handle EOF.
+func reapDesktopTree(pid int) error {
+	root, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	defer root.Release()
+	return terminateProcessTree(root, os.Getppid())
+}
+
+func terminateProcessTree(root *os.Process, parent int) error {
 	pgid := root.Pid // Setpgid creates a private group with the child's PID.
 	if pgid <= 1 || pgid == os.Getpid() || pgid == syscall.Getpgrp() {
 		return os.ErrProcessDone
@@ -79,10 +93,12 @@ func terminateProcessTree(root *os.Process) error {
 	}
 	tree := processTree{}
 	if leader, ok := snapshot[pgid]; ok {
-		if leader.parent != os.Getpid() || leader.group != pgid {
+		if parent <= 1 || leader.parent != parent || leader.group != pgid {
 			return os.ErrProcessDone
 		}
 		tree[pgid] = leader.start
+	} else if parent != os.Getpid() {
+		return os.ErrProcessDone
 	}
 
 	// Snapshot first: TERM may immediately sever every parent link. Only

@@ -10,7 +10,7 @@ const web = join(root, "apps/web");
 function npm(args, cwd, env = process.env) {
   const cli = process.env.npm_execpath;
   execFileSync(cli ? process.execPath : "npm", cli ? [cli, ...args] : args, {
-    cwd, env, stdio: "inherit",
+    cwd, env, stdio: "inherit", windowsHide: true,
   });
 }
 
@@ -44,7 +44,7 @@ function bundleHost(resources, windows = false, nodeSource = process.execPath) {
   copyFileSync(join(root, "runtime/bot-runtime/public.mjs"), join(dir, "public.mjs"));
   const runtime = join(root, "runtime/bot-runtime");
   npm(["ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund"], runtime);
-  execFileSync(process.execPath, ["bundle-web.mjs", join(dir, "web")], { cwd: runtime });
+  execFileSync(process.execPath, ["bundle-web.mjs", join(dir, "web")], { cwd: runtime, windowsHide: true });
   const node = join(resources, windows ? "node.exe" : "node");
   if (windows) {
     // Windows x64 packages can also be assembled on macOS.
@@ -55,13 +55,13 @@ with urllib.request.urlopen("https://nodejs.org/dist/v24.24.0/win-x64/node.exe",
 if hashlib.sha256(data).hexdigest() != "48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e":
     raise ValueError("Windows Node 24 checksum mismatch")
 pathlib.Path(sys.argv[1]).write_bytes(data)
-`, node]);
+`, node], { windowsHide: true });
   } else {
     copyFileSync(nodeSource, node);
   }
   const runner = nodeSource !== process.execPath || (windows && process.platform !== "win32") ? process.execPath : node;
-  execFileSync(runner, [entry, "--check"]);
-  if (!JSON.parse(execFileSync(runner, [join(dir, "web/managed.mjs")], { input: "{}", env: {} })).ok)
+  execFileSync(runner, [entry, "--check"], { windowsHide: true });
+  if (!JSON.parse(execFileSync(runner, [join(dir, "web/managed.mjs")], { input: "{}", env: {}, windowsHide: true })).ok)
     throw Error("Pi 联网扩展加载失败");
   return node;
 }

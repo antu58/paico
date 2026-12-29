@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
-import { mkdirSync, writeFileSync, readFileSync, lstatSync, existsSync, symlinkSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, lstatSync, existsSync, linkSync, symlinkSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const pooled=process.argv[2]==='--pi-rpc';
@@ -21,6 +21,17 @@ async function receive(optional=false) {
 
 const thinkingID=new RegExp(catalog['cards.send'].properties.thinking.pattern);
 const cannotView='当前引擎无法查看图片像素。';
+// Standard Windows accounts cannot create symlinks. Both private profiles
+// live on the same volume; link just the login, never copy a credential.
+function linkLogin(source,target) {
+  if(!existsSync(source))return;
+  if(!lstatSync(source).isFile())throw new Error('invalid login');
+  try{symlinkSync(source,target,'file')}
+  catch(error){
+    if(error.code!=='EPERM')throw error;
+    linkSync(source,target);
+  }
+}
 function invocation(executable,script,turn,codex,images) {
   if(!isAbsolute(executable)) throw new Error('unsupported adapter');
   if(turn.thinking && (typeof turn.thinking!=='string' || !thinkingID.test(turn.thinking)))throw new Error('invalid effort');
@@ -66,7 +77,7 @@ function invocation(executable,script,turn,codex,images) {
       const home=join(process.cwd(),'profile');
       mkdirSync(home,{mode:0o700});
       const auth=join(process.env.CODEX_HOME||join(homedir(),'.codex'),'auth.json');
-      if((!codex||codex.requires_openai_auth)&&existsSync(auth))symlinkSync(auth,join(home,'auth.json'),'file');
+      if(!codex||codex.requires_openai_auth)linkLogin(auth,join(home,'auth.json'));
       return {args,env:{...process.env,CODEX_HOME:home,HOME:home,USERPROFILE:home}};
     }
     if(images.length)args.push(...images.flatMap(i=>['--image',i.file]),'--');
@@ -106,7 +117,7 @@ function invocation(executable,script,turn,codex,images) {
     if(auth==='oauth-personal') {
       for(const name of ['oauth_creds.json','google_accounts.json']) {
         const src=join(homedir(),'.gemini',name);
-        if(existsSync(src))symlinkSync(src,join(dir,name),'file');
+        linkLogin(src,join(dir,name));
       }
     }
     writeFileSync(join(dir,'settings.json'),JSON.stringify({

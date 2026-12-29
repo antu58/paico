@@ -120,7 +120,7 @@ export async function piRPC({home,ref,archive,model,prompt,fitPrompt,images,acco
   }else args.push("--no-tools","--no-mcp");
   const [program,argv]=sandbox(executable,args,{workspace:cwd,home,readOnly,workspaceReadOnly:true});
   control.signal.throwIfAborted();
-  const child=spawn(program,argv,{cwd,env,stdio:["pipe","pipe","ignore"],detached:true});
+  const child=spawn(program,argv,{cwd,env,stdio:["pipe","pipe","ignore"],windowsHide:true,detached:process.platform!=="win32"});
   const closed=new Promise(resolve=>child.once("close",resolve));
   let stopped=false,killer,deadline,settled=false,accepted=false,started=false,final=false,contextReset=false;
   let text="",thinkingText="",window;

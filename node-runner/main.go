@@ -1386,9 +1386,8 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	c.agyModels = &samples.agyModels
 	registration := samples.nodeSnapshot(ctx, c, true)
 	registration.NativeExecution = true
-	if c.checkRuntime(ctx) {
+	if samples.runtime.prepare(ctx, &c) {
 		registration.HostProtocol = protocol.HostProtocol
-		c.web = c.openPiWeb(ctx)
 		registration.PiWebAccess = c.web != nil
 	}
 	c.projectHome(&registration)
@@ -1556,7 +1555,8 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 func main() {
 	session := flag.String("session", "", "Linux Server: login, logout or reset")
 	detached := flag.Bool("desktop-control", false, "use authenticated detached desktop control")
-	parent := flag.Bool("desktop-parent", false, "drain on desktop stdin EOF")
+	reap := flag.Int("desktop-reap", 0, "reap a stalled sibling desktop runner on Unix")
+	parent := flag.Bool("desktop-parent", false, "stop on desktop stdin EOF")
 	probe := flag.Bool("probe-agents", false, "scan supported local Agent CLIs")
 	probeLocalOnly := flag.Bool("probe-local-only", false, "with -probe-agents, scan local metadata without running Agent CLIs")
 	file := flag.String("config", "", "path to local JSON config")
@@ -1565,6 +1565,12 @@ func main() {
 	action := flag.String("local-cli", "", "local Server action: install, update, login, probe or enable")
 	cli := flag.String("agent", "", "managed Agent for -local-cli")
 	flag.Parse()
+	if *reap != 0 {
+		if err := reapDesktopTree(*reap); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *cacheRoot != "" {
 		result, err := maintainDesktopCaches(*cacheRoot, nil, *clearCache)
 		if err != nil {
@@ -1615,6 +1621,11 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if *detached && *parent {
+		if err := ownDesktopTree(); err != nil {
+			log.Fatal("desktop process containment unavailable")
+		}
+	}
 	samples := &nodeTelemetry{}
 	// Detect once before the first connection; reconnects and heartbeats
 	// reuse the same local system metadata without executing commands.
@@ -1640,9 +1651,8 @@ func main() {
 			go func() {
 				// The inherited pipe belongs to the launcher, unlike the reconnectable socket.
 				io.Copy(io.Discard, os.Stdin)
-				ctrl.command("drain")
-				// Bound teardown only after idle confirmation, never time out active work.
-				<-ctx.Done()
+				// Shutdown is not an upgrade: never wait for a remote idle fence.
+				cancel()
 				time.AfterFunc(4*time.Second, func() { os.Exit(1) })
 			}()
 		}
@@ -1677,7 +1687,9 @@ func (t *tokenSource) lockCache(c config) (*os.File, error) {
 }
 
 func runConnections(ctx context.Context, c config, tokens *tokenSource, samples *nodeTelemetry, rejected chan<- struct{}) error {
+	retry := 5 * time.Second
 	for ctx.Err() == nil {
+		started := time.Now()
 		if err := connectWithTokens(ctx, c, tokens, samples, host.WorkLoad); err != nil && ctx.Err() == nil {
 			if deviceRevoked(err) {
 				if rejected != nil {
@@ -1701,11 +1713,16 @@ func runConnections(ctx context.Context, c config, tokens *tokenSource, samples 
 				}
 			}
 		}
+		if time.Since(started) >= time.Minute {
+			retry = 5 * time.Second
+		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-tokens.updates:
-		case <-time.After(5 * time.Second):
+			retry = 5 * time.Second
+		case <-time.After(retry):
+			retry = min(retry*2, time.Minute)
 		}
 	}
 	return nil

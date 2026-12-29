@@ -310,6 +310,7 @@ async function stopRunner() {
   runnerMessage = "本机设备已停止。";
   return status();
 }
+let logout: AbortController | undefined;
 let runnerQueue: Promise<unknown> = Promise.resolve();
 function withRunnerLock<T>(operation: () => T | Promise<T>): Promise<T> {
   const result = runnerQueue.then(operation);
@@ -534,7 +535,16 @@ function installIpc() {
   handle("skiff:auth-clear",async()=>{
     const value=authStore.publicSession();authStore.clear();pushNotices.clear();await stopRunner();
     const sso=session.fromPartition(storagePolicy.ssoPartition);
-    try{await sso.fetch(gateway()+"/api/logout",{method:"POST",credentials:"include",headers:{Origin:gateway(),"Content-Type":"application/json",...(value?{Authorization:"Bearer "+value.token}:{})},body:"{}"});}catch{/* Clearing the local credential is unconditional. */}
+    if (!quitting) {
+      logout = new AbortController();
+      try {
+        await sso.fetch(gateway()+"/api/logout",{
+          method:"POST",credentials:"include",signal:AbortSignal.any([logout.signal,AbortSignal.timeout(2000)]),
+          headers:{Origin:gateway(),"Content-Type":"application/json",...(value?{Authorization:"Bearer "+value.token}:{})},body:"{}",
+        });
+      } catch { /* Clearing the local credential is unconditional. */ }
+      finally { logout = undefined; }
+    }
     await sso.clearStorageData({origin:gateway()});
   },true);
   handle("skiff:folder-permissions-list", () => folderPermissions.list());
@@ -1085,14 +1095,8 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   if (quitting) return;
   quitting = true;
-  // Busy work may outlive the UI. The owner pipe also closes on process death.
-  void Promise.race([
-    withRunnerLock(() => {
-      if (process.platform === "darwin") return quitRunner(app.getPath("userData"));
-      runner?.socket.end();
-    }),
-    delay(6000),
-  ])
+  logout?.abort();
+  void withRunnerLock(() => quitRunner(app.getPath("userData")))
     .then(async () => {
       powerSave?.dispose();
       if(authStore){

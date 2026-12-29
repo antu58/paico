@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -42,7 +43,7 @@ var (
 // Never forward token overrides, debug flags, injected git config, command
 // strings or browser preferences from the process running the node.
 func (cli CLI) Command(ctx context.Context, exe string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd := host.BackgroundCommand(ctx, exe, args...)
 	cli.Configure(cmd)
 	cmd.WaitDelay = time.Second
 	for _, key := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "PATH", "TMP", "TEMP", "TMPDIR", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "GH_CONFIG_DIR", "GIT_CONFIG_GLOBAL"} {
