@@ -106,7 +106,7 @@ class ReferenceReceiptUiTest {
                 if (details.isDisplayed()) toggle("run").performClick()
                 continue
             }
-            toggle("send").assertTextContains(if (zh) "交办给 开发派派" else "Delegated to 开发派派", substring = true)
+            toggle("send").assertTextContains(if (zh) "艾拉 → 开发派派" else "Ella → 开发派派", substring = true)
             toggle("device").assertTextContains(if (zh) "收到 MacBook Pro 回执" else "Update from MacBook Pro", substring = true)
             compose.onNodeWithText("### Evidence", substring = true).assertDoesNotExist()
             captureUxScreenshot("$scene-send")
@@ -116,7 +116,8 @@ class ReferenceReceiptUiTest {
             captureUxScreenshot("$scene-receipt")
             toggle("peer").performClick()
             open("bot-2", "s-2")
-            toggle("receive").assertTextContains(if (zh) "收到 艾拉 的协作 · T-137" else "Received from Ella · T-137", substring = true)
+            toggle("receive").assertTextContains(if (zh) "艾拉 → 开发派派 · T-137" else "Ella → 开发派派 · T-137", substring = true)
+                .assertTextContains("复核发布说明").assertTextContains("交接要点")
             val details = compose.onNodeWithTag("activity-task-receive")
             details.assertDoesNotExist()
             captureUxScreenshot("$scene-receive")

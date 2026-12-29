@@ -416,6 +416,12 @@ private fun DraftPreview(model: AppModel, session: Conversation, compact: Boolea
     )
 }
 
+private fun Conversation.topicPreview(model: AppModel): String {
+    if (preview.isNotBlank() && preview != sessionTitle(model, this)) return preview.trim()
+    val card = messages.lastOrNull()?.takeIf { it.text.isBlank() }?.task_card ?: return ""
+    return listOf(statusText(model, card.displayStatus), markdownSummary(card.title.orEmpty())).filter { it.isNotBlank() }.joinToString(" · ")
+}
+
 @Composable
 private fun SidebarConversationRow(model: AppModel, session: Conversation, wide: Boolean, selected: Boolean, open: () -> Unit) {
     val state = sidebarRingState(session, model.workspace)
@@ -436,13 +442,20 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, wide:
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val title = Modifier.weight(1f, fill = false)
-            Text(sessionTitle(model, session), title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium, fontSize = 14.sp,
-                fontWeight = when {
-                    !selected -> FontWeight.Normal
-                    wide -> FontWeight.SemiBold
-                    else -> FontWeight.Medium
-                }, color = if (emphasized) linear.ink else linear.secondary)
+            Column(title) {
+                Text(sessionTitle(model, session), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium, fontSize = 14.sp,
+                    fontWeight = when {
+                        !selected -> FontWeight.Normal
+                        wide -> FontWeight.SemiBold
+                        else -> FontWeight.Medium
+                    }, color = if (emphasized) linear.ink else linear.secondary)
+                if (session.collaborationId != null || session.messages.lastOrNull()?.task_card != null) {
+                    val preview = session.topicPreview(model)
+                    if (preview.isNotEmpty()) Text(preview, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall, color = linear.secondary)
+                }
+            }
             ConnectorSource(model, session)
         }
         SidebarIndicator(model, session, selected, state)
@@ -506,12 +519,12 @@ internal fun ConversationRow(
                 is TopicCard.Context -> card.summary
                 is TopicCard.Directed -> card.conclusion.orEmpty()
                 is TopicCard.Split -> card.title
-                null -> session.preview.ifBlank { last?.text.orEmpty() }
+                null -> session.topicPreview(model).ifBlank { last?.text.orEmpty() }
             }.trim()
             val source = model.workspaceBots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
             if (session.id in model.textDraftIds) {
                 DraftPreview(model, session, compact = false)
-            } else if (source != null) {
+            } else if (source != null && (summary.isBlank() || summary == title)) {
                 Text(
                     model.t("来自 $source", "From $source"),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1731,7 +1744,7 @@ private fun cardStatusText(model: AppModel, status: String?) = when (status) {
 private fun ActivityDisclosure(
     model: AppModel, id: String, heading: String, status: String, taskId: String?,
     device: Boolean = false, peer: Bot? = null, node: Node? = null,
-    stop: (() -> Unit)? = null,
+    stop: (() -> Unit)? = null, subject: String = "", summary: String = "",
     detail: @Composable ColumnScope.() -> Unit
 ) {
     var expanded by rememberSaveable(id) { mutableStateOf(false) }
@@ -1749,8 +1762,15 @@ private fun ActivityDisclosure(
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (device) NodeTypeIcon(node ?: Node("", "", false, emptyList(), "desktop"), Modifier.size(16.dp))
                 else Avatar(model, peer, size = 16.dp)
-                Text(heading, Modifier.weight(1f), maxLines = if (device) 2 else 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelLarge, color = linear.ink)
+                Column(Modifier.weight(1f).padding(vertical = if (subject.isBlank() && summary.isBlank()) 0.dp else 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(heading, maxLines = if (device) 2 else 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge, color = linear.ink)
+                    if (subject.isNotBlank()) Text(subject, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge, color = linear.ink)
+                    if (!expanded && summary.isNotBlank()) Text(summary, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                }
                 WorkStatusLabel(status, label)
                 Box(Modifier.rotate(if (expanded) 180f else 0f)) { LinearChevronDown() }
             }
@@ -1813,18 +1833,19 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
         val peer = if (device) null else model.workspace.bots.firstOrNull { if (peerId != null) it.id == peerId else it.name == raw }
         val name = peer?.let(model::memberName) ?: raw ?: if (device) model.t("设备", "Device") else model.t("派派", "Pai")
         val title = remember(card.title) { markdownSummary(card.title.orEmpty()) }
+        val local = model.memberName(current.orEmpty(), (if (source) card.to_name else card.from_name) ?: model.t("派派", "Pai"))
         val action = when {
+            !device -> if (source) "$name → $local" else "$local → $name"
             card.receipt -> model.t("收到 $name 回执", "Update from $name")
-            incoming -> model.t("收到 $name 的协作", "Received from $name")
-            device -> model.t("调用 $name", "Using $name")
-            else -> model.t("交办给 $name", "Delegated to $name")
+            else -> model.t("调用 $name", "Using $name")
         }
-        val suffix = if (source) card.task_code.orEmpty() else if (device && card.active && title.isBlank()) card.progress_note.orEmpty() else title
+        val suffix = if (!device || source) card.task_code.orEmpty() else if (card.active && title.isBlank()) card.progress_note.orEmpty() else title
         ActivityDisclosure(model, card.id, listOf(action, suffix).filter { it.isNotBlank() }.joinToString(" · "),
-            card.displayStatus, card.task_id, device, peer, stop = if (card.active && !incoming) ({
+            card.displayStatus, card.task_id, device, peer, subject = if (device) "" else title,
+            summary = if (device) "" else remember(card) { card.foldedSummary }, stop = if (card.active && !incoming) ({
                 if (device) model.cancelWorker(card.id) else model.cancelCollaboration(card.id)
             }) else null) {
-            if (title.isNotBlank()) Text(title, fontWeight = FontWeight.Medium)
+            if (device && title.isNotBlank()) Text(title, fontWeight = FontWeight.Medium)
             card.executionLabel(model.display.english())?.let { Text(it) }
             if (!card.receipt) {
                 Text(remember(card.description) { markdownSummary(card.description) })

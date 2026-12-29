@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Bot as BotIcon, Check, ChevronDown, ChevronRight, Minus } from "lucide-react";
 import { memberDisplayName } from "../api/memberNames";
-import type { Bot, Collaboration, CollaborationStatus } from "../api/models";
+import type { Bot, Collaboration, CollaborationStatus, Session } from "../api/models";
+import { sessionDisplayTitle } from "../api/sessions";
 import type { Lang } from "../preferences";
 import { Avatar } from "./ui";
 import { markdownSummary } from "./markdownSummary";
@@ -29,7 +30,8 @@ export function TaskStatus({status, lang, device = false}: {status: string; lang
 
 export function cardStatus(status: string): CollaborationStatus | "unknown" {
   switch (status) {
-    case "succeeded": return "completed";
+    case "done": case "succeeded": return "completed";
+    case "pending": return "queued";
     case "cancelled": return "canceled";
     case "queued": case "running": case "waiting_user": case "completed": case "failed": case "canceled":
       return status;
@@ -37,13 +39,25 @@ export function cardStatus(status: string): CollaborationStatus | "unknown" {
   }
 }
 
-export function SessionSource({sourceId, bots, lang}: {sourceId?: string | null; bots: readonly Bot[]; lang: Lang}) {
-  const source = sourceId && bots.find(b => b.bot_id === sourceId);
+export function SessionPreview({session, bots, lang, compact}: {session:Session; bots: readonly Bot[]; lang: Lang; compact?:boolean}) {
+  const last = session.messages.at(-1);
+  const card = !last?.content.trim() && last?.task_card;
+  const summary = session.last_message_preview?.trim();
+  if (summary && summary !== sessionDisplayTitle(session,lang).trim() && (!compact || session.collaboration_id || card)) {
+    return <small className="session-source">{summary}</small>;
+  }
+  if (card) {
+    const status = cardStatus(card.outcome || card.phase || card.status);
+    const label = status === "unknown" ? (lang==="zh"?"任务":"Task") : labels[status][lang];
+    return <small className="session-source">{[label,markdownSummary(card.title)].filter(Boolean).join(" · ")}</small>;
+  }
+  const source = session.source_bot_id && bots.find(b => b.bot_id === session.source_bot_id);
   if (!source) return null;
   return <small className="session-source">{lang === "zh" ? "来自 " : "From "}{memberDisplayName(source, lang)}</small>;
 }
 
-export function ActivityDisclosure({icon, heading, status, lang, children, device, openTask, stopButton, className="", id}: {
+export function ActivityDisclosure({icon, heading, subject, summary, status, lang, children, device, openTask, stopButton, className="", id}: {
+  subject?: string; summary?: string;
   icon: ReactNode; heading: string; status: string; lang: Lang; children: ReactNode; device?: boolean;
   openTask?: () => void; stopButton?: ReactNode; className?: string; id?: string;
 }) {
@@ -66,7 +80,10 @@ export function ActivityDisclosure({icon, heading, status, lang, children, devic
   return <div ref={card} className={"collaboration-card activity-card " + className} data-card-id={id} data-status={cardStatus(status)}>
     <button type="button" className="activity-toggle" aria-expanded={expanded} onClick={toggle}>
       {icon}
-      <span className="activity-heading" title={heading}>{heading}</span>
+      <span className="activity-heading" title={heading}>{heading}
+        {subject && <span className="activity-subject" title={subject}>{subject}</span>}
+        {!expanded && summary && <span className="activity-summary">{summary}</span>}
+      </span>
       <TaskStatus {...{status,lang,device}}/>
       <ChevronDown size={14} aria-hidden/>
     </button>

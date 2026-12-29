@@ -19,10 +19,32 @@ import (
 // execution results through the messages that initiated each worker.
 const chatSessionOwner = `user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL)`
 const chatSessionRecent = ` ORDER BY last_message_at DESC,id ASC`
+
+// Look up only the newest message, never an older card behind a normal reply.
+// Requests have a card_id on the receiving side; senders and receipts use origin_message_id.
+const sessionPreview = `coalesce((
+ SELECT concat_ws(' · ', CASE coalesce(original.status,c.status)
+   WHEN 'pending' THEN CASE WHEN zh THEN '排队中' ELSE 'Queued' END
+   WHEN 'running' THEN CASE WHEN zh THEN '进行中' ELSE 'In progress' END
+   WHEN 'done' THEN CASE WHEN zh THEN '已完成' ELSE 'Completed' END
+   WHEN 'failed' THEN CASE WHEN zh THEN '失败' ELSE 'Failed' END
+   WHEN 'canceled' THEN CASE WHEN zh THEN '已取消' ELSE 'Canceled' END END,
+   nullif(trim(regexp_replace(left(c.title,120),'[[:space:]]+',' ','g')),''))
+ FROM (SELECT id,role,content,queue_input->>'card_id' AS card_id FROM session_messages
+       WHERE session_id=bot_sessions.id ORDER BY position DESC LIMIT 1) m
+ JOIN task_cards c ON c.user_id=bot_sessions.user_id AND c.kind<>'decision' AND
+   ((c.id=m.card_id AND c.target_session_id=bot_sessions.id) OR c.origin_message_id=m.id)
+ LEFT JOIN task_cards original ON (original.user_id,original.id)=(c.user_id,c.reply_to_card_id)
+ CROSS JOIN LATERAL (SELECT lower(split_part(coalesce(preferred_locale,'zh'),'-',1))='zh' AS zh
+                     FROM users WHERE id=bot_sessions.user_id) locale
+ WHERE m.role='assistant' AND m.content='' AND
+   (last_message_preview='' OR c.id=m.card_id OR (c.from_kind='pai' AND c.to_kind='pai'))
+ LIMIT 1),last_message_preview) AS last_message_preview`
+
 const chatSessionColumns = `id,user_id,bot_id,revision,turn_revision,title,is_main,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
     ` + eventbus.SessionStatusSQL + ` AS status,chat_engine,chat_provider,chat_model,chat_thinking,
     CASE chat_speed WHEN 'priority' THEN 'fast' WHEN 'default' THEN 'standard' WHEN 'normal' THEN 'standard' ELSE chat_speed END AS chat_speed,active_turn_id,deleting_at,unread_count,needs_you,last_read_at,last_message_at,
-    last_message_preview,created_at,updated_at,live.runtime_activity,
+    ` + sessionPreview + `,created_at,updated_at,live.runtime_activity,
     ` + sessionDraftAttachments
 
 const chatSessionFrom = eventbus.SessionFromSQL

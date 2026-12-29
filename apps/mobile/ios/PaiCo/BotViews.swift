@@ -2734,6 +2734,8 @@ private struct ActivityDisclosure<Detail: View>: View {
     let id: String
     let heading: String
     let status: String
+    var subject = ""
+    var summary = ""
     var device = false
     var peer: Bot?
     var taskID: String?
@@ -2749,7 +2751,15 @@ private struct ActivityDisclosure<Detail: View>: View {
                 HStack(spacing: 6) {
                     if let peer { MemberAvatar(bot: peer, size: 16) }
                     else { Image(systemName: device ? "desktopcomputer" : "person.2").foregroundStyle(SkiffTheme.muted) }
-                    Text(heading).lineLimit(device ? 2 : 1).frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(heading).lineLimit(device ? 2 : 1)
+                        if !subject.isEmpty { Text(subject).lineLimit(1) }
+                        if !expanded && !summary.isEmpty {
+                            Text(summary).font(.footnote).foregroundStyle(SkiffTheme.muted).lineLimit(2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, subject.isEmpty && summary.isEmpty ? 0 : 9)
                     TaskStatusBadge(status: status, review: !device)
                     Image(systemName: "chevron.down").font(.caption2).foregroundStyle(SkiffTheme.muted)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
@@ -2839,14 +2849,15 @@ struct HandoffRow: View {
             let peer = device ? nil : state.workspace.bots.first { bot in peerID.map { bot.id == $0 } ?? (bot.name == raw) }
             let name = peer?.displayName(chinese: p.chinese) ?? raw ?? (device ? p.text("设备", "Device") : p.text("派派", "Pai"))
             let title = NativeMarkdown.summary(card.title ?? "")
-            let action = card.receipt ? p.text("收到 " + name + " 回执", "Update from " + name) :
-                incoming ? p.text("收到 " + name + " 的协作", "Received from " + name) :
-                (device ? p.text("调用 ", "Using ") : p.text("交办给 ", "Delegated to ")) + name
-            let suffix = source ? card.task_code ?? "" : device && card.active && title.isEmpty ? card.progress_note ?? "" : title
+            let local = current?.displayName(chinese: p.chinese) ?? (source ? card.to_name : card.from_name) ?? p.text("派派", "Pai")
+            let action = device ? (card.receipt ? p.text("收到 " + name + " 回执", "Update from " + name) : p.text("调用 ", "Using ") + name)
+                : (source ? name + " → " + local : local + " → " + name)
+            let suffix = !device || source ? card.task_code ?? "" : card.active && title.isEmpty ? card.progress_note ?? "" : title
             ActivityDisclosure(id: card.id, heading: action + (suffix.isEmpty ? "" : " · " + suffix),
-                               status: card.displayStatus, device: device, peer: peer, taskID: card.task_id, openTask: openTask,
+                               status: card.displayStatus, subject: device ? "" : title, summary: device ? "" : card.foldedSummary,
+                               device: device, peer: peer, taskID: card.task_id, openTask: openTask,
                                stop: card.active && !incoming ? stop : nil) {
-                if !title.isEmpty { Text(title).fontWeight(.medium) }
+                if device && !title.isEmpty { Text(title).fontWeight(.medium) }
                 if let label = card.executionLabel(chinese: p.chinese) { Text(label) }
                 if !card.receipt {
                     Text(NativeMarkdown.summary(card.description)).textSelection(.enabled)

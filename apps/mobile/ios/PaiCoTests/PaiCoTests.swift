@@ -328,6 +328,9 @@ final class ChatCardSummaryTests: XCTestCase {
         var peer = device
         peer.from_kind = "pai"
         peer.from_name = "橙子"
+        peer.reply_preview = "### 已核对\n" + String(repeating: "规范", count: 6000)
+        XCTAssertEqual(peer.foldedSummary, "已核对")
+        peer.reply_preview = nil
         peer.outcome = "failed"
         XCTAssertTrue(peer.isReference)
         XCTAssertEqual(peer.referenceHint(chinese: false), "Work could not be completed")

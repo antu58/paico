@@ -271,7 +271,7 @@ func (a *app) searchMessages(ctx context.Context, tx *sql.Tx, user string, o sea
 }
 
 func (a *app) searchSessions(ctx context.Context, tx *sql.Tx, user string, o searchOptions, terms []string) ([]searchSession, int) {
-	rows, err := tx.QueryContext(ctx, `SELECT s.id,s.title,b.id,b.name,s.connector_kind,s.closed_at,s.last_message_preview,s.last_message_at`+
+	rows, err := tx.QueryContext(ctx, `SELECT s.id,s.title,b.id,b.name,s.connector_kind,s.closed_at,`+strings.ReplaceAll(sessionPreview, "bot_sessions.", "s.")+`,s.last_message_at`+
 		searchSessionFrom+searchSessionFilter+visibleChatSessionSQL("s")+strings.ReplaceAll(searchTermPredicate, "%s", "s.title")+
 		` ORDER BY s.last_message_at DESC,s.id ASC`, user, o.bot, o.connector, pq.Array(terms))
 	must(err)

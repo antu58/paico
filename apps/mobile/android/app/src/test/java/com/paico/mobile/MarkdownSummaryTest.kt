@@ -17,7 +17,11 @@ class MarkdownSummaryTest {
             need_callback = true, outcome = null)
         assertEquals(true, stopped.isReference)
         assertEquals("Work stopped", stopped.referenceHint(true))
-        assertEquals(true, device.copy(from_kind = "pai").isReference)
+        val peer = device.copy(from_kind = "pai", reply_preview = "### 已核对\n" + "规范".repeat(6000))
+        assertEquals(true, peer.isReference)
+        assertEquals("已核对", peer.foldedSummary)
+        assertEquals("核对中", peer.copy(reply_preview = null, kind = "request", outcome = null, result_summary = null,
+            progress_note = "核对中").foldedSummary)
         assertEquals(false, device.copy(from_kind = "owner").isReference)
         assertEquals("资料已交给派派整理", device.referenceHint(false))
         assertEquals("Work could not be completed", device.copy(outcome = "failed").referenceHint(true))

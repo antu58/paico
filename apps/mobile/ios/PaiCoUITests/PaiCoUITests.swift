@@ -1320,9 +1320,9 @@ final class PaiCoUITests: XCTestCase {
             let run = app.buttons["activity-toggle-run"]
             XCTAssertTrue(run.waitForExistence(timeout: 5))
             XCTAssertTrue(run.label.contains("调用 MacBook Pro"))
-            XCTAssertTrue(app.buttons["activity-toggle-peer"].label.contains("交办给 开发派派"))
+            XCTAssertTrue(app.buttons["activity-toggle-peer"].label.contains("艾拉 → 开发派派"))
             XCTAssertTrue(app.buttons["activity-toggle-update"].label.contains("收到 MacBook Pro 回执"))
-            XCTAssertTrue(app.buttons["activity-toggle-peer-update"].label.contains("收到 开发派派 回执"))
+            XCTAssertTrue(app.buttons["activity-toggle-peer-update"].label.contains("开发派派 → 艾拉"))
             screenshot("cards-" + theme + "-send")
             let receipt = app.buttons["activity-toggle-update"]
             receipt.tap()
@@ -1335,7 +1335,8 @@ final class PaiCoUITests: XCTestCase {
             open("incoming")
             let receive = app.buttons["activity-toggle-receive"]
             XCTAssertTrue(receive.waitForExistence(timeout: 5))
-            XCTAssertTrue(receive.label.contains("收到 艾拉 的协作 · T-137"))
+            XCTAssertTrue(receive.label.contains("艾拉 → 开发派派 · T-137"))
+            XCTAssertTrue(receive.label.contains("复核发布说明") && receive.label.contains("交接要点"))
             let task = app.buttons["activity-task-receive"]
             XCTAssertFalse(task.exists)
             screenshot("cards-" + theme + "-receive")

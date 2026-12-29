@@ -275,6 +275,40 @@ func (f topicTest) relay(t *testing.T) {
 	f.action("topics.send", args, 409)
 }
 
+func TestCollaborationTopicPreview(t *testing.T) {
+	f := topicFixture(t, "请协作核对项目")
+	f.main()
+	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='zh-CN' WHERE id=$1", f.p.UserID)
+	card := f.send(f.sender, f.bots[1], map[string]any{"title": "设置与横排图规范"}, 202)["collaboration"].(map[string]any)
+	target := card["target_session_id"].(string)
+	preview := func(want string) {
+		t.Helper()
+		rows := f.request("GET", "bots/"+f.bots[1]+"/topics?status=active", nil, 200)["items"].([]any)
+		if got := rows[0].(map[string]any)["last_message_preview"]; got != want {
+			t.Errorf("topic preview = %q, want %q", got, want)
+		}
+	}
+	preview("排队中 · 设置与横排图规范")
+	j, _ := f.claim()
+	preview("进行中 · 设置与横排图规范")
+	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='en-US' WHERE id=$1", f.p.UserID)
+	preview("In progress · 设置与横排图规范")
+	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='zh-CN' WHERE id=$1", f.p.UserID)
+	body := "已核对两种布局。\n" + strings.Repeat("规范", 6000)
+	if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: body}, nil) {
+		t.Fatal("completion")
+	}
+	preview("已完成 · 设置与横排图规范")
+	f.fact(`SELECT FROM (`+chatSessionSelect+`WHERE id=$1) s WHERE last_message_preview='已完成 · 设置与横排图规范'`, f.origin)
+	f.fact(`SELECT FROM (SELECT `+publicSessionMessageColumns+` FROM session_messages m`+messageDecision+`
+		WHERE m.id=$2 AND m.queue_input->>'card_id'=m.id) r WHERE content='' AND task_card->>'reply_preview'='已核对两种布局。'
+		AND task_card->>'result_summary' IS NULL`, f.p.UserID, j.ID)
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND result_summary=$2", j.ID, body)
+	exec(f.ctx, f.a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','下一条')", id(), target)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET last_message_preview='下一条' WHERE id=$1", target)
+	preview("下一条")
+}
+
 func TestTopicsCollaboration(t *testing.T) {
 	f := topicFixture(t, "请协作核对项目")
 	f.main()
