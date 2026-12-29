@@ -3695,6 +3695,8 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
   .tasks-top .schedule-quota { font-size:0; gap:0; }
   .tasks-top .schedule-quota strong { font-size:11px; }
   .workspace-tasks .task-meta .schedule-status { font-size:0; gap:0; }
+  .task-search:has(.task-filter-menu span) > svg { display:none; }
+  .task-search .task-filter-menu { padding-left:0; }
 }
 @media (max-width:767px) {
   .tasks-top.sidebar-head { gap:10px; }
