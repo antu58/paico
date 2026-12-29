@@ -98,7 +98,7 @@
 
 ## 协作话题
 
-- [自动] #1063 `TestCollaborationTopicPreview`、`TestWorkspaceDeltaCollaborationAttention` 真实派工、接单、万字回执，回读两端话题预览和空正文锚点，进度增量刷新双方，普通消息接管后不再引用旧卡。`TestCollaborationPreviewPrivacy`、Web `Handoff.test.tsx`、Android `MarkdownSummaryTest`、Apple `PaiCoTests` 核对委托脱敏、无安全摘要的旧卡、文件链接跨截断边界和按需展开。`TestCollaborationTopicLinks` 真派工后核对话题页和会话搜索的标题、预览不残留括号路径、文件名，纯链接有本地化标题；Android `TopicsTest.emptyCollaborationTitle` 回放同页旧协作空标题。
+- [自动] #1063 `TestCollaborationTopicPreview`、`TestWorkspaceDeltaCollaborationAttention` 真实派工、接单、万字回执，主对主零建题，同源话题回读双端预览和空正文锚点，进度增量刷新双方，普通消息接管后不再引用旧卡。`TestCollaborationPreviewPrivacy`、Web `Handoff.test.tsx`、Android `MarkdownSummaryTest`、Apple `PaiCoTests` 核对委托脱敏、无安全摘要的旧卡、文件链接跨截断边界和按需展开。`TestCollaborationTopicLinks` 同源派工沿用原话题标题，旧协作话题回放仍核对列表与搜索不残留路径、文件名，纯链接有本地化标题；Android `TopicsTest.emptyCollaborationTitle` 回放同页旧协作空标题。
 - [实拍复核] #1063 `first-person-cards.audit.cjs`、`testFirstPersonCards`、`deviceAndPeerReferences` 与四端深浅色（含 iPad 竖屏收起侧栏）：协作话题在对话栏和话题列表显示单行预览，草稿优先；收起卡可见双方、标题、状态及至多两行摘要，展开仍可查原文和任务。
 - [自动] #1064 `TestTopicLateReceipt` 归档发起话题，两份回执之间由主人改名。第二份仍进同一新副本，保留新标题，原归档不变。
 

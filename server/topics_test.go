@@ -284,13 +284,16 @@ func (f topicTest) relay(t *testing.T) {
 
 func TestCollaborationTopicPreview(t *testing.T) {
 	f := topicFixture(t, "请协作核对项目")
-	f.main()
+	origin := f.startTopic("布局复核")
 	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='zh-CN' WHERE id=$1", f.p.UserID)
 	card := f.send(f.sender, f.bots[1], map[string]any{"title": "设置与横排图规范"}, 202)["collaboration"].(map[string]any)
 	target := card["target_session_id"].(string)
 	preview := func(want string) {
 		t.Helper()
 		rows := f.request("GET", "bots/"+f.bots[1]+"/topics?status=active", nil, 200)["items"].([]any)
+		if len(rows) != 1 || rows[0].(map[string]any)["id"] != target || rows[0].(map[string]any)["title"] != "布局复核" {
+			t.Fatal("expected a single matching peer topic")
+		}
 		if got := rows[0].(map[string]any)["last_message_preview"]; got != want {
 			t.Errorf("topic preview = %q, want %q", got, want)
 		}
@@ -306,7 +309,7 @@ func TestCollaborationTopicPreview(t *testing.T) {
 		t.Fatal("completion")
 	}
 	preview("已完成 · 设置与横排图规范")
-	f.fact(`SELECT FROM (`+chatSessionSelect+`WHERE id=$1) s WHERE last_message_preview='已完成 · 设置与横排图规范'`, f.origin)
+	f.fact(`SELECT FROM (`+chatSessionSelect+`WHERE id=$1) s WHERE last_message_preview='已完成 · 设置与横排图规范'`, origin)
 	f.fact(`SELECT FROM (SELECT `+publicSessionMessageColumns+` FROM session_messages m`+messageDecision+`
 		WHERE m.id=$2 AND m.queue_input->>'card_id'=m.id) r WHERE content='' AND task_card->>'reply_preview'='已核对两种布局。'
 		AND task_card->>'result_summary' IS NULL`, f.p.UserID, j.ID)
@@ -336,8 +339,8 @@ func TestCollaborationPreviewPrivacy(t *testing.T) {
 		}
 	}
 	f.fact("SELECT FROM task_cards WHERE id=$1 AND description=$2", c["id"], body)
-	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE title='复核 资料' AND last_message_preview='排队中 · 复核 资料'", target)
-	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE bot_id=$1 AND collaboration_id=$2) s WHERE last_message_preview LIKE '% · 复核 资料'", f.bots[0], c["id"])
+	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE is_main AND last_message_preview='排队中 · 复核 资料'", target)
+	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE is_main AND last_message_preview='排队中 · 复核 资料'", f.origin)
 	for raw, want := range map[string]string{
 		"[旧资料](file:///" + strings.Repeat("长", 130) + ")": "排队中 · 旧资料",
 		"FILE:///fixture": "排队中",
@@ -358,11 +361,19 @@ func TestCollaborationTopicLinks(t *testing.T) {
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
 			f := topicFixture(t, "核对")
-			f.main()
+			f.startTopic("讨论")
 			exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale=$2 WHERE id=$1", f.p.UserID, tc.locale)
-			f.send(f.sender, f.bots[1], map[string]any{"title": tc.raw}, 202)
+			card := f.send(f.sender, f.bots[1], map[string]any{"title": tc.raw}, 202)["collaboration"].(map[string]any)
+			f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE title='讨论' AND last_message_preview=$2", card["target_session_id"], tc.preview)
+			// In 1.0.6 each collaboration created its own topic using the raw card title.
+			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET title=$2,collaboration_id=$3,topic_key=NULL WHERE id=$1",
+				card["target_session_id"], textPreview(tc.raw, sessionTitleLimit), card["id"])
 			page := f.request("GET", "bots/"+f.bots[1]+"/topics?status=active", nil, 200)
-			row := page["items"].([]any)[0].(map[string]any)
+			rows := page["items"].([]any)
+			if len(rows) != 1 {
+				t.Fatalf("expected one legacy topic, got %d", len(rows))
+			}
+			row := rows[0].(map[string]any)
 			if row["title"] != tc.title || row["last_message_preview"] != tc.preview {
 				t.Errorf("title=%q preview=%q", row["title"], row["last_message_preview"])
 			}
