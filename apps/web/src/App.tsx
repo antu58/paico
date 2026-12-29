@@ -940,7 +940,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       }
       setState(prev => reconcileWorkspace(prev,next));
       if (searchTask && (action.type==="task.complete" || action.type==="task.cancel")) backToSearch();
-      if (action.type === "task.cancel") showToast(next.has_active_workers
+      if (action.type === "pai.decide") clearToasts(action.activity_id);
+      else if (action.type === "task.cancel") showToast(next.has_active_workers
         ? (lang==="zh"?"任务已取消；设备仍在执行，如需停止请前往会话或设备取消。":"Task canceled. Device runs continue. Stop them from the chat or device if needed.")
         : (lang==="zh"?"任务已取消":"Task canceled"), {tone:"success",duration:next.has_active_workers?5000:undefined});
       else if (action.type === "task.reopen") noticeSuccess(lang==="zh"?"任务已重新打开":"Task reopened");
@@ -962,10 +963,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
       if(e instanceof RemoteRequestError && e.status===409)report("conflict");
-      if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="bot.save" || action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "session.retry") {
+      if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="bot.save" || action.type==="approval.answer" || action.type==="pai.decide" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "session.retry") {
         // A skill batch can commit a prefix. Read it back before allowing a retry.
         const options=action.type.startsWith("task.")?{domains:["tasks"]}:action.type==="bot.save"?{domains:["bots","skills","tasks"]}
-          :action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined;
+          :action.type==="workspace.action.answer"||action.type==="pai.decide"?{sessionIds:[action.session_id]}:undefined;
         try {
           const refreshed=await (api.sync?.(options)??api.load());
           if(epoch===authEpoch.current){
@@ -982,6 +983,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       }
       if (action.type !== "session.read") {
         const raw = cleanClientError(e,lang);
+        const paiError = action.type!=="pai.decide" ? undefined : action.kind==="pai-delete"
+          ? e instanceof RemoteRequestError && e.code==="PAI_NOT_FOUND"
+            ? (lang==="zh"?"该派派已不存在。":"This Pai no longer exists.")
+            : e instanceof RemoteRequestError && e.status===403
+            ? (lang==="zh"?"无权删除该派派。":"You no longer have permission to delete this Pai.")
+            : (lang==="zh"?"删除申请未更新，请核对原卡及进行中的任务。":"Deletion not updated. Check the card and active tasks.")
+          : e instanceof RemoteRequestError &&
+          ["PAI_HOST_OFFLINE","HOST_AGENT_UNAVAILABLE","HOST_STORAGE_UNAVAILABLE","HOST_TIMEOUT","device_paused","DEVICE_PAUSED"].includes(e.code??"")
+          ? (lang==="zh"?"设备暂不可用，请检查连接、智能体和存储后重试。":"Device unavailable. Check the connection, agent and storage, then retry.")
+          : (lang==="zh"?"创建申请未更新，请核对原卡后重试。":"Could not update the request. Check the card and try again.");
         const workspaceError = action.type==="workspace.action.answer" && e instanceof RemoteRequestError && e.status===409
           ? e.responseStatus==="expired"
             ? (lang==="zh"?"配置已变化，确认卡已失效，请重新提出。":"Configuration changed. This request expired; ask again.")
@@ -1001,12 +1012,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         const stage2Fallback=action.type==="task.reopen"?(lang==="zh"?"暂时无法重新打开任务，请稍后重试。":"Could not reopen the task. Try again later."):(action.type==="workspace.action.answer"||action.type.startsWith("task."))?(lang==="zh"?"暂时无法保存，请稍后重试。":"Could not save. Try again later."):undefined;
         const taskGuard=e instanceof Error&&e.message.includes("请先完成或取消仍在推进的任务")
           ? (lang==="zh"?"请先完成或取消未完成的任务。":"Complete or cancel open tasks first."):undefined;
-        const safeMessage = workspaceError || taskGuard || taskError || stage2Fallback || (action.type.startsWith("schedule.") ? cleanClientError(scheduleErrorMessage(e, lang, state?.schedule_limits.max_active ?? 20),lang)
+        const safeMessage = paiError || workspaceError || taskGuard || taskError || stage2Fallback || (action.type.startsWith("schedule.") ? cleanClientError(scheduleErrorMessage(e, lang, state?.schedule_limits.max_active ?? 20),lang)
           : (raw.includes("ACTIVE_WORKERS_EXIST") || e instanceof RemoteRequestError && e.code==="ACTIVE_WORKERS_EXIST") ? (lang === "zh" ? "仍有任务正在执行，请等待完成或停止后再删除。" : "Tasks are still running. Wait for them to finish or stop them before deleting.") : skillError);
         if (onError) onError(safeMessage || (action.type === "bot.delete"
           ? (lang==="zh"?"无法删除派派，请重试。":"Could not delete the Pai. Try again.")
           : raw));
-        else noticeError(safeMessage || (lang==="zh"?"操作失败，请重试。":"Operation failed. Try again."));
+        else showToast(safeMessage || (lang==="zh"?"操作失败，请重试。":"Operation failed. Try again."),
+          {tone:"error",scope:action.type==="pai.decide"?action.activity_id:undefined});
       }
       return false;
     } finally {
@@ -1896,6 +1908,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           outbox={outbox} retryLocal={retryLocal}
           chatOperation={chatOperation}
           attachmentApi={api}
+          openPai={openMain}
           connectorApi={api}
           connectorSyncVersion={connectorSyncVersion}
           openConnectorSession={openConnectorSession}

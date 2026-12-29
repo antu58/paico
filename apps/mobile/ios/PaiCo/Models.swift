@@ -1200,6 +1200,8 @@ struct QuestionCard: Codable, Equatable {
     var target_id: String?
     var decision_id: String?
     var revision: Int?
+    var device: String?
+    var bot_id: String?
     var workspaceRequest: Bool { kind == "workspace-action" || workspace_action != nil || target_kind == "working-folder-grant" }
     var task_id: String?
     var activity_id: String?
@@ -1227,6 +1229,8 @@ struct QuestionCard: Codable, Equatable {
         target_id = try? c.decode(String.self, forKey: .target_id)
         decision_id = try c.decodeIfPresent(String.self, forKey: .decision_id)
         revision = try? c.decode(Int.self, forKey: .revision)
+        device = try? c.decode(String.self, forKey: .device)
+        bot_id = try? c.decode(String.self, forKey: .bot_id)
         // Never route malformed workspace requests through a different card handler.
         if kind == "workspace-action" {
             workspace_action = try? c.decode(WorkspaceAction.self, forKey: .workspace_action)
@@ -1777,6 +1781,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var allowsQueuedActions: Bool { userManaged && status == "queued" && awaiting_claim != true }
     var replyFailed: Bool { role == "assistant" && status == "failed" }
     var allowsRetry: Bool { (replyFailed || userManaged && status == "failed") && retryable != false && source?.kind != "collaboration" }
+    var isPaiProposal: Bool { question_card?.kind == "pai-create" || question_card?.kind == "pai-delete" }
     var isApproval: Bool { question_card?.kind == "agent-approval" }
     var decisionTaskID: String? { question_card?.task_id ?? execution_route?.task_id }
     var activityID: String? { question_card?.activity_id ?? execution_route?.activity_id }
@@ -1809,7 +1814,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         if question_card?.workspaceRequest == true {
             return workspaceAction != nil && settledCardStatus == nil
         }
-        return settledCardStatus == nil && (execution_route != nil || isApproval || question_card?.kind == "item-decision" ||
+        return settledCardStatus == nil && (execution_route != nil || isApproval || isPaiProposal || question_card?.kind == "item-decision" ||
                                      workerDecision != nil)
     }
     var workspaceAction: WorkspaceAction? {

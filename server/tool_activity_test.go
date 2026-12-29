@@ -84,15 +84,22 @@ func TestToolActivityReplay(t *testing.T) {
 	f.fact("SELECT FROM event_outbox WHERE resource_id=$1 AND type='message.created' AND payload->>'role'='system' AND NOT payload ? 'args' HAVING count(*)=6", stable)
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM notification_intents WHERE visible_session_id=$1)", f.origin)
 	before := history()
-	if strings.Index(before, "先查一下。") < 0 || strings.Index(before, "先查一下。") > strings.Index(before, stable) || strings.Index(before, "现在看看设备。") < strings.Index(before, stable) {
-		t.Fatal("transition order lost")
+	if strings.Contains(before, "先查一下。") || strings.Contains(before, "现在看看设备。") {
+		t.Fatal("transition persisted")
 	}
+	seq++
+	send(map[string]any{"seq": seq, "step_id": digest(id()), "text": "过渡"})
+	seq++
+	send(map[string]any{"seq": seq, "delta": "首字"})
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	api.waitPartial(m.TurnID, "首字")
 	seq++
 	send(map[string]any{"seq": seq, "step_id": digest(id()), "tool": "read_context", "status": "running"})
 	reply := "核对完毕。"
 	must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Seq: int64(seq + 1), Status: "succeeded", Text: &reply})))
 	next(protocol.TurnCommitted)
 	after := history()
+	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' HAVING count(*)=1 AND count(queue_input->'thinking_ms')=1", f.origin)
 	if !strings.Contains(after, reply) || !strings.Contains(after, "canceled") || strings.Contains(after, `"status":"running"`) {
 		t.Fatal("stuck tool activity after terminal frame")
 	}

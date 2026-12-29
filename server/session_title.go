@@ -28,7 +28,7 @@ func (a *app) editableSessionBot(ctx context.Context, p actor, session string) s
 var privateTitleText = regexp.MustCompile(`(?i)\[redacted(?:_secret:[^\]]*)?\]|\[已脱敏\]|\S+@\S+|\d(?:[ .()-]*\d){8,}|/Users/|/home/|~/\.ssh/|/secrets/`)
 
 func (a *app) safeTitleText(mask sourceMask, s string) bool {
-	return !privateTitleText.MatchString(s) && !privateMemoryContent.MatchString(s) && a.searchRedact(a.runtimeLiteralsText(mask.text(s))) == s
+	return !privateTitleText.MatchString(s) && protocol.SafeEvidence(s) && a.searchRedact(a.runtimeLiteralsText(mask.text(s))) == s
 }
 
 func (a *app) titleHistory(ctx context.Context, user, session string) []json.RawMessage {

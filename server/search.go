@@ -105,17 +105,13 @@ type searchResult struct {
 // BEFORE matching or extracting snippets. Also cover truncated PEM/token
 // text (particularly persisted last-message previews) and credentialed URLs.
 var searchPrivateKey = regexp.MustCompile(`(?s)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$)`)
-var searchToken = regexp.MustCompile(`(?i)\b(?:(?:sk-|github_pat_|gh[pousr]_|AIza|ya29\.|xox[baprs]-)[a-z0-9_.-]+|eyJ[a-z0-9_.-]{8,})`)
 var searchCredentials = regexp.MustCompile(`(?i)((?:authorization\s*[:=]\s*(?:basic|oauth)\s+|(?:access|refresh|oauth)[ _-]?token\s*[:=]\s*|(?:密码|密钥|令牌)\s*[:=：]\s*))(?:"[^"]*"|'[^']*'|[^\s"',;，；。]+)`)
 var searchCredentialURL = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s"<>?#]+@`)
 
 func (a *app) searchRedact(s string) string {
 	s = searchPrivateKey.ReplaceAllString(s, "[redacted]")
 	s = searchCredentials.ReplaceAllString(s, "${1}[redacted]")
-	s = collabSecretPattern.ReplaceAllString(redactWebhookText(s, a.sourceSecret), "[redacted]")
-	s = collabCredentialField.ReplaceAllString(s, "${1}[redacted]")
-	s = searchCredentialURL.ReplaceAllString(s, "${1}[redacted]@")
-	return searchToken.ReplaceAllString(s, "[redacted]")
+	return searchCredentialURL.ReplaceAllString(a.receiptSafeText(s), "${1}[redacted]@")
 }
 
 // Redaction markers are presentation text, never searchable data. Preserve
@@ -240,7 +236,7 @@ func (a *app) searchMessages(ctx context.Context, tx *sql.Tx, user string, o sea
 	rows, err := tx.QueryContext(ctx, `SELECT m.id,s.id,s.title,b.id,b.name,m.role,s.connector_kind,s.closed_at,`+searchable+`,m.created_at`+
 		searchSessionFrom+` JOIN session_messages m ON m.session_id=s.id`+messageDecision+`
         LEFT JOIN items i ON i.user_id=s.user_id AND i.id=d.task_id`+searchSessionFilter+
-		` AND m.role IN ('user','assistant') AND m.status<>'failed'`+strings.ReplaceAll(searchTermPredicate, "%s", searchable)+` ORDER BY m.created_at DESC,m.id ASC`,
+		` AND m.role IN ('user','assistant') AND m.status<>'failed' AND NOT m.queue_input ? 'step_source'`+strings.ReplaceAll(searchTermPredicate, "%s", searchable)+` ORDER BY m.created_at DESC,m.id ASC`,
 		user, o.bot, o.connector, pq.Array(terms))
 	must(err)
 	defer rows.Close()

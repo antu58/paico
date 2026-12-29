@@ -43,7 +43,7 @@ func toolLabel(tool string) (string, string) {
 	case "send_to_bot":
 		return "联系其他派派", "Contacting another Pai"
 	case "ask_task":
-		return "发送确认卡", "Sending a confirmation"
+		return "询问主人", "Asking the owner"
 	}
 	for _, op := range actionCatalog {
 		if op.Backend == tool {
@@ -104,6 +104,11 @@ func (a *app) toolActivity(ctx context.Context, x *hostTurn, v protocol.TurnStre
 			exec(ctx, t, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{tool_steps}',$3)
  WHERE id=$1 AND session_id=$2 AND role='system' AND queue_input ? 'tool_steps'`, mid, c.Session, mustJSON(steps))
 		}
-		onTransactionCommit(t, func() { x.seq, x.steps = v.Seq, steps })
+		onTransactionCommit(t, func() {
+			x.seq, x.steps = v.Seq, steps
+			if stream := a.chatStreams.get(c.Actor.UserID, c.Session, c.Turn); stream != nil {
+				stream.markBody()
+			}
+		})
 	})
 }

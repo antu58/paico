@@ -808,7 +808,7 @@ private fun Chat(
                                             return@AssistantMessageContent
                                         }
                                         message.quote?.let { QuoteLink(model, it, session = conversation) }
-                                        message.thinkingMillis?.let { thinkingLabel(it, model.display.english(), complete = true) }?.let {
+                                        message.thinkingMillis?.takeIf { message.activityTurnId == null && message.question_card == null && message.task_card == null }?.let { thinkingLabel(it, model.display.english(), complete = true) }?.let {
                                             Text(it, color = linear.secondary, style = MaterialTheme.typography.labelSmall)
                                         }
                                         if (message.id == waiting?.id) {
@@ -843,6 +843,7 @@ private fun Chat(
                                             when {
                                                 card.kind == "workspace-action" && (!card.validAction || !message.bound || message.execution_route != null) ->
                                                     Text(model.t("无法处理此申请。", "This request is unavailable."), color = linear.secondary)
+                                                message.isPaiProposal -> PaiProposalCard(model, conversation.id, message, card)
                                                 message.isApproval -> ApprovalCard(model, conversation.id, message, card)
                                                 card.kind == "workspace-action" && card.workspace_action != null -> WorkspaceActionCard(
                                                     model = model,
@@ -1025,7 +1026,7 @@ internal val Message.transcriptText: String?
     else if (isQuestion) listOf(text, question_card?.description, question_card?.worker_decision?.summary,
         question_card?.title).firstOrNull { !it.isNullOrBlank() }
     else text.takeIf { it.isNotBlank() && (role == "user" ||
-        (task_card == null && question_card?.collaboration == null && !isApproval && it != question_card?.worker_decision?.summary)) }
+        (task_card == null && question_card?.collaboration == null && !isApproval && !isPaiProposal && it != question_card?.worker_decision?.summary)) }
 
 internal val Message.isSettled: Boolean
     get() = !interrupted && (status == "sent" || status == "completed")
@@ -1380,6 +1381,50 @@ internal fun workspaceActionHeading(model: AppModel, card: QuestionCard, action:
         else -> return model.t("无法识别此申请", "Unrecognized request")
     }
     return if (target.isNotBlank()) "$verb · $target" else verb
+}
+
+@Composable
+private fun PaiProposalCard(model: AppModel, session: String, message: Message, card: QuestionCard) {
+    var persona by remember(session, message.id, card.revision) { mutableStateOf("") }
+    val deleting = card.kind == "pai-delete"
+    val ready = model.approvalsOnline && message.bound && card.revision == 1L && card.device.isNotBlank() &&
+        (!deleting || card.target_id.isNotBlank() && card.title.isNotBlank() && card.description.isNotBlank()) &&
+        card.deadline?.isAfter(Instant.now()) == true && message.id !in model.approvalRequests
+    fun submit(choice: String) = model.paiDecision(session, message, choice) { persona = it }
+    Panel {
+        Text((if (deleting) model.t("删除派派", "Delete Pai") else model.t("创建派派", "Create Pai")) + " · " + card.title, style = MaterialTheme.typography.titleSmall)
+        Text(card.description, style = MaterialTheme.typography.bodyMedium)
+        Text(model.t("所属设备", "Device") + " · " + card.device, color = linear.secondary, style = MaterialTheme.typography.labelMedium)
+        val status = message.card_status ?: if (card.deadline?.isAfter(Instant.now()) == true) null else "expired"
+        when (status) {
+            "confirmed" -> if (deleting) LinearStatus(model.t("已删除", "Deleted"))
+            else if (card.bot_id != null && model.workspace.bots.any { it.id == card.bot_id }) {
+                TextButton(onClick = { model.openChat(card.bot_id) }) { Text(model.t("已创建 · 打开对话", "Created · Open chat")) }
+            } else LinearStatus(model.t("已创建 · 暂不可用", "Created · Unavailable"))
+            null -> {
+                if (deleting) Text(model.t("将清理该派派及相关会话、任务数据，不可撤销。", "This removes the Pai and related chat and task data. This cannot be undone."),
+                    color = linear.danger, style = MaterialTheme.typography.bodySmall)
+                else TextButton(enabled = ready, onClick = { if (persona.isEmpty()) submit("preview") else persona = "" }) {
+                    Text(if (persona.isEmpty()) model.t("查看完整人设", "View full profile") else model.t("收起人设", "Hide profile"))
+                }
+                if (persona.isNotEmpty()) Text(persona, style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (deleting) TextButton(onClick = { submit("confirm") }, enabled = ready,
+                        colors = ButtonDefaults.textButtonColors(containerColor = linear.dangerSurface,
+                            contentColor = if (linear.dark) linear.danger else linear.dangerStrong)) {
+                        Text(model.t("确认删除", "Confirm deletion"))
+                    } else LinearPrimaryButton(onClick = { submit("confirm") }, enabled = ready && persona.isNotEmpty()) {
+                        Text(model.t("确认创建", "Confirm creation"))
+                    }
+                    LinearSecondaryButton(style = SecondaryStyle.Ghost, onClick = { submit("cancel") }, enabled = ready) {
+                        Text(model.t("取消", "Cancel"))
+                    }
+                }
+            }
+            "missing" -> LinearStatus(model.t("该派派已不存在", "This Pai no longer exists"))
+            else -> LinearStatus(cardStatusText(model, status))
+        }
+    }
 }
 
 @Composable

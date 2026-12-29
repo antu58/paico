@@ -23,6 +23,7 @@ func (a *app) runForegroundRecovery(ctx context.Context) {
 			a.reapForegroundTurns(ctx)
 			a.expireAdmissions(ctx)
 			a.expireWorkerPermissions(ctx)
+			a.expirePaiProposals(ctx)
 		}
 	}
 }

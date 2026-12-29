@@ -13,6 +13,14 @@
 - [自动] `tests/workspace/e2e/verify.py` 在独立本机栈验证首次登录首派创建、单条预写欢迎语（零模型消耗）、27 张保护头像与短时 PNG 下载、禁止跨账号删除首派。
 - [自动] `TestPaiUpdateProfile`、`TestHostValidationRoutes`、`TestToolGrantCeiling`：仅主人工作台直发可更新当前派派人设或简介，未传字段保留，净变更只递增一次版本并产生 `bot.updated`；拒绝指定派派、空值、超长和明文凭据，参数错误返回 `INVALID_ARGUMENT` 和可纠正的原因，凭据命中 `unsafe_profile`，不回显正文。
 - [自动] `TestProfileHostGuard` 禁止将设备密钥和私有记忆写回资料，保留原有职责可增补。`TestHostManagedLoop`、`TestContextAnchors`、`TestToolPolicyHostProjection`、`Audit866HostToolParity`：本机与云端同一动作契约，提交后原轮完成、宿主 `SOUL.md` 原子刷新，续轮读取新人设；工作台增量可见新简介。
+- [自动] #1045 `TestDeletePai`、`TestCreatePaiAuthorizationAndValidation`：只许主人直发按明确目标提案，普通答复、旧许可、自删、重名、活跃任务、非本人目标、转发与回执均不出卡。确认与手删共用清理，锁内复核并原子结算，核对版本、过期、换代、已删、并发取消、重试与零回调。
+- [自动] #1045 `TestDeletePaiOwnerCommand`、`TestDeletePaiLegacyFields`：完整中英文删派请求、重名用显式 ID 可提交；保留句中的 ID、中文长名称前缀、否定、提问、删消息和移出组均不出卡。旧名称、简介、本地化描述、设备显示名命中敏感校验时不出卡、不写入对话或回显。未展示字段也不得明文复制入私有快照。
+- [自动] #1045 `PaiProposal.test.tsx`、`ApprovalContractTest`、`testPaiProposalIsNotApproval`：删派不预览、不回传目标；待办只列未结算卡，创建仍须预览。
+- [实拍复核] #1045 四端打开删除原卡（Web：`SKIFF_QA_CASE=1440x900-dark-delete python3 tests/run.py tests/workspace/ui/remote-surfaces.audit.js`），核对名称、简介、设备、不可撤销提示与红色确认、取消；原位显示已删除、已取消、目标已不存在或失效，无空泡、跳页或底栏变化。
+- [自动] #1042 `TestCreatePai`、`TestHostPai`：本人直发才可提案，旧许可/回执/换参不得创建；同意图一次出卡即收轮，核对离线重试、过期、版本、并发确认取消、结果幂等与零回调。公开职责重合可交付，私有材料和转义密钥不得离机，可纠正拒绝只回安全枚举。
+- [自动] #1042 `TestHostPaiBoundary`、`TestCreatePaiBoundary` 校验支付密钥、云访问标识、Webhook、短键值、带密码地址和转义凭据：下发脱敏，本机零工具请求，无模型或日志回显。单字及仅重复当轮答复不能作岗位模板；有上下文的 QA、开发、Android 开发工程师可以提案。
+- [自动] #1042 `App.test.tsx` 回放建派确认遇设备离线、智能体不可用、存储、超时与暂停，按受信错误码提示，未知错误不回显；原卡恢复后只建一次。
+- [实拍复核] #1042 `SKIFF_QA_CASE=1440x900-dark-proposal python3 tests/run.py tests/workspace/ui/remote-surfaces.audit.js` 定点检查 Web 设备错误与原卡重试，四端同一张创建卡，核对名称、简介、实际设备；未展开加载完整职责不可确认。跨端确认后就地打开新对话，取消、失效与设备错误不误建；纯卡无空答和思考秒数。
 - [自动] `TestPaisCreateHost`：主人直发建派缺省沿用当前宿主，精确 ID 优先，账号内唯一名称或别名忽略大小写和首尾空白；原卡和批准落库绑定同一真实 ID。重名只列匹配候选，未知、离线、不支持或引擎不可用分码且不出卡。
 - [自动] `tests/workspace/e2e/verify_events.py` 在隔离 Docker 栈验证 JetStream 业务事实事件初始化与幂等消费，重复运行无副作用。
 - [自动] `tests/workspace/api/verify_notifications.py` 与 `tests/workspace/api/verify_browser_presence.py` 验证独立 SSE 事件流、按 `notice_id` 去重及 Web/桌面 60 秒真人活跃看屏静默租约。

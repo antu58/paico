@@ -3,10 +3,10 @@
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
 - [实拍复核] #1029 `tests/chat/ui/reply.audit.cjs` 的 `reader`、`PaiCoUITests/PaiCoUITests/testMessageReaderLight`、`ChatReplyUiTest#messageReaderDark` 对照[同一正文](../fixtures/chat/markdown/reply.md)。本人直发气泡扣除附件、引用、时间和状态后，8 行完整显示，9 行或窄屏换行超限时只留约 6 行，渐隐到实际气泡底色。「查看全文（X 字）」无边框，字数按原文 Unicode 码点含空格、换行和标记计算。转发、协作来信、派派回复与流式内容不折叠。附件、失败重试、时间行与复制原文可用。独立阅读保留纯文本的换行和空行，沿用派派回复排版，能选字、滚至末尾、复制全文并看到提示。表格可独立展开、全屏。退出回到原气泡，列表高度不变。
-- [自动] #1032 `TestToolActivityReplay`、`TestPublicStepBeforeTool` 核对开始与结束、三次工具共用一条系统消息，过渡正文先于回执，原卡独立，按序号去重。旧轮、未授权、伪装为过渡正文的工具 JSON 和带参数的帧不落库，步骤不冒充正文、推送或会话历史。
+- [自动] #1032 `TestToolActivityReplay`、`TestPublicStepBeforeTool` 核对开始与结束、三次工具共用一条系统消息，过渡正文不入消息，原卡独立，按序号去重。旧轮、未授权、伪装为过渡正文的工具 JSON 和带参数的帧不落库，步骤不冒充正文、推送或会话历史。
 - [自动] `TestTopicSplitDevice` 覆盖在跑任务移入新话题时清理缓存的竞争。执行期间原会话和新话题均拒绝清理，结束后原会话可清理，任务回执只到新话题。
 - [自动] `apps/web/src/App.test.tsx` 核对派派行仅有一个主入口和独立的会话操作，删除前先确认缓存影响。前一条历史消息移除时，当前工具行不重挂，追加正文不重读千条旧步骤。
-- [实拍复核] #1032 `ChatReply.audit.cjs chrome dark 320 zh tool-steps` 逐页核对 334 组工具步骤的顺序和按需渲染，停在历史处更新消息不跳位。`ChatReply.audit.cjs chrome light 390 zh tool-steps` 和分端清单中的实时步骤场景，核对过渡正文、单行更新、折叠展开、设备卡和头像，深浅色及窄宽屏均无重复等待行。
+- [实拍复核] #1032 `ChatReply.audit.cjs chrome dark 320 zh tool-steps` 逐页核对 334 组工具步骤的顺序和按需渲染，停在历史处更新消息不跳位。`ChatReply.audit.cjs chrome light 390 zh tool-steps` 和分端清单中的实时步骤场景，核对无过渡正文、单行更新、折叠展开、设备卡和头像，深浅色及窄宽屏均无重复等待行。
 - [实拍复核] #1020 `tests/chat/ui/reply.audit.cjs` 的 `markdown`、`PaiCoUITests/PaiCoUITests/testMarkdownReplyLight`、`ChatReplyUiTest#markdownReplyDark` 在真实会话显示[同一条长回复](../fixtures/chat/markdown/reply.md)和用户原文。逐张核对浅深色、窄屏大字、首标题免线、二级标题上分隔、三级标题紧随、嵌套列表、提示、引用、长路径换行、单行语言栏和横滚代码。复制保留缩进且不带语言或光标。表头单行、数字列等宽右齐，横滑、全屏、复制、折叠沿用 #1010。上滑有渐隐，用户消息和文档样式不变。
 - [自动] #1020 `python3 tests/run.py tests/chat/ui/reply.audit.cjs chrome light 1280 zh markdown`、`PaiCoTests/HostSetupTests/testMarkdownReplyStream`、`ChatReplyUiTest#markdownStream` 连续追加正文、代码和表格，检查流式内容与结束后相同，光标不进入剪贴板，已读位置不跳动，可独立解析的已结束段落继续复用。
 - [实拍复核] #1010 `tests/chat/ui/markdown-table.audit.js`、`PaiCoUITests/PaiCoUITests/testWideTableLight`、`ChatReplyUiTest#wideTableDark` 向会话输入编号、判定、涉及端和长描述共 12 行 Markdown 表格。检查浅表头、横分隔、短词不竖排、超长表头和连续网址不越过相邻列、长文换行不压到下一行、横滑至末列渐隐消失。默认 10 行，展开、收起、全屏、复制全表和关闭返回均可用，10 行以内不折叠。
@@ -27,7 +27,7 @@
 - [自动] `TestDeviceHandoffIndependentCompletion` 同一主人会话中，设备快速回执不得吞掉同轮另一项有验收条件的任务结论。原会话只产生一条结项消息和一条提醒，重复提交不重发，设备成功不代替父任务结项；其他会话的结项和无验收条件的普通任务不能解除过时进度抑制。`TestDeviceHandoffReceiptHistory` 原轮超时或恢复后，成功回执自动结项时立即保存重要答复和唯一提醒，延迟队列不得重发。
 - [自动] `TestInterruptBlockedTool` 工具释放前历史接口已返回正式正文，新消息中止同轮回环工具连接，后继轮独立结算。
 - [自动] `TestRapidImageInterrupt` 真实附件上传和连续直发，两次按轮取消，最终宿主帧保留图片摘要、A/B 顺序并排除旧回复。
-- [自动] `TestOwnerStepReplay`、`TestPublicStepBeforeTool`、`TestReplyDeltas` 和 `node --test runtime/bot-runtime/host-pi.test.mjs` 校验独立正文先于工具回执、两步与终答独立、增量合批、改写与发送失败后按完整正文恢复、重放幂等和隐藏字段隔离。
+- [自动] `TestOwnerStepReplay`、`TestPublicStepBeforeTool`、`TestReplyDeltas` 和 `node --test runtime/bot-runtime/host-pi.test.mjs` 校验旧步骤仅消费序号、断线回读仅有终答、增量合批、改写与发送失败后按完整正文恢复、重放幂等和隐藏字段隔离。
 - [自动] `TestPiInterruptHTTP` 本地阻塞首字前与首字后请求，取消后 HTTP 断开且新轮可用。
 - [自动] `TestInterruptedOwnerContext` 连续中断后按序携带主人原文和同会话图片，排除部分回复与当前输入。`TestHandoffHistoryBoundaries` 同会话直聊保留主人已发原文，不续传失败或中断的答复；设备交接仍只读完整问答。
 - [自动] `apps/web/src/api/visibility.test.ts` Web 和桌面输入仅报短租约，停输与切换会话清空。
@@ -102,7 +102,8 @@
 - [人工必核] 四端逐帧比对启用态发送按钮主色像素，五连点只入队一次；发出即清稿，失败可恢复，迟到回执不覆盖新稿。引用不消待答，权威确认才收起目标底部「回复 / Reply」标签。
 - [自动] `runtime/bot-runtime/host.test.mjs`、`TestHostTurnFailure` 与 `TestHostFailureReasons`：Codex 0.180.0 的可恢复 `error: Reconnecting…` 不误杀后续成功终帧；缺完成帧不派工，失败经 `TurnFinish.Code` 全链路只传安全分类，日志与回执无原文。`TestHostDeniedToolKind` 核对原生工具仍拒绝，本机失败日志只记白名单事件类别，不转发工具名或参数。
 - [人工必核] 四端重开新失败、历史双字段和仅旧正文记录，尤其手机和宽屏移动端，每条只渲染一次原因；重试不丢原文、停止片段或任务卡。
-- [自动] `npm --prefix apps/web test -- chatStreams.test.ts` 回放前台等待、首帧、补历史、打断和迟到旧帧；设备运行中追问，配置事件与旧历史不得改写新轮正文，分步正文独立保留。
+- [自动] `npm --prefix apps/web test -- chatStreams.test.ts` 回放前台等待、首帧、补历史、打断和迟到旧帧；设备运行中追问，配置事件与旧历史不得改写新轮正文，步骤不生成独立正文。
+- [自动] #1042 `TestLiveStepClient`、`TestFastDeviceReceipt`、`TestInterruptedProgressBoundary`、`TestForeground`：旧步骤只耗序号；单轮至多一答、一次计时、一个摘要。失败重试原子清旧步骤、摘要和失败行，保留卡片与主动停止残文。
 - [人工必核] 生成中切换派派对话模型或档位，核对在途回复保持原轮，配置刷新不插入消息或卡片；下一轮按实际路由回读，旧轮迟到帧不改写新正文。已派工任务不随默认设置改变。
 - [自动] `BotView.test.tsx`、`WorkerDecisionUiTest#canceledHistoryBeforeNextMessage` 和 `topics.audit.cjs` 验证旧设备卡按原消息显示一次。只有决策消息时，旧执行的取消状态跟随最后一张原决策，不能覆盖请求卡或出现在新消息之后。翻页、重连时缺失原卡的终态不补到底部，独立在跑作业仍可见。
 - [人工必核] 四端在设备运行时连续追问，逐帧核对发送前、首字前、增量中、打断后及历史回读。本人乐观泡按消息 ID 对账一次；前台追问有等待反馈，设备卡不遮盖新答复。翻页、重连后历史取消卡留在原位置，不粘底、不挤动新轮。
@@ -139,7 +140,7 @@
 - [人工必核] 主动粘贴 1999、2000、2001 码点，含中文、组合字符、emoji、换行和空白。逐张复核深浅色、窄宽屏、连续粘贴、混合文件优先、限额、草稿选区、离线重试、取消移除、预览及仅附件发送，核对当前实体与云宿主字节和切换隔离。
 - [自动] `TestP2PTransferEndToEnd` 在本机 Pion 与真实接收进程间发送超长 UTF-8 文本，校验归属、全字节、摘要与会话清理。
 - [自动] `TestHostTextUpload`、`TestHostAttachmentText` 经当前主人消息和已确认的同宿主上传记录签发读取信息，拒绝未绑定 ID。仅脚本化推理。
-- [自动] `node --test host-pi.test.mjs` 用同步屏障在模型结束前核对两段公开正文、find_actions 独立步骤、隐藏块及参数隔离。
+- [自动] `node --test host-pi.test.mjs` 用同步屏障在模型结束前核对主答增量、find_actions 可信标签、隐藏块及参数隔离。
 - [自动] `TestLiveStepClient` 用真实通知 SSE 和会话接口驱动模型屏障，首段、追加同 ID，工具与最终提交无重复。
 - [自动] `PAICO_TEST_CODEX="$(command -v codex)" PAICO_TEST_PI="$(command -v pi)" node --test runtime/bot-runtime/host-images.test.mjs` 在回环上游释放完成事件前接收两段正文，检查图片和原生工具隔离。
 

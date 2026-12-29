@@ -46,78 +46,42 @@ func paiAction(args map[string]any) map[string]any {
 	return map[string]any{"action": "pais.create", "input": args}
 }
 
-// Use the real blocking approval endpoint and answer the original decision.
-func (f *collaborationFixture) paiReview(args map[string]any, choice, operation string) func(map[string]any, int) map[string]any {
-	t := f.t
-	t.Helper()
-	item := digest(id())
-	const node = "fixture-host"
-	c := f.a.calls[f.sender]
-	j := &foregroundJob{p: f.p, bot: c.Bot, session: c.Session, turn: c.Turn, messageID: id()}
-	x, e := f.a.turnRoute(f.ctx, f.a.db, j)
-	if x == nil {
-		t.Fatal(e)
+func (f *collaborationFixture) paiCommand(choice string) map[string]any {
+	var task, activity string
+	must(f.a.db.QueryRow("SELECT task_id,id FROM decisions WHERE session_id=$1 AND kind='pai-create' ORDER BY created_at DESC LIMIT 1", f.origin).Scan(&task, &activity))
+	return map[string]any{"task_id": task, "activity_id": activity, "expected_revision": 1, "decision": choice}
+}
+func (f *collaborationFixture) decidePai(choice string, status int) map[string]any {
+	api := foregroundTestAPI{f.t, f.a, f.p, f.bots[0], f.origin}
+	return api.call(f.a.decidePai, "POST", f.origin, string(mustJSON(f.paiCommand(choice))), "", status)
+}
+
+func (f *collaborationFixture) proposePai(args map[string]any) protocol.ToolResultPayload {
+	f.t.Helper()
+	source := "建派 "
+	for _, v := range args {
+		source += v.(string) + "\n"
 	}
-	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_host_connection_id=$2 WHERE id=$1", c.Session, x.frame.ConnectionID)
-	c.host = x
-	x.call = c
-	f.a.calls[f.sender] = c
-	args["host_node_id"] = node
-	req := map[string]any{"operation": "tool", "target": "skiff", "action": "pais.create", "args_digest": digest(string(mustJSON(paiAction(args)))), "item_digest": item, "name": args["name"], "summary": args["summary"], "timeout_seconds": 5}
-	req["host_node_id"] = node
-	if choice == "expired" || choice == "late" {
-		req["timeout_seconds"] = 1
-		if choice == "late" {
-			choice = "allow"
-		}
-	}
-	if choice == "mismatch" {
-		req["name"], choice = "其他派派", "allow"
-	}
-	post := func(path string, payload any, approval string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("POST", path, bytes.NewReader(mustJSON(payload)))
-		r.Header.Set("Authorization", "Bearer "+f.sender)
-		if approval != "" {
-			r.Header.Set("X-Skiff-Approval", approval)
-			r.Header.Set("X-Skiff-Item", item)
-			r.Header.Set("X-Skiff-Tool-Operation", operation)
-		}
-		w := httptest.NewRecorder()
-		f.a.toolTestHandler().ServeHTTP(w, r)
-		return w
-	}
-	done := make(chan *httptest.ResponseRecorder, 1)
-	go func() { done <- post("/internal/v1/approvals", req, "") }()
-	reauditWait(t, f.a, "SELECT FROM session_messages WHERE session_id=$1 AND queue_input->>'approval_item'=$2", f.origin, item)
-	var approval, task, activity string
-	must(f.a.db.QueryRow(`SELECT d.target_id,d.task_id,d.id FROM decisions d JOIN session_messages m USING(session_id,id)
-		WHERE session_id=$1 AND queue_input->>'approval_item'=$2 AND d.kind='agent-approval' AND d.status='pending'
-		AND d.payload_json#>>'{card,title}'='创建派派 · '||$3 AND d.payload_json#>>'{card,description}'=$4||' → fixture-host'
-		AND d.payload_json#>>'{card,action_label_en}'='Create Pai · '||$3||' — '||$4||' → fixture-host'
-		AND NOT d.payload_json::text LIKE '%persona%'`, f.origin, item, req["name"], req["summary"]).Scan(&approval, &task, &activity))
-	if choice != "expired" {
-		f.answerReview(approval, task, activity, choice)
-	}
-	want := map[string]string{"allow": "allowed", "deny": "denied", "expired": "expired"}[choice]
-	if w := <-done; w.Code != 200 || !strings.Contains(w.Body.String(), want) {
-		t.Fatal(w.Code, w.Body)
-	}
-	return func(input map[string]any, code int) map[string]any {
-		t.Helper()
-		input["host_node_id"] = node
-		w := post("/internal/tools/use_action", paiAction(input), approval)
-		if w.Code != code {
-			t.Fatal(w.Code, w.Body)
-		}
-		var result map[string]any
-		must(json.Unmarshal(w.Body.Bytes(), &result))
-		return result
-	}
+	m, next := f.startOwnerTurn(source)
+	must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{Tool: "create_pai", OperationID: digest(id()), Args: mustJSON(args)})))
+	var out protocol.ToolResultPayload
+	must(json.Unmarshal(next(protocol.HostToolResult).Payload, &out))
+	return out
 }
 
 func (f *collaborationFixture) createPai(args map[string]any, code int) map[string]any {
 	f.t.Helper()
-	return f.paiReview(args, "allow", digest(id()))(args, code)
+	out := f.proposePai(args)
+	if code == 400 {
+		if out.OK || out.Code != "invalid_arguments" {
+			f.t.Fatal("unsafe profile accepted or wrong code", out.Code)
+		}
+		return nil
+	}
+	if !out.OK || !strings.Contains(string(out.Result), "pending_confirmation") {
+		f.t.Fatal("no proposal", out.Code)
+	}
+	return f.decidePai("confirm", code)
 }
 
 func TestPaisCreateHost(t *testing.T) {
@@ -132,7 +96,9 @@ func TestPaisCreateHost(t *testing.T) {
 	other := a.initUser(ctx, id())
 	seedTestHost(ctx, a.db, other)
 	exec(ctx, a.db, `UPDATE agent_nodes SET name='Private',alias='MacBookPro' WHERE user_id=$1`, other)
-	m, next := f.startOwnerTurn("创建视觉派派")
+	profile := createPaiArgs()
+	source := profile["name"].(string) + " " + profile["summary"].(string) + " " + profile["persona"].(string)
+	m, next := f.startOwnerTurn(source)
 	invoke := func(node string) string {
 		args := createPaiArgs()
 		if node != "" {
@@ -170,24 +136,20 @@ func TestPaisCreateHost(t *testing.T) {
 	}
 	f.fact("SELECT WHERE NOT EXISTS (SELECT FROM decisions WHERE session_id=$1)", f.origin)
 	exec(ctx, a.db, `UPDATE node_agents SET enabled=true WHERE user_id=$1 AND node_id=$2`, user, target)
-	for _, tc := range []struct{ input, want string }{{"", "fixture-host"}, {target, target}, {"  dESIGN mac ", target}, {"MacBookPro", target}} {
-		item := invoke(tc.input)
-		const pending = `FROM decisions d JOIN session_messages m USING(session_id,id) WHERE session_id=$1 AND queue_input->>'approval_item'=$2 AND d.status='pending' AND d.payload_json#>>'{card,action_key}'='pais.create'`
-		reauditWait(t, a, "SELECT "+pending, f.origin, item)
-		var approval, task, activity, description string
-		must(a.db.QueryRow("SELECT d.target_id,d.task_id,d.id,d.payload_json#>>'{card,description}' "+pending, f.origin, item).Scan(&approval, &task, &activity, &description))
-		if !strings.HasSuffix(description, " → "+tc.want) {
-			t.Fatalf("%q: wrong host preview %s", tc.input, description)
+	for idx, tc := range []struct{ input, want string }{{"", "fixture-host"}, {target, target}, {"  dESIGN mac ", target}, {"MacBookPro", target}} {
+		if idx > 0 {
+			m, next = f.startOwnerTurn(source)
 		}
-		approve := tc.input == "MacBookPro"
-		if approve {
-			exec(ctx, a.db, `UPDATE agent_nodes SET alias='' WHERE user_id=$1 AND id=$2`, user, target)
-			f.answerReview(approval, task, activity, "allow")
-		} else {
-			f.answerReview(approval, task, activity, "deny")
-		}
-		if out := result(); out.OK != approve || !approve && out.Code != "approval_denied" {
+		invoke(tc.input)
+		if out := result(); !out.OK {
 			t.Fatal(tc.input, out.Code)
+		}
+		f.fact("SELECT FROM decisions WHERE session_id=$1 AND turn_id=$2 AND kind='pai-create' AND target_id=$3 AND status='pending'", f.origin, m.TurnID, tc.want)
+		if tc.input == "MacBookPro" {
+			exec(ctx, a.db, `UPDATE agent_nodes SET alias='' WHERE user_id=$1 AND id=$2`, user, target)
+			f.decidePai("confirm", 200)
+		} else {
+			f.decidePai("cancel", 200)
 		}
 	}
 	f.fact("SELECT FROM bots WHERE user_id=$1 AND name='小澄' AND host_node_id=$2", user, target)
@@ -199,31 +161,140 @@ func TestCreatePaiApprovalBindsTurnAndProfile(t *testing.T) {
 	args := createPaiArgs()
 	f.tool(f.sender, "create_pai", args, 403)
 	f.tool(f.sender, "use_action", paiAction(args), 403)
-	for _, choice := range []string{"deny", "expired", "mismatch"} {
-		f.paiReview(args, choice, digest(id()))(args, 403)
+	out := f.proposePai(args)
+	if !out.OK || out.Committed == nil {
+		t.Fatal("no durable result", out.Code)
 	}
-	op := digest(id())
-	use := f.paiReview(args, "allow", op)
-	changed := createPaiArgs()
-	changed["persona"] = "changed"
-	use(changed, 403)
-	call := f.a.calls[f.sender]
-	call.Turn = id()
-	f.a.calls[f.sender] = call
-	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2 WHERE id=$1", f.origin, call.Turn)
-	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id,status,queue_input) VALUES($1,$2,'user','again',$3,'sending','{"owner_workbench":true}')`, id(), f.origin, call.Turn)
-	use(args, 403)
-	f.fact("SELECT FROM bots WHERE user_id=$1 HAVING count(*)=$2", f.p.UserID, len(f.bots))
-	use = f.paiReview(args, "late", op)
-	time.Sleep(time.Second)
-	use(args, 403)
-	use = f.paiReview(args, "allow", op)
-	first := use(args, 201)
-	use(args, 403)
-	if f.paiReview(args, "allow", op)(args, 201)["id"] != first["id"] {
-		t.Fatal("receipt changed")
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you AND active_turn_id IS NULL", f.origin)
+	f.fact(`SELECT FROM decisions d JOIN task_cards c USING(user_id,id) WHERE d.session_id=$1 AND d.kind='pai-create' AND NOT c.need_callback AND d.payload_json->'card'->>'persona' IS NULL AND d.id=$2`, f.origin, out.Committed.MessageID)
+	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' HAVING count(*)=1", f.origin)
+	if f.decidePai("preview", 200)["persona"] != args["persona"] {
+		t.Fatal("wrong final persona")
 	}
-	f.fact("SELECT FROM bots WHERE user_id=$1 AND name='小澄' HAVING count(*)=1", f.p.UserID)
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	cmd := f.paiCommand("confirm")
+	for k, v := range map[string]any{"task_id": id(), "activity_id": id(), "expected_revision": 2, "persona": "changed", "host_node_id": "elsewhere", "owner": true} {
+		bad := f.paiCommand("confirm")
+		bad[k] = v
+		status := 400
+		if k == "expected_revision" || k == "activity_id" || k == "task_id" {
+			status = 409
+		}
+		api.call(f.a.decidePai, "POST", f.origin, string(mustJSON(bad)), "", status)
+	}
+	api.p.Subject = id()
+	api.call(f.a.decidePai, "POST", f.origin, string(mustJSON(cmd)), "", 403)
+	exec(f.ctx, f.a.db, "UPDATE node_agents SET enabled=false WHERE user_id=$1 AND node_id='fixture-host'", f.p.UserID)
+	f.decidePai("confirm", 409)
+	f.fact("SELECT FROM decisions WHERE id=$1 AND status='pending'", cmd["activity_id"])
+	exec(f.ctx, f.a.db, "UPDATE node_agents SET enabled=true WHERE user_id=$1 AND node_id='fixture-host'", f.p.UserID)
+	results := make(chan int, 4)
+	for _, choice := range []string{"confirm", "cancel", "confirm", "cancel"} {
+		body := string(mustJSON(f.paiCommand(choice)))
+		go func() {
+			r := httptest.NewRequest("POST", "/", strings.NewReader(body)).WithContext(context.WithValue(f.ctx, contextKey{}, f.p))
+			r.SetPathValue("id", f.origin)
+			w := httptest.NewRecorder()
+			recoverHTTP(http.HandlerFunc(f.a.decidePai)).ServeHTTP(w, r)
+			results <- w.Code
+		}()
+	}
+	var wins int
+	for range cap(results) {
+		switch code := <-results; code {
+		case 200:
+			wins++
+		case 409:
+		default:
+			t.Fatal(code)
+		}
+	}
+	if wins != 2 {
+		t.Fatal("non-idempotent decision", wins)
+	}
+	f.fact(`SELECT FROM decisions d WHERE d.id=$1 AND revision=2 AND (SELECT count(*) FROM bots WHERE user_id=d.user_id AND name='小澄')=(d.status='accepted')::int AND NOT EXISTS(SELECT FROM task_cards WHERE reply_to_card_id=d.id)`, cmd["activity_id"])
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND NOT needs_you AND active_turn_id IS NULL", f.origin)
+}
+
+func TestCreatePaiBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		label, body, name string
+		valid             bool
+	}{
+		{"single", "好", "好", false}, {"reply", "可以。", "可以", false}, {"repeated", "好的，好的！", "好的", false}, {"punctuation", "建一个！", "！", false},
+		{"short", "建一个 QA", "QA", true}, {"role", "帮我建开发", "开发", true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			f := newEllaFixture(t)
+			m, next := f.startOwnerTurn(tc.body)
+			args := map[string]string{"name": tc.name, "summary": tc.name, "persona": tc.name}
+			must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{OperationID: digest(id()), Tool: "create_pai", Args: mustJSON(args)})))
+			var out protocol.ToolResultPayload
+			must(json.Unmarshal(next(protocol.HostToolResult).Payload, &out))
+			if out.OK != tc.valid || (out.Committed != nil) != tc.valid {
+				t.Fatal("proposal validity", out.Code)
+			}
+			if tc.valid {
+				f.decidePai("cancel", 200)
+				return
+			}
+			if out.Code != "invalid_arguments" || !bytes.Contains(out.Result, []byte("reason")) {
+				t.Fatal("missing correction")
+			}
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE session_id=$1) AND NOT EXISTS(SELECT FROM task_cards WHERE target_session_id=$1)", f.origin)
+			f.fact("SELECT FROM bots WHERE user_id=$1 HAVING count(*)=$2", f.p.UserID, len(f.bots))
+		})
+	}
+	for label, value := range map[string]string{"billing": "sk_" + "live_" + strings.Repeat("z", 20), "access-id": "AK" + "IA" + strings.Repeat("Q", 16)} {
+		t.Run(label, func(t *testing.T) {
+			f := newEllaFixture(t)
+			next := f.observeHost()
+			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
+			api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+			api.send("帮我建 QA "+value, "queue", nil, 202)
+			m := next(protocol.TurnStart)
+			if bytes.Contains(m.Payload, []byte(value)) {
+				t.Error("credential in turn")
+			}
+			args := map[string]string{"name": "QA", "summary": "QA", "persona": value}
+			must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{OperationID: digest(id()), Tool: "create_pai", Args: mustJSON(args)})))
+			var out protocol.ToolResultPayload
+			must(json.Unmarshal(next(protocol.HostToolResult).Payload, &out))
+			if out.OK || out.Code != "invalid_arguments" || bytes.Contains(out.Result, []byte(value)) {
+				t.Fatal("unsafe Core handling", out.Code)
+			}
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE session_id=$1)", f.origin)
+		})
+	}
+}
+
+func TestCreatePaiTemplateAndInvalidation(t *testing.T) {
+	f := newEllaFixture(t)
+	const role = "Android 开发工程师"
+	fields := map[string]any{"name": role, "summary": role, "persona": role}
+	if out := f.proposePai(fields); !out.OK {
+		t.Fatal(out.Code)
+	}
+	persona := f.decidePai("preview", 200)["persona"].(string)
+	if !strings.Contains(persona, role) || persona == role {
+		t.Fatal("missing trusted role template")
+	}
+	bot := f.decidePai("confirm", 200)["id"]
+	if bot == nil || f.decidePai("confirm", 200)["id"] != bot {
+		t.Fatal("unstable result")
+	}
+	f.decidePai("cancel", 409)
+	f.fact("SELECT FROM bots WHERE id=$1 AND name=$2 AND persona=$3", bot, role, persona)
+	f.fact("SELECT FROM decisions d WHERE d.session_id=$1 AND ("+publicQuestion+")->>'bot_id'=$2 AND d.revision=2", f.origin, bot)
+	if out := f.proposePai(createPaiArgs()); !out.OK {
+		t.Fatal(out.Code)
+	}
+	exec(f.ctx, f.a.db, "UPDATE agent_nodes SET host_configured_at=clock_timestamp() WHERE user_id=$1 AND id='fixture-host'", f.p.UserID)
+	f.a.expirePaiProposals(f.ctx)
+	f.decidePai("confirm", 409)
+	f.fact("SELECT FROM decisions WHERE session_id=$1 AND status='expired' AND result_ref IS NULL", f.origin)
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND NOT needs_you AND active_turn_id IS NULL", f.origin)
+	f.fact("SELECT FROM bots WHERE user_id=$1 HAVING count(*)=$2", f.p.UserID, len(f.bots)+1)
 }
 
 func TestCreatePaiUsesOrdinaryOwnerChat(t *testing.T) {
@@ -292,7 +363,11 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 		t.Fatal(stream.Status)
 	}
 
-	created := f.createPai(args, 201)
+	created := f.createPai(args, 200)
+	if f.decidePai("confirm", 200)["id"] != created["id"] {
+		t.Fatal("lost idempotent result")
+	}
+	f.decidePai("cancel", 409)
 	key, ok := created["id"].(string)
 	if !ok || !validID.MatchString(key) || len(created) != 3 || created["name"] != args["name"] || created["summary"] != args["summary"] {
 		t.Fatal("unexpected Pai receipt", created)
@@ -387,12 +462,13 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 			if tc.label != "stale turn" && tc.label != "nonowner" {
 				payload := map[string]any{}
 				c.issueTools(payload)
-				if slices.Contains(payload["allowed_tools"].([]string), "create_pai") {
-					t.Fatal("creation discoverable")
+				if slices.Contains(payload["allowed_tools"].([]string), "create_pai") || slices.Contains(payload["allowed_tools"].([]string), "delete_pai") {
+					t.Fatal("proposal discoverable")
 				}
 			}
 			f.tool(f.sender, "use_action", paiAction(createPaiArgs()), 403)
 			f.tool(f.sender, "use_action", paiAction(map[string]any{"name": "missing fields"}), 403)
+			f.tool(f.sender, "use_action", map[string]any{"action": "pais.delete", "input": map[string]string{"bot_id": f.bots[1]}}, 403)
 		})
 	}
 	a.calls[f.sender] = original
@@ -434,6 +510,7 @@ func TestOrdinaryPaiCreatesAfterApproval(t *testing.T) {
 	f.origin = a.createChatSession(f.ctx, a.db, f.p, bot, "Owner direct")
 	exec(f.ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", f.origin, f.turn)
 	exec(f.ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id,status,queue_input) VALUES($1,$2,'user','create',$3,'sending','{"owner_workbench":true}')`, id(), f.origin, f.turn)
+	f.bots[0] = bot
 	f.sender = f.cap(f.p, bot, f.origin, f.turn)
 	c := a.calls[f.sender]
 	payload := map[string]any{}
@@ -443,7 +520,7 @@ func TestOrdinaryPaiCreatesAfterApproval(t *testing.T) {
 	}
 	args := createPaiArgs()
 	args["avatar"], args["role_type"] = "mascot:cat", "product"
-	got := f.createPai(args, 201)
+	got := f.createPai(args, 200)
 	f.fact("SELECT FROM bots WHERE id=$1 AND avatar='mascot:cat' AND role_type='product'", got["id"])
 	f.fact("SELECT FROM bots WHERE id=$1 AND host_node_id='fixture-host'", got["id"])
 }
@@ -452,9 +529,13 @@ func TestCreatePaiRejectsSensitiveProfile(t *testing.T) {
 	f := newEllaFixture(t)
 	f.a.protectSecretSource(f.ctx, f.a.calls[f.sender], "source-marker", "", secretTag{})
 	for _, literal := range []string{f.sender, f.a.sourceSecret, "api_key=private-example", "sk-testcredential123456", "source-marker", "whsec_" + strings.Repeat("ab12", 8)} {
-		args := createPaiArgs()
-		args["persona"] = literal
-		f.createPai(args, 400)
+		w0 := httptest.NewRecorder()
+		recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			tx(f.ctx, f.a.db, func(q *sql.Tx) { f.a.checkPaiText(f.ctx, q, f.p.UserID, f.sender, literal) })
+		})).ServeHTTP(w0, httptest.NewRequest("POST", "/", nil))
+		if w0.Code != 400 {
+			t.Fatal("unsafe Pai profile")
+		}
 		for _, field := range []string{"name", "summary"} {
 			req := map[string]any{"operation": "tool", "target": "skiff", "action": "pais.create", "args_digest": digest(id()), "item_digest": digest(id()), "name": "Ada", "summary": "Design", "timeout_seconds": 1}
 			req[field] = literal
@@ -478,7 +559,7 @@ func TestCreatePaiRejectsSensitiveProfile(t *testing.T) {
 	}
 	args := createPaiArgs()
 	args["summary"] = "说明 whsec_ 前缀的用途"
-	f.createPai(args, 201)
+	f.createPai(args, 200)
 }
 
 func TestMemberSummaryPreservesExplicitContent(t *testing.T) {

@@ -50,7 +50,7 @@ func (a *app) proposeTopic(ctx context.Context, t *sql.Tx, c callContext, source
 	card := topicSplit{id(), "pending", title, summary, ""}
 	text := localized(userLanguage(ctx, t, c.Actor.UserID), "建议拆分为话题：", "Suggested topic: ") + title
 	files, previous := topicSource(ctx, t, c.Session, source)
-	a.sealCardStream(ctx, t, c.Actor.UserID, c.Session, c.Turn, false)
+	a.sealCardStream(t, c.Actor.UserID, c.Session, c.Turn)
 	insertTopicMessage(ctx, t, c.Session, card.ID, text, map[string]any{"topic_split": card, "activity_turn_id": c.Turn, "topic_files": files, "previous_turn": previous})
 	return card
 }

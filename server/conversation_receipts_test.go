@@ -25,9 +25,7 @@ func TestFastDeviceReceipt(t *testing.T) {
 				frame["step_id"] = digest("inspect")
 			}
 			must(m.send(hostEnvelope(protocol.TurnStream, m.Message, frame)))
-			if mode == "step" {
-				queueEventually(t, func() bool { return strings.Contains(history(), body) })
-			} else {
+			if mode == "stream" {
 				api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
 				api.waitPartial(m.TurnID, body)
 			}
@@ -50,8 +48,8 @@ func TestFastDeviceReceipt(t *testing.T) {
 			var card string
 			must(f.a.db.QueryRow("SELECT card.id"+dispatchCard, m.SessionID, m.TurnID).Scan(&card))
 			h := history()
-			if strings.Count(h, body) != 1 || strings.Contains(h, late) || strings.Index(h, card) <= strings.Index(h, body) {
-				t.Errorf("history: pre-dispatch copies=%d before-card=%t late-progress=%t want 1/true/false", strings.Count(h, body), strings.Index(h, body) >= 0 && strings.Index(h, body) < strings.Index(h, card), strings.Contains(h, late))
+			if strings.Contains(h, body) || strings.Contains(h, late) || !strings.Contains(h, card) {
+				t.Fatal("missing dispatch or stale progress")
 			}
 		})
 	}

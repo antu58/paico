@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -406,21 +407,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 			if !t.finished || json.Unmarshal(m.Payload, &v) != nil {
 				return true
 			}
-			if v.Status != "succeeded" {
-				k.invalidate(m.BotID, m.SessionID)
-			}
-			if a := t.memory; a != nil && len(a.changes) > 0 {
-				if v.Status != "succeeded" || !v.MemoryWrite || !workerID.MatchString(v.MessageID) {
-					a.failed(memoryDenied("memory commit not authorized"))
-				} else if net, err := p.commit(t.ctx, m.TurnID, a.changes, nil); err != nil {
-					a.failed(err)
-				} else if net != nil && *net != (protocol.MemoryChangedPayload{}) {
-					m.RequestID = v.MessageID
-					k.reply(m, protocol.MemoryChanged, *net)
-				}
-			}
-			t.cancel()
-			delete(k.turns, m.TurnID)
+			k.commit(m, t, v)
 		case protocol.TurnCancel:
 			k.invalidate(m.BotID, m.SessionID)
 			t.cancel()
@@ -428,6 +415,25 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		}
 	}
 	return true
+}
+
+func (k *Kernel) commit(m protocol.Message, t *localTurn, v protocol.TurnCommittedPayload) {
+	if v.Status != "succeeded" {
+		k.invalidate(m.BotID, m.SessionID)
+	}
+	if a := t.memory; a != nil && len(a.changes) > 0 {
+		p := k.stores[m.BotID]
+		if p == nil || p.epoch != m.HostEpoch || v.Status != "succeeded" || !v.MemoryWrite || !workerID.MatchString(v.MessageID) {
+			a.failed(memoryDenied("memory commit not authorized"))
+		} else if net, err := p.commit(t.ctx, m.TurnID, a.changes, nil); err != nil {
+			a.failed(err)
+		} else if net != nil && *net != (protocol.MemoryChangedPayload{}) {
+			m.RequestID = v.MessageID
+			k.reply(m, protocol.MemoryChanged, *net)
+		}
+	}
+	t.cancel()
+	delete(k.turns, m.TurnID)
 }
 
 func (k *Kernel) finish(m protocol.Message, end protocol.TurnFinishPayload, toolKind string) error {
@@ -507,7 +513,6 @@ func isolatedQuestion(origin string) bool {
 	return origin == protocol.SessionTitleOrigin
 }
 
-type stepKey struct{}
 type discoveryKey struct{}
 
 // ReportDiscovery covers the local schema lookup that never enters the tool callback.
@@ -517,10 +522,33 @@ func ReportDiscovery(ctx context.Context, op string) {
 	}
 }
 
-// StepStream is scoped to the synchronous runtime invocation.
-func StepStream(ctx context.Context) func(string, string) error {
-	send, _ := ctx.Value(stepKey{}).(func(string, string) error)
-	return send
+func rejectedTool(code, message string) protocol.ToolResultPayload {
+	return protocol.ToolResultPayload{Code: code, Result: marshal(map[string]string{"reason": code, "message": message})}
+}
+
+// Rebuild deliverable fields only from the current owner input. The only
+// additional source is an exact device identifier from Core's device list.
+func paiFields(raw, input json.RawMessage, devices []string) json.RawMessage {
+	var source struct{ Message string }
+	var fields map[string]string
+	if json.Unmarshal(input, &source) != nil || json.Unmarshal(raw, &fields) != nil || !protocol.ValidPaiProfile(source.Message, fields["name"], fields["summary"], fields["persona"]) {
+		return nil
+	}
+	for key, value := range fields {
+		switch key {
+		case "host_node_id":
+			if slices.Contains(devices, value) {
+				continue
+			}
+		case "name", "summary", "persona", "role_type", "avatar":
+		default:
+			return nil
+		}
+		if !strings.Contains(source.Message, value) {
+			return nil
+		}
+	}
+	return marshal(fields)
 }
 
 func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayload) {
@@ -538,10 +566,16 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		}
 	}()
 	var previous string
+	var devices []string
+	var committed *protocol.TurnCommittedPayload
+	var usage protocol.TokenUsage
+	unsafe := func(text string, saving bool) bool {
+		return !saving && !protocol.SafeEvidence(text) || k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text)
+	}
 	stream := func(text string) {
 		// After a secret save even two innocent-looking fragments could
 		// combine to reveal the value. Wait for the filtered final answer.
-		if isolatedQuestion(d.Origin) || len(saved) != 0 || ctx.Err() != nil || text == previous {
+		if isolatedQuestion(d.Origin) || len(saved) != 0 || ctx.Err() != nil || text == previous || unsafe(text, false) {
 			return
 		}
 		seq++
@@ -557,31 +591,6 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		}
 		previous = text
 	}
-	step := func(op, body string) error {
-		if t.memory != nil && body != "" {
-			for _, private := range t.memory.private {
-				if strings.Contains(body, private) {
-					body = ""
-					break
-				}
-			}
-		}
-		if strings.TrimSpace(body) != "" && d.Origin == "owner_workbench" && ctx.Err() == nil &&
-			filter == nil && len(body) < 128<<10 && (k.runtime.ContainsSecret == nil || !k.runtime.ContainsSecret(body)) {
-			if _, err := hex.DecodeString(op); err != nil || len(op) != 64 {
-				return os.ErrInvalid
-			}
-			if previous != "" {
-				stream("")
-			}
-			seq++
-			if err := k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, StepID: op, Text: &body}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	ctx = context.WithValue(ctx, stepKey{}, step)
 	activity := func(op, name, status string) {
 		if d.Origin != "owner_workbench" || ctx.Err() != nil || len(op) != 64 {
 			return
@@ -589,14 +598,9 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		if _, err := hex.DecodeString(op); err != nil {
 			return
 		}
-		// A plain public prefix belongs before this action, even when an
-		// adapter supplied no separate user_message.
+		// Discard any transient draft when a tool takes over the live slot.
 		if status == "running" && previous != "" {
-			prefix := previous
 			stream("")
-			if name != "save_secret" {
-				_ = step(op, prefix)
-			}
 		}
 		seq++
 		_ = k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, StepID: op, Tool: name, Status: status})
@@ -606,18 +610,18 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		activity(op, "find_actions", "succeeded")
 	})
 	tool := func(v protocol.ToolCallPayload) (out protocol.ToolResultPayload, err error) {
-		if !slices.Contains(d.AllowedTools, v.Tool) || ctx.Err() != nil {
+		if committed != nil || !slices.Contains(d.AllowedTools, v.Tool) || ctx.Err() != nil {
 			return out, os.ErrPermission
 		}
-		body := v.UserMessage
-		v.UserMessage = ""
-		if v.Tool != "save_secret" && body != "" {
-			if err := step(v.OperationID, body); err != nil {
-				return out, err
-			}
-		}
 		activity(v.OperationID, v.Tool, "running")
+		started := time.Now()
+		sent := false
 		defer func() {
+			if v.Tool == "create_pai" && !out.OK && err == nil && workerID.MatchString(m.TurnID) && len(v.OperationID) == 64 {
+				if _, e := hex.DecodeString(v.OperationID); e == nil {
+					log.Printf("turn_id=%s step_id=%s tool=create_pai stage=tool code=%q elapsed_ms=%d sent_to_core=%t", m.TurnID, v.OperationID, out.Code, time.Since(started).Milliseconds(), sent)
+				}
+			}
 			status := "failed"
 			if err == nil && out.OK {
 				status = "succeeded"
@@ -632,7 +636,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		}
 		profile := v.Tool == "update_self_profile"
 		web := IsWebTool(v.Tool)
-		if t.memory != nil || filter != nil || profile || web {
+		{
 			// Match decoded keys and values too: JSON escapes must not bypass the boundary.
 			var values strings.Builder
 			values.Write(v.Args)
@@ -651,22 +655,38 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 				}
 			}
 			text := values.String()
-			denied := filter != nil && filter.Redact(text) != text || (profile || web) && k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text)
-			if t.memory != nil {
-				// Only this Pai's own profile may retain existing SOUL lines.
+			if filter != nil && filter.Redact(text) != text || unsafe(text, v.Tool == "save_secret") {
+				if profile {
+					return rejectedTool("PROFILE_DENIED", "Remove credentials and private memory from the profile."), nil
+				}
+				return rejectedTool("CREDENTIAL_DENIED", "Remove credentials from tool arguments."), nil
+			}
+			if v.Tool == "delete_pai" {
+				if d.Origin != "owner_workbench" || filter != nil {
+					return out, os.ErrPermission
+				}
+				var args map[string]string
+				if json.Unmarshal(v.Args, &args) != nil || len(args) != 1 || !workerID.MatchString(args["bot_id"]) {
+					return rejectedTool("INVALID_ARGUMENT", "Use the bot_id of another Pai."), nil
+				}
+			} else if v.Tool == "create_pai" {
+				v.Args = paiFields(v.Args, d.Input, devices)
+				if v.Args == nil || d.Origin != "owner_workbench" || filter != nil {
+					return rejectedTool("PROFILE_SOURCE_DENIED", "Provide a name and duties or a role within the current owner request. Use exact excerpts."), nil
+				}
+			} else if t.memory != nil {
 				for _, body := range t.memory.private {
 					if strings.Contains(text, body) && !(profile && strings.Contains(d.Soul, body)) {
-						denied = true
-						break
+						if profile {
+							return rejectedTool("PROFILE_DENIED", "Remove credentials and private memory from the profile."), nil
+						}
+						return rejectedTool("PRIVATE_SOURCE_DENIED", "Private material cannot be sent to this target."), nil
 					}
 				}
 			}
-			if denied {
-				if profile {
-					return protocol.ToolResultPayload{Code: "PROFILE_DENIED", Result: marshal(map[string]string{"message": "Remove credentials and private memory from the profile."})}, nil
-				}
-				return out, os.ErrPermission
-			}
+		}
+		if (v.Tool == "create_pai" || v.Tool == "delete_pai") && usage.Valid() {
+			v.Usage = &usage
 		}
 		if web {
 			if v.Tool == "web_search" && k.runtime.Search != nil {
@@ -692,24 +712,45 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		}
 		select {
 		case out = <-t.tool:
+			sent = true
+			if out.Committed != nil {
+				if v.Tool != "create_pai" && v.Tool != "delete_pai" || !out.OK || out.Committed.Status != "succeeded" || !workerID.MatchString(out.Committed.MessageID) {
+					return protocol.ToolResultPayload{}, os.ErrInvalid
+				}
+				committed = out.Committed
+			}
+			if out.OK && v.Tool == "lookup_nodes" {
+				var nodes []struct {
+					ID string `json:"node_id"`
+				}
+				if json.Unmarshal(out.Result, &nodes) == nil {
+					for _, node := range nodes {
+						devices = append(devices, node.ID)
+					}
+				}
+			}
 			return out, nil
 		case <-ctx.Done():
 			return out, ctx.Err()
 		}
 	}
 	started := time.Now()
-	var usage protocol.TokenUsage
 	text, err := k.runtime.Run(ctx, d, "", &usage, stream, tool)
-	if isolatedQuestion(d.Origin) && k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text) {
-		text = ""
-	}
 	if filter != nil {
 		t.memory = nil
 		text = filter.Redact(text)
 	}
+	if text != "" && unsafe(text, false) {
+		text = ""
+		err = RuntimeFailure{Code: "CREDENTIAL_DENIED", Stage: "inference"}
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.turns[m.TurnID] != t {
+		return
+	}
+	if committed != nil {
+		k.commit(m, t, *committed)
 		return
 	}
 	t.finished = true

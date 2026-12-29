@@ -1000,6 +1000,9 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         break;
       case "task.answer":
         await write("/tasks/"+encodeURIComponent(a.task_id),"PATCH",{...decisionFields(a),expected_version:a.expected_version,status:a.cancel?"canceled":"done",decision:a.decision});break;
+      case "pai.decide":
+        await write("/sessions/"+encodeURIComponent(a.session_id)+(a.kind==="pai-delete"?"/pai-delete":"/pai-create"),"POST",
+          {...decisionFields(a),expected_revision:a.expected_revision,decision:a.decision});break;
       case "approval.answer":
         await write("/sessions/"+encodeURIComponent(a.session_id)+"/approvals/"+encodeURIComponent(a.approval_id),"POST",{...decisionFields(a),decision:a.decision});break;
       case "workspace.action.answer": {
@@ -1120,7 +1123,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       case "schedule.delete":
         await write("/schedules/"+encodeURIComponent(a.schedule_id),"DELETE");break;
     }
-    const state = await sync({domains:a.type.startsWith("node.")?["nodes"]:a.type.startsWith("task.")?["tasks"]:undefined, sessionIds:"session_id" in a && a.session_id && ["session.close","session.stop","session.queue.cancel","session.queue.interrupt","workspace.action.answer"].includes(a.type)?[a.session_id]:undefined});
+    const state = await sync({domains:a.type.startsWith("node.")?["nodes"]:a.type.startsWith("task.")?["tasks"]:undefined, sessionIds:"session_id" in a && a.session_id && ["session.close","session.stop","session.queue.cancel","session.queue.interrupt","workspace.action.answer","pai.decide"].includes(a.type)?[a.session_id]:undefined});
     return { ...state, created_id, has_active_workers };
   }
   async function syncLocalAgents(nodeId: string) {
@@ -1167,6 +1170,14 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       signal?.throwIfAborted();
       if (identity !== authIdentity() || generation !== authGeneration()) throw new DOMException("登录身份已切换", "AbortError");
       return result;
+    },
+    async paiPreview(session,ref,revision) {
+      const identity=authIdentity(),generation=authGeneration();
+      const row=await write("/sessions/"+encodeURIComponent(session)+"/pai-create","POST",
+        {...decisionFields(ref),expected_revision:revision,decision:"preview"});
+      if(identity!==authIdentity() || generation!==authGeneration() || typeof row.persona!=="string" || !row.persona.trim())
+        throw new RemoteRequestError("Invalid proposal",409);
+      return row.persona;
     },
     async taskCards(id,before,signal,cardId) {
       const query:Record<string,string> = cardId ? {task_id:id,card_id:cardId} : {task_id:id,before_card:String(before)};

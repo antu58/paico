@@ -5175,6 +5175,37 @@ describe("tasks and workspace configuration",()=>{
   });
 });
 
+it.each(["PAI_HOST_OFFLINE","HOST_AGENT_UNAVAILABLE","HOST_STORAGE_UNAVAILABLE","HOST_TIMEOUT","device_paused","UNKNOWN"])(
+  "keeps the Pai proposal actionable and shows only safe errors for %s",async code=>{
+    const state=previewSeed();
+    const s=emptySession("main-bot-secretary","bot-secretary","Proposal");
+    s.is_main=true;
+    s.last_message_at=new Date().toISOString();
+    s.needs_you=true;
+    s.messages=[{message_id:"a",role:"assistant",content:"",created_at:s.last_message_at,
+      question_card:{kind:"pai-create",task_id:"t",activity_id:"a",title:"QA",description:"Review",device:"Desk",revision:1,expires_at:"2099-01-01T00:00:00Z"}}];
+    state.sessions=[s];
+    const done=structuredClone(state);
+    done.sessions[0].messages[0].card_status="confirmed";
+    done.sessions[0].messages[0].question_card!.bot_id=state.bots[1].bot_id;
+    const confirm=vi.fn(async()=>done).mockRejectedValueOnce(new RemoteRequestError("ACTIVE_WORKERS_EXIST: untrusted detail",code==="HOST_TIMEOUT"?504:code==="device_paused"?403:409,undefined,code));
+    bridge.apiOverride={...api,mode:"remote",load:async()=>state,sync:async()=>state,paiPreview:async()=>"Full profile",
+      mutate:async a=>a.type==="pai.decide"?confirm():state,subscribe:async(_user,_signal,_change,_disconnect,ready)=>ready?.()};
+    vi.spyOn(document,"hidden","get").mockReturnValue(false);
+    await render();
+    const button=(name:string)=>[...host.querySelectorAll<HTMLButtonElement>(".question-card button")].find(b=>b.textContent===name)!;
+    await click(button("查看完整人设"));
+    await click(button("确认创建"));
+    const alert=document.querySelector(".toast [role=alert]")?.textContent;
+    expect(alert).not.toContain("untrusted detail");
+    expect(alert).toContain(code==="UNKNOWN"?"创建申请未更新":"设备暂不可用");
+    expect(button("确认创建").disabled).toBe(false);
+    await click(button("确认创建"));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(button("打开对话")).toBeTruthy();
+    expect(document.querySelector(".toast [role=alert]")).toBeNull();
+  });
+
 it("enables remote approvals only after SSE ready and invalidates a stale stream on reconnect",async()=>{
   const state=previewSeed();
   const session=emptySession("main-bot-secretary","bot-secretary","Approval");

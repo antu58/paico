@@ -23,6 +23,7 @@ import {
   QuestionOptions,
 } from "./QuestionCard";
 import { cleanClientError } from "../api/clientErrors";
+import { PaiProposal } from "./PaiProposal";
 import { AgentApproval } from "./AgentApproval";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -460,7 +461,7 @@ export function BotView({
   send,
   outbox, retryLocal,
   chatOperation,
-  attachmentApi,
+  attachmentApi, openPai,
   resources,
   updateResource,
   connectorApi,
@@ -516,7 +517,8 @@ export function BotView({
   outbox: LocalTurn[];
   retryLocal: (turn:LocalTurn)=>void;
   chatOperation: (action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) => Promise<boolean>;
-  attachmentApi: Pick<SkiffApi,"canvas"|"attachmentContent"|"taskReport"|"taskCards">;
+  openPai?: (bot:Bot)=>void;
+  attachmentApi: Pick<SkiffApi,"paiPreview"|"canvas"|"attachmentContent"|"taskReport"|"taskCards">;
   resources?: ResourceClient;
   updateResource?: (card: ResourceCard) => void;
   connectorApi?: MemberConnectorApi;
@@ -1017,6 +1019,7 @@ export function BotView({
               const decisionWorker = attached.get(m.message_id);
               const topic = topicCard(m,session);
               const workspace = isWorkspaceCard(m.question_card);
+              const proposal = !workspace && (m.question_card?.kind==="pai-create" || m.question_card?.kind==="pai-delete");
               const approval = !workspace && m.question_card?.kind === "agent-approval";
               const collaboration = m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration;
               const question=isQuestion(m);
@@ -1034,7 +1037,7 @@ export function BotView({
               </div>;
               const body = question ? replyText(m) : m.role === "user" ? m.content : executionCardContent(m,state.nodes,lang);
               const trimmed = body.trim();
-              const cardOnly = m.role === "assistant" && (topic || workspace || m.task_card || approval || collaboration ||
+              const cardOnly = m.role === "assistant" && (topic || workspace || m.task_card || proposal || approval || collaboration ||
                 !question && trimmed === m.question_card?.worker_decision?.summary);
               const text = trimmed && !cardOnly && !failed ? body : undefined;
               const canvasTitle = resources && updateResource && trimmed === m.resource_card?.title && canvasSpec(m)?.mode === "standalone";
@@ -1074,13 +1077,17 @@ export function BotView({
                     </div>}
                     <MessageAttachments zh={zh} attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>
                     <MessageLocalFiles files={m.local_files} lang={lang} localNodeId={localNode?.node_id} onError={attachmentError}/>
-                    <ThinkingDuration ms={m.thinking_ms} zh={zh}/>
+                    {!m.activity_turn_id && !cardOnly && <ThinkingDuration ms={m.thinking_ms} zh={zh}/>}
                     {m.thinking?.trim() && <Thinking lang={lang} content={m.thinking} />}
                     {topic ? <TopicCard key={JSON.stringify([state.account?.user_id,session.session_id,m.message_id])}
                       message={m} session={session} lang={lang} bots={state.bots} offline={state.offline}/> : m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
                       current={bot} bots={state.bots} openTask={openWorker(m.task_card.id,m.task_card.task_id)}
                       stop={readOnly ? undefined : id=>m.task_card?.to_kind==="device"?cancelWorker(id):cancelCollaboration(id)}/>
-                      : failed ? failure : approval ? <AgentApproval notificationsReady={notificationsReady} message={m} sessionId={readOnly ? "" : session.session_id} state={state} lang={lang} mutate={mutate}/> : collaboration
+                      : failed ? failure : proposal ? <PaiProposal key={JSON.stringify([state.account?.user_id,session.session_id,m.message_id,m.question_card?.revision])}
+                          message={m} session={session.session_id} zh={zh} mutate={mutate}
+                          disabled={readOnly || !notificationsReady || state.offline || !!m.execution_route}
+                          preview={attachmentApi.paiPreview} bot={state.bots.find(b=>b.bot_id===m.question_card?.bot_id && !b.deleting_at)} open={openPai}/>
+                      : approval ? <AgentApproval notificationsReady={notificationsReady} message={m} sessionId={readOnly ? "" : session.session_id} state={state} lang={lang} mutate={mutate}/> : collaboration
                       ? <CollaborationCard order={collaborationById.get(collaboration.id) ?? collaboration}
                           bot={state.bots.find(b => b.bot_id === collaboration.to_bot_id)}
                           lang={lang} select={selectSession} openTask={openWorker(collaboration.id,collaboration.task_id)}/>
@@ -1093,7 +1100,7 @@ export function BotView({
                         client:!readOnly && !state.offline && !approval && !collaboration && settled ? attachmentApi.canvas?.(state.account?.user_id ?? "",session.session_id) : undefined}}
                       card={m.resource_card} body={canvasTitle ? "" : trimmed} client={resources} update={updateResource} zh={zh}
                       nodes={state.nodes} localNodeId={localNode?.node_id} offline={disconnected || state.offline}/>}
-                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!workspace&&!approval&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
+                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&m.card_status!=="missing"&&!workspace&&!approval&&!proposal&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {workspace&&m.question_card&&<WorkspaceActionQuestion key={JSON.stringify([state.account?.user_id,session.session_id,m.question_card.workspace_action?.proposal_id,m.question_card.revision])}
                       card={m.question_card} status={m.card_status} state={state} lang={lang} disabled={readOnly || !ref || !session.needs_you || state.offline ||
                         disabled || Boolean(running)}

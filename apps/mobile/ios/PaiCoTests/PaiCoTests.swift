@@ -2835,6 +2835,20 @@ final class PaiCoTests: XCTestCase {
         XCTAssertNil(encoded?["allowed_repos"])
     }
 
+    func testPaiProposalIsNotApproval() throws {
+        let raw = #"{"kind":"pai-create","title":"QA","device":"Desk","task_id":"t","activity_id":"a","revision":1,"bot_id":"new"}"#
+        let card = try JSONDecoder().decode(QuestionCard.self, from: Data(raw.utf8))
+        XCTAssertEqual(card.device, "Desk")
+        XCTAssertEqual(card.bot_id, "new")
+        let deletion = #"{"id":"a","role":"assistant","content":"","question_card":{"kind":"pai-delete","title":"QA","device":"Desk","task_id":"t","activity_id":"a","revision":1,"target_id":"b"}}"#
+        let row = try JSONDecoder().decode(ChatMessage.self, from: Data(deletion.utf8))
+        XCTAssertTrue(row.pendingCard)
+        XCTAssertFalse(row.isApproval)
+        XCTAssertEqual(row.question_card?.target_id, "b")
+        XCTAssertNil(card.approval_id)
+        XCTAssertNil(card.worker_decision)
+    }
+
     func testWorkerDecisionDecodingAndIndependentPendingCards() throws {
         let permission: [String: Any] = ["worker_id": "worker", "question_id": "first", "kind": "permission", "node_id": "mac", "node_name": "Mac", "title": "Access needed", "summary": "Review", "guide": "Check access", "blocked_path": "/work/report", "options": [["id": "allow", "label": "Continue", "style": "primary"], ["id": "cancel", "label": "Cancel", "style": "danger"]], "allow_custom_input": true]
         let decision: [String: Any] = ["worker_id": "another-worker", "question_id": "second", "kind": "decision", "title": "Choose", "summary": "Which format?", "options": [["id": "pdf", "label": "PDF", "style": "secondary"], ["id": "other", "label": "Other"]]]

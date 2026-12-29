@@ -75,6 +75,8 @@ func (f turnFailure) reason() string {
 		return "派派所在设备的智能体不可用"
 	case "host_model_unavailable":
 		return "当前模型不可用，请切换模型"
+	case "credential_denied":
+		return "回复中包含受保护的凭据，未发送"
 	case "runtime_failed":
 		return "回复失败，请重试"
 	}

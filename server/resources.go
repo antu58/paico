@@ -173,38 +173,52 @@ func (a *app) deleteBotRows(ctx context.Context, t *sql.Tx, user, bot string) {
 	}
 }
 
-// The account lock fences dispatch and attachment uploads throughout deletion.
-// Keep the member row until all explicit cleanup has succeeded.
+func checkMemberActivity(ctx context.Context, q querier, user, key string) {
+	const activeMemberTasks = `SELECT 1 FROM workers WHERE user_id=$1 AND bot_id=$2 AND status IN ` + collaborationActive + `
+ UNION ALL SELECT 1 FROM task_cards WHERE user_id=$1 AND (from_bot_id=$2 OR to_bot_id=$2) AND status IN ('pending','running')`
+	require(!exists(ctx, q, activeMemberTasks, user, key), 409, activeWorkersError)
+	require(!exists(ctx, q, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, user, key), 409, activeTaskError)
+}
+
+func checkMemberDeletion(ctx context.Context, q querier, user, key string, claimed bool) {
+	var deleting bool
+	must(q.QueryRowContext(ctx, `SELECT deleting_at IS NOT NULL FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL`, user, key).Scan(&deleting))
+	require(claimed || !deleting, 409, deletionInProgress)
+	require(!exists(ctx, q, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND deleting_at IS NOT NULL", user, key), 409, deletionInProgress)
+	checkMemberActivity(ctx, q, user, key)
+}
+
 func (a *app) deleteMember(ctx context.Context, p actor, key string, op *asyncOperation) {
 	if op == nil {
 		require(!exists(ctx, a.db, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleting_at IS NOT NULL", p.UserID, key), 409, deletionInProgress)
 	}
-	const activeMemberTasks = `SELECT 1 FROM workers WHERE user_id=$1 AND bot_id=$2 AND status IN ` + collaborationActive + `
-		UNION ALL SELECT 1 FROM task_cards WHERE user_id=$1 AND (from_bot_id=$2 OR to_bot_id=$2) AND status IN ('pending','running')`
-	require(!exists(ctx, a.db, activeMemberTasks, p.UserID, key), 409, activeWorkersError)
-	require(!exists(ctx, a.db, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
+	checkMemberActivity(ctx, a.db, p.UserID, key)
 	a.withChatDeletion(ctx, p.UserID, func(conn *sql.Conn) {
-		validate := func(q querier) {
-			var deleting bool
-			must(q.QueryRowContext(ctx, `SELECT deleting_at IS NOT NULL FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL`, p.UserID, key).Scan(&deleting))
-			require(op != nil || !deleting, 409, deletionInProgress)
-			require(!exists(ctx, q, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND deleting_at IS NOT NULL", p.UserID, key), 409, deletionInProgress)
-			require(!exists(ctx, q, activeMemberTasks, p.UserID, key), 409, activeWorkersError)
-			require(!exists(ctx, q, "SELECT 1 FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
-		}
-		validate(conn)
-		a.deleteAttachmentFiles(ctx, conn, p.UserID, key, true)
-		tx(ctx, conn, func(t *sql.Tx) {
-			userLock(ctx, t, p.UserID)
-			notificationLock(ctx, t, p.UserID)
-			validate(t)
-			a.deleteBotRows(ctx, t, p.UserID, key)
-			if op != nil {
-				op.complete(ctx, t, p.UserID)
-			}
-
-		})
+		a.deleteMemberLocked(ctx, conn, p, key, op, nil)
 	})
+	a.memberDeleted(p, key)
+}
+
+// The account lock fences dispatch, proposal cancellation and attachment uploads.
+// Keep the member row until all explicit cleanup has succeeded.
+func (a *app) deleteMemberLocked(ctx context.Context, conn *sql.Conn, p actor, key string, op *asyncOperation, settle func(*sql.Tx)) {
+	checkMemberDeletion(ctx, conn, p.UserID, key, op != nil)
+	a.deleteAttachmentFiles(ctx, conn, p.UserID, key, true)
+	tx(ctx, conn, func(t *sql.Tx) {
+		userLock(ctx, t, p.UserID)
+		notificationLock(ctx, t, p.UserID)
+		checkMemberDeletion(ctx, t, p.UserID, key, op != nil)
+		if settle != nil {
+			settle(t)
+		}
+		a.deleteBotRows(ctx, t, p.UserID, key)
+		if op != nil {
+			op.complete(ctx, t, p.UserID)
+		}
+	})
+}
+
+func (a *app) memberDeleted(p actor, key string) {
 	a.imManager().Wake()
 	a.chatStreams.cancelBot(p.UserID, key)
 	a.syncHosts(p)

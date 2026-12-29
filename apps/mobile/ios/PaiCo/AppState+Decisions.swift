@@ -8,7 +8,7 @@ extension AppState {
               let c = conversations.firstIndex(where: { $0.id == sessionID }),
               let message = conversations[c].message(activity), message.activityID == activity,
               message.decisionTaskID == task, message.settledCardStatus == nil else { return }
-        let allowed = message.isApproval ? ["allowed", "denied", "expired"] : ["confirmed", "canceled", "expired"]
+        let allowed = message.isApproval ? ["allowed", "denied", "expired"] : ["confirmed", "canceled", "expired"] + (message.question_card?.kind == "pai-delete" ? ["missing"] : [])
         guard allowed.contains(status) else { return }
         revision += 1 // Discard any in-flight delta that still shows this card as pending.
         conversations[c].updateCards { rows in
@@ -30,6 +30,43 @@ extension AppState {
               }),
               let status = row.settledCardStatus else { return }
         settleDecision(sessionID: sessionID, task: task, activity: message.id, status: status)
+    }
+
+    func paiDecision(sessionID: String, message: ChatMessage, decision: String) async -> String? {
+        guard !preview, approvalsOnline, let account = session, !approvalRequests.contains(message.id),
+              let row = chatConversation(sessionID)?.message(message.id), row.question_card == message.question_card,
+              row.pendingCard, row.execution_route == nil, let card = row.question_card, row.isPaiProposal,
+              ["confirm", "cancel"].contains(decision) || card.kind == "pai-create" && decision == "preview",
+              card.revision == 1, (card.deadline ?? .distantPast) > Date() else { return nil }
+        approvalRequests.insert(row.id)
+        defer { if session == account { approvalRequests.remove(row.id) } }
+        do {
+            struct Receipt: Decodable { let persona: String? }
+            let receipt: Receipt = try await repository.write(sessionPath(sessionID, suffix: "/" + card.kind), "POST",
+                row.decisionFields(["expected_revision": 1, "decision": decision]))
+            guard account == session else { return nil }
+            if decision == "preview", let text = receipt.persona, !text.isEmpty { return text }
+        } catch SkiffError.expired {
+            await expireSession(account)
+        } catch {
+            guard account == session else { return nil }
+            let copy: (String, String)
+            if card.kind == "pai-delete" {
+                switch error {
+                case SkiffError.http(_, "PAI_NOT_FOUND"): copy = ("该派派已不存在。", "This Pai no longer exists.")
+                case SkiffError.http(403, _): copy = ("无权删除该派派。", "You no longer have permission to delete this Pai.")
+                default: copy = ("删除申请未更新，请核对原卡及进行中的任务。", "Deletion not updated. Check the card and active tasks.")
+                }
+            } else if case SkiffError.http(_, let code) = error,
+                      ["PAI_HOST_OFFLINE", "HOST_AGENT_UNAVAILABLE", "HOST_STORAGE_UNAVAILABLE", "HOST_TIMEOUT", "DEVICE_PAUSED"].contains(code) {
+                copy = ("设备暂不可用，请检查连接和智能体后重试。", "Device unavailable. Check the connection and agent, then retry.")
+            } else {
+                copy = ("未能处理创建申请，请核对原卡后重试。", "Could not process the request. Check the card and try again.")
+            }
+            showLocalToast(zh: copy.0, en: copy.1, resourceType: "message", resourceID: row.id, error: true)
+        }
+        if session == account { requestSync(workspace: true, transfers: false, refreshTasks: true, sessionIDs: [sessionID]) }
+        return nil
     }
 
     func answerApproval(sessionID: String, message: ChatMessage, decision: String) async {

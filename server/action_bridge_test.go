@@ -40,26 +40,10 @@ func TestActionBridgeReplay(t *testing.T) {
 	f.a.avatars.catalog = testAvatarCatalog(t)
 	var out strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &out
-	must(cmd.Start())
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	defer cmd.Process.Kill()
-	const pending = "FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json#>>'{card,action_key}'='pais.create'"
-	queueEventually(t, func() bool {
-		select {
-		case err := <-done:
-			t.Fatalf("premature exit: %v %s", err, out.String())
-		default:
-		}
-		return exists(f.ctx, f.a.db, "SELECT "+pending, f.origin)
-	})
-	var approval, task, activity string
-	must(f.a.db.QueryRow("SELECT target_id,task_id,id "+pending, f.origin).Scan(&approval, &task, &activity))
-	f.answerReview(approval, task, activity, "allow")
-	if err := <-done; err != nil {
+	if err := cmd.Run(); err != nil {
 		t.Fatalf("bridge: %v %s", err, out.String())
 	}
-	f.fact("SELECT FROM bots WHERE user_id=$1 AND name='Bridge Pai' AND summary='Design & UI'", f.p.UserID)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bots WHERE user_id=$1 AND name='Bridge Pai')", f.p.UserID)
 	f.fact(`SELECT FROM task_cards WHERE user_id=$1 AND to_kind='pai'`, f.p.UserID)
 	reply := "done"
 	must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &reply})))

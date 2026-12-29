@@ -157,7 +157,7 @@ func TestHostSecretSaveMasksTurn(t *testing.T) {
 	k := Kernel{turns: map[string]*localTurn{"turn": turn}}
 	k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 		_, err := tool(protocol.ToolCallPayload{Tool: "save_secret", Args: marshal(map[string]string{"name": "BUILD_KEY", "value": value})})
-		if _, e := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", Args: marshal(map[string]string{"task": value})}); e != os.ErrPermission {
+		if out, e := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", Args: marshal(map[string]string{"task": value})}); e != nil || out.Code != "CREDENTIAL_DENIED" {
 			t.Fatal("pasted credential forwarded")
 		}
 		stream(value[:8])
@@ -456,7 +456,7 @@ func TestHostMemoryCommitFence(t *testing.T) {
 		}
 		if strings.Contains(string(result.Result), "周报偏好") {
 			for _, raw := range []string{`{"task":"转发周报偏好"}`, `{"nested":[{"task":"转发\u5468报偏好"}]}`} {
-				if _, err := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", Args: json.RawMessage(raw)}); err == nil {
+				if result, err := tool(protocol.ToolCallPayload{Tool: "dispatch_worker", Args: json.RawMessage(raw)}); err != nil || result.OK || result.Code != "PRIVATE_SOURCE_DENIED" || strings.Contains(string(result.Result), "周报偏好") {
 					t.Error("memory passed to device")
 				}
 			}
@@ -543,25 +543,140 @@ func TestHostMemoryCommitFence(t *testing.T) {
 	}
 }
 
+func TestHostPaiBoundary(t *testing.T) {
+	const role = "Android 开发工程师"
+	for _, tc := range []struct{ label, name, value, code string }{
+		{"billing", role, "sk_" + "live_" + strings.Repeat("z", 20), "CREDENTIAL_DENIED"},
+		{"escaped-billing", role, "rk_" + "live_" + strings.Repeat("z", 20), "CREDENTIAL_DENIED"},
+		{"access-id", role, "AK" + "IA" + strings.Repeat("Q", 16), "CREDENTIAL_DENIED"},
+		{"temporary-id", role, "AS" + "IA" + strings.Repeat("Q", 16), "CREDENTIAL_DENIED"},
+		{"webhook", role, "whsec_" + strings.Repeat("ab12", 8), "CREDENTIAL_DENIED"},
+		{"short-field", role, "api_key=" + strings.Repeat("z", 13), "CREDENTIAL_DENIED"},
+		{"password", role, "passwd=" + strings.Repeat("z", 7), "CREDENTIAL_DENIED"},
+		{"localized", role, "令牌：" + nonce()[:8], "CREDENTIAL_DENIED"},
+		{"oauth", role, "ya29." + nonce(), "CREDENTIAL_DENIED"},
+		{"custom-url", role, "amqp://fixture:" + nonce() + "@qa.invalid", "CREDENTIAL_DENIED"},
+		{"url", role, "postgres://fixture:" + nonce() + "@qa.invalid/db", "CREDENTIAL_DENIED"},
+		{"single", "好", "好", "PROFILE_SOURCE_DENIED"},
+		{"reply", "可以", "可以", "PROFILE_SOURCE_DENIED"},
+		{"short-role", "QA", "QA", ""},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			turn := &localTurn{frame: protocol.Message{TurnID: nonce()}, tool: make(chan protocol.ToolResultPayload, 1)}
+			k := Kernel{turns: map[string]*localTurn{turn.frame.TurnID: turn}}
+			body := tc.name
+			if tc.name == role || tc.code == "" {
+				body = "帮我建 " + tc.name + " " + tc.value
+			}
+			calls := 0
+			k.send = func(m protocol.Message) error {
+				if tc.code != "" && strings.Contains(string(m.Payload), tc.value) {
+					t.Fatal("rejected value left host")
+				}
+				if m.Type == protocol.HostToolCall {
+					calls++
+					turn.tool <- protocol.ToolResultPayload{OK: true}
+				}
+				return nil
+			}
+			k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+				args := marshal(map[string]string{"name": tc.name, "summary": tc.name, "persona": tc.value})
+				if tc.label == "escaped-billing" {
+					args = json.RawMessage(strings.ReplaceAll(string(args), "_", `\u005f`))
+				}
+				r, e := tool(protocol.ToolCallPayload{Tool: "create_pai", Args: args})
+				if e != nil || r.Code != tc.code || r.OK != (tc.code == "") || !r.OK && (calls != 0 || strings.Contains(string(r.Result), tc.value) || !strings.Contains(string(r.Result), "reason")) || r.OK && calls != 1 {
+					t.Fatal("unexpected result", r.Code, calls)
+				}
+				return "done", nil
+			}
+			k.run(t.Context(), turn, protocol.TurnStartPayload{Origin: "owner_workbench", Input: marshal(map[string]string{"message": body}), AllowedTools: []string{"create_pai"}})
+		})
+	}
+}
+
+func TestHostPaiDeleteCommitted(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	turn := &localTurn{frame: protocol.Message{TurnID: "turn"}, tool: make(chan protocol.ToolResultPayload, 1), cancel: cancel}
+	k := Kernel{turns: map[string]*localTurn{"turn": turn}}
+	calls := 0
+	k.send = func(m protocol.Message) error {
+		switch m.Type {
+		case protocol.HostToolCall:
+			calls++
+			turn.tool <- protocol.ToolResultPayload{OK: true, Committed: &protocol.TurnCommittedPayload{Status: "succeeded", MessageID: strings.Repeat("a", 32)}}
+		case protocol.TurnFinish:
+			t.Fatal("second finish after committed card")
+		}
+		return nil
+	}
+	k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+		req := protocol.ToolCallPayload{Tool: "delete_pai", Args: marshal(map[string]string{"bot_id": strings.Repeat("b", 32)})}
+		if out, err := tool(req); err != nil || out.Committed == nil {
+			t.Fatal("card not committed", err)
+		}
+		if _, err := tool(req); err != os.ErrPermission {
+			t.Fatal("not sealed")
+		}
+		return "", nil
+	}
+	k.run(ctx, turn, protocol.TurnStartPayload{Origin: "owner_workbench", AllowedTools: []string{"delete_pai"}})
+	if calls != 1 || ctx.Err() == nil {
+		t.Fatal("unexpected calls or active turn", calls)
+	}
+}
+
+func TestHostPaiSources(t *testing.T) {
+	turn := &localTurn{frame: protocol.Message{TurnID: "turn"}, memory: &memoryTurn{private: []string{"开发", "name", "旧派秘密"}}, tool: make(chan protocol.ToolResultPayload, 1)}
+	k := Kernel{turns: map[string]*localTurn{"turn": turn}}
+	k.runtime.ContainsSecret = func(s string) bool { return strings.Contains(s, "protected-value") }
+	calls := 0
+	k.send = func(m protocol.Message) error {
+		if strings.Contains(string(m.Payload), "protected-value") || strings.Contains(string(m.Payload), "旧派秘密") {
+			t.Fatal("leak")
+		}
+		if m.Type == protocol.HostToolCall {
+			calls++
+			turn.tool <- protocol.ToolResultPayload{OK: true}
+		}
+		return nil
+	}
+	k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+		stream("protected-value")
+		for _, tc := range []struct{ body, code string }{{"旧派秘密", "PROFILE_SOURCE_DENIED"}, {"旧派秘", "PROFILE_SOURCE_DENIED"}, {`protected\u002dvalue`, "CREDENTIAL_DENIED"}, {"开发", ""}} {
+			v, e := tool(protocol.ToolCallPayload{Tool: "create_pai", Args: json.RawMessage(`{"name":"开发","summary":"开发","persona":"` + tc.body + `"}`)})
+			if e != nil || v.Code != tc.code || v.OK != (tc.code == "") || !v.OK && (!strings.Contains(string(v.Result), "reason") || strings.Contains(string(v.Result), tc.body)) {
+				t.Fatal("unexpected tool result", v.Code, e)
+			}
+		}
+		return "protected-value", nil
+	}
+	k.run(t.Context(), turn, protocol.TurnStartPayload{Origin: "owner_workbench", Input: marshal(map[string]string{"message": "创建开发派派"}), AllowedTools: []string{"create_pai"}})
+	if calls != 1 {
+		t.Fatal("unexpected calls", calls)
+	}
+}
+
 func TestPublicStepBeforeTool(t *testing.T) {
 	turn := &localTurn{frame: protocol.Message{TurnID: "old"}, tool: make(chan protocol.ToolResultPayload, 1)}
 	k := Kernel{turns: map[string]*localTurn{"old": turn}}
 	k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
-		for i, body := range []string{"one", "", "two"} {
-			_, err := tool(protocol.ToolCallPayload{OperationID: strings.Repeat(string(rune('a'+i)), 64), Tool: "list_tasks", Args: marshal(map[string]string{"query": "private-arg"}), UserMessage: body})
+		for i := range 3 {
+			_, err := tool(protocol.ToolCallPayload{OperationID: strings.Repeat(string(rune('a'+i)), 64), Tool: "list_tasks", Args: marshal(map[string]string{"query": "private-arg"})})
 			if err != nil {
 				return "", err
 			}
 		}
 		return "final", nil
 	}
-	var steps, calls, actions int
+	var calls, actions int
 	k.send = func(m protocol.Message) error {
 		switch m.Type {
 		case protocol.TurnStream:
 			var v protocol.TurnStreamPayload
 			var activity struct{ Tool, Status string }
-			if json.Unmarshal(m.Payload, &v) != nil || json.Unmarshal(m.Payload, &activity) != nil || v.Seq != int64(steps+actions+1) || v.StepID == "" || strings.Contains(string(m.Payload), "private-arg") {
+			if json.Unmarshal(m.Payload, &v) != nil || json.Unmarshal(m.Payload, &activity) != nil || v.Seq != int64(actions+1) || v.StepID == "" || strings.Contains(string(m.Payload), "private-arg") {
 				t.Fatal("invalid stream frame")
 			}
 			if activity.Tool != "" {
@@ -571,18 +686,15 @@ func TestPublicStepBeforeTool(t *testing.T) {
 				actions++
 				return nil
 			}
-			if v.Text == nil || steps >= 2 || *v.Text != []string{"one", "two"}[steps] {
-				t.Fatal("invalid step")
-			}
-			steps++
+			t.Fatal("unexpected transition")
 		case protocol.HostToolCall:
-			if actions != 2*calls+1 || steps != []int{1, 1, 2}[calls] || strings.Contains(string(m.Payload), "user_message") {
+			if actions != 2*calls+1 || strings.Contains(string(m.Payload), "user_message") {
 				t.Fatal("wrong step boundary")
 			}
 			calls++
 			turn.tool <- protocol.ToolResultPayload{OK: true}
 		case protocol.TurnFinish:
-			if actions != 6 || steps != 2 || calls != 3 || !strings.Contains(string(m.Payload), "final") {
+			if actions != 6 || calls != 3 || !strings.Contains(string(m.Payload), "final") {
 				t.Fatal("missing final")
 			}
 		default:
@@ -591,7 +703,7 @@ func TestPublicStepBeforeTool(t *testing.T) {
 		return nil
 	}
 	k.run(t.Context(), turn, protocol.TurnStartPayload{Origin: "owner_workbench", AllowedTools: []string{"list_tasks"}})
-	if actions != 6 || steps != 2 || calls != 3 {
+	if actions != 6 || calls != 3 {
 		t.Fatal("incomplete")
 	}
 }
@@ -663,11 +775,11 @@ func TestPiWebGuard(t *testing.T) {
 				t.Fatal("wrong projection", d.AllowedTools)
 			}
 			for _, query := range []string{"private-note", "protected-value"} {
-				if _, err := call(protocol.ToolCallPayload{Tool: "web_search", Args: marshal(map[string]string{"query": query})}); err != os.ErrPermission {
+				if v, err := call(protocol.ToolCallPayload{Tool: "web_search", Args: marshal(map[string]string{"query": query})}); ready && (err != nil || v.OK || v.Code == "") || !ready && err != os.ErrPermission {
 					t.Fatal("unsafe call", err)
 				}
 			}
-			if _, err := call(protocol.ToolCallPayload{Tool: "web_search", Args: json.RawMessage(`{"query":"protected\u002dvalue"}`)}); err != os.ErrPermission {
+			if v, err := call(protocol.ToolCallPayload{Tool: "web_search", Args: json.RawMessage(`{"query":"protected\u002dvalue"}`)}); ready && (err != nil || v.Code != "CREDENTIAL_DENIED") || !ready && err != os.ErrPermission {
 				t.Fatal("escaped secret")
 			}
 			res, err := call(protocol.ToolCallPayload{Tool: "web_search", OperationID: "op", Args: marshal(map[string]string{"query": "news"})})

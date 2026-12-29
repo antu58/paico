@@ -364,20 +364,20 @@ func TestOwnerStepReplay(t *testing.T) {
 	// The host is still waiting for tool results. Read the same projection
 	// used by reconnecting clients, before the terminal commit exists.
 	history := func() string { raw, _ := historyPage(f.ctx, f.a.db, f.p.UserID, f.origin, 50); return string(raw) }
-	queueEventually(t, func() bool { return strings.Contains(history(), "second complete") })
+	must(frame.send(hostEnvelope(protocol.TurnStream, frame.Message, map[string]any{"seq": 4, "delta": "fi"})))
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	api.waitPartial(frame.TurnID, "fi")
+	if strings.Contains(history(), "second complete") {
+		t.Fatal("transient step reached history")
+	}
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id=$2", f.origin, frame.TurnID)
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM notification_intents WHERE visible_session_id=$1)", f.origin)
 	answer := "final"
-	must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Seq: 4, Status: "succeeded", Text: &answer})))
+	must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Seq: 5, Status: "succeeded", Text: &answer})))
 	next(protocol.TurnCommitted)
 	got := history()
-	for _, body := range []string{"first", "second complete", "final"} {
-		if strings.Count(got, `"content":"`+body+`"`) != 1 {
-			t.Fatalf("missing or duplicate %q", body)
-		}
-	}
-	if strings.Contains(got, "duplicate") || strings.Contains(got, `"content":"second"`) {
-		t.Fatal("stale step")
+	if strings.Count(got, `"content":"final"`) != 1 || strings.Contains(got, `"content":"first"`) || strings.Contains(got, `"content":"second`) || strings.Contains(got, "duplicate") {
+		t.Fatal("missing final or stale step")
 	}
 }
 

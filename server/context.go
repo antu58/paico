@@ -46,7 +46,7 @@ var contextPath = regexp.MustCompile(`(?:[a-zA-Z]:|~)?[/\\][^\s"'<>]+`)
 
 func redactContextPaths(text string) string {
 	return contextPath.ReplaceAllStringFunc(text, func(path string) string {
-		if protocol.ProtectedTaskPath(strings.ReplaceAll(path, `\`, "/")) || privateMemoryContent.MatchString(path) {
+		if protocol.ProtectedTaskPath(strings.ReplaceAll(path, `\`, "/")) || !protocol.SafeEvidence(path) {
 			return "[private path]"
 		}
 		return path

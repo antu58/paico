@@ -210,7 +210,7 @@ IM 和 Webhook 统一使用 [入口信任](../docs/okf/integrations/连接器与
 
 [一次性派工](dispatch_task.go)只结算主人聊天自动创建的当代任务。活动、回执、待决与等待结束后，成功为 `done`，失败为 `blocked` 并显示失败摘要，主动取消为 `canceled`。明确继续推进或转为计划、待办后由主人或负责派派结项。
 
-宿主通过 `tool.call` 申请业务操作。Core 复核原连接、轮次和工具授权。创建派派另用 `agent-approval` 卡展示名称、简介与目标宿主，按规范参数摘要绑定原轮次和卡片，核销一次。卡片和日志不复制完整参数。`full_auto` 不扩大 Core 业务权限。 `turn.start` 整帧（含消息和已挂载技能）超过 256 KiB 时停止本轮并在原会话提示精简消息或卸载技能。
+宿主通过 `tool.call` 申请业务操作。Core 复核原连接、轮次和工具授权。建派与删派用独立 `pai-create`、`pai-delete` 卡，不使用通用执行审批。工具步骤只投射同轮最多 12 个可信标签和状态；旧步骤正文仅消耗帧序号，不进入消息。卡片和日志不复制完整参数。`full_auto` 不扩大 Core 业务权限。 `turn.start` 整帧（含消息和已挂载技能）超过 256 KiB 时停止本轮并在原会话提示精简消息或卸载技能。
 
 主人通过 `POST /api/v1/sessions/{id}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"|"deny"}`。Core 校验账号、活跃轮次、有效期和卡片，提交后唤醒原请求；重复或失效提交返回 409。有效期默认 150 秒且不超过轮次授权期限。若等锁跨过截止时间，Core 不建卡，直接向 Runtime 返回 HTTP 409 `APPROVAL_EXPIRED`；已建卡后超时则返回 `status:"expired"`。两种超时均终止轮次并撤销授权，原消息记录失败，同步对话返回 HTTP 409 `APPROVAL_EXPIRED`，已打开的 NDJSON 流用终止错误帧携带同一状态和代码。断连、停止或重启后不得续用审批。
 
@@ -234,7 +234,11 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 
 ### 对话创建派派
 
-主人工作台直发时，任一派派都可通过 `pais.create` 申请建档。必填 `name`（1–60 字）、`summary`（1–120 字）、`persona`，可选 `role_type`、`avatar`、`host_node_id`。Core 只在主人允许后于原轮次核销一次 `agent-approval`，按来源消息和操作 ID 去重。拒绝或超时不建档。
+主人工作台直发时，任一派派都可通过 `pais.create` 申请建档。必填 `name`（1–60 字）、`summary`（1–120 字）、`persona`，可选 `role_type`、`avatar`、`host_node_id`。资料只采用主人本轮原文；三项同为岗位名时用内置职责模板。按来源消息去重，落不可变 `pai-create` 决定后结束推理，不发续办回执。
+
+同源的 `pais.delete` 仅接收 `bot_id`。主人直发须为单条肯定删除命令，宾语为完整 ID、唯一全名或全名加括号内的匹配 ID。否定、提问、附带保留条件和删除其他资源不出卡。拒绝自删、跨账号、活跃任务与删除中的目标。Core 按建派规则校验名称、实际展示的简介和设备名，任一不安全则拒绝提案；私有快照仅存资料与设备代次的摘要。主人在 `POST /sessions/{id}/pai-delete` 只提交 `task_id,activity_id,expected_revision:1,decision:confirm|cancel`，不得改投。确认复用手删的账号锁、附件清理、宿主清理和事件；派派删除与原卡确认同事务提交。取消无回调，已删除目标按失效结算并显示不存在，已确认的重试只回读。
+
+主人调用 `POST /sessions/{id}/pai-create`，仅提交 `task_id,activity_id,expected_revision:1,decision`。先以 `preview` 读取完整人设；`confirm` 锁外预留设备，锁内复核后建档并结算原卡，重复确认回读同一结果；`cancel` 仅撤销。临时设备故障保留待决，设备身份变化或到期失效。
 
 名称、完整简介（不拼接前缀、不截断）、第一人称工作方式分别保存于 `bots.name/summary/persona`；缺省角色按 `inferRole` 推断（`secretary` 为保留角色），缺省头像分配首个未用普通预设，非法或艾拉专属 `mascot:ella` 返回 400。与 REST 创建共用 `insertBot`，预检目标宿主后在账户事务内挂载适用技能。事务触发器发布用户级 `bot.created`并记录工作台增量；客户端通过 SSE 驱动 delta 刷新侧栏，不轮询业务列表。
 
