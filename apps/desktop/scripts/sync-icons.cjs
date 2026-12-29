@@ -68,14 +68,6 @@ const favicons = require("./favicon-assets.cjs").faviconAssets(bytesFor(resolve(
 for (const [name, bytes] of Object.entries(favicons)) {
   verified.push({destination:resolve(web,name),bytes,hash:sha256(bytes),source:"approved icon variants"});
 }
-// The edge serves 404.html without the Web asset routes. Keep the mark inline.
-const missing = resolve(web, "404.html");
-const mark = bytesFor(resolve(web, "icon-light.svg")).toString().trim()
-  .replace('width="256" height="256"', 'width="56" height="56" aria-hidden="true"');
-const page = readFileSync(missing, "utf8");
-if (!page.includes("<svg ")) throw Error("Missing inline 404 mark");
-const html = Buffer.from(page.replace(/<svg [\s\S]*?<\/svg>/, mark));
-verified.push({destination:missing,bytes:html,hash:sha256(html),source:"inline 404 icon"});
 for (const { destination, bytes, hash, source } of verified) {
   if (!verifyOnly) writeFileSync(destination, bytes);
   const actual = readFileSync(destination);

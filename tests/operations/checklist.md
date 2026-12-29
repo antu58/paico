@@ -11,6 +11,7 @@
 
 本清单覆盖 `/operations/` 访问边界、云空间配额、Nginx 边缘与 Web 镜像、网关合同及数据库单基线升级恢复。
 
+- [实拍复核] #1055 `verify_operations_browser.cjs` 访客直达 `/operations/#users-panel` 和多级尾斜杠，真实 404 不跳转，艾拉插图可解码、读屏含 404、仅首页链接可聚焦并回到根路径。逐图核对 1420×742、390、320 和矮屏深浅色，中英文无裁切、横滚或旧头像。管理员入口仍为 200，非页面 API 保留原错误。
 - [自动] `tests/operations/api/test_redis_auth.py` 扫描当前发行版全部 Compose、部署模板和脚本，服务端与探针禁止用参数传 Redis 口令；数组、跨行和变量插值反例均须拦截。
 - [人工必核] 用一次性 Redis 和合成口令核未认证返回 NOAUTH、认证返回 PONG、探针 healthy；进程参数、容器 Cmd/Args、探针与日志无口令，清理隔离资源。
 - [自动] `tests/operations/api/cases.py` 经 `python3 tests/run.py api-read --case P-1` 验证匿名访问 `/operations`、`/operations/` 及静态资源均返回 404 且拒绝重定向。
