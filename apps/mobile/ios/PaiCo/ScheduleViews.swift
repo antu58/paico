@@ -48,11 +48,11 @@ private struct ScheduleFailureView: View {
 }
 
 extension ScheduledTask {
-    func frequency(chinese: Bool) -> String {
+    func frequency(chinese: Bool, compact: Bool = false) -> String {
         func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
         switch schedule_kind {
         case "once":
-            return t("单次", "Once") + (dateLabel(run_at, chinese: chinese).map { " · " + $0 } ?? "")
+            return t("单次", "Once") + (dateLabel(run_at, chinese: chinese, compact: compact).map { " · " + $0 } ?? "")
         case "interval":
             let units: [(Int64, String, String)] = [(86400, "天", "day"), (3600, "小时", "hour"), (60, "分钟", "minute"), (1, "秒", "second")]
             var seconds = interval_seconds
@@ -64,25 +64,29 @@ extension ScheduledTask {
             }
             return t("每 ", "Every ") + (parts.isEmpty ? "—" : parts.joined(separator: " "))
         case "cron":
-            return cronLabel(chinese: chinese)
+            return cronLabel(chinese: chinese, compact: compact)
         default:
             return t("定时执行", "Scheduled")
         }
     }
 
-    func dateLabel(_ value: String?, chinese: Bool, includesTimezone: Bool = true) -> String? {
+    func dateLabel(_ value: String?, chinese: Bool, includesTimezone: Bool = true, compact: Bool = false) -> String? {
         let date = Conversation.parseDate(value)
         guard date != .distantPast else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: chinese ? "zh_CN" : "en_US")
         formatter.timeZone = TimeZone(identifier: timezone) ?? .current
+        if compact {
+            formatter.dateFormat = "MM-dd HH:mm"
+            return formatter.string(from: date)
+        }
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         let localTime = formatter.string(from: date)
         return includesTimezone ? localTime + " · " + timezone : localTime
     }
 
-    private func cronLabel(chinese: Bool) -> String {
+    private func cronLabel(chinese: Bool, compact: Bool) -> String {
         func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
         let fields = cron_expr.split(whereSeparator: \.isWhitespace).map(String.init)
         guard fields.count == 5 else { return t("自定义定时", "Custom schedule") }
@@ -139,7 +143,7 @@ extension ScheduledTask {
             let minuteLabel = fields[0] == "*" ? t("每分钟", "every minute") : t("\(minutes.map(String.init).joined(separator: "、")) 分", "minutes " + minutes.map(String.init).joined(separator: ", "))
             time = hourLabel + " · " + minuteLabel
         }
-        return calendar + t(" ", " at ") + time + " · " + timezone
+        return calendar + t(" ", " at ") + time + (compact ? "" : " · " + timezone)
     }
 }
 
@@ -158,12 +162,6 @@ enum ScheduleFilter: CaseIterable {
 
 extension ScheduledTask {
     var scheduleFilter: ScheduleFilter { completed ? .completed : enabled ? .enabled : .paused }
-
-    func shortFrequency(chinese: Bool) -> String {
-        let label = frequency(chinese: chinese)
-        let suffix = " · " + timezone
-        return label.hasSuffix(suffix) ? String(label.dropLast(suffix.count)) : label
-    }
 }
 
 struct SchedulesView: View {
@@ -211,7 +209,7 @@ struct ScheduleRows: View {
                                         .foregroundStyle(SkiffTheme.muted)
                                 } metadata: {
                                     HStack(spacing: 6) {
-                                        Text(task.shortFrequency(chinese: p.chinese)).lineLimit(1)
+                                        Text(task.frequency(chinese: p.chinese, compact: true)).lineLimit(1).minimumScaleFactor(0.86)
                                         Spacer(minLength: 0)
                                         if task.running { SessionStatusRing(status: .running) }
                                         Text(task.scheduleFilter.label(p)).fixedSize()
