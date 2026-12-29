@@ -96,7 +96,7 @@ def check_paths(port_number, host, tls, index):
     status, _, _, cache = request(port_number, host, path, "POST", tls, payload=payload+b"x")
     assert (status, cache) == (413, "no-store")
     for prefix in ("/operations", "/skiff/operations"):
-        for suffix in ("", "/", "/nested/asset.js", "/?code=fixture"):
+        for suffix in ("", "/", "/nested/deeper/", "/nested/asset.js", "/?code=fixture"):
             for role in ("guest", "user"):
                 assert request(port_number, host, prefix + suffix, tls=tls, role=role) == MISSING, (prefix, suffix, role)
         status, location, _, cache = request(port_number, host, prefix + "?x=1", tls=tls, role="admin")

@@ -29,19 +29,43 @@ async function nextCode(email, prior) {
   }
   throw Error("No local verification message");
 }
-async function hidden(ctx, label) {
+async function hidden(ctx, label, base = origin) {
   const page = await ctx.newPage();
   const missing = readFileSync(join(__dirname, "../../../apps/web/public/404.html"));
-  for (const path of ["/nonexistent", "/operations", "/operations/", "/operations/missing.js", "/skiff/operations", "/skiff/operations/"]) {
-    const res = await page.goto(origin + path);
+  for (const path of ["/nonexistent", "/operations", "/operations/", "/operations/missing.js",
+    "/skiff/operations", "/skiff/operations/", "/operations/nested/deeper/", "/operations/#users-panel"]) {
+    const res = await page.goto(base + path);
     assert.equal(res.status(), 404);
     assert.equal(res.request().redirectedFrom(), null);
     assert.equal(res.fromServiceWorker(), false);
     assert.equal(res.headers()["cache-control"], "no-store");
     assert.deepEqual(await res.body(), missing);
     assert.doesNotMatch(await res.text(), /script[^>]+src|operations|运维|管理后台|登录|location\.pathname/i);
-    if (path === "/operations") await shot(page, label + "-404");
   }
+  const zh = await page.evaluate(() => navigator.language.startsWith("zh"));
+  assert.equal(await page.locator("html").getAttribute("lang"), zh ? "zh-CN" : "en");
+  assert.equal(await page.locator('link[rel="icon"]').getAttribute("href"), "data:,");
+  assert.equal(await page.locator("h1").innerText(), zh ? "找不到这个页面" : "Page not found");
+  assert.equal(await page.locator("p").innerText(), zh ? "链接可能有误，或页面已被移动。" : "The link may be incorrect, or the page may have moved.");
+  assert.match(await page.title(), /^404/);
+  const img = page.getByRole("img", {name:/404/});
+  assert.deepEqual(await img.evaluate(async el => {
+    await el.decode();
+    return [el.naturalWidth, el.naturalHeight];
+  }), [1220, 561]);
+  assert.equal(await page.locator("a,button,input").count(), 1);
+  const home = page.getByRole("link", {name:zh ? "返回首页" : "Back to home"});
+  assert.equal(await home.getAttribute("href"), "/");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+    document.documentElement.scrollHeight <= innerHeight));
+  await shot(page, label + "-404");
+  await page.keyboard.press("Tab");
+  assert.ok(await home.evaluate(el => el.matches(":focus-visible") && getComputedStyle(el).outlineStyle !== "none"));
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.url() === base + "/" && r.request().isNavigationRequest()),
+    page.keyboard.press("Enter"),
+  ]);
+  assert.equal(response.status(), 200);
   await page.close();
   console.log("PASS", label, "direct 404");
 }
@@ -130,8 +154,19 @@ async function operations(ctx, link) {
   assert.equal(await page.locator("aside button").count(), 1);
 }
 (async () => {
+  const {selectMatrix} = require("../../shared/browser.cjs");
+  const scenes = process.env.SKIFF_QA_CASE === undefined ? [] :
+    selectMatrix(["404"], [[1420,742],[390,844],[320,568],[568,320]], ["light","dark"], ["zh","en"]);
+  if (scenes.length) assert.match(process.env.SKIFF_QA_URL, /^http:\/\/127\.0\.0\.1:\d+$/);
   const browser = await chromium.launch({channel:"chrome"});
   try {
+    for (const [, width, height, colorScheme, lang] of scenes) {
+      const ctx = await browser.newContext({locale:lang === "zh" ? "zh-CN" : "en-US", colorScheme,
+        viewport:{width,height}, serviceWorkers:"block"});
+      await hidden(ctx, [width,height,colorScheme,lang].join("-"), process.env.SKIFF_QA_URL);
+      await ctx.close();
+    }
+    if (scenes.length) return;
     const ctx = await browser.newContext({locale:"zh-CN", colorScheme:"light", viewport:{width:1360,height:900}});
     await hidden(ctx, "guest");
     await operations(ctx, await workspace(ctx, admin));
