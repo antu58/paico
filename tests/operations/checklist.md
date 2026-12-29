@@ -1,6 +1,6 @@
 # 运维台、配额、边缘网关与升级恢复 · 测试清单
 
-- [自动] #1052 Identity `TestOperations`：近期验证的管理员按用户原子替换角色并审计；三项叠加不升管理员，撤权、禁用即时生效。入口与发布探针分开；销售可管理邀请码，不可改注册策略、读取完整用户或令牌。
+- [自动] #1052 Identity `TestOperationsRoles`、`TestOperationsTokenBinding`、`TestOperationsSession`：近期验证的管理员按用户原子替换角色并审计；三项叠加不升管理员，撤权、禁用即时生效。入口与发布探针分开；销售可管理邀请码，不可改注册策略、读取完整用户或令牌。
 - [实拍复核] #1052 `tests/operations/ui/operations-users-browser.audit.cjs` 隔离 Chrome 深浅：管理员按用户多选、保存重开、清空。
 
 - [人工必核] 隔离检出以 `umask 077` 准备构建上下文，以最终镜像运行身份实读入口及依赖，遇 `EACCES` 阻断。重建上游使地址改变，核边缘实际连接新实例、原路径无 502 且拒绝行为不变。

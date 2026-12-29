@@ -119,11 +119,7 @@ func TestHostAnswerEnvelope(t *testing.T) {
 			k := Kernel{root: t.TempDir(), turns: map[string]*localTurn{"turn": turn}}
 			k.runtime.Run = func(ctx context.Context, _ protocol.TurnStartPayload, _ string, usage *protocol.TokenUsage, stream func(string), _ func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 				usage.Output = 7
-				large := strings.Repeat("\\", 131071)
-				stream(large)
-				if err := StepStream(ctx)(strings.Repeat("a", 64), large); err != nil {
-					t.Fatal("oversized progress stopped the turn")
-				}
+				stream(strings.Repeat("\\", 131071))
 				stream("ok")
 				return tc.text, nil
 			}

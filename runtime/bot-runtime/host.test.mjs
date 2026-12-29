@@ -33,7 +33,7 @@ test('ordinary Windows Codex login works without symlink privileges in a private
         if(fs.readdirSync(dir).join()!=='auth.json'||fs.readFileSync(dir+'/auth.json','utf8')!=='synthetic login')process.exit(1);
         const base={threadId:'t',turnId:'u'};
         for(const msg of [{id:1},{id:2,result:{thread:{id:'t'}}},{id:3,result:{turn:{id:'u'}}},
-          {method:'item/completed',params:{...base,item:{type:'agentMessage',text:'ok'}}},
+          {method:'item/completed',params:{...base,item:{id:'answer',type:'agentMessage',text:'ok'}}},
           {method:'turn/completed',params:{...base,turn:{id:'u',status:'completed'}}}])console.log(JSON.stringify(msg));
         process.stdin.resume();
       `)}],opts);

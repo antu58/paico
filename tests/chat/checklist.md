@@ -10,7 +10,7 @@
 - [实拍复核] #1029 `tests/chat/ui/reply.audit.cjs` 的 `reader`、`PaiCoUITests/PaiCoUITests/testMessageReaderLight`、`ChatReplyUiTest#messageReaderDark` 对照[同一正文](../fixtures/chat/markdown/reply.md)。本人直发气泡扣除附件、引用、时间和状态后，8 行完整显示，9 行或窄屏换行超限时只留约 6 行，渐隐到实际气泡底色。「查看全文（X 字）」无边框，字数按原文 Unicode 码点含空格、换行和标记计算。转发、协作来信、派派回复与流式内容不折叠。附件、失败重试、时间行与复制原文可用。独立阅读保留纯文本的换行和空行，沿用派派回复排版，能选字、滚至末尾、复制全文并看到提示。表格可独立展开、全屏。退出回到原气泡，列表高度不变。
 - [自动] #1070 `node --test runtime/bot-runtime/{host,host-pi,host-images}.test.mjs` 用真实子进程回放六个入口的长流短答、超长单行、早退和信号。Codex 再验 8 字节分片、CRLF、非法 UTF-8、隐藏与交错条目、同块及延迟 60 毫秒的尾帧。真实异常退出仍须失败。Pi 慢读只保留最新进度，普通事件不能占用图片回显额度。`host-context.test.mjs` 核对普通帧不累计限额，同类回显只抵扣一次，图像单独回显不能抵扣未回显的提示词。RPC 长流后正常退出可接短答，未结算或异常退出不得重放提示词。
 - [自动] #1070 `node --test --test-name-pattern='#1070' runtime/bot-runtime/host.test.mjs` 经真实子进程回放 198 例（可见性 29、退出与条目次序 69、消息与分片组合 64、说明长度与短答 36）。逐帧核对进度、唯一终态与固定诊断。Pi 完整和精简事件共用消息编号与块序号，迟到的 A 不能借 B 重新公开。隐藏片段合并或拆到空格、标点都不能影响公开回答。Codex、Claude、Gemini 在说明跨过 131,072 字符及按 32、4,096 字节分片时均交付独立短答，完整隐藏内容重放仍拦截。另对照 131,072 个不同增量，检查首尾字符变化不再增加常驻状态。
-- [自动] #1070 `TestHostRunner`、`TestChatFrameLimit`、`TestHostAnswerEnvelope`、`TestHostEncodedAnswer` 和 `TestTurnFinishUsage` 核对编码后的进度与终答、唯一终态、实际入库、信号和退出码。`TestHostDeniedToolKind` 核对故障日志只含固定分类与计数，禁止记录正文、凭据和标准错误。
+- [自动] #1070 `TestHostRunner`、`TestChatFrameLimit`、`TestHostAnswerEnvelope`、`TestHostEncodedAnswer` 和 `TestTurnFinishUsage` 核对编码后的进度与终答、超出单帧的临时进度丢弃后下一帧从完整快照恢复、唯一终态、实际入库、信号和退出码。`TestHostDeniedToolKind` 核对故障日志只含固定分类与计数，禁止记录正文、凭据和标准错误。
 - [自动] #1032 `TestToolActivityReplay`、`TestPublicStepBeforeTool` 核对开始与结束、三次工具共用一条系统消息，过渡正文不入消息，原卡独立，按序号去重。旧轮、未授权、伪装为过渡正文的工具 JSON 和带参数的帧不落库，步骤不冒充正文、推送或会话历史。
 - [自动] `TestTopicSplitDevice` 覆盖在跑任务移入新话题时清理缓存的竞争。执行期间原会话和新话题均拒绝清理，结束后原会话可清理，任务回执只到新话题。
 - [自动] `App.test.tsx`、`SessionCache.test.tsx` 核对派派行只打开主会话，派派信息的更多菜单始终清理本派主会话，即使当前选中话题。前一条历史消息移除时，当前工具行不重挂，追加正文不重读千条旧步骤。
@@ -119,7 +119,7 @@
 - [自动] `runtime/bot-runtime/host.test.mjs`、`TestHostTurnFailure` 与 `TestHostFailureReasons`：Codex 0.180.0 的可恢复 `error: Reconnecting…` 不误杀后续成功终帧；缺完成帧不派工，失败经 `TurnFinish.Code` 全链路只传安全分类，日志与回执无原文。`TestHostDeniedToolKind` 核对原生工具仍拒绝，本机失败日志只记白名单事件类别，不转发工具名或参数。
 - [人工必核] 四端重开新失败、历史双字段和仅旧正文记录，尤其手机和宽屏移动端，每条只渲染一次原因；重试不丢原文、停止片段或任务卡。
 - [自动] `npm --prefix apps/web test -- chatStreams.test.ts` 回放前台等待、首帧、补历史、打断和迟到旧帧；设备运行中追问，配置事件与旧历史不得改写新轮正文，步骤不生成独立正文。
-- [自动] #1042 `TestLiveStepClient`、`TestFastDeviceReceipt`、`TestInterruptedProgressBoundary`、`TestForeground`：旧步骤只耗序号；单轮至多一答、一次计时、一个摘要。失败重试原子清旧步骤、摘要和失败行，保留卡片与主动停止残文。
+- [自动] #1042 `TestLiveStepClient`、`TestFastDeviceReceipt`、`TestInterruptedProgressBoundary`、`TestForegroundPersistenceRetryAndOnlineRecovery`、`TestForegroundStopInterruptFenceAndPreserveWork`：旧步骤只耗序号；单轮至多一答、一次计时、一个摘要。失败重试原子清旧步骤、摘要和失败行，保留卡片与主动停止残文。
 - [人工必核] 生成中切换派派对话模型或档位，核对在途回复保持原轮，配置刷新不插入消息或卡片；下一轮按实际路由回读，旧轮迟到帧不改写新正文。已派工任务不随默认设置改变。
 - [自动] `BotView.test.tsx`、`WorkerDecisionUiTest#canceledHistoryBeforeNextMessage` 和 `topics.audit.cjs` 验证旧设备卡按原消息显示一次。只有决策消息时，旧执行的取消状态跟随最后一张原决策，不能覆盖请求卡或出现在新消息之后。翻页、重连时缺失原卡的终态不补到底部，独立在跑作业仍可见。
 - [人工必核] 四端在设备运行时连续追问，逐帧核对发送前、首字前、增量中、打断后及历史回读。本人乐观泡按消息 ID 对账一次；前台追问有等待反馈，设备卡不遮盖新答复。翻页、重连后历史取消卡留在原位置，不粘底、不挤动新轮。

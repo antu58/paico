@@ -1841,7 +1841,7 @@ describe("workspace title bar", () => {
     expect(css).toContain("--floating-bg: #ffffff");
     expect(css).toContain("--floating-blur: blur(16px)");
     expect(css).toContain(".popover, .login-language-menu, .modal {");
-    expect(css.match(/\.all-session-row > \.session-row\s*\{([^}]+)\}/)?.[1]).toContain("padding: 8px 6px 8px 10px;");
+    expect(css.match(/\.all-session-row > \.session-row\s*\{([^}]+)\}/)?.[1]).toContain("padding: 8px 10px;");
     expect(css.match(/\.all-session-row > \.session-row\s*\{([^}]+)\}/)?.[1]).toContain("gap: 10px;");
   });
   it("keeps the rail dimensions consistent across desktop platforms", () => {
@@ -3338,6 +3338,7 @@ it("opens the central settings dialog by shortcut, switches language on one page
   await render();
   const shortcut=(metaKey:boolean)=>act(async()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:",",metaKey,ctrlKey:!metaKey,bubbles:true,cancelable:true})));
   await shortcut(true);await shortcut(false);
+  await settlePanels();
   const dialog=document.querySelector<HTMLDialogElement>(".settings-dialog")!;
   expect(document.querySelectorAll(".settings-dialog")).toHaveLength(1);
   expect(dialog.open).toBe(true);expect(dialog.querySelector(".profile-identity")).toBeNull();
@@ -3349,7 +3350,10 @@ it("opens the central settings dialog by shortcut, switches language on one page
   expect(dialog.textContent).toContain("Prevent computer sleep");expect(dialog.textContent).toContain("Incoming files directory");expect(dialog.textContent).not.toContain("/test/desktop");
   expect(dialog.textContent).not.toContain("Authorized working directories");
   expect(button("Add directory")).toBeUndefined();
-  expect(dialog.textContent).toContain("0.1.0");
+  await click(button("PaiCo"));
+  const about = document.querySelector(".about-dialog")!;
+  expect(about.textContent).toContain("0.1.0");
+  await click(about.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!);
   await click(button("Privacy Policy"));expect(document.body.textContent).toContain("Workspace data");
 });
 
@@ -3483,11 +3487,11 @@ it("opens Updates from mobile Me without identifying the browser as an installed
   localStorage.setItem("skiff.language","en");
   await render(390);
   await click([...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")].find(b=>b.textContent==="Me")!);
-  const links = [...host.querySelectorAll<HTMLButtonElement>(".profile-page button")].filter(b=>b.textContent==="Updates");
+  const links = [...host.querySelectorAll<HTMLButtonElement>(".profile-page button")].filter(b=>b.textContent==="PaiCo");
   expect(links).toHaveLength(1);
   await click(links[0]);
-  const dialog = document.querySelector(".settings-dialog")!;
-  expect(dialog.querySelector('[data-settings="updates"]')).toBeTruthy();
+  const dialog = document.querySelector(".about-dialog")!;
+  expect(dialog.querySelector(".updates")).toBeTruthy();
   expect(dialog.textContent).toContain("Web version");
   expect(dialog.textContent).not.toMatch(/Update and restart|Up to date/);
 });
@@ -3497,7 +3501,8 @@ it("does not expose native local-device permissions in a regular Web settings di
   await act(async()=>root.render(<SettingsDialog lang="en" preview={false} initialTab="device" close={()=>{}} language="system" setLanguage={()=>{}} theme="system" setTheme={()=>{}}/>));
   const dialog=document.querySelector(".settings-dialog")!;
   expect(dialog.querySelector(".account-center-nav,.receive-directory,.folder-permissions-setting,.storage-more")).toBeNull();
-  expect(dialog.querySelector(".settings-content")?.textContent).toContain("Web version");
+  await click(dialog.querySelector<HTMLButtonElement>('[data-settings="about"] button')!);
+  expect(document.querySelector(".about-dialog")?.textContent).toContain("Web version");
 });
 
 it("resolves both preview worker questions in the conversation and replaces the controls with final status",async()=>{
@@ -6146,7 +6151,8 @@ it("Updates exposes the installed desktop version", async () => {
   await settlePanels();
   const settings = document.querySelector(".settings-dialog")!;
   expect(settings).not.toBeNull();
-  expect(settings.textContent).toContain("1.2.3 (12)");
+  await click(settings.querySelector<HTMLButtonElement>('[data-settings="about"] button')!);
+  expect(document.querySelector(".about-dialog")?.textContent).toContain("1.2.3 (12)");
 });
 
 it.each([[390,true],[390,false],[1440,true],[1440,false]] as const)("mounts one authorized list banner after devices at %i, empty=%s",async(width,empty)=>{

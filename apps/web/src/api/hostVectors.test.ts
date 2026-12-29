@@ -28,7 +28,9 @@ it("accepts the shared HTTP projections without granting implicit capabilities",
 });
 
 it("keeps the transport layers separate and invalidates only affected hosts on shared SSE",()=>{
-  expect([frames.length,Object.keys(http).length,errors.length]).toEqual([23,48,23]);
+  expect([frames.length,Object.keys(http).length,errors.length]).toEqual([24,48,23]);
+  expect(frames.filter(f=>f.type==="turn.context")).toHaveLength(1);
+  expect(sse.events.some(e=>e.event==="turn.context")).toBe(false);
   const events=sse.events;
   expect(events.map(e=>e.event)).toEqual(expect.arrayContaining([
     "ready","node.updated","node.registered","node.deleted","node.agent.updated","bot.created","bot.updated",

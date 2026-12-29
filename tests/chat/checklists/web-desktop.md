@@ -24,6 +24,7 @@
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'workspace title bar|localizes notifications'` 核对主会话固定、已打开话题可切换、建派与详情入口，以及全局通知的本地化，不提供自由新建会话。
 - [自动] `npm --prefix apps/web test -- SessionTitle.test.tsx` 验证首尾空白、换行、组合表情按 Unicode 码点计 1–60、未变与超长禁保存、输入法选词不提交、取消与迟到回执、结构化错误和身份隔离。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'updates visible search titles'` 验证增量更新时搜索结果中的消息与会话标题一起刷新，不沿用旧标题的高亮位置。
+- [自动] #1061 `App.test.tsx` 历史话题行上下留白 8px、左右对称 10px，状态环到标题间距 10px。
 - [实拍复核] #1061 构建 Web 和桌面端后执行 `SKIFF_QA_CASE=chrome-1360-light-zh-history python3 tests/run.py tests/chat/ui/session-title.audit.cjs`，另选 `electron-1360-light-zh-history`、`electron-1040-dark-en-history` 和 `chrome-360-dark-en-history`。派派详情 → 话题中长中文和无空格英文标题只占一行，按可用宽度省略，悬停及读屏保留全名。右上更多对齐标题，菜单开关不进话题。下行来源、草稿或摘要让出日期，缺来源不占空行。核对选中、焦点和触屏进入目标。
 - [自动] `tests/chat/ui/session-title.audit.cjs` 在隔离回环服务核验行菜单、详情话题列表和标签右键，聊天顶栏不重复放菜单，主会话不可改。生成只发空对象，停止、手改、关闭中断生成 HTTP，重生成可撤销，只有显式保存提交标题。核对冲突保留草稿、标签同步更新、顺序与聊天内容不变。手机上滑到旧消息，切换话题、改变宽度、关标签后从列表重开，阅读位置和草稿均保留。模拟键盘压缩可视区后，编辑框和操作区仍可见。
 - [实拍复核] `tests/chat/ui/session-title.audit.cjs` 逐张复核 Chrome 宽窄屏与 Electron 中英文、深浅色的选中态、生成环、错误和冲突，确保输入区只有一层边界，冲突不叠加过期回执的通用报错，菜单不越界、主操作可见、窄屏触区不重叠。
@@ -42,7 +43,7 @@
 - [实拍复核] `tests/chat/ui/memory-update.audit.cjs` 逐张检查 Chrome 与 Electron 浅深、中英文、分栏与窄列大字。胶囊相对聊天列居中，前后留白，单类、双类按添加、更正、移除排列，三类或宽度不足显示合计，读屏含完整分类。文字自然换行，无裁切、图标、操作栏或重复提示。
 - [自动] `npm --prefix apps/web test -- memoryUpdate.test.ts App.test.tsx -t 'context compaction'` 只接受本会话明确 system、sent 且 context_compaction.summarized_messages 为正整数的消息。缺失、null、未知字段、零、负数、小数、字符串、布尔、数组、对象错型和正文相同的普通消息均不误显。SSE 仅触发回读，历史、工作台、增量和重连按消息 ID 去重，同数不同 ID 分开、同刻按 ID 排序。切号切会话不串数据，保留记忆、流式气泡、思考计时、预览、未读、焦点及阅读位置，不弹提示。
 - [实拍复核] `tests/chat/ui/memory-update.audit.cjs` 逐图检查 Chrome 和 Electron 主会话、话题、中英文深浅色与窄宽大字。「已整理较早对话上下文」或「Earlier context summarized」与记忆胶囊同屏、同色、相对聊天列居中，不裁切，只有静态文字，无数量、时间、头像、动画、操作或加载态。长历史底部和阅读中插入均不抢焦点或主动滚动。
-- [自动] `npm --prefix apps/web test -- hostVectors.test.ts -t 'shared SSE'` 对照共享事件样本，旧记忆保存事件不进入设备同步，原有设备、派派、账号和流式消息仍能正常识别，记忆提交后随派派资料刷新时间，信息页不请求正文。
+- [自动] `npm --prefix apps/web test -- hostVectors.test.ts -t 'shared SSE'` 核对 `turn.context` 只存在于宿主帧，对照共享事件样本，旧记忆保存事件不进入设备同步，原有设备、派派、账号和流式消息仍能正常识别，记忆提交后随派派资料刷新时间，信息页不请求正文。
 
 ## 文件引用卡异地预览与下载
 

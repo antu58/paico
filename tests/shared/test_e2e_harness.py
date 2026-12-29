@@ -402,14 +402,15 @@ class Harness(unittest.TestCase):
         seed, prior, saved, batch, final = marks = [uid()[:8] for _ in range(5)]
         complete = seed + prior + saved + final
 
-        def run(status='completed', source=a, first=prior, follow=batch + saved,
+        def run(status='completed', main=sid, topics=(), write_sid=other, first=prior, follow=batch + saved,
                 initial=seed, alternate=prior, page=prior + saved, last=complete):
             f = Mock(sessions={})
-            f.pair.return_value, f.bot.return_value, f.session.return_value = (a, origin), b, other
+            f.bot.side_effect, f.session.return_value = [a, b], write_sid
             f.until.side_effect = lambda fn, _: fn()
             link = dict(origin_session_id=origin, from_bot_id=a, to_bot_id=b,
                         target_session_id=sid, status=status)
-            f.api.get.side_effect = [{'items': [link]}, {'items': [dict(id=sid, source_bot_id=source)]}]
+            f.api.get.side_effect = [{'main_session': {'id': origin}}, {'items': [link]},
+                                     {'main_session': {'id': main}, 'items': list(topics)}]
             f.recall.side_effect = [initial, alternate, page, last]
             f.chat.side_effect = ['', first, follow]
             with patch.object(runner.memory, 'uid', side_effect=marks):
@@ -417,7 +418,8 @@ class Harness(unittest.TestCase):
             return f
 
         f = run()
-        self.assertEqual(f.sessions, {sid: b})
+        self.assertEqual(f.sessions, {origin: a, sid: b})
+        self.assertEqual(f.send.call_args.args[0], origin)
         self.assertEqual([c.args[0] for c in f.chat.call_args_list], [other, sid, sid])
         write, first, second = [c.args[1] for c in f.chat.call_args_list]
         self.assertIn(prior, write)
@@ -427,7 +429,8 @@ class Harness(unittest.TestCase):
         for status in ('failed', 'canceled'):
             with self.assertRaisesRegex(Check, '委派失败'):
                 run(status=status)
-        for failure in [dict(source=b), dict(initial=''), dict(alternate=''), dict(first=''),
+        for failure in [dict(main=other), dict(topics=[{'id': other}]), dict(write_sid=sid),
+                        dict(initial=''), dict(alternate=''), dict(first=''),
                         dict(page=prior), dict(page=saved + batch), dict(follow=saved), dict(follow=batch),
                         dict(last=complete + batch), dict(last=seed + prior + saved), dict(last=final)]:
             with self.subTest(case=list(failure)), self.assertRaises(Check):
