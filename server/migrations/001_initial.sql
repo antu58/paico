@@ -1931,13 +1931,17 @@ BEGIN
         END IF;
         IF current_epoch IS DISTINCT FROM NEW.task_epoch OR (NEW.grant_ref IS NOT NULL AND NOT EXISTS(SELECT FROM live_ingress WHERE user_id=NEW.user_id AND grant_id=NEW.grant_ref)) THEN
             NEW.status:='canceled'; NEW.completed_at:=clock_timestamp();
-        ELSIF original.return_topic IS NOT NULL AND NOT EXISTS (
-            SELECT FROM bot_sessions WHERE id=original.origin_session_id AND closed_at IS NULL AND deleting_at IS NULL
-                AND coalesce(topic_key,id)=original.return_topic->>'key') THEN
-            NEW.target_session_id:=peer_topic(NEW.user_id,NEW.to_bot_id,original.return_topic->>'key',original.return_topic->>'title',NEW.from_bot_id);
+        ELSIF original.return_topic IS NOT NULL THEN
+            -- A receipt carries the old title only to seed a missing copy.
+            SELECT id INTO NEW.target_session_id FROM bot_sessions
+            WHERE user_id=NEW.user_id AND bot_id=NEW.to_bot_id AND coalesce(topic_key,id)=original.return_topic->>'key'
+              AND NOT is_main AND closed_at IS NULL AND deleting_at IS NULL;
+            IF NOT FOUND THEN
+                NEW.target_session_id:=peer_topic(NEW.user_id,NEW.to_bot_id,original.return_topic->>'key',original.return_topic->>'title',NEW.from_bot_id);
+            END IF;
             UPDATE items SET session_id=NEW.target_session_id
             WHERE user_id=NEW.user_id AND id=NEW.task_id AND epoch=NEW.task_epoch
-              AND bot_id=NEW.to_bot_id AND session_id=original.return_topic->>'session';
+              AND bot_id=NEW.to_bot_id AND session_id=original.return_topic->>'session' AND session_id<>NEW.target_session_id;
         END IF;
     ELSIF NEW.parent_id IS NOT NULL THEN
         SELECT * INTO STRICT parent FROM task_cards WHERE user_id=NEW.user_id AND id=NEW.parent_id;

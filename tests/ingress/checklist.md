@@ -16,4 +16,5 @@
 - [实拍复核][Android][local] `MemberConnectorsUiTest#repeatWebhookCopy` 核对移动端连续复制 Webhook 信息仅显示一条提示且不泄漏历史凭据。
 - [人工必核] 在隔离环境确认任何受限外部来源（未绑定 IM、变更后凭据或修改后的 Webhook 目标）均默认拒绝，不会沿用旧授权或借子工作提权。
 
+- [自动] #1064 Android `MilestoneConnectorTest.reopenConnectorKeepsSeededTopic` 绑定预置话题后刷新工作台，用已保存的入口 ID 回读活跃话题名称。
 - [实拍复核] #1064 `tests/ingress/ui/member-connectors-browser.audit.cjs`、`tests/ingress/ui/desktop-member-connectors.audit.cjs`。Web / Electron、iOS、Android 在创建和编辑连接器时核「默认入口」，主会话默认、仅本派进行中话题可选、保存后重开、可改回主会话。目标归档或删除后提示已恢复主会话并可重选。收到外部消息时当前页不跳转，原审批与外发目标不变。

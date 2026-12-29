@@ -15,6 +15,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MilestoneConnectorTest {
+    @Test fun reopenConnectorKeepsSeededTopic() = runBlocking {
+        val repo = Repository(PreviewEndpoint(false), "preview")
+        val topic = repo.topicPage("preview", "bot-1", "active", 100, 0).items.single { it.title == "需求确认" }
+        val id = repo.saveConnector(topic.botId, "", json("name" to "收件", "kind" to "feishu",
+            "default_topic_id" to topic.id, "config" to json("app_id" to "demo", "app_secret" to "fixture"))).str("id")
+        val workspace = repo.load()
+        val target = workspace.bots.single { it.id == topic.botId }.connectors.single { it.id == id }.default_topic_id
+        val row = workspace.sessions.single { it.id == target }
+        assertEquals(topic.title, row.title)
+        assertEquals(false, row.isMain)
+        assertEquals("active", row.topicStatus)
+        assertEquals(topic.userId, row.userId)
+    }
+
     @Test fun defaultDestinationFollowsOnlyAnActiveTopicOfThisPai() = runBlocking {
         val preview = PreviewEndpoint(true)
         val repo = Repository(preview, "preview")

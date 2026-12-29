@@ -531,7 +531,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         return copy(status = if (running) "running" else "idle", runtimeActivity = previous.copy(
             running = running, active_turn = activeTurnId != null, queued_messages = queued, running_workers = active))
     }
+    private fun Conversation.previewTopicStatus() =
+        if (isMain == true || connectorId.isNotEmpty() || closedAt.isNotEmpty()) null else topicStatus ?: "active"
     private fun sessionWire(session: Conversation) = session.projectRuntime().copy(draft_attachments = drafts(session.id),
+        userId = "preview", isMain = session.isMain == true, topicStatus = session.previewTopicStatus(),
         messages = session.messages.map { it.previewBinding() }).wire()
     private fun pendingDecision(session: String, input: JsonObject, kind: String): Message =
         previewSession(session).messages.singleOrNull { row ->
@@ -938,9 +941,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         }
 
     private fun previewTopics(bot: String, status: String = "active") = visibleSessions().filter {
-        it.botId == bot && it.isMain != true && it.connectorId.isEmpty() && it.closedAt.isEmpty() &&
-            (it.topicStatus ?: "active") == status
-    }.map { it.copy(userId = "preview", isMain = false, topicStatus = status) }
+        it.botId == bot && it.previewTopicStatus() == status
+    }
 
     private fun retireDestination(id: String) {
         list("connectors").filter { it.str("default_topic_id") == id }.forEach {

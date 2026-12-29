@@ -454,6 +454,31 @@ func TestTopicReturn(t *testing.T) {
 	}
 }
 
+func TestTopicLateReceipt(t *testing.T) {
+	f := topicFixture(t, "主会话")
+	origin := f.startTopic("旧标题")
+	f.send(f.sender, f.bots[1], nil, 202)
+	f.send(f.sender, f.bots[2], nil, 202)
+	b, _ := f.claim()
+	c, _ := f.claim()
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", origin)
+	f.request("PATCH", "sessions/"+origin+"/topic", map[string]string{"status": "archived"}, 200)
+
+	f.finishTopicJob(b, "第一份")
+	first, _ := f.claim()
+	f.finishTopicJob(first, "已收第一份")
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], first.Session}
+	api.call(f.a.updateChatSession, "PATCH", first.Session, `{"title":"主人改名"}`, "", 200)
+	f.finishTopicJob(c, "第二份")
+	last, _ := f.claim()
+	if last.Session != first.Session || last.Body != "第二份" {
+		t.Fatal("late receipt did not reuse the active copy")
+	}
+	f.finishTopicJob(last, "已收第二份")
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND closed_at IS NULL AND title='主人改名' AND title_customized", first.Session)
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND closed_at IS NOT NULL AND title='旧标题'", origin)
+}
+
 func TestTopicsDirectedTask(t *testing.T) {
 	f := topicFixture(t, "项目交接")
 	f.main()
