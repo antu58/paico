@@ -53,7 +53,7 @@ export interface DesktopBridge {
   isWindowMaximized?(): Promise<boolean>;
   onWindowMaximizedChanged?(listener: (maximized: boolean) => void): () => void;
   setTitleBarTheme?(theme: "light" | "dark"): Promise<void>;
-  claimSetupHint?(user:string):Promise<boolean>;
+  claimSetupHint?(user:string,mode?:"check"):Promise<boolean>;
   setThemePreference?(theme: "system" | "light" | "dark"): Promise<void>;
   authSession?():Promise<AuthSession|null>;
   authState?():Promise<DesktopAuthState>;

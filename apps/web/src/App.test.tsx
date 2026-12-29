@@ -639,6 +639,7 @@ describe("desktop cold boot",()=>{
       serverSettings:async()=>({baseUrl:"http://127.0.0.1:28130",clientId:"desktop",proxyMode:"system",proxyUrl:""}),
       authSession:async()=>status==="authenticated"?account:null,
       authState:async()=>status==="authenticated"?restored:restoring,
+      claimSetupHint:vi.fn(async()=>true),
       retryAuthRestore,clearAuthSession,onAuthState:listener=>{publish=listener;return()=>{};},
       runnerStatus:async()=>runner,configureRunner:async()=>runner,startRunner,stopRunner:async()=>runner,
       authorize:async()=>{},readAvatarCache:async()=>null,writeAvatarCache:async()=>true,
@@ -5361,6 +5362,35 @@ describe("unused chat drafts",()=>{
    expect(temporary()).toHaveLength(0);
    expect(selected()).not.toBe(beforeReload);expect(input().value).toBe("");
    expect(localStorage.getItem("skiff.preview.v2")).not.toContain("discard on reload");
+ });
+ it.each([false,true])("opens device setup from either New Pai entry without losing the form (desktop=%s)",async desktop=>{
+   const state=previewSeed();
+   state.bots=[];state.sessions=[];state.nodes=[];
+   storage.setItem("skiff.preview.v2",JSON.stringify(state));
+   if(desktop)bridge.desktop={isDesktop:true,hostname:"Local",runnerStatus:async()=>({running:false,configured:false})} as DesktopBridge;
+   await render();
+   const sync=api.hosts!,ready=fixtureHosts(previewSeed()).snapshot!;
+   for(const opener of [".main-area .river-empty button",".sidebar-new-pai"]){
+     await click(host.querySelector<HTMLButtonElement>(opener)!);
+     const form=document.querySelector<HTMLDialogElement>("dialog:has(.pai-create)")!;
+     await typeText(form.querySelector("input")!,"小禾");
+     await typeText(form.querySelector("textarea")!,"整理周报");
+     expect(form.querySelector("select")!.selectedOptions[0].textContent).toBe("暂无可用设备");
+     expect(form.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(true);
+     const configure=[...form.querySelectorAll("button")].find(b=>b.textContent===(desktop?"配置本机智能体":"添加设备"));
+     expect(configure).toBeDefined();
+     await click(configure!);
+     expect(document.querySelector(".host-onboarding")?.textContent).toContain(desktop?"在这台电脑上运行派派":"自己的电脑");
+     if(opener===".sidebar-new-pai"){
+       act(()=>sync.begin().publish(ready));
+       expect(configure!.isConnected).toBe(false);
+       expect(form.querySelector<HTMLButtonElement>("button[type=submit]")!.disabled).toBe(false);
+     }else await click(document.querySelector<HTMLButtonElement>(".host-onboarding .ghost")!);
+     expect(document.querySelector(".host-onboarding")).toBeNull();
+     expect(form.querySelector("input")!.value).toBe("小禾");
+     expect(form.querySelector("textarea")!.value).toBe("整理周报");
+     await click(form.querySelector<HTMLButtonElement>("header [aria-label=关闭]")!);
+   }
  });
  it.each([
    ["zh",1440,false],["en",390,false],["en",1440,true],

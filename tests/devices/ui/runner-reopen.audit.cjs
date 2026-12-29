@@ -22,12 +22,7 @@ async function audit({page,app,shot,control},scenario) {
     if(path==="/" || /^\/(assets|soft-avatars|flat-avatars)\//.test(path)||path==="/theme-init.js"||/^\/icon-\w+\.svg$/.test(path))return route.fallback();
     if(!path.startsWith("/api/"))return route.abort();
     const send=(json,status=200)=>route.fulfill({json,status});
-    if(path==="/api/v1/workspace/onboarding"){
-      assert.equal(req.method(),"PATCH");
-      assert.deepEqual(req.postDataJSON(),{dismissed:true});
-      state.show_onboarding_guide=false;
-      return send({show_onboarding_guide:false});
-    }
+    if(path==="/api/v1/workspace/onboarding")errors.push(path);
     if(path==="/api/me")return send({user_id:user,subject:user});
     if(path==="/api/v1/workspace"||path==="/api/v1/workspace/delta"){
       if(onlineOnRefresh)state.nodes[0].online=true;
@@ -116,12 +111,14 @@ async function audit({page,app,shot,control},scenario) {
       await failed("blocked");
       await button("暂不").click();
       await page.locator(".account-button").click();
+      await page.getByText("账号",{exact:true}).click();
       await button("退出登录").click();
       await page.locator("dialog[open] .primary").click();
       await page.locator(".login-screen").waitFor();
       assert.equal(requests.length,1);
       await photo("login");
     }else if(history){
+      await button("暂不").click();
       await page.locator(".rail").getByRole("button",{name:"设备",exact:true}).click();
       const again=button("重试启动本机设备");
       await again.waitFor();
@@ -149,7 +146,8 @@ async function audit({page,app,shot,control},scenario) {
       state.nodes[0].online=true;
       await app.evaluate((_,id)=>{const qa=globalThis.qa;qa.fault="";qa.switchTo(id);},second);
       await button("Retrying…").waitFor({state:"hidden"});
-      await page.getByText("Starting the local device…").waitFor();
+      await page.getByText("No Pais",{exact:true}).waitFor();
+      assert.equal(await page.locator(".host-onboarding").count(),0);
       await app.evaluate(()=>globalThis.qa.release());
       await tools.first().waitFor();
       assert.deepEqual(await boot(),["configure","start","configure","stop","configure","start"]);

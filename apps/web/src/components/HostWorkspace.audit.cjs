@@ -18,7 +18,7 @@ const bot=v.bot.body.id,session=v.create_first.body.session_id;
 const offline=require("../../../../packages/protocol/testdata/host-v1/errors.json").find(e=>e.body.code==="PAI_HOST_OFFLINE");
 const chats=[],lookups=[];
 const streams=new Set();
-let state,posts,patches,reads,mode,seq=200,online=true,retryCount=0,deletes=0;
+let state,mainSession,posts,patches,reads,mode,seq=200,online=true,retryCount=0,deletes=0;
 let busyTool=false,missingOperation=false;
 let account=v.identity.body, dismissals=0, registrations=0, holdSnapshot, holdInstall, failSnapshot=false, failDismiss=false;
 const brands=process.argv.includes("--brands");
@@ -66,8 +66,8 @@ const server=http.createServer(async(req,res)=>{
     return;
   }
   let body="";for await(const chunk of req)body+=chunk;
-  if(process.argv.includes("--models") && path===v.bot.path+"/topics")
-    return send({main_session:state.sessions[0],items:[],has_more:false});
+  if(path===v.bot.path+"/topics")
+    return send({main_session:state.sessions[0]??mainSession,items:[],has_more:false});
   if(brands && req.method==="PATCH" && path==="/api/v1/nodes/"+state.nodes[0].node_id){
     const input=JSON.parse(body);
     assert.deepEqual(input,{default_worker_model:{engine:"codex",provider:"openai",model:"gpt-6.3-astra",thinking:"high",speed:"standard"}});
@@ -156,7 +156,7 @@ const server=http.createServer(async(req,res)=>{
     const receipt={...state.bots[0],setup_status:mode==="immediate"?"ready":"initializing",...draft};
     state.bots[0]=receipt;
     if(mode==="immediate" && draft.avatar) {
-      state.sessions=[];
+      mainSession=state.sessions.pop();
       state.onboarding.first_session_id=null;
     }
     if(mode==="early"){
@@ -236,7 +236,7 @@ async function audit(origin,electron) {
     const auth={token:"synthetic",email:"test@example.test",expiresAt:Date.now()+3600000,loginId:"fixture"};
     for(const [key,value] of Object.entries({"server-settings":{baseUrl:origin,clientId:"test"},
       "auth-session":auth,"auth-state":{status:"authenticated",session:auth},"view-idle":0,
-      "runner-status":{running:true,configured:true,node_id:"desk-1"},"toolbox-status":[],
+      "runner-status":{running:true,configured:true,node_id:"desk-1"},"toolbox-status":[],"claim-setup-hint":false,
       "set-titlebar-theme":true,"set-theme-preference":true,"window-is-maximized":false,
       "update-state":null,"avatar-cache-read":null,"user-avatar-cache-read":null,"receive-dir":""}))
       ipcMain.handle("skiff:"+key,()=>value);
@@ -296,6 +296,11 @@ async function audit(origin,electron) {
       windowChrome:{platform:win?"win32":"darwin",immersive:true,titleBarHeight:44,controlsSide:win?"right":"left",
         customWindowControls:win,insetLeft:win?0:80,insetRight:0},
       hostname:"Studio",serverSettings:async()=>({baseUrl:location.origin,clientId:"test"}),
+      claimSetupHint:async(_,mode)=>{
+        if(!params.has("fresh") || sessionStorage.getItem(location.hash))return false;
+        if(mode!=="check")sessionStorage.setItem(location.hash,"1");
+        return true;
+      },
       onViewChange:listener=>{powerListeners.add(listener);return ()=>powerListeners.delete(listener);},
       authSession:async()=>auth,runnerStatus:async()=>{
         await window.runnerGate;
@@ -448,7 +453,7 @@ async function audit(origin,electron) {
     await shot(electron?"desktop-snapshot-error":"web-snapshot-error");
     failSnapshot=false;
     failDismiss=true;
-    switchTo("zero",true);
+    switchTo(electron?"first":"zero",true);
     await go(false);
     await guide.getByRole("button",{name:"暂不"}).click();
     await page.getByText(/未能同步教学状态/).waitFor();
@@ -469,17 +474,19 @@ async function audit(origin,electron) {
         await page.setViewportSize({width,height});
         const before=dismissals, registered=registrations;
         if(electron)attach();else switchTo("zero",true);
-        await go(false,[platform,lang,theme,"slow","catalog"].join("&"));
-        await guide.waitFor();
-        assert.equal(await page.locator("dialog[open]").count(),1);
-        assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
+        await go(false,[platform,width,lang,theme,"fresh","slow","catalog"].join("&"));
+        await empty.waitFor();
         await shell.evaluate(el=>{window.workspace=el;});
         if(electron){
           assert.equal(registrations,registered);
-          const waiting=await guide.elementHandle();
+          assert.equal(await guide.count(),0);
           await page.evaluate(()=>window.releaseRunner());
+        }
+        await guide.waitFor();
+        assert.equal(await page.locator("dialog[open]").count(),1);
+        assert.deepEqual(await page.evaluate(()=>[innerWidth,innerHeight]),[width,height]);
+        if(electron){
           await visible(".managed-cli");
-          assert(await waiting.evaluate(el=>el===document.querySelector(".host-onboarding")));
           await guide.getByText(lang==="zh"?"工具自检失败":"Self-test failed").waitFor();
           assert.equal(await guide.locator(".managed-cli").count(),8);
           assert.equal(registrations,registered+1);
@@ -493,7 +500,10 @@ async function audit(origin,electron) {
           await afterSync(()=>{emit("node.agent.updated");emit("node.updated");emit("node.registered");});
           assert.deepEqual(await guide.evaluate(el=>[el,el.querySelector(".modal-body")].map(node=>node.scrollTop)),scroll);
           await page.evaluate(()=>window.power(false));
-          assert.equal(await guide.locator(".managed-cli button:enabled").count(),0);
+          // Keep the cached catalog on suspend, but never issue a command on its stale grant.
+          await guide.locator(".managed-cli button").first().evaluate(el=>el.click());
+          await page.getByText(/操作失败，请重试|Action failed\. Try again\./).waitFor();
+          assert.equal(actions.length,0);
           for(const stream of streams)stream.end();
           await afterSync(()=>page.evaluate(()=>window.power(true)));
           await visible(".managed-cli button:enabled");
@@ -501,19 +511,19 @@ async function audit(origin,electron) {
           if(label==="win32-780-zh-dark")await shot("win32-scrolled");
         }
         await assertStable();
-        const saved=page.waitForResponse(r=>r.url().endsWith("/workspace/onboarding"));
+        const saved=!electron && page.waitForResponse(r=>r.url().endsWith("/workspace/onboarding"));
         if(lang==="zh")await later.click();else await page.keyboard.press("Escape");
         await saved;
         await guide.waitFor({state:"detached"});
         await assertStable();
-        assert.equal(dismissals,before+1);
+        assert.equal(dismissals,electron?before:before+1);
         await page.reload();await empty.waitFor();
         assert.equal(await page.locator("dialog,.host-entry").count(),0);
       }
     }
     if(electron){
       attach();
-      await go(false,"failed&win32");
+      await go(false,"fresh&failed&win32");
       const before=registrations;
       await guide.getByText("重试启动").waitFor();
       await shot("win32-failed");
@@ -524,7 +534,6 @@ async function audit(origin,electron) {
       await guide.getByText("暂未获取智能体状态").waitFor();
       await shot("win32-toolbox-failed");
       await page.evaluate(()=>{window.toolboxFailed=false;});
-      await guide.getByText("重试",{exact:true}).click();
       await visible(".managed-cli");
       assert.equal(registrations,before+1);
     }else{
@@ -533,21 +542,23 @@ async function audit(origin,electron) {
     }
     const before=dismissals;
     state.show_onboarding_guide=false;
-    emit("profile.updated");
+    await afterSync(()=>emit("profile.updated"));
+    if(electron)await guide.getByRole("button",{name:"暂不"}).click();
     await guide.waitFor({state:"detached"});
     assert.equal(dismissals,before);
     assert.deepEqual(await page.evaluate(()=>window.guideErrors),[]);
     console.log("verified",electron?"desktop":"browser","remote dismissal");
     if(electron){
       attach();
-      await go(false,"slow&win32");
-      await guide.waitFor();
-      const saved=page.waitForResponse(r=>r.url().endsWith("/workspace/onboarding"));
+      await go(false,"fresh&slow&win32");
+      await empty.click();
+      await button("配置本机智能体").click();
+      await guide.getByText("正在启动本机设备…").waitFor();
       await guide.getByRole("button",{name:"关闭"}).click();
-      await saved;
       await afterSync(()=>page.evaluate(()=>window.releaseRunner()));
-      assert.equal(await page.locator("dialog").count(),0);
-      assert.equal(dismissals,before+1);
+      assert.equal(await guide.count(),0);
+      assert(await form.isVisible());
+      assert.equal(dismissals,before);
     }else{
       switchTo("first",true);await go(false);
       await guide.getByText("新建派派",{exact:true}).click();
@@ -1801,7 +1812,7 @@ async function audit(origin,electron) {
     await verifyGuide();
     if(electron){
       const desk=attach();
-      await go(false);
+      await go(false,"fresh");
       await visible(".managed-cli");
       assert.equal(await button("跳过，先远程使用").count(),0);
       assert.equal(await page.locator(".host-agent-mark").count(),2);
@@ -1840,6 +1851,7 @@ async function audit(origin,electron) {
       assert.equal(posts.length,0);
       await page.locator(".pai-create .member-avatar-button").click();
       const camera=page.frameLocator(".pai-avatar-modal iframe");
+      await camera.locator('[data-color="#F5B537"]').click();
       await camera.locator('[data-style="6"]').click();
       await camera.locator("#capture").click();
       await camera.locator("#save").click();
@@ -1853,7 +1865,7 @@ async function audit(origin,electron) {
       await afterSync(()=>{emit("bot.updated");emit("node.updated");});
       assert.equal(await draft.inputValue(),"draft before sync");
       await shot("electron-ready");
-      assert.match(posts[0].avatar,/^jelly:1:6068DE:6:-3300:-1600:iVBOR/);
+      assert.match(posts[0].avatar.slice(0,40),/^jelly:1:F5B537:6:-3300:-1600:iVBOR/);
       assert.equal(posts.length,1);assert(posts[0].purpose && posts[0].idempotency_key);
       if(guideOnly)return;
       switchTo("managed");Object.assign(state.nodes[0],{is_cloud_pc:true,ready_for_bots:true});state.nodes.push({...desk,agent_probes:[]});
@@ -1932,10 +1944,11 @@ async function audit(origin,electron) {
     Object.assign(state.bots[0],{setup_status:"failed",setup_error:"Device offline. Please reconnect."});
     emit("bot.updated");
     await button("Retry setup").waitFor();await shot("phone-failed");
-    await page.reload();await button("Retry setup").click();
+    await afterSync(()=>page.reload());await button("Retry setup").click();
     await visible(".pai-setup [role=status]");
     assert.equal(retryCount,1);assert.equal(posts.length,3);
     state.bots[0].setup_status="ready";emit("bot.updated");
+    await page.locator(".sidebar-pai-main").click();
     for(const width of [390,600]){
       await page.setViewportSize({width,height:844});
       assert(await page.locator(".chat-heading strong").evaluate(el=>{

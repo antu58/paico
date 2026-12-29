@@ -11,6 +11,8 @@ import {previewSeed} from "../api/seed";
 import {HostRoute} from "./HostRoute";
 import {HostExtension} from "./HostExtensions";
 
+const bridge=vi.hoisted(()=>({desktop:undefined as {claimSetupHint:ReturnType<typeof vi.fn>}|undefined}));
+vi.mock("../desktop",()=>({get desktop(){return bridge.desktop;}}));
 const desk=decodeHosts(vectors.complete.body).nodes[0];
 const other={...desk,node_id:"other",name:"Other"};
 const openDevice=vi.fn(),requestDevices=vi.fn(),create=vi.fn(),chat=vi.fn();
@@ -31,7 +33,7 @@ function draw(first=false,flag?:boolean,connected=true) {
   const state=previewSeed();
   state.bots=first ? [] : [{...state.bots[0],bot_id:vectors.bot.body.id}];
   state.sessions=[];
-  state.nodes=[desk,other].map(n=>({...state.nodes[0],node_id:n.node_id,device_type:"desktop",type:"device",owned:true}));
+  state.nodes=[desk,other].map(n=>({...state.nodes[0],node_id:n.node_id,device_type:"desktop",type:"device",owned:true,local:n===desk}));
   act(()=>root.render(<HostRoute state={{...state,show_onboarding_guide:flag}} lang="en" mutate={vi.fn()} refresh={vi.fn()}
     created={chat} connected={connected} canPresent openDevice={openDevice} navigation={navigation} requestDevices={requestDevices}>
     <HostExtension slot="node.list.banner" extensions={registry.hostExtensions(sync)} lang="en"/>
@@ -60,11 +62,68 @@ beforeEach(()=>{
 });
 afterEach(()=>{
   act(()=>root.unmount());
+  bridge.desktop=undefined;
   view.remove();
   vi.restoreAllMocks();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+it.each([true,false])("keeps local setup independent of Web dismissal, other devices and existing Pais (empty=%s)",async empty=>{
+  const claimSetupHint=vi.fn().mockResolvedValue(true);
+  bridge.desktop={claimSetupHint};
+  const state=complete();
+  state.nodes[0]={...desk,host_ready:false,agents:[],agent_probes:[]};
+  publish(state);
+  await act(async()=>draw(empty,false));
+  const dialog=document.querySelector("dialog")!;
+  expect(dialog?.textContent).toContain("Run Pai on this computer");
+  expect(claimSetupHint.mock.calls).toEqual([[previewSeed().account!.user_id,"check"]]);
+  draw(empty,true);
+  if(!empty)draw(empty,false);
+  expect(document.querySelector("dialog")).toBe(dialog);
+  await act(async()=>dialog.querySelector<HTMLButtonElement>(".ghost")!.click());
+  expect(claimSetupHint).toHaveBeenCalledTimes(2);
+  expect(claimSetupHint).toHaveBeenLastCalledWith(previewSeed().account!.user_id);
+  expect(api.hostCommands!.dismissGuide).not.toHaveBeenCalled();
+  expect(document.querySelector("dialog")).toBeNull();
+});
+
+it("records automatic local setup without interrupting an account that already has Pais",async()=>{
+  const claimSetupHint=vi.fn().mockResolvedValue(true);
+  bridge.desktop={claimSetupHint};
+  publish(complete());
+  await act(async()=>draw(false,false));
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(claimSetupHint).toHaveBeenLastCalledWith(previewSeed().account!.user_id);
+  expect(api.hostCommands!.dismissGuide).not.toHaveBeenCalled();
+});
+
+it("completes local setup with a ready agent and dismisses only the shared Pai invitation remotely",async()=>{
+  const claimSetupHint=vi.fn().mockResolvedValue(true);
+  bridge.desktop={claimSetupHint};
+  const state=complete();
+  state.nodes=[{...desk,host_ready:false}];
+  publish(state);
+  await act(async()=>draw(true,true));
+  expect(document.body.textContent).toContain("Run Pai on this computer");
+  const agent={...desk.agents[0],engine:"claude"};
+  publish({...state,nodes:[{...desk,agents:[agent],agent_probes:[{...desk.agent_probes[0],engine:"claude"}]}]});
+  expect(document.body.textContent).toContain("Create your first Pai?");
+  expect(claimSetupHint).toHaveBeenLastCalledWith(previewSeed().account!.user_id);
+  expect(api.hostCommands!.dismissGuide).not.toHaveBeenCalled();
+  act(()=>document.querySelector<HTMLButtonElement>("dialog .ghost")!.click());
+  expect(api.hostCommands!.dismissGuide).toHaveBeenCalledOnce();
+});
+
+it("does not re-open skipped local setup on a new login before any device is ready",async()=>{
+  bridge.desktop={claimSetupHint:vi.fn().mockResolvedValue(false)};
+  publish(decodeHosts(vectors.zero.body));
+  await act(async()=>draw(true,true));
+  expect(document.querySelector("dialog")).toBeNull();
+  publish(complete());
+  expect(document.body.textContent).toContain("Create your first Pai?");
 });
 
 it("returns to the empty workspace with a single dismissible invitation after acquisition",()=>{

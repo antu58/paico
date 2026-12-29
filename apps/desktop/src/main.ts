@@ -463,9 +463,9 @@ function installIpc() {
     rendererTitleBarTheme = theme;
     applyWindowChromeTheme(window, process.platform, theme);
   });
-  handle("skiff:claim-setup-hint", async (user:unknown) => {
+  handle("skiff:claim-setup-hint", async (user:unknown, mode?:"check") => {
     const current = await accountProfile();
-    return current.user === user && claimSetupHint(current.path, gateway(), current.node_id, user);
+    return current.user === user && claimSetupHint(current.path, gateway(), current.node_id, user, mode);
   }, false, true);
   handle("skiff:set-theme-preference", (theme: unknown) => {
     if (theme !== "system" && theme !== "light" && theme !== "dark") throw Error("Invalid app theme preference");

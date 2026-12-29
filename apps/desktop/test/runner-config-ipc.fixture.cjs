@@ -73,7 +73,9 @@ async function check(window){
   const login=token=>invoke("storeAuthSession",{gateway:connection.baseUrl,clientId:connection.clientId,token,refreshToken:"refresh",email:"fixture@example.invalid",loginId:"fixture-login",expiresAt:Date.now()+3600000});
   await login("fixture");
   assert.equal((await invoke("runnerStatus")).node_id,"fixture-node");
+  assert.equal(await invoke("claimSetupHint",account,"check"),true);
   assert.equal(await invoke("claimSetupHint",account),true);
+  assert.equal(await invoke("claimSetupHint",account,"check"),false);
   await invoke("configureRunner",{server:connection.baseUrl,user_id:"a".repeat(32),token:"fixture",agents});
   await invoke("startRunner");
   assert.equal(configurations.length,1);

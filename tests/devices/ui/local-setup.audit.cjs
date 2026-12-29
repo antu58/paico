@@ -31,7 +31,7 @@ async function run(platform,restart=false,audit,hasTouch=false) {
       if(u.origin!==origin)return route.abort();
       if(path==="/seed")return route.fulfill({contentType:"text/html",body:"<!doctype html>"});
       if(path==="/")return route.fulfill({path:join(dist,"index.html")});
-      if(/^\/(assets|flat-avatars|soft-avatars)\//.test(path)||path==="/theme-init.js"||/^\/icon-\w+.svg$/.test(path))
+      if(/^\/(assets|flat-avatars|soft-avatars|jelly-avatar|river)\//.test(path)||path==="/theme-init.js"||/^\/icon-\w+.svg$/.test(path))
         return route.fulfill({path:join(dist,path)});
       const send=json=>route.fulfill({json});
       if(path==="/oauth2/token")return send({access_token:"fixture",refresh_token:"next",expires_in:3600});

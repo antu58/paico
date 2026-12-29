@@ -17,13 +17,13 @@ export function patchDesktopSettings(path: string, patch: Record<string, unknown
 
 // Renderer origins use ephemeral ports. Keep the one-time preference with the
 // local desktop profile, independent of runner availability and sign-out.
-export function claimSetupHint(path:string, gateway:string, node:string, user:unknown):boolean {
+export function claimSetupHint(path:string, gateway:string, node:string, user:unknown, mode?:"check"):boolean {
   if (typeof user !== "string" || !user || user.length > 128) return false;
   const id = createHash("sha256").update(JSON.stringify([gateway,node,user])).digest("hex");
   const seen = readDesktopSettings(path).setupHints;
   const ids = Array.isArray(seen) ? seen : [];
   if (ids.includes(id)) return false;
-  patchDesktopSettings(path, {setupHints:[...ids,id]});
+  if (mode !== "check") patchDesktopSettings(path, {setupHints:[...ids,id]});
   return true;
 }
 

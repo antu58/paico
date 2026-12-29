@@ -40,10 +40,28 @@ export function HostRoute({state,lang,mutate,refresh,created,canPresent,connecte
   const localOnly=!!desktop || /\bElectron\//.test(navigator.userAgent);
   const local=useWorkspaceNode(state.nodes.find(n=>n.local && n.owned && !n.ephemeral && n.device_type==="desktop"));
   const here=local && baseline?.nodes.find(n=>n.node_id===local.node_id && n.owned && n.host_attached && n.device_type==="desktop");
-  const ready=localOnly ? here && readyForCreation(here) : baseline?.nodes.some(readyForCreation);
+  const ready=baseline?.nodes.some(readyForCreation);
+  const localReady=!!here && readyForCreation(here);
+  const [localHint,setLocalHint]=useState<boolean>();
+  const user=state.account?.user_id;
   const show=state.show_onboarding_guide;
   const ended=show===false || state.bots.length>0;
   const {show:notify}=useToast();
+  // Opening the local guide is not a dismissal. A restart during setup must offer it again.
+  useEffect(()=>{
+    if(!desktop?.claimSetupHint || !user || state.loading || state.offline || localHint!==undefined)return;
+    let active=true;
+    void desktop.claimSetupHint(user,"check").catch(()=>true).then(value=>{if(active)setLocalHint(value);});
+    return ()=>{active=false;};
+  },[user,state.loading,state.offline,localHint]);
+  function finishLocal(){
+    setLocalHint(false);
+    void desktop?.claimSetupHint?.(user!).catch(()=>
+      notify(zh?"未能保存本机设置，下次登录时可能再次提示。":"Couldn’t save this choice on this computer. The prompt may appear next time.",{tone:"error"}));
+  }
+  useEffect(()=>{
+    if(localHint && localReady && !state.offline)finishLocal();
+  },[localHint,localReady,state.offline]);
   const dismissal=useRef<AbortController>(undefined);
   const pending=useRef(false);
   useLayoutEffect(()=>()=>dismissal.current?.abort(),[]);
@@ -62,19 +80,28 @@ export function HostRoute({state,lang,mutate,refresh,created,canPresent,connecte
     if(connected && pending.current && !ended)saveDismissal();
   },[connected]);
   useEffect(()=>{
-    if(step==="manual" || step==="closed")return;
+    if(step==="manual"){if(ready)setStep("closed");return;}
+    if(step==="closed")return;
     if(!canPresent)return setStep("closed");
     if(step==="create")return;
+    if(step==="initial"){
+      if(state.offline || (localOnly && (!baseline || localHint===undefined)))return;
+      if(document.querySelector("dialog[open]"))return setStep("closed");
+    }
+    if(localHint && !localReady){
+      // Registration identifies this computer. Its first report may already have a ready agent.
+      if(!local && runner && runner!=="failed")return;
+      return setStep("setup");
+    }
     if(ended)return setStep("closed");
     if(step==="initial"){
-      if(show!==true || state.offline)return;
-      if(document.querySelector("dialog[open]"))return setStep("closed");
-      setStep(ready?"invite":"setup");
-    }else if(step==="setup" && ready)setStep("invite");
-  },[step,show,ended,state.offline,canPresent,ready]);
+      if(show===true && (ready || !localOnly))setStep(ready?"invite":"setup");
+    }else if(step==="setup" && ready)setStep(localOnly && show!==true?"closed":"invite");
+  },[step,show,ended,state.offline,canPresent,ready,localOnly,localHint,localReady,local,runner,baseline]);
   function close(){
     setStep("closed");
-    if(step!=="manual")saveDismissal();
+    if(localOnly && (step==="setup" || step==="manual"))finishLocal();
+    else if(step!=="manual")saveDismissal();
   }
   // Retire acquisition callbacks with the originating guide. The daily
   // device banner still navigates to its exact confirmed destination.
@@ -99,7 +126,7 @@ export function HostRoute({state,lang,mutate,refresh,created,canPresent,connecte
       </>}>
       <p>{zh?"现在创建一个派派吗？给它取个名字，告诉它你需要什么帮助。":"Create your first Pai? Give it a name and tell it how it can help."}</p>
     </Modal>;
-  }else if(step==="manual" || (!ended && step==="setup")){
+  }else if(step==="manual" || (step==="setup" && (localOnly || !ended))){
     if(!localOnly)guide=<HostGuide {...common} extensions={sync && hostExtensions(sync)}/>;
     else if(local && here && runner!=="failed" && !retryingRunner){
       const enabled=!state.offline && here.online && sync?.deviceDisplay?.nodes.includes(here)===true && here.capabilities.manage_cli && here.capabilities.configure_agents;
