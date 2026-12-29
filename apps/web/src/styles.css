@@ -3690,6 +3690,7 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .tasks-top .task-schedules { color:var(--muted); font-size:15px; }
 .tasks-top .task-schedules:hover { color:var(--text); }
 .tasks-scroll.sidebar-scroll { padding-inline:5px; }
+.tasks-scroll:has(> .schedules-empty) { padding-bottom:0; }
 @media (min-width:768px) and (max-width:1199px) {
   .tasks-top.sidebar-head.workspace-page-header { gap:7px; padding-inline:9px; }
   .tasks-top .schedule-quota { font-size:0; gap:0; }
