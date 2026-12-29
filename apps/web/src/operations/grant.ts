@@ -1,5 +1,8 @@
 export const clientID = "identity-account-frontend";
 
+// Comparable across windows and their worker, independent of wall clock changes.
+export const requestTime = () => performance.timeOrigin + performance.now();
+
 // Only Identity can see the rotating HttpOnly cookie. Never forward a
 // workspace refresh token or put an admin credential in browser storage.
 export async function rotate() {

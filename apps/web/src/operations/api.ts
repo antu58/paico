@@ -1,5 +1,5 @@
 import { b64, random } from "../api/auth";
-import { clientID, rotate } from "./grant";
+import { clientID, requestTime, rotate } from "./grant";
 import { currentLanguage } from "../preferences";
 import { operationsPath as path } from "../routes";
 
@@ -58,22 +58,26 @@ export async function authorizeOperations(reauthenticate: Reauthenticate, deny?:
   return {client, profile:await client.identify()};
 }
 
-function refreshGrant(): ReturnType<typeof rotate> {
-  if (typeof SharedWorker === "undefined") {
-    return globalThis.navigator?.locks?.request("paico.operations.refresh", rotate) ?? rotate();
-  }
-  return new Promise((resolve, reject) => {
-    const worker = new SharedWorker(new URL("./refresh.worker.ts", import.meta.url), {type:"module"});
-    const fail = () => { worker.port.close(); reject(new TypeError("Refresh unavailable")); };
-    worker.onerror = worker.port.onmessageerror = fail;
-    worker.port.onmessage = ({data}) => {
-      worker.port.close();
-      if (data) resolve(data); else fail();
-    };
-  });
-}
-
 export class AccountClient {
+  private worker?: SharedWorker;
+
+  private refreshGrant(started: number): ReturnType<typeof rotate> {
+    if (typeof SharedWorker === "undefined") {
+      return globalThis.navigator?.locks?.request("paico.operations.refresh", rotate) ?? rotate();
+    }
+    return new Promise((resolve, reject) => {
+      const worker = this.worker ??= new SharedWorker(new URL("./refresh.worker.ts", import.meta.url), {type:"module"});
+      const fail = () => {
+        worker.port.close();
+        this.worker = undefined;
+        reject(new TypeError("Refresh unavailable"));
+      };
+      worker.onerror = worker.port.onmessageerror = fail;
+      worker.port.onmessage = ({data}) => data ? resolve(data) : fail();
+      worker.port.postMessage(started);
+    });
+  }
+
   private operator?: string;
   private flight?: Promise<void>;
   private activeAt = Date.now();
@@ -85,6 +89,7 @@ export class AccountClient {
   private denied(status: number): never {
     if (this.token) {
       this.token = "";
+      if (!this.flight) this.worker?.port.close();
       this.deny?.();
     }
     throw new AccountError("Not found", status);
@@ -111,8 +116,9 @@ export class AccountClient {
     return profile;
   }
 
-  private async renew() {
-    const {status, error, token, ttl} = await refreshGrant();
+  private async renew(started: number) {
+    const {status, error, token, ttl} = await this.refreshGrant(started);
+    if (!this.token) this.denied(401);
     if (status === 401 || status === 403 || (status === 400 && ["invalid_grant","invalid_request"].includes(error))) this.denied(401);
     if (status !== 200 || !token) throw new AccountError(t("登录续期暂不可用", "Sign-in renewal unavailable"), status >= 500 ? status : 503);
     // The browser cookie may now belong to another operator. Check before
@@ -122,8 +128,11 @@ export class AccountClient {
     this.expiresAt = Date.now() + (ttl ?? 900) * 1000;
   }
 
-  private refresh() {
-    return this.flight ??= this.renew().finally(() => { this.flight = undefined; });
+  private refresh(started = requestTime()) {
+    return this.flight ??= this.renew(started).finally(() => {
+      this.flight = undefined;
+      if (!this.token) this.worker?.port.close();
+    });
   }
 
   private async touch() {
@@ -158,6 +167,7 @@ export class AccountClient {
       init.signal?.throwIfAborted();
       const token = this.token;
       if (!token) this.denied(401);
+      const started = requestTime();
       response = await this.send(target, init, token);
       body = response.status === 204 ? null : await response.json().catch(() => null);
       init.signal?.throwIfAborted();
@@ -173,7 +183,7 @@ export class AccountClient {
         if (token === this.token && await this.probe(token)) break;
       } else if (response.status !== 401) break;
       if (attempt) this.denied(401);
-      if (token === this.token) await this.refresh();
+      if (token === this.token) await this.refresh(started);
     }
     if (retry && response.status === 428 && body?.error === "reauthentication_required") {
       const receipt = await this.sendVerificationCode();

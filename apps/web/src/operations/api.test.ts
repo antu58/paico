@@ -66,6 +66,47 @@ describe("Operations authorization", () => {
     expect(Object.fromEntries(tokens[1][1].body)).toEqual({grant_type:"refresh_token",client_id:"identity-account-frontend"});
     expect(storage.size).toBe(0);
   });
+  it("shares a completed rotation with a second tab whose concealed 404 probe finishes late", async () => {
+    const scope = new EventTarget();
+    vi.stubGlobal("self", scope);
+    await import("./refresh.worker");
+    const ports: MessagePort[] = [];
+    vi.stubGlobal("SharedWorker", class {
+      port: MessagePort;
+      constructor() {
+        const {port1,port2} = new MessageChannel();
+        this.port = port1;
+        ports.push(port1,port2);
+        scope.dispatchEvent(new MessageEvent("connect",{ports:[port2]}));
+      }
+    });
+    const a = new AccountClient("first",vi.fn()), b = new AccountClient("second",vi.fn());
+    let finish!: (response:Response) => void, started!: () => void;
+    const probing = new Promise<void>(resolve=>{started=resolve;});
+    let rotations=0;
+    fetcher.mockImplementation(async (url, init) => {
+      if (url === "/oauth2/token") return Response.json({access_token:"grant"+(++rotations),expires_in:900});
+      const token = init.headers.get("Authorization");
+      if (url.pathname === "/identity-api/api/me") {
+        if (token === "Bearer second") return new Promise(resolve=>{finish=resolve; started();});
+        return Response.json({id:"me",is_admin:true});
+      }
+      if (token.startsWith("Bearer grant")) return Response.json(url.pathname);
+      return new Response(null,{status:url.pathname==="/orders"?404:401});
+    });
+    try {
+      const orders=b.request("/orders");
+      await probing;
+      await expect(a.request("/skills")).resolves.toBe("/skills");
+      finish(rejected());
+      await expect(orders).resolves.toBe("/orders");
+      expect(rotations).toBe(1);
+      // A separate rejection of the new bearer is a new round.
+      fetcher.mockResolvedValueOnce(rejected());
+      await expect(b.request("/users")).resolves.toBe("/users");
+      expect(rotations).toBe(2);
+    } finally { for (const port of ports) port.close(); }
+  });
   it("renews before sending after sleep and does not cancel another reader's rotation", async () => {
     const client = await login();
     const clock = vi.spyOn(Date,"now").mockReturnValue(Date.now()+901000);
