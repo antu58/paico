@@ -40,6 +40,66 @@ describe("Operations authorization", () => {
       expect(url.searchParams.get("prompt")).toBe("none");
     } finally { vi.unstubAllEnvs(); vi.resetModules(); }
   });
+  async function login(deny = vi.fn()) {
+    await begin();
+    fetcher.mockResolvedValueOnce(Response.json({access_token:"old",expires_in:900,browser_session:true}))
+      .mockResolvedValueOnce(Response.json({id:"me",is_admin:true}));
+    return (await authorizeOperations(vi.fn(), deny))!.client;
+  }
+  const rotated = () => Response.json({access_token:"new",expires_in:900,browser_session:true});
+  const rejected = () => new Response(null,{status:401});
+  it("joins parallel 401s and retries even a late rejection with the rotated cookie grant", async () => {
+    const client = await login();
+    let late!: (response:Response) => void;
+    fetcher.mockImplementation(async (url, init) => {
+      if (url === "/oauth2/token") return rotated();
+      if (url.pathname === "/identity-api/api/me") return Response.json({id:"me",is_admin:true});
+      if (init.headers.get("Authorization") === "Bearer new") return Response.json(url.pathname);
+      return url.pathname === "/late" ? new Promise(resolve => {late=resolve;}) : rejected();
+    });
+    const read = client.request("/late");
+    await expect(Promise.all(["/users","/codes"].map(path=>client.request(path)))).resolves.toEqual(["/users","/codes"]);
+    late(rejected());
+    await expect(read).resolves.toBe("/late");
+    const tokens = fetcher.mock.calls.filter(([url])=>url==="/oauth2/token");
+    expect(tokens).toHaveLength(2);
+    expect(Object.fromEntries(tokens[1][1].body)).toEqual({grant_type:"refresh_token",client_id:"identity-account-frontend"});
+    expect(storage.size).toBe(0);
+  });
+  it("renews before sending after sleep and does not cancel another reader's rotation", async () => {
+    const client = await login();
+    const clock = vi.spyOn(Date,"now").mockReturnValue(Date.now()+901000);
+    try {
+      const controller = new AbortController();
+      fetcher.mockResolvedValueOnce(rotated()).mockResolvedValueOnce(Response.json({id:"me",is_admin:true}))
+        .mockResolvedValueOnce(Response.json({ok:true}));
+      const read = client.request("/old",{signal:controller.signal});
+      controller.abort();
+      await Promise.all([expect(read).rejects.toMatchObject({name:"AbortError"}), expect(client.request("/new")).resolves.toEqual({ok:true})]);
+      expect(fetcher.mock.calls[2][0]).toBe("/oauth2/token");
+      expect(fetcher.mock.calls.at(-1)![0].pathname).toBe("/new");
+    } finally { clock.mockRestore(); }
+  });
+  it.each(["invalid_grant","invalid_request","switched","second-401"])("stops after %s, without crossing accounts", async reason => {
+    const deny = vi.fn(), client = await login(deny);
+    fetcher.mockResolvedValueOnce(rejected())
+      .mockResolvedValueOnce(reason.startsWith("invalid") ? Response.json({error:reason},{status:400}) : rotated())
+      .mockResolvedValueOnce(Response.json({id:reason==="switched"?"other":"me",is_admin:true}))
+      .mockResolvedValueOnce(rejected());
+    await expect(client.request("/write",{method:"POST", body:"{}"})).rejects.toBeInstanceOf(Error);
+    expect(deny).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls.filter(([url])=>url==="/oauth2/token")).toHaveLength(2);
+    expect(fetcher.mock.calls.filter(([url])=>url.pathname==="/write")).toHaveLength(reason==="second-401"?2:1);
+  });
+  it("does not log out on a transient refresh failure or rotate for a bad verification code", async () => {
+    const deny = vi.fn(), client = await login(deny);
+    fetcher.mockResolvedValueOnce(Response.json({error:"reauthentication_failed"},{status:401}))
+      .mockResolvedValueOnce(rejected()).mockResolvedValueOnce(new Response(null,{status:503}));
+    await expect(client.request("/api/reauth",{method:"POST",body:"{}"},false)).rejects.toMatchObject({status:401});
+    await expect(client.request("/users")).rejects.toMatchObject({status:503});
+    expect(deny).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(5);
+  });
   it("denies a running panel on 403 instead of starting interactive login", async () => {
     const deny = vi.fn();
     const client = new AccountClient("fixture", vi.fn(), deny);
@@ -59,7 +119,7 @@ describe("Operations authorization", () => {
   });
   it.each([false, true])("checks the Identity profile before mounting panels (admin=%s)", async is_admin => {
     await begin();
-    fetcher.mockResolvedValueOnce(Response.json({access_token: "fixture"})).mockResolvedValueOnce(Response.json({is_admin}));
+    fetcher.mockResolvedValueOnce(Response.json({access_token: "fixture"})).mockResolvedValueOnce(Response.json({id:"demo",is_admin}));
     const result = authorizeOperations(vi.fn());
     if (is_admin) await expect(result).resolves.toMatchObject({profile: {is_admin}});
     else await expect(result).rejects.toMatchObject({status: 403});

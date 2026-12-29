@@ -1,10 +1,11 @@
 import { b64, random } from "../api/auth";
+import { clientID, rotate } from "./grant";
 import { currentLanguage } from "../preferences";
 import { operationsPath as path } from "../routes";
 
 export const t = (zh: string, en: string) => currentLanguage() === "zh" ? zh : en;
 export const ADMIN_SKILLS = "/api/v1/admin/recommended-skills";
-const clientID = "identity-account-frontend";
+const me = "/identity-api/api/me";
 const pendingKey = "paico.operations.pending";
 
 export type VerificationReceipt = {identifier?: string};
@@ -51,16 +52,96 @@ export async function authorizeOperations(reauthenticate: Reauthenticate, deny?:
   const response = await fetch("/oauth2/token", {method: "POST", redirect: "error", cache: "no-store",
     body: new URLSearchParams({grant_type: "authorization_code", client_id: clientID, redirect_uri: redirect,
       code, code_verifier: pending.verifier})});
-  const token = response.ok && (await response.json()).access_token;
-  if (!token) throw new AccountError(t("无法完成登录，请重试", "Sign-in failed. Please retry."));
-  const client = new AccountClient(token, reauthenticate, deny);
-  const profile = await client.request<Profile>("/identity-api/api/me");
-  if (profile.is_admin !== true || profile.disabled) throw new AccountError("Not found", 403);
-  return {client, profile};
+  const grant = response.ok && await response.json();
+  if (!grant.access_token) throw new AccountError(t("无法完成登录，请重试", "Sign-in failed. Please retry."));
+  const client = new AccountClient(grant.access_token, reauthenticate, deny, grant.expires_in);
+  return {client, profile:await client.identify()};
+}
+
+function refreshGrant(): ReturnType<typeof rotate> {
+  if (typeof SharedWorker === "undefined") {
+    return globalThis.navigator?.locks?.request("paico.operations.refresh", rotate) ?? rotate();
+  }
+  return new Promise((resolve, reject) => {
+    const worker = new SharedWorker(new URL("./refresh.worker.ts", import.meta.url), {type:"module"});
+    const fail = () => { worker.port.close(); reject(new TypeError("Refresh unavailable")); };
+    worker.onerror = worker.port.onmessageerror = fail;
+    worker.port.onmessage = ({data}) => {
+      worker.port.close();
+      if (data) resolve(data); else fail();
+    };
+  });
 }
 
 export class AccountClient {
-  constructor(private token: string, private reauthenticate: Reauthenticate, private deny?: () => void) {}
+  private operator?: string;
+  private flight?: Promise<void>;
+  private activeAt = Date.now();
+  private expiresAt: number;
+  constructor(private token: string, private reauthenticate: Reauthenticate, private deny?: () => void, ttl = 900) {
+    this.expiresAt = Date.now() + ttl * 1000;
+  }
+
+  private denied(status: number): never {
+    if (this.token) {
+      this.token = "";
+      this.deny?.();
+    }
+    throw new AccountError("Not found", status);
+  }
+
+  private send(target: URL, init: RequestInit, token: string) {
+    const headers = new Headers({Authorization: `Bearer ${token}`, Accept:"application/json"});
+    if (typeof init.body === "string") headers.set("Content-Type", "application/json");
+    return fetch(target, {...init, headers, redirect:"error", cache:"no-store"});
+  }
+
+  async identify(token = this.token) {
+    return await this.probe(token) ?? this.denied(401);
+  }
+
+  private async probe(token: string) {
+    const response = await this.send(new URL(me, location.origin), {signal:AbortSignal.timeout(10_000)}, token);
+    if (response.status === 401) return;
+    if (response.status === 403) this.denied(403);
+    if (!response.ok) throw new AccountError("Identity unavailable", 503);
+    const profile: Profile = await response.json();
+    if (!this.token || !profile.id || profile.is_admin !== true || profile.disabled || (this.operator && profile.id !== this.operator)) this.denied(403);
+    this.operator = profile.id;
+    return profile;
+  }
+
+  private async renew() {
+    const {status, error, token, ttl} = await refreshGrant();
+    if (status === 401 || status === 403 || (status === 400 && ["invalid_grant","invalid_request"].includes(error))) this.denied(401);
+    if (status !== 200 || !token) throw new AccountError(t("登录续期暂不可用", "Sign-in renewal unavailable"), status >= 500 ? status : 503);
+    // The browser cookie may now belong to another operator. Check before
+    // replaying anything, especially a write or an interrupted verification.
+    await this.identify(token);
+    this.token = token;
+    this.expiresAt = Date.now() + (ttl ?? 900) * 1000;
+  }
+
+  private refresh() {
+    return this.flight ??= this.renew().finally(() => { this.flight = undefined; });
+  }
+
+  private async touch() {
+    // Bearer rotation alone cannot extend the browser SSO idle deadline.
+    if (typeof document !== "undefined" && !document.hidden && Date.now() - this.activeAt >= 300_000) {
+      this.activeAt = Date.now();
+      const response = await fetch("/oauth2/browser-session", {method:"POST", credentials:"same-origin",
+        redirect:"error", cache:"no-store", signal:AbortSignal.timeout(10_000)}).catch(() => null);
+      if (response?.status === 401) this.denied(401);
+      if (!response?.ok) this.activeAt = 0;
+    }
+  }
+
+  resume() {
+    if (!this.token) return;
+    void this.touch().catch(() => {});
+    if (this.flight || Date.now() + 30_000 >= this.expiresAt) return this.refresh();
+  }
 
   sendVerificationCode() {
     return this.request<VerificationReceipt>("/api/reauth/verification-codes", {method: "POST", body: "{}"}, false);
@@ -69,17 +150,30 @@ export class AccountClient {
   async request<T = unknown>(url: string, init: RequestInit = {}, retry = true): Promise<T> {
     const target = new URL(url, location.origin);
     if (target.origin !== location.origin) throw new Error("Invalid API origin");
-    const headers = new Headers({Authorization: `Bearer ${this.token}`, Accept: "application/json"});
-    if (typeof init.body === "string") headers.set("Content-Type", "application/json");
-    const response = await fetch(target, {...init, headers, redirect: "error", cache: "no-store"});
-    const body = response.status === 204 ? null : await response.json().catch(() => null);
-    if (response.ok) return body as T;
-    if (response.status === 401 && body?.error === "reauthentication_failed") {
-      throw new AccountError(t("验证码无效，请重试", "Invalid verification code"), 401);
-    }
-    if (response.status === 403 || response.status === 401) {
-      this.deny?.();
-      throw new AccountError("Not found", response.status);
+    init.signal?.throwIfAborted();
+    const ready = this.resume();
+    if (ready) await ready;
+    let response: Response, body;
+    for (let attempt = 0; ; attempt++) {
+      init.signal?.throwIfAborted();
+      const token = this.token;
+      if (!token) this.denied(401);
+      response = await this.send(target, init, token);
+      body = response.status === 204 ? null : await response.json().catch(() => null);
+      init.signal?.throwIfAborted();
+      if (!this.token) this.denied(401);
+      if (response.ok) return body as T;
+      if (response.status === 401 && body?.error === "reauthentication_failed") {
+        throw new AccountError(t("验证码无效，请重试", "Invalid verification code"), 401);
+      }
+      if (response.status === 403) this.denied(403);
+      // Some privileged reads hide authorization failures behind a 404.
+      // Distinguish a missing resource without weakening the server boundary.
+      if (response.status === 404 && (init.method ?? "GET") === "GET") {
+        if (token === this.token && await this.probe(token)) break;
+      } else if (response.status !== 401) break;
+      if (attempt) this.denied(401);
+      if (token === this.token) await this.refresh();
     }
     if (retry && response.status === 428 && body?.error === "reauthentication_required") {
       const receipt = await this.sendVerificationCode();

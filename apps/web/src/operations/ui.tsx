@@ -10,6 +10,17 @@ export function Button({appearance = "secondary", icon, children, className, ...
 }) {
   return <button type="button" {...props} className={`${appearance === "quiet" ? "text-button" : appearance} ${className || ""}`}>{icon}{children}</button>;
 }
+export function onResume(callback: () => void) {
+  const resume = () => { if (!document.hidden) callback(); };
+  const events = ["focus","online","pageshow"];
+  for (const event of events) window.addEventListener(event, resume);
+  document.addEventListener("visibilitychange", resume);
+  return () => {
+    for (const event of events) window.removeEventListener(event, resume);
+    document.removeEventListener("visibilitychange", resume);
+  };
+}
+
 // Only GET requests participate. Changing page or starting a write retires the old read.
 export function usePanelRead<T>(client: AccountClient, url: string, accept: (data:T) => void,
   failed: (error:unknown) => void, writing: boolean, editing = false) {
@@ -24,17 +35,9 @@ export function usePanelRead<T>(client: AccountClient, url: string, accept: (dat
         value => { cancel = undefined; current.current.accept(value); },
         error => { cancel = undefined; current.current.failed(error); });
     }
-    const resume = () => { if (!document.hidden && !current.current.editing) load(); };
     load();
-    window.addEventListener("focus", resume);
-    window.addEventListener("online", resume);
-    document.addEventListener("visibilitychange", resume);
-    return () => {
-      cancel?.();
-      window.removeEventListener("focus", resume);
-      window.removeEventListener("online", resume);
-      document.removeEventListener("visibilitychange", resume);
-    };
+    const stop = onResume(() => { if (!current.current.editing) load(); });
+    return () => { cancel?.(); stop(); };
   }, [client,url,writing]);
 }
 export function Switch({label, className, ...props}: {label?: string; className?: string; "aria-label"?: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void}) {

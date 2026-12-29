@@ -6,7 +6,8 @@ import { ToastProvider, useToast } from "../components/Toast";
 import { Modal } from "../components/overlays";
 import { useLanguagePreference, useThemePreference } from "../preferences";
 import { AccountError, authorizeOperations, t, type AccountClient, type VerificationReceipt } from "./api";
-import { Button, Field } from "./ui";
+import { basePath } from "../routes";
+import { Button, Field, onResume } from "./ui";
 import { UsersPanel } from "./UsersPanel";
 import { RegistrationPanel } from "./RegistrationPanel";
 import { PushPanel } from "./PushPanel";
@@ -110,7 +111,7 @@ function IdentityContent({extensions, authorize, languagePreference}: IdentityPr
   const extension = extra.find(p => hash === `#${p.id}`);
   const builtin = builtins.find(p => hash === `#${p.id}`) ?? builtins[0];
   const panel = extension ?? builtin;
-  const [notFound, setNotFound] = useState(false);
+  const [denial, setDenial] = useState<"missing" | "expired">();
   const [pending, setPending] = useState<Verification>();
   const started = useRef(false);
   const notify = useCallback((text: string, intent?: "warning") => {
@@ -123,15 +124,20 @@ function IdentityContent({extensions, authorize, languagePreference}: IdentityPr
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.lang = lang;
-    document.title = notFound ? "404" :
+    document.title = denial === "missing" ? "404" :
       session ? t("运维台 · 派派协作", "Operations · PaiCo") : t("派派协作", "PaiCo");
-  }, [theme, lang, notFound, session]);
+  }, [theme, lang, denial, session]);
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    const deny = () => { setSession(undefined); setNotFound(true); };
+    let authorized = false;
+    const deny = () => {
+      setSession(undefined);
+      setPending(undefined);
+      setDenial(authorized ? "expired" : "missing");
+    };
     authorize(receipt => new Promise<void>((resolve, reject) => setPending({receipt, resolve, reject})), deny)
-      .then(result => {setHash(location.hash); setSession(result);})
+      .then(result => {authorized = !!result; setHash(location.hash); setSession(result);})
       .catch(deny);
   }, [authorize]);
   useEffect(() => {
@@ -146,7 +152,14 @@ function IdentityContent({extensions, authorize, languagePreference}: IdentityPr
     }
     if (session) document.querySelector(".ops-shell nav [aria-current]")?.scrollIntoView({block: "nearest", inline: "nearest"});
   }, [hash, panel, session]);
-  if (notFound) return <main className="ops-center">404 · {t("页面不存在", "Page not found")}</main>;
+  useEffect(() => {
+    if (session) return onResume(() => void session.client.resume()?.catch(() => {}));
+  }, [session]);
+  if (denial === "expired") return <main className="ops-center" role="alert">
+    {t("登录已失效或权限已变更。", "Your session expired or permissions changed.")}
+    <a href={basePath}>{t("重新登录", "Sign in again")}</a>
+  </main>;
+  if (denial === "missing") return <main className="ops-center">404 · {t("页面不存在", "Page not found")}</main>;
   if (!session) return null;
   const themeLabel = theme === "dark" ? t("切换到浅色模式", "Switch to light mode") : t("切换到深色模式", "Switch to dark mode");
   return <div className="ops-shell">
