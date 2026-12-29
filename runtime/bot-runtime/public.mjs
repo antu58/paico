@@ -5,6 +5,15 @@ export const visible=(...frames)=>frames.every(f=>!f?.hidden&&!f?.redacted&&(!f?
 // A CLI id can itself occupy most of a frame.
 const key=id=>typeof id==='string'?hash('sha256',id,'buffer').readBigUInt64LE():id;
 
+// A window edge can cut through a word. Ignore a match confined to
+// part of that word, including any separators on the outside.
+function edgeReplay(head,tail,text){
+  return head.startsWith(text)&&!(/^\P{ID_Continue}*\p{ID_Continue}+$/u.test(text)&&
+                                   /^\p{ID_Continue}/u.test(head.slice(text.length)))||
+         tail.endsWith(text)&&!(/^\p{ID_Continue}+\P{ID_Continue}*$/u.test(text)&&
+                                 /\p{ID_Continue}$/u.test(tail.slice(0,-text.length)));
+}
+
 // Flat replacements have no block ids. Compare a whole omitted passage,
 // never a wire fragment or an arbitrary substring of the private text.
 class Omissions {
@@ -46,8 +55,7 @@ class Omissions {
 
   allows(text){
     this.seal();
-    return !this.spans.some(({head,tail,body})=>tail?
-      head.startsWith(text)||tail.endsWith(text):
+    return !this.spans.some(({head,tail,body})=>tail?edgeReplay(head,tail,text):
       head===text||body&&text.includes(body));
   }
 }

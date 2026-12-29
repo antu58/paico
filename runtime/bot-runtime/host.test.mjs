@@ -418,11 +418,9 @@ test('#1070 Codex visibility across item boundaries',{skip},async t=>{
 });
 
 test('#1070 a short public answer inside a longer private word is not a replay',{skip},t=>{
-  const start=rpc('item/started',{item:{type:'agentMessage',id:'a'}});
   for(const [source,text] of [['BOOK','OK'],['内部预览 2 项','2']]){
     for(const parts of [[source],[...source]]){
-      const hidden=parts.map(delta=>rpc('item/agentMessage/delta',{itemId:'a',delta,hidden:true})).join('');
-      assert.deepEqual(replayCodex(t,start+hidden+answer(text)+terminal()),{type:'finish',text});
+      assert.deepEqual(replayCodex(t,privateDeltas(parts)+answer(text)+terminal()),{type:'finish',text});
     }
   }
 });
@@ -673,30 +671,53 @@ test('#1070 a second public completion is a duplicate across adapters',{skip},t=
   }
 });
 
+const line=row=>JSON.stringify(row)+'\n';
+const startMessage=id=>rpc('item/started',{item:{type:'agentMessage',id}});
+const privateDeltas=parts=>startMessage('a')+parts.map(delta=>rpc('item/agentMessage/delta',{itemId:'a',delta,hidden:true})).join('');
+function flatReplies(parts,text){
+  const claude=(kind,index,fields)=>line({type:'stream_event',event:{type:'content_block_'+kind,index,...fields}});
+  const block=(i,hidden,values)=>claude('start',i,{content_block:{type:'text',text:'',hidden}})+
+    values.map(text=>claude('delta',i,{delta:{type:'text_delta',text}})).join('')+claude('stop',i);
+  const gemini=(content,hidden)=>line({type:'message',role:'assistant',content,delta:true,hidden});
+  return {
+    app:privateDeltas(parts)+answer(text)+terminal(),
+    claude:block(0,true,parts)+block(1,false,[text])+line({type:'result',result:text}),
+    gemini:parts.map(p=>gemini(p,true)).join('')+gemini(text,false)+line({type:'result',status:'success'}),
+  };
+}
+
+test('#1070 short replies across the omission window and wire boundaries',{skip},async t=>{
+  const phrase='Please read the next chapter. ';
+  const sizes={tiny:4,short:4096,edge:131072,long:131073,report:180000,many:540000};
+  for(const [tag,size] of Object.entries(sizes))for(const word of ['BOOK','PAGE']){
+    const note=phrase.repeat(Math.ceil(size/phrase.length)).slice(0,size-word.length)+word;
+    for(const width of size===sizes.edge||size===sizes.report?[size,32,4096]:[size]){
+      const parts=[];
+      for(let i=0;i<size;i+=width)parts.push(note.slice(i,i+width));
+      for(const [mode,rows] of Object.entries(flatReplies(parts,'OK'))){
+        const name=[mode,tag,word].join('_')+(width===size?'':'_'+width);
+        await t.test(name,t=>assert.deepEqual(replayCLI(t,modes[mode])(rows),{type:'finish',text:'OK'}));
+      }
+    }
+  }
+});
+
 test('#1070 the same private text split at different boundaries preserves the answer',{skip},async t=>{
   const text='版本 2 已核对。',marker='never-return';
-  const line=row=>JSON.stringify(row)+'\n';
-  const start=id=>rpc('item/started',{item:{type:'agentMessage',id}});
   const done=(id,text,hidden)=>rpc('item/completed',{item:{type:'agentMessage',id,text,hidden}});
-  const claude=(kind,index,fields)=>line({type:'stream_event',event:{type:'content_block_'+kind,index,...fields}});
   const pi=(kind,contentIndex,fields)=>line({type:'message_update',assistantMessageEvent:{type:'text_'+kind,contentIndex,...fields}});
-  const gemini=(content,hidden)=>line({type:'message',role:'assistant',content,delta:true,hidden});
   const variants={whole:[marker+'。'],split:[marker,'。'],space_whole:[marker+' '],space_split:[marker,' '],different:[marker,'！'],
     space:[' '],punctuation:['。'],unicode:[...'片段🧭。']};
   for(const [name,parts] of Object.entries(variants)){
     const secret=parts.join('');
-    const app=start('a')+parts.map(delta=>rpc('item/agentMessage/delta',{itemId:'a',delta,hidden:true})).join('');
-    const block=(i,hidden,values)=>claude('start',i,{content_block:{type:'text',text:'',hidden}})+
-      values.map(text=>claude('delta',i,{delta:{type:'text_delta',text}})).join('')+claude('stop',i);
+    const {app,claude,gemini}=flatReplies(parts,text);
     const msg={id:'a',role:'assistant',content:[]};
     const steps=(i,hidden,values)=>pi('start',i,{hidden})+values.map(delta=>pi('delta',i,{delta})).join('')+pi('end',i);
     const piRows=line({type:'message_start',message:msg})+steps(0,true,parts)+steps(1,false,[text])+
       line({type:'message_end',message:{...msg,stopReason:'stop',content:[{type:'text',text:secret,hidden:true},{type:'text',text}]}});
     for(const [scenario,rows] of Object.entries({
-      app_same:app+answer(text)+terminal(),
-      app_other:app+done('a',secret,true)+start('b')+done('b',text)+terminal(),
-      claude_block:block(0,true,parts)+block(1,false,[text])+line({type:'result',result:text}),
-      gemini_delta:parts.map(p=>gemini(p,true)).join('')+gemini(text)+line({type:'result',status:'success'}),
+      app_same:app,claude_block:claude,gemini_delta:gemini,
+      app_other:privateDeltas(parts)+done('a',secret,true)+startMessage('b')+done('b',text)+terminal(),
       printpi_block:piRows,rpcpi_block:piRows+line({type:'agent_settled',aborted:false}),
     }))await t.test(scenario+'_'+name,t=>{
       const result=replayCLI(t,modes[scenario.split('_')[0]])(rows);

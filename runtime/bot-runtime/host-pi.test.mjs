@@ -322,6 +322,26 @@ test('discarding one message clears its progress before the next message',async(
   assert.deepEqual(seen,['first','second']);
 });
 
+test('long omissions distinguish an entire edge word from part of it',async()=>{
+  const {maxAnswer,PublicReply}=await import('./public.mjs');
+  const padding=' '.repeat(4*maxAnswer);
+  function check(parts,text,show){
+    const seen=[],reply=new PublicReply(value=>seen.push(value));
+    for(const part of parts)reply.delta(part,false);
+    reply.delta(text,true);
+    assert.deepEqual(seen,show?[text]:[]);
+    assert.equal(reply.complete(text),show?text:undefined);
+  }
+  for(const [before,word,after] of [['BO','OK','AY'],['版本','号','码'],['12','34','56'],['𐐀','A','𐐀']]){
+    check([word,after,padding],word,true);
+    check([padding,before,word],word,true);
+    check([word,padding],word,false);
+    check([padding,word],word,false);
+  }
+  check([' OK','AY',padding],' OK',true);
+  check([padding,'BO','OK.'],'OK.',true);
+});
+
 test('long omissions preserve earlier private runs and the latest one',async()=>{
   const {maxAnswer,PublicReply}=await import('./public.mjs');
   const reply=new PublicReply();
