@@ -89,13 +89,13 @@ internal fun ScheduleScreen(model: AppModel, wide: Boolean) {
                     items(rows, key = { it.id }) { task ->
                         val state = task.availability
                         val english = model.display.english()
-                        val timing = task.frequencyText(english)
-                        val next = if (task.schedule_kind == "interval") scheduleTime(task.next_run_at, task.timezone, english) else null
+                        val timing = task.frequencyText(english, compact = true)
+                        val next = if (task.schedule_kind == "interval") scheduleTime(task.next_run_at, task.timezone, english, compact = true) else null
                         Surface(shape = LinearTokens.md, color = if (task == selected) linear.workspaceSelection else Color.Transparent) {
                             TaskListEntry(task.content, Modifier.fillMaxWidth().testTag("schedule-row-${task.id}"),
                                 open = { focus.clearFocus(); selectedId = task.id },
                                 glyph = { PageGlyph(Page.Schedules, 16.dp, linear.secondary) }) {
-                                Text(if (next == null) timing else "$timing · $next", Modifier.weight(1f), maxLines = 1,
+                                Text(if (next == null) timing else "$timing · $next", Modifier.weight(1f), maxLines = 2,
                                     overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
                                 if (task.running) CircularProgressIndicator(Modifier.size(12.dp), color = linear.running, strokeWidth = 2.dp)
                                 Text(model.t(state.zh, state.en), Modifier.padding(end = 8.dp),

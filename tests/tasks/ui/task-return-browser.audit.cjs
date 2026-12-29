@@ -24,13 +24,21 @@ async function verify(browser, width, height, theme) {
       localStorage.setItem("skiff.theme",theme);
     },theme);
     await page.goto(url);
+    // Exercise the standalone worker card. Link the legacy run by its task activity ID.
+    await page.waitForFunction(()=>localStorage.getItem("skiff.preview.v2"));
+    await page.evaluate(()=>{
+      const key="skiff.preview.v2", seed=JSON.parse(localStorage.getItem(key));
+      delete seed.workers.find(w=>w.worker_id==="worker-stage2").task_id;
+      localStorage.setItem(key,JSON.stringify(seed));
+    });
+    await page.reload();
     await openTasks(page,"zh","tap");
     // UI-05. Schedules and filters have independent navigation and state.
     const menu = find(".task-filter-menu select");
     await menu.selectOption("planned");
     await find(".task-search input").fill("T-006");
     await find(".task-schedules").tap();
-    await page.getByRole("button",{name:"返回任务"}).tap();
+    await find(".tasks-top").getByRole("button",{name:"返回任务"}).tap();
     assert.equal(await menu.inputValue(),"planned");
     assert.equal(await find(".task-search input").inputValue(),"T-006");
     await find(".task-search input").clear();
@@ -121,7 +129,10 @@ async function verify(browser, width, height, theme) {
     await hit(title,undefined,2);
     await find(".task-detail").waitFor();
     await find(".task-detail header .icon-button").last().click();
-    await openTasks(page,"zh","tap");
+    await openTasks(page,"zh","tap",".task-detail");
+    assert.equal(await find(".task-detail .task-code").innerText(),"T-002");
+    await find(".task-detail header .icon-button").last().click();
+    await scroll.waitFor();
     assert.equal(await scroll.evaluate(el=>el.scrollTop),top);
     if (width===320) {
       await page.evaluate(()=>{
@@ -137,9 +148,10 @@ async function verify(browser, width, height, theme) {
       await openTasks(page,"zh","tap");
       await first.waitFor();
       assert.ok(await first.evaluate(el=>{
-        const title=el.querySelector("strong").getBoundingClientRect();
+        const strong=el.querySelector("strong"), title=strong.getBoundingClientRect();
         const code=el.querySelector(".task-code").getBoundingClientRect();
-        return el.scrollWidth<=el.clientWidth && title.height===44 && title.bottom<=code.top && code.bottom<=el.getBoundingClientRect().bottom;
+        return el.scrollWidth<=el.clientWidth && title.height===2*parseFloat(getComputedStyle(strong).lineHeight) &&
+          title.height>=44 && title.bottom<=code.top && code.bottom<=el.getBoundingClientRect().bottom;
       }));
       await first.locator(".structured-task-link").tap();
       await source.tap();

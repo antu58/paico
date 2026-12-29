@@ -70,6 +70,10 @@ async function audit(page, platform, lang, theme, width, height) {
     if(width>=768) {
       const pane=page.locator(".app-shell > .context-sidebar.tasks-page");
       assert.equal((await pane.boundingBox()).width,width<1200?200:264);
+      if(lang==="en" && width<1200){
+        assert.equal(await query.getAttribute("placeholder"),"Search");
+        assert.match(await query.getAttribute("aria-label"),/^Search (code or title|schedules)$/);
+      }
       await page.locator(".main-area > .river-empty").waitFor();
       assert.equal(await pane.locator(".structured-task[aria-current=true], .primary").count(),0);
     }
@@ -165,6 +169,12 @@ async function audit(page, platform, lang, theme, width, height) {
   assert.match(await scheduled("daily").innerText(),/09:00/);
   assert.match(await page.locator(".schedule-quota").innerText(),/1\s*\/\s*20/);
   await shot("schedules");
+  for(const id of ["daily","research","review"]){
+    const when=scheduled(id).locator(".task-meta > :first-child");
+    assert.ok(await when.evaluate(el=>el.clientWidth>0 && el.scrollWidth<=el.clientWidth+1),id+" schedule time clipped");
+    const status=scheduled(id).locator(".schedule-status");
+    assert.ok(await status.isVisible() && (await status.textContent()).trim(),id+" status missing");
+  }
   await open("review");
   assert.match(await detail.innerText(),/单次|Once/);
   assert.equal(await detail.getByRole("switch").count(),0);

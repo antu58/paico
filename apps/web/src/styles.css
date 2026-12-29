@@ -3694,6 +3694,7 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
   .tasks-top.sidebar-head.workspace-page-header { gap:7px; padding-inline:9px; }
   .tasks-top .schedule-quota { font-size:0; gap:0; }
   .tasks-top .schedule-quota strong { font-size:11px; }
+  .workspace-tasks .task-meta .schedule-status { font-size:0; gap:0; }
 }
 @media (max-width:767px) {
   .tasks-top.sidebar-head { gap:10px; }
@@ -4998,7 +4999,7 @@ button.structured-task-link:hover { background:var(--hover); }
 .task-detail .task-mark { margin:0; }
 .task-owner { display:flex; align-items:center; gap:6px; }
 
-.task-detail > h2 { margin:10px 0 8px; font-size:18px; font-weight:600; line-height:1.45; white-space:pre-wrap; }
+.task-detail > h2 { margin:10px 0 8px; font-size:18px; font-weight:600; line-height:1.45; white-space:pre-wrap; text-wrap:balance; }
 .task-detail > p { white-space:pre-wrap; color:var(--ink-muted); margin:16px 0; }
 .task-properties { margin-bottom:22px; gap:16px; flex-wrap:wrap; }
 .task-current { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; color:var(--ink-muted); font-size:13px; }

@@ -318,7 +318,7 @@ export function TaskPane<F extends string>({view,lang,back,timed=false,switchVie
     <div className="workspace-tasks">
       <div className="task-toolbar">
         <div className="task-search">
-          <Search size={15}/><input type="search" aria-label={placeholder} placeholder={placeholder} value={query} onChange={e=>setQuery(e.target.value)}/>
+          <Search size={15}/><input type="search" aria-label={placeholder} placeholder={zh?(filtered?"搜索":placeholder):"Search"} value={query} onChange={e=>setQuery(e.target.value)}/>
           <label className="task-filter-menu" data-status={filter} title={options[filter]}>
             {filtered&&<span>{options[filter]}</span>}<Mark size={14} className="task-mark"/>
             <select aria-label={!timed?(zh?"筛选任务":"Filter tasks"):(zh?"筛选定时任务":"Filter schedules")} value={filter} onChange={e=>setFilter(e.target.value as F)}>
