@@ -176,7 +176,7 @@ internal fun ModelSelection.presentation(options: List<ModelOption>, en: Boolean
 }
 
 @Composable
-internal fun RowScope.ModelValue(title: String, value: ModelPresentation?, fallback: String, chevron: Boolean = true) {
+internal fun RowScope.ModelValue(title: String, value: ModelPresentation?, fallback: String) {
     Text(title, Modifier.padding(end = 8.dp), color = linear.ink, maxLines = 1)
     if (value == null) {
         Text(fallback, Modifier.weight(1f), color = linear.secondary, textAlign = TextAlign.End,
@@ -195,7 +195,7 @@ internal fun RowScope.ModelValue(title: String, value: ModelPresentation?, fallb
                 "bolt" to InlineTextContent(slot) { FastIcon() }
             ))
     }
-    if (chevron) LinearChevronRight()
+    LinearChevronRight()
 }
 
 @Composable
@@ -235,10 +235,6 @@ internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai
                 deviceType = host.deviceType, revision = host.revision, loading = !live, failed = client.failed && !live,
                 effectiveChat = host.effectiveChatModel, effectiveWorker = host.effectiveWorkerModel,
                 selectedEngine = host.defaultWorkerEngine, needsSelection = host.workerSelectionRequired,
-                registrationEngines = host.registrationEngines,
-                register = if (!live || client.failed || client.sync.current == null) null else { choice, name ->
-                    client.registerModel(host, choice, name).also { if (model.hosts === client) model.refreshHosts() }
-                },
                 allowChat = live && host.capabilities.configureChat, allowWorker = live && host.capabilities.configureAgents,
                 save = if (writer == null) null else { worker, choice ->
                     if (client.sync.current?.nodes?.get(host.id) != host || client.failed)
@@ -256,14 +252,10 @@ internal fun ModelDefaults(
     revision: String = "", loading: Boolean = false, failed: Boolean = false,
     allowChat: Boolean = true, allowWorker: Boolean = true,
     effectiveChat: EffectiveModel? = null, effectiveWorker: EffectiveModel? = null,
-    deviceType: String, registrationEngines: List<String> = emptyList(),
+    deviceType: String,
     selectedEngine: String? = null, needsSelection: Boolean = false,
-    register: (suspend (ModelSelection, String) -> ModelOption)? = null,
     save: (suspend (worker: Boolean, value: ModelSelection) -> Unit)? = null
 ) {
-    val canRegister = deviceType == "desktop" && online && allowWorker && !loading && !failed &&
-        registrationEngines.isNotEmpty() && register != null
-    var registration by remember(canRegister) { mutableStateOf(false) }
     ProfileCard {
         if (physical(deviceType)) {
             ModelRow(english, catalog?.forUse(false, deviceType), chat, online, false,
@@ -273,12 +265,8 @@ internal fun ModelDefaults(
         }
         ModelRow(english, catalog?.forUse(true, deviceType), worker, online, true,
             deviceType = deviceType, revision = revision, loading = loading, failed = failed, allowed = allowWorker, effective = effectiveWorker,
-            onRegister = if (canRegister) { { registration = true } } else null,
             selectedEngine = selectedEngine?.takeIf { physical(deviceType) }, needsSelection = needsSelection,
             save = save?.let { { choice -> it(true, requireNotNull(choice)) } })
-    }
-    if (registration && register != null) {
-        RegisterModel(english, catalog.orEmpty(), registrationEngines, revision, deviceType, register) { registration = false }
     }
 }
 
@@ -288,7 +276,6 @@ internal fun ModelRow(
     en: Boolean, catalog: List<ModelOption>?, value: ModelSelection?, online: Boolean, worker: Boolean,
     deviceType: String, effective: EffectiveModel? = null, pai: Boolean = false, default: ModelSelection? = null, inherited: EffectiveModel? = null, revision: String = "",
     loading: Boolean = false, failed: Boolean = false, allowed: Boolean = true,
-    onRegister: (() -> Unit)? = null,
     selectedEngine: String? = null, needsSelection: Boolean = false, workerEnabled: Boolean? = null,
     save: (suspend (ModelSelection?) -> Unit)?
 ) {
@@ -398,9 +385,6 @@ internal fun ModelRow(
                         }
                     }
                 }
-                if (onRegister != null) LinearTextButton(
-                    { open = false; onRegister() }, Modifier.heightIn(min = 48.dp).testTag("model-register"), enabled = !busy
-                ) { Text(t("登记模型", "Register model")) }
                 val hint = blocked ?: when {
                     error != null -> t("保存失败，请重试", "Couldn’t save. Try again.")
                     reset -> resetLabel
@@ -445,7 +429,7 @@ internal fun ModelRow(
 }
 
 @Composable
-internal fun ModelLevels(en: Boolean, active: ModelOption, selected: ModelSelection, enabled: Boolean, change: (ModelSelection) -> Unit) {
+private fun ModelLevels(en: Boolean, active: ModelOption, selected: ModelSelection, enabled: Boolean, change: (ModelSelection) -> Unit) {
     if (active.thinking_levels.isNotEmpty()) ModelField(if (en) "Thinking" else "思考强度", "thinking", selected.thinking, active.thinking_levels,
         levelText(selected.thinking, active.thinking_levels, "off", en), enabled, { thinkingLabel(it, en) }) {
         change(selected.copy(thinking = it))

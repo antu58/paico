@@ -238,7 +238,7 @@ extension HostSetupTests {
             item["supports_worker"] = true
             return item
         }
-        host["capabilities"] = ["configure_agents":true, "register_models":true]
+        host["capabilities"] = ["configure_agents":true, "configure_chat":true]
         host["alias"] = "Studio"
         host["os_version"] = "macOS 26"
         let gib = 1_073_741_824
@@ -291,20 +291,12 @@ extension HostSetupTests {
                     }
                     try await capture("agents", ManageAgentsView(nodeID: "desk"))
                     try await capture("worker", ModelPicker(hosts: hosts, context: worker))
-                    let live = try XCTUnwrap(hosts.current?.nodes["desk"])
-                    let registration = try XCTUnwrap(app.registrationContext(live))
-                    try await capture("registry", ModelRegistrationForm(context: registration,
-                        selection: try XCTUnwrap(chat.initial), name: "飞天橙子"))
-                    let fixed = ModelSelection(provider: "custom", model: "local-basic", engine: "codex")
-                    XCTAssertEqual(Set(try XCTUnwrap(registration.fields(fixed, name: "飞天橙子")).keys), ["engine","model","provider","provider_name"])
-                    try await capture("registry-fixed", ModelRegistrationForm(context: registration, selection: fixed, name: "飞天橙子"))
                     var empty = page
                     var unconfigured = host
                     unconfigured["model_catalog"] = []
                     empty["nodes"] = [unconfigured]
                     app.workspace = try await HostExample.install(empty, on: hosts)
                     let emptyWorker = try XCTUnwrap(hosts.modelContext("desk", .worker))
-                    XCTAssertNotNil(app.registrationContext(for: emptyWorker))
                     try await capture("worker-empty", ModelPicker(hosts: hosts, context: emptyWorker))
                     hosts.modelWriter = nil
                     var cloud = HostExample.page(kind: "cloud")

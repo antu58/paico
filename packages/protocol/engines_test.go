@@ -17,12 +17,9 @@ func TestExternalEngineCapabilities(t *testing.T) {
 }
 
 func TestDeclaredThinking(t *testing.T) {
-	m := ModelOption{Engine: "codex", Provider: "custom", Model: "model", CustomProvider: true,
-		Thinking: "max", ThinkingLevels: []string{"low", "persistent", "future-2", "--unsafe", "a b"}}
+	m := ModelOption{Thinking: "max", ThinkingLevels: []string{"low", "persistent", "future-2", "--unsafe", "a b"}}
 	for _, level := range []string{"", "low", "persistent", "future-2", "max", "unknown", "--unsafe", "a b"} {
-		got := m.Accepts(ModelRegistration{ModelSelection: ModelSelection{
-			Engine: m.Engine, Provider: m.Provider, Model: m.Model, Thinking: level,
-		}})
+		got := m.SupportsThinking(level)
 		if got != slices.Contains([]string{"", "low", "persistent", "future-2"}, level) {
 			t.Errorf("effort %q accepted=%v", level, got)
 		}

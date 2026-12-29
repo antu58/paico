@@ -57,7 +57,6 @@ internal fun JsonObject.rows(key: String): List<JsonObject> =
 private fun String.paiMutation(method: String) = method == "POST" && this == "/api/v1/bots" ||
     (method == "POST" && endsWith("/retry-setup") || method == "DELETE") &&
         matches(Regex("/api/v1/bots/[a-f0-9]{32}(?:/retry-setup)?"))
-private fun String.registersModel(method: String) = method == "PUT" && startsWith("/api/v1/nodes/") && endsWith("/models")
 private fun String.nodeMaintenance() = startsWith("/api/v1/nodes/") &&
     (endsWith("/reset-credits") || endsWith("/reset-credits/consume") || endsWith("/update"))
 
@@ -254,7 +253,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
                 method == "POST" && (path == "/login" || path == "/login/activate" ||
                     path.substringBefore('?') == "/identity-api/api/me/invite-code" ||
                     path.startsWith("/oauth2/providers/")) -> noReplayHttp
-                nodeSecrets || path.registersModel(method) || path.endsWith("/topic-split") || path.endsWith("/topics") || path.paiMutation(method) || path.nodeMaintenance() || path.endsWith("/title/generate") ||
+                nodeSecrets || path.endsWith("/topic-split") || path.endsWith("/topics") || path.paiMutation(method) || path.nodeMaintenance() || path.endsWith("/title/generate") ||
                     method == "PATCH" && headers["Cache-Control"] == "no-store" -> noReplayHttp
                 method in setOf("POST", "PATCH", "DELETE") &&
                     (path == "/api/v1/mcp-servers" || path.startsWith("/api/v1/mcp-servers/")) -> noReplayHttp
@@ -874,7 +873,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
     override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
         val preference = method == "PATCH" && (path == "/api/v1/me/profile" && body?.has("preferred_timezone") == true ||
             path.startsWith("/api/v1/bots/") && body?.has("chat") == true)
-        val hostRequest = AppEdition.isHostRequest(path) || path.registersModel(method) || path.paiMutation(method) || path.startsWith("/api/v1/workspace")
+        val hostRequest = AppEdition.isHostRequest(path) || path.paiMutation(method) || path.startsWith("/api/v1/workspace")
         val defaultModel = method == "PATCH" && path.startsWith("/api/v1/nodes/") &&
             (body?.has("default_chat_model") == true || body?.has("default_worker_model") == true)
         val owner = if (path.nodeMaintenance() || preference || hostRequest || defaultModel || path.endsWith("/workspace-action")) ownerGeneration else null
@@ -906,7 +905,6 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             val reply = http.send(path, method, body?.toString(), headers)
             if (login != null && !login.pending) throw CancellationException()
             if (path.substringBefore('?').endsWith("/topics")) check(reply.status == if (method == "POST") 201 else 200)
-            if (path.registersModel(method)) check(reply.status == 200)
             if (path.endsWith("/topic-split") || path.endsWith("/topic")) check(reply.status == 200)
             if (path.endsWith("/title/generate") || path.endsWith("/state") && body?.has("title") == true) check(reply.status == 200)
             if (path.endsWith("/chat") && body?.has("canvas_states") == true) check(reply.status == 202)

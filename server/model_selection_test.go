@@ -27,40 +27,19 @@ func TestHostModelChannel(t *testing.T) {
 	p.PopulateModels()
 	probes := []protocol.AgentProbeStatus{p}
 	ws := f.connect("desk", true, nil, nil, &probes)
-	f.connect("old", false, nil, nil, &probes)
 	row := func() map[string]any {
 		return platformObject(t, f.call(f.p.Subject, "GET", "/nodes/desk", "getNode", ""))
 	}
-	if row()["capabilities"].(map[string]any)["register_models"] != true {
-		t.Fatal("missing capability")
-	}
-	put := func(node, body string) *httptest.ResponseRecorder {
-		return f.call(f.p.Subject, "PUT", "/nodes/"+node+"/models", "registerNodeModel", body)
-	}
-	const body = `{"engine":"codex","provider":"channel-7","model":"same","provider_name":"飞天橙子","speed":"fast"}`
-	assertProbeHTTP(t, put("old", body), 409, "HOST_MODEL_UNSUPPORTED")
-	assertProbeHTTP(t, put("other", body), 404, "HOST_NOT_FOUND")
-	exec(t.Context(), f.a.db, "UPDATE agent_nodes SET supports_agents=false WHERE id='desk'")
-	assertProbeHTTP(t, put("desk", body), 403, "HOST_FORBIDDEN")
-	exec(t.Context(), f.a.db, "UPDATE agent_nodes SET supports_agents=true WHERE id='desk'")
-	for _, bad := range []string{"null", "{", strings.Replace(body, "provider_name", "provider_label", 1), strings.Replace(body, "飞天橙子", "bad/name", 1), strings.Replace(body, "飞天橙子", strings.Repeat("名", 61), 1), strings.Replace(body, `"fast"`, "null", 1)} {
-		assertProbeHTTP(t, put("desk", bad), 400, "INVALID_INPUT")
-	}
 	ch := make(chan *httptest.ResponseRecorder, 1)
-	go func() { ch <- put("desk", body) }()
+	go func() { ch <- f.call(f.p.Subject, "POST", "/nodes/desk/probe-agents", "probeNodeAgents", "") }()
 	m := readAgentProbeFrame(t, ws)
-	if m.Type != protocol.ProbeAgentsRequest || !strings.Contains(string(m.Payload), "飞天橙子") {
-		t.Fatal("not rescanned")
+	if m.Type != protocol.ProbeAgentsRequest || len(m.Payload) != 0 {
+		t.Fatal("expected read-only rescan")
 	}
 	p.Models[0].ProviderLabel = "飞天橙子"
 	p.Models[0].Speed = "fast"
 	must(ws.WriteJSON(protocol.Message{Type: protocol.ProbeAgentsResult, RequestID: m.RequestID, DetectedEngines: &[]string{"codex"}, AgentProbes: &probes}))
-	w := <-ch
-	assertProbeHTTP(t, w, 200, "")
-	opt := platformObject(t, w)
-	if opt["provider_label"] != "飞天橙子" || opt["thinking"] != "high" || opt["speed"] != "fast" {
-		t.Fatal(opt)
-	}
+	assertProbeHTTP(t, <-ch, 200, "")
 	r := row()
 	page := platformObject(t, f.call(f.p.Subject, "GET", "/workspace", "workspaceSnapshot", ""))
 	found := false

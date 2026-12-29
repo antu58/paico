@@ -681,7 +681,7 @@ struct NodeDetail: View {
                     }
 
                     if !node.workPaused, let host, host.host_attached, host.owned == true, !node.isCloud,
-                       host.hasModelSettings || host.effective_chat_model != nil || host.effective_worker_model != nil || (host.device_type == "desktop" && state.registrationContext(host) != nil) {
+                       host.hasModelSettings || host.effective_chat_model != nil || host.effective_worker_model != nil {
                         DeviceModelDefaults(host: host)
                     }
 

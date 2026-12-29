@@ -297,7 +297,7 @@ func TestHostManagedAdmission(t *testing.T) {
 	must(f.a.db.QueryRow("SELECT id FROM node_agents WHERE node_id=$1", node).Scan(&agent))
 	for _, tc := range []struct{ method, path, op, body string }{
 		{"GET", "/cli/codex", "getNodeCLI", ""}, {"POST", "/cli/codex", "manageNodeCLI", `{"action":"install"}`},
-		{"PUT", "/models", "registerNodeModel", "{}"}, {"POST", "/probe-agents", "probeNodeAgents", "{}"}, {"POST", "/agents", "createNodeAgent", `{"engine":"codex"}`},
+		{"POST", "/probe-agents", "probeNodeAgents", "{}"}, {"POST", "/agents", "createNodeAgent", `{"engine":"codex"}`},
 		{"PATCH", "/agents/" + agent, "updateNodeAgent", `{"enabled":false}`}, {"DELETE", "/agents/" + agent, "deleteNodeAgent", ""},
 		{"PATCH", "", "updateNode", `{"default_worker_engine":""}`},
 	} {

@@ -1,6 +1,5 @@
 import { ServiceMark, agentModelMark } from "./ServiceMark";
 import { HostModels } from "./ModelPicker";
-import { canRegisterModels } from "../api/hostCommands";
 import { AgentHelp } from "./AgentHelp";
 import { SkillCacheSetting } from "./SkillCacheSetting";
 import { FolderPermissionsSetting } from "./FolderPermissionsSetting";
@@ -176,7 +175,7 @@ function DeviceDetail({
               action={storageAction}/>}
           {writable && <FolderPermissionsSetting lang={lang}/>}
           {!paused && <>
-          {(modelDefaults || device.effective_chat_model || device.effective_worker_model || (device.device_type==="desktop" && canRegisterModels(device))) && <HostModels node={device} lang={lang} pending={pending}/>}
+          {(modelDefaults || device.effective_chat_model || device.effective_worker_model) && <HostModels node={device} lang={lang} pending={pending}/>}
               {!manageable ? <AgentSummary device={device} lang={lang}/> : node.supports_agents !== false && <Section title={t("智能体", "Agents")} action={<>
                 <AgentHelp key={node.node_id} lang={lang}/>
                 {canAdd && <button disabled={unavailable} type="button" className="icon-button node-add-agent" title={manageLabel}

@@ -8,7 +8,6 @@ import {RefreshHostContext} from "./HostRoute";
 import type {Lang} from "../preferences";
 import {Toggle} from "./ui";
 import {Modal} from "./overlays";
-import {canRegisterModels,validModelId,validProviderName} from "../api/hostCommands";
 import {engineMark,modelBrand,ServiceMark} from "./ServiceMark";
 import "./model-picker.css";
 
@@ -28,7 +27,6 @@ export const ModelWriters = createContext<{
 
 type Common = Pick<Device,"default_chat_model"|"model_catalog"|"online"> & {device_type?:string; managed_models?:boolean; lang:Lang; scope:string; pending?:boolean; host_revision?:string|null};
 type DeviceProps = Common & Pick<Device,"default_worker_model"> & {
-  registration?:Registration;
   capabilities?:Device["capabilities"];
   effective_chat_model?:EffectiveModel;
   // Explicit null means the saved source no longer resolves, even if its name was reused.
@@ -78,19 +76,17 @@ export function HostModels({node,bot,lang,pending}:{node:Device;bot?:Pai;lang:La
       effective={bot.effective_chat_model ?? (inherits ? node.effective_chat_model : undefined)}
       onSave={writer} onReset={chat && writer ? signal=>writer(null,signal) : undefined}/>;
   }
-  const registration = node.device_type==="desktop" && canRegisterModels(node) && refresh && api.hostCommands?.registerModel && node.agents.some(a=>a.enabled)
-    ? {node,refresh} : undefined;
-  return <DeviceModels {...node} scope={scope} lang={lang} pending={pending} registration={registration} onSave={canEdit ? writers?.device?.(node) : undefined}/>;
+  return <DeviceModels {...node} scope={scope} lang={lang} pending={pending} onSave={canEdit ? writers?.device?.(node) : undefined}/>;
 }
 
-export function DeviceModels({onSave,onResetWorker,default_worker_model,default_worker_engine,worker_selection_required,capabilities,registration,...props}:DeviceProps) {
+export function DeviceModels({onSave,onResetWorker,default_worker_model,default_worker_engine,worker_selection_required,capabilities,...props}:DeviceProps) {
   const cloud=props.device_type==="cloud";
   const chat=onSave && (!capabilities || capabilities.configure_chat);
   const worker=onSave && (!capabilities || (cloud ? capabilities.configure_chat : capabilities.configure_agents));
   return <div className="device-models">
     {!cloud && <ModelRow {...props} target="chat" value={props.default_chat_model} effective={props.effective_chat_model}
       onSave={chat ? (value,signal)=>onSave("chat",value,signal) : undefined}/>}
-    <ModelRow {...props} target="worker" registration={registration} value={default_worker_model} effective={props.effective_worker_model}
+    <ModelRow {...props} target="worker" value={default_worker_model} effective={props.effective_worker_model}
       selectedEngine={cloud ? null : default_worker_engine} needsSelection={worker_selection_required}
       onReset={worker && default_worker_model ? onResetWorker : undefined}
       onSave={worker ? (value,signal)=>onSave("worker",value,signal) : undefined}/>
@@ -98,7 +94,6 @@ export function DeviceModels({onSave,onResetWorker,default_worker_model,default_
 }
 
 type RowProps = Common & {
-  registration?:Registration;
   target:Target|"pai";
   effective?:EffectiveModel|null;
   value?:ModelSelection|null;
@@ -112,7 +107,6 @@ function agentName(id:string|undefined,lang:Lang) {
   return id && Object.hasOwn(deviceEngineNames,id) ? deviceEngineNames[id as keyof typeof deviceEngineNames] :
     id || (lang==="zh"?"未知":"Unknown");
 }
-const source=(m:Pick<ModelSelection,"engine"|"provider">)=>JSON.stringify([m.engine,m.provider]);
 function option(value:ModelSelection,options:ModelOption[]) {
   return options.find(o=>o.provider===value.provider && o.engine===value.engine && o.model===value.model);
 }
@@ -172,10 +166,9 @@ function ModelRow(props:RowProps) {
     : engine ? [agentName(engine,lang),model_catalog && !options.some(m=>m.engine===engine) && unavailable].filter(Boolean).join(" · ")
     : props.needsSelection ? (zh?"请选择":"Choose")
     : pai && model_catalog && !options.length ? (zh?"没有可用模型":"No models available") : (zh?"未设置":"Not set");
-  const [open,setOpen]=useState<{scope:string;version:string;register?:boolean}>();
+  const [open,setOpen]=useState<{scope:string;version:string}>();
   const version=JSON.stringify([props.host_revision,value,initial,props.effective===null,engine,props.needsSelection,model_catalog]);
   useLayoutEffect(()=>setOpen(undefined),[scope]);
-  useLayoutEffect(()=>{if(open?.register && !props.registration)setOpen(undefined);},[open,props.registration]);
 
   return <>
     <button type="button" className="model-row" aria-haspopup="dialog" title={shown} aria-label={title+": "+shown}
@@ -184,17 +177,13 @@ function ModelRow(props:RowProps) {
       {initial && parts ? <ModelValue value={initial} parts={parts} item={item} unavailable={missing ? unavailable : undefined}/> : <span>{shown}</span>}
       <ChevronRight size={15} aria-hidden/>
     </button>
-    {open?.scope===scope && (open.register ? props.registration &&
-      <RegisterEditor {...props.registration} lang={lang} pending={props.pending} title={channelTitle(lang)} close={()=>setOpen(undefined)}/> :
-      <ModelEditor {...props} onRegister={props.registration && (()=>setOpen({...open,register:true}))}
-        physical={physical} conflict={open.version!==version} options={options} title={title} value={props.effective===null ? undefined : initial} close={()=>setOpen(undefined)}/>)}
+    {open?.scope===scope && <ModelEditor {...props} physical={physical} conflict={open.version!==version}
+      options={options} title={title} value={props.effective===null ? undefined : initial} close={()=>setOpen(undefined)}/>}
   </>;
 }
 
-const channelTitle=(lang:Lang)=>lang==="zh"?"添加或重命名模型渠道":"Add or rename a model channel";
-
-function ModelEditor({onRegister,target,effective,physical,lang,online,conflict,pending:checking,title,options,model_catalog,value,close,onSave,onReset}:RowProps & {
-  onRegister?:()=>void;physical:boolean;conflict:boolean;options:ModelOption[];title:string;close:()=>void;
+function ModelEditor({target,effective,physical,lang,online,conflict,pending:checking,title,options,model_catalog,value,close,onSave,onReset}:RowProps & {
+  physical:boolean;conflict:boolean;options:ModelOption[];title:string;close:()=>void;
 }) {
   const zh=lang==="zh";
   const [reset,setReset]=useState(false);
@@ -299,8 +288,6 @@ function ModelEditor({onRegister,target,effective,physical,lang,online,conflict,
       {onReset && <button type="button" className="text-button model-reset" disabled={conflict || checking}
         onClick={()=>{fail("");setReset(!reset);}}>{reset ? (zh?"保留当前选择":"Keep current choice") : resetLabel}</button>}
     </fieldset>
-    {onRegister && <button type="button" className="text-button model-register" disabled={busy || checking || conflict}
-      onClick={onRegister}>{channelTitle(lang)}</button>}
   </Modal>;
 }
 
@@ -329,113 +316,4 @@ function Levels({lang,model,draft,select}:{lang:Lang;model:ModelOption;draft:Mod
       </span>
     </label>;
   });
-}
-
-const registrationErrors:Record<string,[string,string]>={
-  HOST_MODEL_UNSUPPORTED:["这台电脑暂不支持登记模型","This computer doesn’t support model registration"],
-  HOST_MODEL_UNAVAILABLE:["渠道、模型或档位不可用","Channel, model or level unavailable"],
-  HOST_FORBIDDEN:["没有登记权限","You don’t have permission to register models"],
-  HOST_NOT_FOUND:["找不到这台电脑","Computer not found"],
-  HOST_MANAGED:["托管设备不支持登记","Managed devices don’t support registration"],
-  PAI_HOST_OFFLINE:["电脑已离线","Computer offline"],
-  INVALID_INPUT:["请检查渠道名称、来源键和模型 ID","Check the channel name, provider key and model ID"],
-};
-
-type Registration = {node:Device;refresh:()=>Promise<void>};
-
-function RegisterEditor({node,lang,pending,refresh,title,close}:{
-  node:Device;lang:Lang;pending?:boolean;refresh:()=>Promise<void>;title:string;close:()=>void;
-}) {
-  const zh=lang==="zh";
-  const [original]=useState(node);
-  const [receipt,confirm]=useState<ModelOption>();
-  const [choice,choose]=useState("");
-  const [draft,set]=useState<ModelSelection>({provider:"",model:""});
-  const [name,rename]=useState("");
-  const [error,fail]=useState("");
-  const [busy,saving]=useState(false);
-  const request=useRef<AbortController|null>(null);
-  useLayoutEffect(()=>()=>request.current?.abort(),[]);
-  const agents=node.agents.filter(a=>a.enabled);
-  const catalog=node.model_catalog ?? [];
-  const channels=new Map(catalog.filter(m=>m.engine===draft.engine && m.custom_provider)
-    .map(m=>[m.provider,m.provider_label || m.provider]));
-  const registered=!!draft.engine && agents.some(a=>a.engine===draft.engine) && (!choice || channels.has(choice));
-  const models=catalog.filter(m=>source(m)===source(draft));
-  const item=option(draft,models);
-  const blocked=models.some(m=>!m.custom_provider);
-  const stale=node.host_revision!==original.host_revision || JSON.stringify(node.model_catalog)!==JSON.stringify(original.model_catalog);
-  const disabled=busy || pending || stale || !registered || blocked || !validProviderName(name) ||
-    !validModelId(draft.provider) || draft.provider.includes("/") || !validModelId(draft.model) ||
-    !!item && !matchesOption(draft,item);
-  function edit(engine:string,provider:string,model:string) {
-    const value={engine,provider,model},m=option(value,catalog);
-    set({...value,...(m?.thinking && m.thinking_levels.includes(m.thinking) && {thinking:m.thinking}),
-      ...(m?.speed_levels.includes("fast") && {speed:"standard"})});
-  }
-  if(receipt) {
-    const parts=modelParts(receipt,lang,receipt);
-    return <Modal title={zh?"已登记":"Registered"} close={close} closeLabel={zh?"关闭":"Close"}>
-      <div title={Object.values(parts).filter(Boolean).join(" · ")}>
-        <ModelValue value={receipt} parts={parts} item={receipt}/>
-      </div>
-    </Modal>;
-  }
-  return <Modal title={title} close={close} closeLabel={zh?"关闭":"Close"} dismissible={!busy}
-    onSubmit={async event=>{
-      event.preventDefault();
-      if(disabled || request.current || !api.hostCommands)return;
-      const controller=new AbortController();
-      request.current=controller;
-      fail("");
-      saving(true);
-      try {
-        const saved=await api.hostCommands.registerModel(node,{...draft,provider_name:name.trim()},controller.signal);
-        if(!controller.signal.aborted)await refresh();
-        if(!controller.signal.aborted)confirm(saved);
-      } catch(e) {
-        if(controller.signal.aborted)return;
-        const code=(e as {code?:string})?.code;
-        fail(code && Object.hasOwn(registrationErrors,code) ? registrationErrors[code][zh?0:1] :
-          zh?"未能确认登记，请重试。":"Couldn’t confirm registration. Try again.");
-        request.current=null;
-        saving(false);
-      }
-    }} footer={<button className="primary" type="submit" disabled={disabled}>{busy ? (zh?"保存中…":"Saving…") : (zh?"保存":"Save")}</button>}>
-    <fieldset className="host-creation model-fields" disabled={busy || stale} onChange={()=>fail("")}>
-      <label>{zh?"智能体":"Agent"}
-        <select className="brand-select" value={draft.engine ?? ""} data-mark={engineMark(draft.engine)}
-          onChange={e=>{choose("");rename("");edit(e.target.value,"","");}}>
-          <option disabled value="">{zh?"请选择":"Choose"}</option>
-          {agents.map(({engine})=><option key={engine} value={engine} data-mark={engineMark(engine)}>{agentName(engine,lang)}</option>)}
-        </select>
-      </label>
-      {draft.engine && <>
-        <label>{zh?"来源":"Source"}
-          <select value={choice} onChange={e=>{
-            choose(e.target.value);
-            rename(channels.get(e.target.value) ?? "");
-            edit(draft.engine!,e.target.value,"");
-          }}>
-            <option value="">{zh?"新渠道":"New channel"}</option>
-            {[...channels].map(([key,name])=><option key={key} value={key}>{name}</option>)}
-          </select>
-        </label>
-        {!choice && <label>{zh?"来源键":"Provider key"}
-          <input name="provider" autoComplete="off" value={draft.provider} onChange={e=>edit(draft.engine!,e.target.value,"")}/>
-        </label>}
-        <label>{zh?"渠道名称":"Channel name"}
-          <input name="provider_name" autoComplete="off" value={name} onChange={e=>rename(e.target.value)}/>
-        </label>
-        <label>{zh?"模型 ID":"Model ID"}
-          <input name="model" autoComplete="off" value={draft.model} list="channel-models" onChange={e=>edit(draft.engine!,draft.provider,e.target.value)}/>
-          <datalist id="channel-models">{models.map(m=><option key={m.model} value={m.model}>{m.model_label}</option>)}</datalist>
-        </label>
-        {!blocked && item && <div className="registration-levels"><Levels lang={lang} model={item} draft={draft} select={set}/></div>}
-      </>}
-      {!busy && stale ? <p role="alert">{zh?"设置已变化，请重新打开。":"Settings changed. Reopen to review."}</p> :
-        blocked ? <p role="alert">{zh?"此渠道不可修改":"This channel can’t be edited"}</p> :
-        error && <p role="alert">{error}</p>}
-    </fieldset>
-  </Modal>;
 }

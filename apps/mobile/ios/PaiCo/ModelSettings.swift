@@ -146,7 +146,6 @@ struct ModelOption: Decodable, Hashable {
     var custom_provider: Bool?
     var thinking, speed: String?
 
-    var source: ModelSelection { ModelSelection(provider: provider, model: "", engine: engine) }
     var value: ModelSelection { ModelSelection(provider: provider, model: model, engine: engine) }
     var initial: ModelSelection { ModelSelection(provider: provider, model: model, thinking: thinking.flatMap { thinking_levels.contains($0) ? $0 : nil }, speed: speed_levels.isEmpty ? nil : "standard", engine: engine) }
     var brand: String? { custom_provider == true ? nil : value.brand }
@@ -503,17 +502,7 @@ struct ModelSettingRow: View {
     }
 }
 
-extension AppState {
-    func registrationContext(for picker: ModelContext) -> ModelRegistration? {
-        guard picker.target == .worker, let hosts, hosts.revalidated(picker) != nil,
-              let host = hosts.current?.nodes[picker.nodeID], host.device_type == "desktop" else { return nil }
-        return registrationContext(host)
-    }
-}
-
 struct ModelPicker: View {
-    @EnvironmentObject private var state: AppState
-    @State private var registration: ModelRegistration?
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
     let hosts: HostWorkspace
@@ -582,15 +571,6 @@ struct ModelPicker: View {
             if failure != nil && status == nil {
                 Text(p.text("保存失败，请重试。", "Couldn’t save. Try again.")).foregroundStyle(SkiffTheme.danger)
             }
-            if let current = state.registrationContext(for: context) {
-                Button { registration = current } label: {
-                    Label(p.text("添加或编辑模型", "Add or edit model"), systemImage: "plus")
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
-            }
-        }
-        .sheet(isPresented: Binding(get: { registration != nil }, set: { if !$0 { registration = nil } })) {
-            if let registration { ModelRegistrationForm(context: registration) }
         }
         .disabled(saving)
         .navigationTitle(context.target.title(p))
@@ -714,145 +694,6 @@ struct ModelPicker: View {
                 default: failure = .invalidResponse
                 }
             }
-        }
-    }
-}
-
-struct ModelRegistrationForm: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    @Environment(\.dismiss) private var dismiss
-    let context: ModelRegistration
-    @State var selection = ModelSelection(provider: "", model: "")
-    @State var name = ""
-    @State private var manual = false
-    @State private var saving = false
-    @State private var failure: SkiffError?
-
-    private var options: [ModelOption] {
-        context.catalog.filter { $0.engine == selection.engine && $0.provider == selection.provider }
-    }
-
-    private var channels: [ModelOption] {
-        var seen = Set<ModelSelection>()
-        return context.catalog.filter { $0.engine == selection.engine && seen.insert($0.source).inserted }
-    }
-
-    private var active: Bool { state.registrationContext(context.host) == context }
-
-    var body: some View {
-        Form {
-            Section {
-                Menu {
-                    ForEach(context.engines, id: \.self) { id in
-                        Button {
-                            if id != selection.engine {
-                                selection = ModelSelection(provider: "", model: "", engine: id)
-                                manual = true
-                                name = ""
-                                failure = nil
-                            }
-                        } label: { Label { Text(agentName(id)) } icon: { ServiceMark.agent(id) } }
-                    }
-                } label: {
-                    LabeledContent(p.text("智能体", "Agent")) {
-                        if let engine = selection.engine {
-                            HStack { ServiceMark.agentIcon(engine); Text(agentName(engine)) }
-                        } else { Text(p.text("选择", "Choose")) }
-                    }.frame(minHeight: 44)
-                }
-                if let engine = selection.engine {
-                    Menu {
-                        ForEach(channels, id: \.source) { channel in
-                            source(engine, channel.providerName ?? channel.provider, channel)
-                        }
-                        source(engine, p.text("新渠道", "New channel"), nil)
-                    } label: {
-                        LabeledContent(p.text("来源", "Source"), value: manual ? p.text("新渠道", "New channel") : options.first?.providerName ?? selection.provider)
-                    }
-                    if manual {
-                        field(p.text("渠道键", "Provider key"), Binding(get: { selection.provider }, set: {
-                            selection = ModelSelection(provider: $0, model: "", engine: engine)
-                        }))
-                    }
-                    field(p.text("渠道名称", "Channel name"), $name)
-                    HStack {
-                        field(p.text("模型 ID", "Model ID"), Binding(get: { selection.model }, set: {
-                            let id = $0
-                            selection = options.first { $0.model == id }?.initial ?? ModelSelection(provider: selection.provider, model: id, engine: engine)
-                        }))
-                        if !options.isEmpty {
-                            Menu {
-                                ForEach(options, id: \.model) { item in
-                                    Button(item.name) { selection = item.initial }
-                                }
-                            } label: {
-                                Image(systemName: "chevron.up.chevron.down").frame(width: 44, height: 44)
-                            }.accessibilityLabel(p.text("选择模型", "Choose model"))
-                        }
-                    }
-                    if let option = options.first(where: { $0.model == selection.model }) {
-                        if !option.thinking_levels.isEmpty {
-                            Picker(p.text("思考强度", "Thinking"), selection: $selection.thinking) {
-                                Text(p.text("选择", "Choose")).tag(String?.none).disabled(true)
-                                ForEach(option.thinking_levels, id: \.self) { key in
-                                    Text(p.thinking(key)).tag(Optional(key))
-                                }
-                            }
-                        }
-                        if option.speed_levels.contains("fast") {
-                            Toggle(p.text("快速模式", "Fast mode"), isOn: Binding(get: { selection.speed == "fast" },
-                                set: { selection.speed = $0 ? "fast" : "standard" }))
-                            speedNotice(p)
-                        }
-                    }
-                }
-            }.textInputAutocapitalization(.never).autocorrectionDisabled()
-            if !saving && !active {
-                Text(p.text("设置已变化，请重新打开。", "Settings changed. Reopen to continue."))
-            } else if let failure { Text(ModelRegistration.message(failure, p)).foregroundStyle(SkiffTheme.danger) }
-        }
-        .disabled(saving || !active)
-        .navigationTitle(p.text("添加或编辑模型", "Add or edit model"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { SkiffSheetButton(.cancel) { dismiss() }.disabled(saving) }
-            ToolbarItem(placement: .confirmationAction) {
-                SkiffSheetButton(.confirm(p.text("保存", "Save")), busy: saving, action: save)
-                    .disabled(saving || !active || context.fields(selection, name: name) == nil)
-            }
-        }
-        .interactiveDismissDisabled(saving)
-        .skiffSheetNavigation()
-    }
-
-    private func field(_ title: String, _ value: Binding<String>) -> some View {
-        LabeledContent(title) {
-            TextField("", text: value).multilineTextAlignment(.trailing).accessibilityLabel(title)
-        }.frame(minHeight: 44)
-    }
-
-    private func source(_ id: String, _ title: String, _ item: ModelOption?) -> some View {
-        Button {
-            manual = item == nil
-            selection = item?.source ?? ModelSelection(provider: "", model: "", engine: id)
-            name = item == nil ? "" : title
-            failure = nil
-        } label: {
-            Text(title)
-        }
-    }
-
-    private func save() {
-        guard !saving && active else { return }
-        failure = nil
-        saving = true
-        Task {
-            do {
-                let item = try await state.registerModel(selection, name: name, in: context)
-                name = item.provider_label
-                dismiss()
-            } catch { saving = false; failure = error as? SkiffError ?? .invalidResponse }
         }
     }
 }

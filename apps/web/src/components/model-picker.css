@@ -18,11 +18,8 @@
 .model-fast { color:#ffbf00; }
 .model-fields { margin:0; min-width:0; }
 .model-fields label { display:block; margin-block:6px; }
-.model-fields :is(input,select) { margin-top:5px; }
-.model-fields select { display:block; overflow-wrap:anywhere; }
+.model-fields select { display:block; margin-top:5px; overflow-wrap:anywhere; }
 .model-fields p { color:var(--muted); }
 .level-field { display:block; position:relative; margin-top:5px; }
 .level-field select { margin-top:0; }
-.model-register, .model-reset { min-height:44px; }
-.registration-levels { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10em),1fr)); gap:0 12px; }
-.registration-levels > * { min-width:0; }
+.model-reset { min-height:44px; }

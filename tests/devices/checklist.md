@@ -15,7 +15,7 @@
 - [自动] `TestDeviceThinkingCatalog` 从设备目录核对可选档位。默认 medium 时单次派工 max，缺档明确拒绝，两种情况均不改变默认。
 - [自动] `TestWorkerPermissionBoundary`、`TestResolvedPermissionRetry`、`TestZeroExitRequiresValidCompletion`：临时目录失败后换命令成功、受保护路径失败但任务成功、重试后另因失败、未重试但终帧明确另因失败均不得残留 `approval_required`；仅仍阻塞任务的本机受保护目录拒绝才提示 macOS 文件夹授权。临时目录、只读文件系统、其他用户和系统路径不弹卡，持续拒绝仍可重试或取消。
 - [自动] `TestDeviceWorkOwner` 覆盖 desktop、server 新旧注册默认接单，只有设备主人通过交互客户端可改，云电脑和手机无字段且拒改。其他账号、派派、设备、个人令牌、内部工具均不能切换，动作目录不提供开关。
-- [自动] `HostWorkspaceTests/testApplicationResources`、`AppEditionTest` 分别验证两个移动端的独立应用入口。公开入口原样读取工作台，空注册不授予能力。验证账号切换、详情撤权和旧快照失效，应用包可加载 三套分层动作与八组独立饰品，深浅色沿用画布和选中语义色。`ModelSettingsTests/testModelRegistration` 还要核验中英文报错只描述设备限制。原生系统标签栏只保留可见名称时，手机仍能进入「我的」和账号中心。
+- [自动] `HostWorkspaceTests/testApplicationResources`、`AppEditionTest` 分别验证两个移动端的独立应用入口。公开入口原样读取工作台，空注册不授予能力。验证账号切换、详情撤权和旧快照失效，应用包可加载 三套分层动作与八组独立饰品，深浅色沿用画布和选中语义色。原生系统标签栏只保留可见名称时，手机仍能进入「我的」和账号中心。
 - [自动] `TestGitHubDeviceFlow`、`TestGitHubManagedToolbox` 与收件回读用例覆盖设备工具登录、取消、禁用、同名冲突和单链接文件校验。宿主独立指定工具及文件边界，不能因复用传输而取得设备权限。
 - [自动] `TestDeviceWorkPause`、`TestDeviceWorkFiles`、`TestDeviceWorkServerHost` 验证暂停不掉线，重连和心跳不恢复接单，派工、文件预览和双向传输、终端、设备工具、宿主操作被拒，派派收到带设备名、恢复办法的 device_paused。主人恢复后原连接可继续使用。暂停前后均不能通过旧接口读写记忆。
 - [自动] `TestNodeAgentWorkerDefaults` 暂停前签发的执行卡在暂停时提交即失效，恢复后重放也不派工。带单次模型覆盖的请求同样拒绝，恢复后原默认选择不变。
@@ -29,7 +29,7 @@
 - [自动] `TestWorkerDecisionConversationLifecycle`、`TestReauditWorkerReconcile`、`TestDispatchTaskOfflineResumeCancel`：设备离线时原卡答复入队可取消，未开始不显示执行中，ACK 不等于开跑；重连按原命令对账，已开始断线、已确认或已开工但 ACK 丢失后持续缺报仍可回收，不重复派工。
 - [自动] `TestHostDispatchRoute`：多设备无偏好泛指 device 返回 select_node、仅候选 node_id 和名称，不建单或猜设备；精确 ID 和别名可派发，错名与缺原生能力分别报 permission_denied 和 device_update_required，诊断不含设备名和参数。
 - [自动] `TestHostManagedModelSelection` 与 `TestManagedCatalogEvents` 用真实连接核对托管宿主忽略遗留实体机执行模型、引擎与重选标记，平台默认预览和派发一致，托管目录变更只通知一次、无变化心跳不重写，云端来源停用后拒绝新任务、同名换源的旧卡过期、实际派工不接受客户端覆盖，派派对话覆盖和平台默认只记录本次有效值。远程重试回执必须匹配原决定编号，缺失编号不得结算。命令即使已确认送达，旧结果也不能结算，当前编号的空白成功结果必须记为失败。
-- [自动] `TestHostV1Frames`、`TestModelChannel`、`TestHostModelChannel`、`TestHostManagedModelSelection`：旧注册帧缺省字段原样往返；真实渠道名与稳定 ID 经重探测、登记、改名、节点与派派读回后保持一致；按引擎、渠道、模型隔离档位。拒绝伪造来源、标签越界、跨渠道档位与未经托管宿主确认的选择，不回显凭据。
+- [自动] `TestHostV1Frames`、`TestModelChannel`、`TestHostModelChannel`、`TestHostManagedModelSelection`：旧注册帧缺省字段原样往返；真实渠道名与稳定 ID 经重探测、节点与派派读回后保持一致；按引擎、渠道、模型隔离档位。拒绝伪造来源、标签越界、跨渠道档位与未经托管宿主确认的选择，不回显凭据。
 - [自动] #1015 `TestWorkerPrivateInput`、`TestSealedWorkerRules`、`TestWorkerWorkspacesDir`、`TestSessionCacheWorkerTemp`、`managed-agent.test.cjs` 和 `pi-worker.test.mjs`：桌面保留节点覆盖，Pi 模型和原生 shell 分别收到规则与根目录；实体执行按系统用户家目录或显式根注入 `PAICO_WORKSPACES_DIR`，不随托管 HOME 或会话临时目录切换。临时 Git 工作树只放在 `<根>/<repo>/<name>`，不得散落在主仓旁；清会话后工作树仍可用。
 - [自动] `TestWorkerPrivateInput`：八种本机引擎及保留适配器通过 stdin 仅收到设备记忆目录和只读说明引用，执行中能读回含引号、换行、前导短横线的超 40 KiB 原文；进程参数不含敏感片段。首跑、续跑保留沙箱和会话绑定。
 - [自动] `TestWorkerUsage`、`TestWorkerSteerUsage`、`TestWorkerLifecycleHeartbeat`：仅累计 Pi 助手结束和 OpenCode 步骤结束，Qwen、Kimi 只认有效原生统计，Codex 多次追加累计量只上报差额；未启用或非当前作业不收帧。
@@ -74,7 +74,7 @@
 - [自动] `TestP2PTransferEndToEnd`：真实接收端注册后，传输完成通知的目标与标题使用本次登记的设备名；macOS 系统名覆盖配置名时仍须核对进度、完成和保存路径。
 - [自动] `TestMacComputerName`、`apps/desktop/test/os-version.test.cjs`、`TestDeviceAliasLifecycle` 核对 macOS 首次上报和重连优先使用 ComputerName，排除 bogon、localhost，重新注册更新原名称并保留用户别名。
 - [自动] `go test -race ./server ./node-runner -run 'Test(ModelSpeed|ModelCatalogArguments)'` 校验双向新旧能力、重连、显式快速覆盖和缺省标准，拒绝不支持的快速和非法值，核验命令行参数。`TestHostModelSelection`、`TestHostManagedModelSelection` 核验旧库的 `priority` 在设备执行、实体与托管对话中读回为 `fast`，缺省对话为标准。同一模型的思考档位失效或速度非法时，不得静默继承快速默认值。
-- [人工必核] Web、桌面、iOS、Android 的设备对话与执行、派派覆盖与登记，以及管理后台两类默认模型，分别在浅深色与窄屏切换模型，检查标准默认、快速前后额度提示、保存回读及无能力时隐藏快速。跨宿主迁移后抓取隔离上游请求确认档位。
+- [人工必核] Web、桌面、iOS、Android 的设备对话与执行、派派覆盖，以及管理后台两类默认模型，分别在浅深色与窄屏切换模型，检查标准默认、快速前后额度提示、保存回读及无能力时隐藏快速。跨宿主迁移后抓取隔离上游请求确认档位。
 - [自动] `TestChatTextPage` 从真实接收目录按码点读取当前轮托管文本，核验末尾、篡改和跨会话拒绝。
 
 ### 实体设备智能体登录
@@ -90,7 +90,7 @@
 
 ### 设备详情分组
 
-- [实拍复核] `HostWorkspace.audit.cjs --device-detail`、`DeviceToolsUITests/testOfflineDeviceToolsMatrix` 和 `DeviceToolsUiTest#offlineDeviceToolsMatrix`。已授权的桌面设备可登记模型，无头服务器保留默认模型选择并隐藏登记入口。依次检查智能体、第三方工具、环境变量。空白副标题不占高，额度保留。工具为空仅显示标题、帮助与添加，失败仍可见。
+- [实拍复核] `HostWorkspace.audit.cjs --device-detail`、`DeviceToolsUITests/testOfflineDeviceToolsMatrix` 和 `DeviceToolsUiTest#offlineDeviceToolsMatrix`。桌面设备与无头服务器的两项默认设置只从设备目录选择，空目录不可提交。依次检查智能体、第三方工具、环境变量。空白副标题不占高，额度保留。工具为空仅显示标题、帮助与添加，失败仍可见。
 
 ### 智能体与模型
 - [自动] `ModelPicker.test.tsx` 验证默认执行和对话保存时，自己的登记回推不报「设置已变化」；真实外部版本冲突阻止覆盖。见[选模清单](../chat/checklist.md)。

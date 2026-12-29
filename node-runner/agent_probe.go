@@ -880,10 +880,6 @@ func reportAgentProbes(ctx context.Context, c config, localOnly bool) (*[]string
 }
 
 func reportAgentProbesWithCache(ctx context.Context, c config, localOnly bool, cache *agyModelsCache) (*[]string, *[]protocol.AgentProbeStatus) {
-	return scanAgentModels(ctx, c, localOnly, cache, nil)
-}
-
-func scanAgentModels(ctx context.Context, c config, localOnly bool, cache *agyModelsCache, entry *protocol.ModelRegistration) (*[]string, *[]protocol.AgentProbeStatus) {
 	discovery := c.discovery
 	if discovery == nil {
 		discovery = &agentDiscovery{}
@@ -903,11 +899,6 @@ func scanAgentModels(ctx context.Context, c config, localOnly bool, cache *agyMo
 		}
 	}
 	if ctx.Err() == nil {
-		discovery.preferences.Lock()
-		defer discovery.preferences.Unlock()
-		if !c.modelPreferences(statuses, entry) && entry != nil {
-			return nil, nil
-		}
 		discovery.publish(seq, &result, &statuses)
 	}
 	return &result, &statuses
