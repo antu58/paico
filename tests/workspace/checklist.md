@@ -13,6 +13,7 @@
 - [自动] `TestPaiUpdateProfile`、`TestHostValidationRoutes`、`TestToolGrantCeiling`：仅主人工作台直发可更新当前派派人设或简介，未传字段保留，净变更只递增一次版本并产生 `bot.updated`；拒绝指定派派、空值、超长和明文凭据，参数错误返回 `INVALID_ARGUMENT` 和可纠正的原因，凭据命中 `unsafe_profile`，不回显正文。
 - [自动] `TestProfileHostGuard` 禁止将设备密钥和私有记忆写回资料，保留原有职责可增补。`TestHostManagedLoop`、`TestContextAnchors`、`TestToolPolicyHostProjection`、`Audit866HostToolParity`：本机与云端同一动作契约，提交后原轮完成、宿主 `SOUL.md` 原子刷新，续轮读取新人设；工作台增量可见新简介。
 - [自动] #1045 `TestDeletePai`、`TestCreatePaiAuthorizationAndValidation`：只许主人直发按明确目标提案，普通答复、旧许可、自删、重名、活跃任务、非本人目标、转发与回执均不出卡。确认与手删共用清理，锁内复核并原子结算，核对版本、过期、换代、已删、并发取消、重试与零回调。
+- [自动] #1045 `TestDeletePaiOwnerCommand`、`TestDeletePaiLegacyFields`：完整中英文删派请求、重名用显式 ID 可提交；保留句中的 ID、中文长名称前缀、否定、提问、删消息和移出组均不出卡。旧名称、简介、本地化描述、设备显示名命中敏感校验时不出卡、不写入对话或回显。未展示字段也不得明文复制入私有快照。
 - [自动] #1045 `PaiProposal.test.tsx`、`ApprovalContractTest`、`testPaiProposalIsNotApproval`：删派不预览、不回传目标；待办只列未结算卡，创建仍须预览。
 - [实拍复核] #1045 四端打开删除原卡（Web：`SKIFF_QA_CASE=1440x900-dark-delete python3 tests/run.py tests/workspace/ui/remote-surfaces.audit.js`），核对名称、简介、设备、不可撤销提示与红色确认、取消；原位显示已删除、已取消、目标已不存在或失效，无空泡、跳页或底栏变化。
 - [自动] #1042 `TestCreatePai`、`TestHostPai`：本人直发才可提案，旧许可/回执/换参不得创建；同意图一次出卡即收轮，核对离线重试、过期、版本、并发确认取消、结果幂等与零回调。公开职责重合可交付，私有材料和转义密钥不得离机，可纠正拒绝只回安全枚举。

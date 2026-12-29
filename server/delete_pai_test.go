@@ -70,6 +70,123 @@ func TestDeletePaiRefusesUnboundTargets(t *testing.T) {
 	f.fact("SELECT WHERE NOT EXISTS (SELECT FROM decisions WHERE session_id=$1)", f.origin)
 }
 
+func TestDeletePaiOwnerCommand(t *testing.T) {
+	for _, tc := range []struct {
+		label, name, body string
+		duplicate, allow  bool
+	}{
+		{"retained ID", "B", "请删除 C，保留 {id}", false, false},
+		{"retained name", "B", "删除 {other}，保留 B", false, false},
+		{"mismatched ID", "B", "删除 C（ID：{id}）", false, false},
+		{"partial CJK", "小白", "请删除小白兔", false, false},
+		{"negative", "小白", "不要删除小白", false, false},
+		{"message", "小白", "帮我删除小白的昨天那条消息", false, false},
+		{"question", "小白", "如何删除小白？", false, false},
+		{"question mark", "小白", "删除小白？", false, false},
+		{"negated English", "B", "do not delete B", false, false},
+		{"group", "B", "remove B from the group", false, false},
+		{"another command", "B", "delete B and keep C", false, false},
+		{"direct", "小白", "请删除小白", false, true},
+		{"named", "小白", "帮我删除派派「小白」。", false, true},
+		{"object first", "小白", "请把小白删掉", false, true},
+		{"English", "B", "Please delete Pai B.", false, true},
+		{"English remove", "B", "remove B", false, true},
+		{"traditional", "小白", "請刪除小白", false, true},
+		{"duplicate", "B", "删除 B", true, false},
+		{"ID label", "B", "请删除派派 ID：{id}", true, true},
+		{"wrong namesake", "B", "delete B (ID: {other})", true, false},
+		{"ID", "B", "请删除 {id}", true, true},
+		{"name and ID", "B", "请删除派派 B（ID：{id}）", true, true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			f := newEllaFixture(t)
+			key := f.bots[1]
+			exec(f.ctx, f.a.db, "UPDATE bots SET name=$1 WHERE id=$2", tc.name, key)
+			if tc.duplicate {
+				exec(f.ctx, f.a.db, "UPDATE bots SET name=$1 WHERE id=$2", tc.name, f.bots[2])
+			}
+			body := strings.NewReplacer("{id}", key, "{other}", f.bots[2]).Replace(tc.body)
+			out := f.proposeDeletion(body, key)
+			if tc.allow {
+				if !out.OK || out.Committed == nil {
+					t.Fatal("expected committed proposal", out.Code)
+				}
+				f.fact("SELECT FROM decisions WHERE id=$1 AND target_id=$2 AND kind='pai-delete' AND status='pending'", out.Committed.MessageID, key)
+			} else {
+				if out.OK || out.Committed != nil || out.Code != "invalid_arguments" || !strings.Contains(string(out.Result), "delete_source_denied") {
+					t.Fatal("unbound request not rejected", out.Code)
+				}
+				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE session_id=$1)", f.origin)
+			}
+			f.fact("SELECT FROM bots WHERE id=$1 AND deleting_at IS NULL", key)
+		})
+	}
+}
+
+func TestDeletePaiAmbiguousName(t *testing.T) {
+	f := newEllaFixture(t)
+	for _, other := range []string{"B.", "派派B", "@B", "「B」", f.bots[1]} {
+		exec(f.ctx, f.a.db, "UPDATE bots SET name=$1 WHERE id=$2", other, f.bots[2])
+		out := f.proposeDeletion("请删除"+other, f.bots[1])
+		if out.OK || out.Committed != nil {
+			t.Fatal("another Pai has the literal name")
+		}
+	}
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE session_id=$1)", f.origin)
+}
+
+func TestDeletePaiLegacyFields(t *testing.T) {
+	const fake = "password=" + "test-legacy-value-1045"
+	for _, field := range []string{"summary", "localized", "name", "device", "alias", "hidden"} {
+		t.Run(field, func(t *testing.T) {
+			f := newEllaFixture(t)
+			key := f.bots[1]
+			if f.a.safeMemoryContent(fake) {
+				t.Fatal("invalid fixture")
+			}
+			switch field {
+			case "summary":
+				exec(f.ctx, f.a.db, "UPDATE bots SET summary=$1,description_zh='',description_en='' WHERE id=$2", fake, key)
+			case "localized":
+				exec(f.ctx, f.a.db, "UPDATE bots SET description_zh=$1,description_en=$1 WHERE id=$2", fake, key)
+			case "name":
+				exec(f.ctx, f.a.db, "UPDATE bots SET name=$1 WHERE id=$2", fake, key)
+			case "device":
+				exec(f.ctx, f.a.db, "UPDATE agent_nodes SET name=$1,alias='' WHERE user_id=$2 AND id='fixture-host'", fake, f.p.UserID)
+			case "alias":
+				exec(f.ctx, f.a.db, "UPDATE agent_nodes SET alias=$1 WHERE user_id=$2 AND id='fixture-host'", fake, f.p.UserID)
+			case "hidden":
+				exec(f.ctx, f.a.db, "UPDATE bots SET summary=$1,description_zh='设计',description_en='Design' WHERE id=$2", fake, key)
+			}
+			body := "请删除 B"
+			if field == "name" {
+				body = "请删除 " + key
+			}
+			out := f.proposeDeletion(body, key)
+			if field == "hidden" {
+				if !out.OK || out.Committed == nil {
+					t.Fatal("safe display rejected")
+				}
+				f.fact("SELECT FROM decisions d WHERE id=$1 AND ("+publicQuestion+")->>'description' IN ('设计','Design') AND ("+validPaiProposal+")", out.Committed.MessageID)
+				exec(f.ctx, f.a.db, "UPDATE bots SET summary='' WHERE id=$1", key)
+				f.fact("SELECT FROM decisions d WHERE id=$1 AND NOT ("+validPaiProposal+")", out.Committed.MessageID)
+			} else {
+				if out.OK || out.Committed != nil || out.Code != "invalid_arguments" || !strings.Contains(string(out.Result), "unsafe_profile") {
+					t.Fatal("unsafe display not rejected", out.Code)
+				}
+				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE session_id=$1)", f.origin)
+			}
+			if strings.Contains(string(mustJSON(out)), fake) {
+				t.Fatal("legacy field leaked into tool reply")
+			}
+			f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE strpos(payload_json::text,$1)>0)
+ AND NOT EXISTS(SELECT FROM session_messages WHERE strpos(content,$1)>0)
+ AND NOT EXISTS(SELECT FROM bot_sessions WHERE strpos(last_message_preview,$1)>0)
+ AND NOT EXISTS(SELECT FROM items WHERE strpos(title,$1)>0)`, fake)
+		})
+	}
+}
+
 func newCollaborationAccount(f *collaborationFixture) string {
 	user := f.a.initUser(f.ctx, id())
 	seedTestHost(f.ctx, f.a.db, user)

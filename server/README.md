@@ -236,7 +236,7 @@ Core 签发 `root_origin` 和 `workspace_write_mode`（`direct/continuation/ingr
 
 主人工作台直发时，任一派派都可通过 `pais.create` 申请建档。必填 `name`（1–60 字）、`summary`（1–120 字）、`persona`，可选 `role_type`、`avatar`、`host_node_id`。资料只采用主人本轮原文；三项同为岗位名时用内置职责模板。按来源消息去重，落不可变 `pai-create` 决定后结束推理，不发续办回执。
 
-同源的 `pais.delete` 仅接收 `bot_id`。原文须明确要求删除，并含目标 ID 或唯一匹配的名称；拒绝自删、跨账号、活跃任务与删除中的目标。设备、简介和名称由 Core 读取。主人在 `POST /sessions/{id}/pai-delete` 只提交 `task_id,activity_id,expected_revision:1,decision:confirm|cancel`，不得改投。确认复用手删的账号锁、附件清理、宿主清理和事件；派派删除与原卡确认同事务提交。取消无回调，已删除目标按失效结算并显示不存在，已确认的重试只回读。
+同源的 `pais.delete` 仅接收 `bot_id`。主人直发须为单条肯定删除命令，宾语为完整 ID、唯一全名或全名加括号内的匹配 ID。否定、提问、附带保留条件和删除其他资源不出卡。拒绝自删、跨账号、活跃任务与删除中的目标。Core 按建派规则校验名称、实际展示的简介和设备名，任一不安全则拒绝提案；私有快照仅存资料与设备代次的摘要。主人在 `POST /sessions/{id}/pai-delete` 只提交 `task_id,activity_id,expected_revision:1,decision:confirm|cancel`，不得改投。确认复用手删的账号锁、附件清理、宿主清理和事件；派派删除与原卡确认同事务提交。取消无回调，已删除目标按失效结算并显示不存在，已确认的重试只回读。
 
 主人调用 `POST /sessions/{id}/pai-create`，仅提交 `task_id,activity_id,expected_revision:1,decision`。先以 `preview` 读取完整人设；`confirm` 锁外预留设备，锁内复核后建档并结算原卡，重复确认回读同一结果；`cancel` 仅撤销。临时设备故障保留待决，设备身份变化或到期失效。
 

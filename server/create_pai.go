@@ -61,7 +61,7 @@ func (a *app) proposePai(ctx context.Context, x *hostTurn, v protocol.ToolCallPa
 		var card map[string]any
 		var title string
 		if kind == "pai-delete" {
-			card = deletePaiCard(ctx, t, c, body, i, lang)
+			card = a.deletePaiCard(ctx, t, x, body, i, lang)
 			title = localized(lang, "删除派派 · ", "Delete Pai · ") + card["title"].(string)
 		} else {
 			name := i.str("name")
