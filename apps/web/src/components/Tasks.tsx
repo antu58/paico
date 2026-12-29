@@ -1,7 +1,7 @@
 import { recoverRead } from "../api/recoverRead";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { RiverEmpty } from "./RiverEmpty";
-import { ArrowLeft, Circle, CircleAlert, Contrast, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search, History } from "lucide-react";
+import { ArrowLeft, Circle, CircleAlert, SlidersHorizontal, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search } from "lucide-react";
 import type { TaskActivity, Task, SkiffApi, Workspace } from "../api/models";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
@@ -11,9 +11,15 @@ import { DialogActions, Popover } from "./overlays";
 
 type Lang="zh"|"en";
 type OpenTask=(bot:string,session:string,activity?:TaskActivity)=>void;
+function Doing({size,...props}:React.SVGProps<SVGSVGElement> & {size:number}) {
+  return <svg {...props} width={size} height={size} viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="1.75"/>
+    <path d="M12 4.65a7.35 7.35 0 0 1 0 14.7Z" fill="currentColor" stroke="none"/>
+  </svg>;
+}
 const statuses={
   planned:{icon:CircleDashed,zh:"待规划",en:"Backlog"},
-  todo:{icon:Circle,zh:"待办",en:"Todo"}, doing:{icon:Contrast,zh:"进行中",en:"In Progress"},
+  todo:{icon:Circle,zh:"待办",en:"Todo"}, doing:{icon:Doing,zh:"进行中",en:"In Progress"},
   "needs-you":{icon:CircleAlert,zh:"待你处理",en:"Needs You"}, blocked:{icon:CircleMinus,zh:"受阻",en:"Blocked"},
   done:{icon:CircleCheck,zh:"已完成",en:"Done"}, canceled:{icon:CircleX,zh:"已取消",en:"Canceled"},
 };
@@ -175,12 +181,14 @@ export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,cl
   return <>
     {close?<article className="task-detail" data-status={task.status}>
       <header><code className="task-code">{task.code}</code>
-        <button className="task-state" disabled={busy} onClick={()=>active(task)?edit():setMenu(true)}><Icon className="task-mark" size={15}/>{status?.[lang]}<ChevronDown size={13}/></button>
-        {task.status==="planned"&&<button className="task-start" disabled={busy} onClick={()=>void submit({type:"task.start",task_id:task.id})}><Play size={13}/>{zh?"开始执行":"Start task"}</button>}
         {more}<button className="icon-button" aria-label={zh?"关闭":"Close"} onClick={close}><X size={17}/></button>
       </header>
       <h2>{task.title}</h2>
-      <div className="task-properties">{bot&&<Avatar bot={bot} size={16}/>}{name}</div>
+      <div className="task-properties">
+        <button className="task-state" disabled={busy} aria-expanded={menu||dialog==="edit"} onClick={()=>active(task)?edit():setMenu(true)}><Icon className="task-mark" size={16}/>{status?.[lang]}<ChevronDown size={13}/></button>
+        {task.status==="planned"&&<button className="task-start" disabled={busy} onClick={()=>void submit({type:"task.start",task_id:task.id})}><Play size={13}/>{zh?"开始执行":"Start task"}</button>}
+        {name&&<span className="task-owner">{bot&&<Avatar bot={bot} size={16}/>}{name}</span>}
+      </div>
       <TaskProgress {...{task,decisions,lang,openTask}}/>
       {task.description&&<p>{task.description}</p>}
       {task.done_means?.trim()&&<p><strong>{zh?"完成标准：":"Done when: "}</strong>{task.done_means}</p>}
@@ -273,31 +281,79 @@ function TaskGroups({tasks,compact,...props}:TaskViewProps & {tasks:Task[];compa
   });
 }
 
-export type TaskListPosition = {query:string; filter:"active"|typeof groups[number]; top:number};
+export type TaskListPosition<F extends string="active"|typeof groups[number]> = {query:string; filter:F; top:number; selected?:string};
+
+export function useTaskList<F extends string>(position:React.RefObject<TaskListPosition<F>|null>,initial:F){
+  const [query,setQuery]=useState(position.current?.query??"");
+  const [filter,setFilter]=useState<F>(position.current?.filter??initial);
+  const [selected,showDetail]=useState(position.current?.selected);
+  return {query,setQuery,filter,setFilter,selected,showDetail,position};
+}
+
+export function TaskPane<F extends string>({view,lang,back,timed=false,switchView,action,options,placeholder,children,detail,offlineNotice,loading}:{
+  view:ReturnType<typeof useTaskList<F>>; lang:Lang; back?:()=>void; timed?:boolean; switchView:()=>void;
+  action:ReactNode; options:Record<F,string>; placeholder:string; children:ReactNode;
+  detail:ReactNode; offlineNotice?:ReactNode; loading?:boolean;
+}){
+  const zh=lang==="zh", mobile=!!back;
+  const {position,query,setQuery,filter,setFilter,selected}=view;
+  const list=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    const el=list.current!,saved=position.current;
+    const top=saved?.query===query&&saved.filter===filter?saved.top:0;
+    if(!loading)el.scrollTop=top;
+    return ()=>{position.current={query,filter,top:loading?top:el.scrollTop,selected}};
+  },[position,query,filter,loading,mobile,selected]);
+  const tasks=zh?"任务":"Tasks", scheduleTitle=zh?"定时":"Schedules", label=timed?scheduleTitle:tasks;
+  const filtered=filter!==Object.keys(options)[0];
+  const Mark=!timed&&filter in statuses?statuses[filter as keyof typeof statuses].icon:SlidersHorizontal;
+  const sidebar=<aside className={"tasks-page"+(mobile?"":" context-sidebar")} hidden={mobile&&!!detail} aria-label={label}>
+    <header className="tasks-top sidebar-head workspace-page-header">
+      {back&&<IconButton label={zh?"返回我的":"Back to Me"} onClick={back}><ArrowLeft size={19} strokeWidth={1.7}/></IconButton>}
+      {timed&&<button className="task-schedules" onClick={switchView} aria-label={zh?"返回任务":"Back to tasks"}>{tasks}</button>}
+      <h1 className="workspace-page-title">{label}</h1>
+      {!timed&&<button className="task-schedules" onClick={switchView}>{scheduleTitle}</button>}
+      {action}
+    </header>
+    <div className="workspace-tasks">
+      <div className="task-toolbar">
+        <div className="task-search">
+          <Search size={15}/><input type="search" aria-label={placeholder} placeholder={placeholder} value={query} onChange={e=>setQuery(e.target.value)}/>
+          <label className="task-filter-menu" data-status={filter} title={options[filter]}>
+            {filtered&&<span>{options[filter]}</span>}<Mark size={14} className="task-mark"/>
+            <select aria-label={!timed?(zh?"筛选任务":"Filter tasks"):(zh?"筛选定时任务":"Filter schedules")} value={filter} onChange={e=>setFilter(e.target.value as F)}>
+              {Object.keys(options).map(key=><option key={key} value={key}>{options[key as F]}</option>)}
+            </select>
+          </label>
+        </div>
+      </div>
+      <div className="tasks-scroll sidebar-scroll" ref={list}>{children}</div>
+    </div>
+  </aside>;
+  return <>
+    {!mobile&&sidebar}
+    <main className={"main-area"+(offlineNotice?" offline-main":"")}>
+      {offlineNotice}
+      {mobile&&sidebar}
+      {detail}
+    </main>
+  </>;
+}
 
 export function WorkspaceTasks({listWorkspaceTasks, historyRevision, schedules, position, back, offlineNotice, ...props}:TaskViewProps & {
   back?:()=>void; offlineNotice?:ReactNode; position:React.RefObject<TaskListPosition | null>; schedules:()=>void; listWorkspaceTasks:SkiffApi["listWorkspaceTasks"]; historyRevision:number;
 }){
   const zh = props.lang === "zh";
-  const [query,setQuery] = useState(position.current?.query ?? "");
-  const [filter,setFilter] = useState<TaskListPosition["filter"]>(position.current?.filter ?? "active");
-  const list = useRef<HTMLDivElement>(null);
-  const mobile = !!back;
+  const view=useTaskList(position,"active");
+  const {query,setQuery,filter,setFilter,selected,showDetail}=view;
   const historical = filter==="done" || filter==="canceled";
   const [history,setHistory] = useState<Task[]>(), [failed,setFailed] = useState(false);
   const {tasks:open} = props.state;
   const needle = query.trim().toLowerCase();
   // An empty open projection alone cannot tell whether the workspace has older tasks.
-  const [selected,showDetail]=useState<string>();
   const openDetail=open.find(task=>task.id===selected);
   const checkHistory = !props.state.offline && (historical || !open.length || (!!selected && !openDetail));
   const loading = checkHistory && !history && !failed;
-  useLayoutEffect(() => {
-    const el = list.current!, saved = position.current;
-    const top = saved?.query === query && saved.filter === filter ? saved.top : 0;
-    if (!loading) el.scrollTop = top;
-    return () => { position.current = {query, filter, top: loading ? top : el.scrollTop}; };
-  }, [position, query, filter, loading, mobile]);
   useEffect(() => {
     if (!checkHistory) return;
     setFailed(false);
@@ -308,29 +364,14 @@ export function WorkspaceTasks({listWorkspaceTasks, historyRevision, schedules, 
   const tasks = rows.filter(t => [t.code,t.title].some(s => s?.toLowerCase().includes(needle)));
   const placeholder=zh?"搜索编号或标题":"Search code or title";
   const detail=openDetail ?? history?.find(task=>task.id===selected);
-  const sidebar = <aside className={"tasks-page"+(mobile?"":" context-sidebar")} hidden={mobile && !!detail} aria-label={zh?"任务":"Tasks"}>
-    <header className="tasks-top sidebar-head workspace-page-header">
-      {back && <IconButton label={zh?"返回我的":"Back to Me"} onClick={back}><ArrowLeft size={19} strokeWidth={1.7}/></IconButton>}
-      <h1 className="workspace-page-title">{zh?"任务":"Tasks"}</h1>
-      <NewPlan lang={props.lang} mutate={props.mutate}/>
-    </header>
-    <div className="workspace-tasks">
-      <div className="task-toolbar">
-        <div className="task-filters">
-          <label className="task-filter-menu">
-            {filter==="active"?(zh?"未完成":"Open"):statuses[filter][props.lang]}<ChevronDown size={14}/>
-            <select aria-label={zh?"筛选任务":"Filter tasks"} value={filter} onChange={e=>setFilter(e.target.value as TaskListPosition["filter"])}>
-              <option value="active">{zh?"未完成":"Open"}</option>
-              {groups.map(key=><option key={key} value={key}>{statuses[key][props.lang]}</option>)}
-            </select>
-          </label>
-          <button className="task-schedules" onClick={schedules}><History size={15}/>{zh?"定时任务":"Schedules"}</button>
-        </div>
-        <label className="task-search"><Search size={15}/><input type="search" aria-label={placeholder} placeholder={placeholder} value={query} onChange={e=>setQuery(e.target.value)}/></label>
-      </div>
-      <div className="tasks-scroll sidebar-scroll" ref={list}>
+  const options={active:zh?"未完成":"Open",...Object.fromEntries(groups.map(key=>[key,statuses[key][props.lang]]))} as Record<typeof filter,string>;
+  return <TaskPane {...{view,back,switchView:schedules,offlineNotice,loading,options,placeholder}} lang={props.lang}
+    action={<NewPlan lang={props.lang} mutate={props.mutate}/>}
+    detail={detail?<TaskCard {...props} task={detail} key={detail.id} close={()=>showDetail(undefined)}/>
+      : !back&&<RiverEmpty scene="lookout" title={tasks.length
+        ? (zh?"选择一个任务":"Select a task") : (zh?"未选择任务":"No task selected")}/>}>
         {checkHistory && !history && failed ? <p className="tasks-empty">{zh ? "无法加载任务" : "Could not load tasks"}</p> : loading ? <p className="tasks-empty">{zh ? "加载中…" : "Loading…"}</p> :
-        tasks.length ? <TaskGroups {...props} selected={selected} showDetail={showDetail} tasks={tasks} compact={filter!=="active"}/> :
+        tasks.length ? <TaskGroups {...props} selected={selected} showDetail={showDetail} tasks={tasks} compact={filter!=="active"||tasks.length===1}/> :
         !props.state.offline && (needle || filter!=="active"
           ? <RiverEmpty scene="drift" title={needle ? (zh?"没有匹配的任务":"No matching tasks") : (zh?"没有符合条件的任务":"No tasks match this filter")}>
               <button className="secondary" onClick={()=>{setFilter("active");setQuery("");}}>
@@ -338,17 +379,5 @@ export function WorkspaceTasks({listWorkspaceTasks, historyRevision, schedules, 
               </button>
             </RiverEmpty>
           : <RiverEmpty scene="summit" title={history?.length ? (zh?"暂无未完成的任务":"No open tasks") : (zh?"暂无任务":"No tasks yet")}/>)}
-      </div>
-    </div>
-  </aside>;
-  return <>
-    {!mobile && sidebar}
-    <main className={"main-area"+(offlineNotice?" offline-main":"")}>
-      {offlineNotice}
-      {mobile && sidebar}
-      {detail ? <TaskCard {...props} task={detail} key={detail.id} close={()=>showDetail(undefined)}/>
-        : !mobile && <RiverEmpty scene="lookout" title={tasks.length
-          ? (zh?"选择一个任务":"Select a task") : (zh?"未选择任务":"No task selected")}/>}
-    </main>
-  </>;
+  </TaskPane>;
 }

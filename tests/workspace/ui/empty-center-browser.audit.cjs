@@ -209,7 +209,7 @@ async function run() {
             if(want("tasks")) await check("tasks",".workspace-tasks .river-empty",".workspace-tasks .river-content");
             if(want("schedules")) {
               await loc(".task-schedules").click();
-              await check("schedules",".schedules-scroll",".schedules-empty",true);
+              await check("schedules",".workspace-tasks .tasks-scroll",".schedules-empty",true);
             }
           }
 

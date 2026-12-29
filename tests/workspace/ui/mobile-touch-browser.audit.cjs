@@ -174,11 +174,11 @@ async function audit(page, width, lang, theme, scene) {
     await loc(".search-toolbar button").last().tap();
   }
   if (scene==="all" || scene==="tasks") {
-    const bounds = ".tasks-top,.tasks-scroll,.workspace-tasks,.task-filters";
+    const bounds = ".tasks-top,.tasks-scroll,.workspace-tasks,.task-search";
     await openTasks(page,lang,"tap");
     await loc(".workspace-tasks .structured-task").first().waitFor();
     await shot("tasks",bounds);
-    await check("tasks.filter",loc(".workspace-tasks .task-filter-menu select, .workspace-tasks .task-schedules"));
+    await check("tasks.filter",loc(".task-search .task-filter-menu select, .tasks-top .task-schedules"));
     await check("tasks.new",loc(".tasks-top button"));
     await check("tasks.more",loc(".workspace-tasks .task-more"));
     await check("tasks.detail",loc(".workspace-tasks .structured-task-link"));

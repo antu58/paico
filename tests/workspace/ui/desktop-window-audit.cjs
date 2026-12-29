@@ -113,15 +113,14 @@ const screenshots = process.env.SKIFF_QA_DIR;
         await assertTitlebarAxis(`${name} ${theme} ${lang} folded`);
         await titleButton(zh ? "展开左侧栏" : "Expand sidebar").click();
         const brand = await titlebar.locator(".workspace-brand").boundingBox();
-        if (full) for (const route of zh ? ["任务", "定时任务", "技能", "MCP 服务", "设备"] : ["Tasks", "Schedules", "Skills", "MCP servers", "Devices"]) {
-          if(route=== (zh?"定时任务":"Schedules")) await page.locator(".task-schedules").click();
+        if (full) for (const route of zh ? ["任务", "定时", "技能", "MCP 服务", "设备"] : ["Tasks", "Schedules", "Skills", "MCP servers", "Devices"]) {
+          if(route=== (zh?"定时":"Schedules")) await page.locator(".task-schedules").click();
           else await navButton(route).click();
           await page.locator(".content-shell").waitFor();
           await assertTitlebarAxis(`${name} ${theme} ${lang} ${route}`);
           assert.deepEqual(await titlebar.locator(".workspace-brand").boundingBox(), brand);
           assert.equal(await titlebar.locator(".workspace-page-header, h1, h2").count(), 0);
-          const sidebar = ["技能", "设备", "Skills", "Devices","MCP 服务","MCP servers"].includes(route);
-          const heading = page.locator((sidebar ? ".context-sidebar" : ".main-area") + " .workspace-page-title");
+          const heading = page.locator(".context-sidebar .workspace-page-title");
           assert.equal(await heading.innerText(), route);
           assert.ok((await heading.boundingBox()).y >= chrome.titleBarHeight);
           assert.equal(await titlebar.evaluate(el => getComputedStyle(el).webkitAppRegion), "drag");
