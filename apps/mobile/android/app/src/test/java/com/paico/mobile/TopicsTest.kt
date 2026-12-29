@@ -48,6 +48,16 @@ class TopicsTest {
         assertEquals(emptyList<String>(), TopicTabs().visit("t2", null).close("t2").seed(listOf("t2")).open)
     }
 
+    @Test fun emptyCollaborationTitle() {
+        val old = topic.copy(id = "old", collaborationId = "c").wire()
+        for (title in listOf("", " ", null)) {
+            old.addProperty("title", title)
+            val page = TopicPage.from(json("main_session" to main.wire(), "has_more" to false,
+                "items" to listOf(old, topic.wire())), "u", "b", "active")
+            assertEquals(listOf("old", "t"), page.items.map { it.id })
+        }
+    }
+
     @Test fun stableIdentityAndServerOrder() {
         assertTrue(TopicPage.from(json("main_session" to main.wire(), "items" to null, "has_more" to false),
             "u", "b", "active").items.isEmpty())

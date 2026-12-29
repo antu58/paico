@@ -203,6 +203,8 @@ func searchSnippet(text string, terms []string) (string, []searchHighlight) {
 // strpos instead of LIKE: %, _ and backslash have no special meaning. Go
 // verifies every match on redacted text so secrets cannot affect results,
 // ranking or counts. SQL never selects dedicated credential or internal input columns.
+var searchSessionTitle = strings.ReplaceAll(sessionTitleSQL, "bot_sessions.", "s.")
+
 const searchSessionFrom = ` FROM bot_sessions s JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)`
 const searchSessionFilter = ` WHERE s.user_id=$1 AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL
 	AND ($2='' OR s.bot_id=$2) AND ($3='' OR coalesce(s.connector_kind,'manual')=$3)`
@@ -237,7 +239,7 @@ func (a *app) searchMessages(ctx context.Context, tx *sql.Tx, user string, o sea
 	const searchable = `CASE WHEN d.payload_json#>>'{card,kind}'='agent-approval' THEN concat_ws(' ',i.code,'权限申请',m.content,
         CASE ` + publicCardStatus + ` WHEN 'allowed' THEN '已允许' WHEN 'denied' THEN '已拒绝' WHEN 'expired' THEN '已超时失效' ELSE '待你处理' END)
         ELSE m.content END`
-	rows, err := tx.QueryContext(ctx, `SELECT m.id,s.id,s.title,b.id,b.name,m.role,s.connector_kind,s.closed_at,`+searchable+`,m.created_at`+
+	rows, err := tx.QueryContext(ctx, `SELECT m.id,s.id,`+searchSessionTitle+`,b.id,b.name,m.role,s.connector_kind,s.closed_at,`+searchable+`,m.created_at`+
 		searchSessionFrom+` JOIN session_messages m ON m.session_id=s.id`+messageDecision+`
         LEFT JOIN items i ON i.user_id=s.user_id AND i.id=d.task_id`+searchSessionFilter+
 		` AND m.role IN ('user','assistant') AND m.status<>'failed'`+strings.ReplaceAll(searchTermPredicate, "%s", searchable)+` ORDER BY m.created_at DESC,m.id ASC`,
@@ -271,8 +273,8 @@ func (a *app) searchMessages(ctx context.Context, tx *sql.Tx, user string, o sea
 }
 
 func (a *app) searchSessions(ctx context.Context, tx *sql.Tx, user string, o searchOptions, terms []string) ([]searchSession, int) {
-	rows, err := tx.QueryContext(ctx, `SELECT s.id,s.title,b.id,b.name,s.connector_kind,s.closed_at,`+strings.ReplaceAll(sessionPreview, "bot_sessions.", "s.")+`,s.last_message_at`+
-		searchSessionFrom+searchSessionFilter+visibleChatSessionSQL("s")+strings.ReplaceAll(searchTermPredicate, "%s", "s.title")+
+	rows, err := tx.QueryContext(ctx, `SELECT s.id,`+searchSessionTitle+`,b.id,b.name,s.connector_kind,s.closed_at,`+strings.ReplaceAll(sessionPreview, "bot_sessions.", "s.")+`,s.last_message_at`+
+		searchSessionFrom+searchSessionFilter+visibleChatSessionSQL("s")+strings.ReplaceAll(searchTermPredicate, "%s", searchSessionTitle)+
 		` ORDER BY s.last_message_at DESC,s.id ASC`, user, o.bot, o.connector, pq.Array(terms))
 	must(err)
 	defer rows.Close()

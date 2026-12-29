@@ -53,7 +53,7 @@ private fun JsonObject.topicRow(owner: String, bot: String, status: String?): Co
     return Conversation.from(this).also {
         require(it.isMain == (status == null) && it.topicStatus == status && it.deletingAt.isEmpty())
         require(it.connectorKind.isBlank() && it.externalChatId.isBlank())
-        if (status != null) nonEmpty("title")
+        if (status != null && it.collaborationId == null) nonEmpty("title")
     }
 }
 

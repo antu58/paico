@@ -341,6 +341,33 @@ func TestCollaborationPreviewPrivacy(t *testing.T) {
 	}
 }
 
+func TestCollaborationTopicLinks(t *testing.T) {
+	for _, tc := range []struct{ locale, raw, title, preview string }{
+		{"zh-CN", "FILE:///fixture", "协作话题", "排队中"},
+		{"en-US", "file:///project(1)/internal-note.txt", "Collaboration topic", "Queued"},
+		{"zh-CN", "复核 [资料](file:///project(v2)/internal-note.txt)", "复核 资料", "排队中 · 复核 资料"},
+		{"zh-CN", "看 [甲](file:///a(b(c))/报告(1).txt) 和 [乙](https://example.org)", "看 甲 和 乙", "排队中 · 看 甲 和 乙"},
+		{"zh-CN", "看 [甲](file:///a(b(c(d(e))))/" + strings.Repeat("字", 50) + ".txt)", "看 甲", "排队中 · 看 甲"},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			f := topicFixture(t, "核对")
+			f.main()
+			exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale=$2 WHERE id=$1", f.p.UserID, tc.locale)
+			f.send(f.sender, f.bots[1], map[string]any{"title": tc.raw}, 202)
+			page := f.request("GET", "bots/"+f.bots[1]+"/topics?status=active", nil, 200)
+			row := page["items"].([]any)[0].(map[string]any)
+			if row["title"] != tc.title || row["last_message_preview"] != tc.preview {
+				t.Errorf("title=%q preview=%q", row["title"], row["last_message_preview"])
+			}
+			opts := parseSearchOptions(tc.title, "sessions", f.bots[1], "", "", 10)
+			hits := f.a.workspaceSearch(f.ctx, f.p, opts, nil).Sessions
+			if len(hits) != 1 || hits[0].Title != tc.title || hits[0].LastMessagePreview != tc.preview {
+				t.Errorf("search disagrees with topic page: %+v", hits)
+			}
+		})
+	}
+}
+
 func TestTopicsCollaboration(t *testing.T) {
 	f := topicFixture(t, "请协作核对项目")
 	f.main()

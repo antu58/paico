@@ -20,11 +20,19 @@ import (
 const chatSessionOwner = `user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL)`
 const chatSessionRecent = ` ORDER BY last_message_at DESC,id ASC`
 
-// A generated topic title may already end inside the link destination.
+// A 120-character card title holds at most 60 pairs. PostgreSQL has no
+// recursive regex; allow truncation at any depth in the shorter topic title.
 func plainPreviewSQL(expr string) string {
+	target := `[^()]*`
+	for range sessionTitleLimit {
+		target = `(?:[^()]|\(` + target + `(?:\)|$))*`
+	}
 	return `trim(regexp_replace(regexp_replace(regexp_replace(` + expr + `,
-		'!?\[([^]]*)\]\([^)]*(?:\)|$)','\1','g'),'file://[^[:space:]<>]+','','gi'),'[[:space:]]+',' ','g'))`
+		'!?\[([^]]*)\]\(` + target + `(?:\)|$)','\1','g'),'file://[^[:space:]<>]+','','gi'),'[[:space:]]+',' ','g'))`
 }
+
+const sessionLocale = `(SELECT lower(split_part(coalesce(preferred_locale,'zh'),'-',1))='zh' AS zh
+                       FROM users WHERE id=bot_sessions.user_id)`
 
 // Look up only the newest message, never an older card behind a normal reply.
 // Requests have a card_id on the receiving side; senders and receipts use origin_message_id.
@@ -41,15 +49,18 @@ var sessionPreview = `coalesce((
  JOIN task_cards c ON c.user_id=bot_sessions.user_id AND c.kind<>'decision' AND
    ((c.id=m.card_id AND c.target_session_id=bot_sessions.id) OR c.origin_message_id=m.id)
  LEFT JOIN task_cards original ON (original.user_id,original.id)=(c.user_id,c.reply_to_card_id)
- CROSS JOIN LATERAL (SELECT lower(split_part(coalesce(preferred_locale,'zh'),'-',1))='zh' AS zh
-                     FROM users WHERE id=bot_sessions.user_id) locale
+ CROSS JOIN LATERAL ` + sessionLocale + ` locale
  WHERE m.role='assistant' AND m.content='' AND
    (last_message_preview='' OR c.id=m.card_id OR (c.from_kind='pai' AND c.to_kind='pai'))
  LIMIT 1),CASE WHEN collaboration_id IS NOT NULL THEN ` + plainPreviewSQL("last_message_preview") + `
                ELSE last_message_preview END) AS last_message_preview`
 
-var chatSessionColumns = `id,user_id,bot_id,revision,turn_revision,
-    CASE WHEN collaboration_id IS NOT NULL THEN ` + plainPreviewSQL("title") + ` ELSE title END AS title,is_main,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
+var sessionTitleSQL = `CASE WHEN bot_sessions.collaboration_id IS NULL THEN bot_sessions.title
+    ELSE coalesce(nullif(` + plainPreviewSQL("bot_sessions.title") + `,''),
+        CASE WHEN ` + sessionLocale + ` THEN '协作话题' ELSE 'Collaboration topic' END) END`
+
+var chatSessionColumns = `id,user_id,bot_id,revision,turn_revision,` + sessionTitleSQL + ` AS title,
+    is_main,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
     ` + eventbus.SessionStatusSQL + ` AS status,chat_engine,chat_provider,chat_model,chat_thinking,
     CASE chat_speed WHEN 'priority' THEN 'fast' WHEN 'default' THEN 'standard' WHEN 'normal' THEN 'standard' ELSE chat_speed END AS chat_speed,active_turn_id,deleting_at,unread_count,needs_you,last_read_at,last_message_at,
     ` + sessionPreview + `,created_at,updated_at,live.runtime_activity,
