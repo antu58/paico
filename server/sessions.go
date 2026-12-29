@@ -524,7 +524,8 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 		// and completion evidence together with the reply, without a new event.
 		state := "{}"
 		if reply.normalBudget > 0 && strings.TrimSpace(content) != "" {
-			state = string(mustJSON(map[string]any{"context_generation": generation, "context_budget": reply.normalBudget}))
+			stamp := digest(turn + ":" + strconv.FormatInt(generation, 10) + ":" + strconv.Itoa(reply.normalBudget))
+			state = string(mustJSON(map[string]any{"context_generation": generation, "context_budget": reply.normalBudget, "context_budget_hash": stamp}))
 		}
 		exec(ctx, t, `UPDATE session_messages SET status='sent',error='',history_audience=$3,queue_input=queue_input||$4::jsonb WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sent','sending')`, key, turn, reply.historyAudience, state)
 		if strings.TrimSpace(content) != "" {

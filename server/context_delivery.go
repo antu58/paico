@@ -162,14 +162,21 @@ func (a *app) projectContext(ctx context.Context, j *foregroundJob, data *protoc
 	// The watermark belongs to the session, independent of host cache and reconnects.
 	normal := contextBudget(x.contextWindow, 0)
 	var previous int
-	err = t.QueryRowContext(ctx, `SELECT queue_input->>'context_budget' FROM session_messages
- WHERE session_id=$1 AND role='user' AND queue_input->>'context_generation'=$2::bigint::text
- AND queue_input->>'context_budget' ~ '^[1-9][0-9]{0,8}$' ORDER BY position DESC LIMIT 1`, j.session, x.offer.EngineGeneration).Scan(&previous)
-	mustUnlessNoRows(err)
+	// A successful same-generation sample cannot lower the watermark.
+	// JSON numeric bounds exclude strings, and the stamp catches an
+	// in-range edit. Pre-stamp samples still contribute to the maximum.
+	must(t.QueryRowContext(ctx, `SELECT coalesce(max((queue_input->>'context_budget')::int),0)
+ FROM session_messages WHERE session_id=$1 AND role='user' AND status='sent'
+ AND queue_input->'context_generation'=to_jsonb($2::bigint)
+ AND queue_input->'context_budget' BETWEEN to_jsonb($3::int) AND to_jsonb($4::int)
+ AND queue_input->>'context_budget' ~ '^[0-9]+$'
+ AND (NOT queue_input ? 'context_budget_hash' OR queue_input->>'context_budget_hash'=
+ encode(sha256(convert_to(turn_id||':'||$2::bigint::text||':'||(queue_input->>'context_budget'),'UTF8')),'hex'))`,
+		j.session, x.offer.EngineGeneration, contextBudget(protocol.MinContextWindow, 0), contextBudget(protocol.MaxContextWindow, 0)).Scan(&previous))
 	x.normalBudget = max(normal, previous)
 	// Existing sessions without a successful sample (including upgrades)
 	// need one observation before a smaller view can become permanent.
-	unconfirmed := x.previous.Engine != "" && (err == sql.ErrNoRows || x.previous.EngineGeneration != x.offer.EngineGeneration)
+	unconfirmed := x.previous.Engine != "" && (previous == 0 || x.previous.EngineGeneration != x.offer.EngineGeneration)
 	x.temporary = x.retryBudget > 0 || len(x.pendingInputs) > 0 || unconfirmed || previous > normal
 	x.transientBudget = contextBudget(x.contextWindow, fixed-len(data.Input))
 	if imageCount == 0 && len(data.Input) < 4096 {

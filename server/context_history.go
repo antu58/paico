@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
+	"strconv"
 
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -15,10 +16,29 @@ import (
 type contextFence struct {
 	Position int64  `json:"position"`
 	Hash     string `json:"hash"`
+	Record   string `json:"record,omitempty"`
+	Owner    string `json:"owner,omitempty"`
+	Seal     string `json:"seal,omitempty"`
 }
 
-func (s contextSnapshot) fence(through string) contextFence {
-	return contextFence{s.Through, digest(through + string(mustJSON(s)))}
+// A position must remain verifiable after the cursor and quotes disappear.
+// Either row may disappear. Bind both copies to both immutable IDs.
+func (f contextFence) seal() string {
+	return digest(f.Record + ":" + f.Owner + ":" + strconv.FormatInt(f.Position, 10) + ":" + f.Hash)
+}
+
+func (f *contextFence) decode(raw []byte, event, owner string) bool {
+	if json.Unmarshal(raw, f) != nil || len(f.Hash) != 64 {
+		return false
+	}
+	if f.Record == "" {
+		return f.Owner == "" && f.Seal == "" // old copies were paired by order
+	}
+	return (event == "" || f.Record == event) && (owner == "" || f.Owner == owner) && f.Seal == f.seal()
+}
+
+func (s contextSnapshot) fingerprint(through string) string {
+	return digest(through + string(mustJSON(s)))
 }
 
 func contextRecordID(session, through string) string {
@@ -31,7 +51,9 @@ func recordContext(ctx context.Context, t *sql.Tx, c callContext, point *context
 	// Replaying the prefix as raw history would revive the old decision.
 	refs.Through = point.position
 	key := contextRecordID(c.Session, through)
-	payload := mustJSON(map[string]any{"context_cursor": through, "context_snapshot": refs, "context_fence": refs.fence(through), "context_compaction": map[string]int{"summarized_messages": count}})
+	fence := contextFence{Position: point.position, Hash: refs.fingerprint(through), Record: key, Owner: c.SourceMessageID}
+	fence.Seal = fence.seal()
+	payload := mustJSON(map[string]any{"context_cursor": through, "context_snapshot": refs, "context_fence": fence, "context_compaction": map[string]int{"summarized_messages": count}})
 	exec(ctx, t, `SAVEPOINT compact`)
 	// The successful input keeps only the fence, so losing the entire
 	// system row cannot expose an earlier checkpoint. Both writes share
@@ -64,47 +86,76 @@ func contextArgs(c callContext) []any {
 
 const contextRecord = `(m.role='system' AND m.queue_input ?| array['context_compaction','context_cursor','context_snapshot'] OR m.queue_input ? 'context_fence')`
 
+// An input and its compaction are consecutive checkpoint records, even
+// when another question was queued during the turn. Never skip a record
+// to borrow an older input's fence. Prior releases only had the ordering.
+func contextBackup(ctx context.Context, q querier, session, key string, recorded int64) int64 {
+	var f contextFence
+	var raw []byte
+	var owner string
+	var source int64
+	err := q.QueryRowContext(ctx, `SELECT id,position,CASE WHEN role='user' THEN queue_input->'context_fence' END
+ FROM session_messages m WHERE session_id=$1 AND position<$2 AND `+contextRecord+` ORDER BY position DESC LIMIT 1`, session, recorded).Scan(&owner, &source, &raw)
+	mustUnlessNoRows(err)
+	if !f.decode(raw, key, owner) || f.Position <= 0 || f.Position >= source {
+		return 0
+	}
+	return f.Position
+}
+
 func contextBase(ctx context.Context, q querier, c callContext) contextPoint {
 	// The newest cut always wins. Falling back to the claims of an older
 	// checkpoint could reinstate a decision revoked by the missing one.
 	var lost contextPoint
 	for before := int64(math.MaxInt64); ; {
 		var raw, saved []byte
-		var key, id string
+		var key, owner, id string
 		var pos, upper, recorded int64
-		var system bool
-		err := q.QueryRowContext(ctx, `SELECT m.role='system',m.id,coalesce(m.queue_input->>'context_cursor',''),coalesce(h.position,0),
- m.queue_input->'context_snapshot',m.queue_input->'context_fence',src.position,m.position
+		err := q.QueryRowContext(ctx, `SELECT CASE WHEN m.role='system' THEN m.id ELSE '' END,CASE WHEN m.role='system' THEN '' ELSE m.id END,
+ coalesce(m.queue_input->>'context_cursor',''),coalesce(h.position,0),m.queue_input->'context_snapshot',m.queue_input->'context_fence',src.position,m.position
  FROM session_messages m JOIN session_messages src ON (src.session_id,src.id)=(m.session_id,$2)
  LEFT JOIN session_messages h ON h.session_id=m.session_id AND h.id=m.queue_input->>'context_cursor'
  WHERE m.session_id=$1 AND m.position<$3 AND `+contextRecord+` ORDER BY m.position DESC LIMIT 1`, c.Session, c.SourceMessageID, before).
-			Scan(&system, &key, &id, &pos, &raw, &saved, &upper, &recorded)
+			Scan(&key, &owner, &id, &pos, &raw, &saved, &upper, &recorded)
 		if err == sql.ErrNoRows {
 			return lost
 		}
 		must(err)
 		if !validID.MatchString(id) || key != contextRecordID(c.Session, id) {
 			id, pos = "", 0
-			if system {
-				// Recover only the position from a legacy event with a missing
-				// or altered cursor. Never trust a replacement pointer.
-				mustUnlessNoRows(q.QueryRowContext(ctx, `SELECT position FROM session_messages WHERE session_id=$1 AND position<$2
- AND left(encode(sha256(convert_to('context:'||session_id||':'||id,'UTF8')),'hex'),32)=$3`, c.Session, recorded, key).Scan(&pos))
-			}
 		}
 		var snap contextSnapshot
 		var fence contextFence
+		intact := fence.decode(saved, key, owner)
 		valid := snap.decode(raw) && id != ""
 		if len(saved) > 0 || snap.Version == 2 {
-			valid = json.Unmarshal(saved, &fence) == nil && valid && fence == snap.fence(id)
+			valid = valid && intact && fence.Position == snap.Through && fence.Hash == snap.fingerprint(id)
 		}
 		if pos == 0 {
-			pos = max(snap.Through, fence.Position)
+			// The seal verifies the cut even when the quotes are lost.
+			// An unsigned system copy needs its snapshot or companion input.
+			if intact && (key == "" || fence.Record != "" || valid) {
+				pos = fence.Position
+			} else if key != "" {
+				pos = contextBackup(ctx, q, c.Session, key, recorded)
+				if pos != 0 {
+					valid = false // the backup restores no claims
+				} else if valid {
+					pos = snap.Through
+				}
+			}
+			if pos == 0 && key != "" && id == "" {
+				// Scan for a legacy cursor only if neither copy proves the cut.
+				mustUnlessNoRows(q.QueryRowContext(ctx, `SELECT position FROM session_messages WHERE session_id=$1 AND position<$2
+ AND left(encode(sha256(convert_to('context:'||session_id||':'||id,'UTF8')),'hex'),32)=$3`, c.Session, recorded, key).Scan(&pos))
+			}
 			snap.Gap = true
 		}
 		if pos <= 0 || pos >= min(upper, recorded) {
 			if !lost.snapshot.Gap {
-				lost.position = min(recorded, upper-1)
+				// The surviving record may itself be the question. Retain
+				// it with its answer, but trust nothing before it.
+				lost.position = min(recorded, upper) - 1
 				lost.snapshot.Gap = true
 			}
 			before = recorded
