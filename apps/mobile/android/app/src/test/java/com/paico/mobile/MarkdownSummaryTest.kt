@@ -18,6 +18,11 @@ class MarkdownSummaryTest {
         assertEquals(true, stopped.isReference)
         assertEquals("Work stopped", stopped.referenceHint(true))
         val peer = device.copy(from_kind = "pai", reply_preview = "### 已核对\n" + "规范".repeat(6000))
+        val queued = peer.copy(kind = "request", status = "pending", outcome = null, reply_preview = null,
+            progress_note = "", description = "请核对 token=QA1063CANARY 完成情况。")
+        assertEquals("", queued.foldedSummary)
+        assertEquals("请核对 token=[redacted]", queued.copy(request_preview = "请核对 token=[redacted]").foldedSummary)
+        assertEquals("排队中 · 资料", markdownSummary("排队中 · [资料](file:///fixture)"))
         assertEquals(true, peer.isReference)
         assertEquals("已核对", peer.foldedSummary)
         assertEquals("核对中", peer.copy(reply_preview = null, kind = "request", outcome = null, result_summary = null,

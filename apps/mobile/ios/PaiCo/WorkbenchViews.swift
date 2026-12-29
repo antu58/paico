@@ -1428,7 +1428,7 @@ struct BotAvatar: View {
 
 private extension Conversation {
     @MainActor func topicPreview(_ p: Preferences) -> String? {
-        let stored = (last_message_preview ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let stored = NativeMarkdown.summary(last_message_preview ?? "")
         if !stored.isEmpty && stored != displayTitle(chinese: p.chinese) { return stored }
         guard let last = messages.last, last.content.isEmpty, let card = last.task_card else { return nil }
         let title = NativeMarkdown.summary(card.title ?? "")

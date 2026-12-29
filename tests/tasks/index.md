@@ -14,7 +14,7 @@
 
 在一次性 PostgreSQL 上运行 `go test -count=1 ./server -run '^TestPaiBootstrapAndCleanup$'`，核对临时派派的任务回收和普通派派的历史保护。
 
-在同一隔离条件下运行 `go test -race -count=1 ./server -run '^Test(PaiReceiptOwnerExchange|CollaborationTopicPreview|ReferenceReceiptProjection|WorkspaceDeltaCollaborationAttention)$'`，核对协作回执只带回本次交接的主人要求、双端空正文预览和进度增量。
+在同一隔离条件下运行 `go test -race -count=1 ./server -run '^Test(PaiReceiptOwnerExchange|CollaborationTopicPreview|CollaborationPreviewPrivacy|ReferenceReceiptProjection|WorkspaceDeltaCollaborationAttention)$'`，核对协作回执只带回本次交接的主人要求、双端空正文预览和进度增量。
 
 ## 专属前置
 

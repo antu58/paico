@@ -514,10 +514,10 @@ data class HandoffCard(
     val progress_note: String?, val attachments: List<HandoffFile>?, val need_callback: Boolean,
     val reason: String? = null, val output_report_id: String? = null,
     val title: String? = null, val from_bot_id: String? = null, val to_bot_id: String? = null,
-    val model: String? = null, val thinking: String? = null, val reply_preview: String? = null
+    val model: String? = null, val thinking: String? = null, val reply_preview: String? = null, val request_preview: String? = null
 ) {
     val foldedSummary: String get() {
-        val line = listOfNotNull(reply_preview, reason, if (active) progress_note else result_summary, description)
+        val line = listOfNotNull(reply_preview, reason, if (active) progress_note else null, request_preview)
             .firstOrNull { it.isNotBlank() }.orEmpty().trim().lineSequence().first()
         return markdownSummary(line.take(120)) + if (line.length > 120) "…" else ""
     }

@@ -1312,7 +1312,10 @@ final class PaiCoUITests: XCTestCase {
             app.launch()
             func open(_ id: String) {
                 let row = app.buttons["skiff-sidebar-session-" + id].firstMatch
-                if !row.waitForExistence(timeout: 3) { app.navigationBars.buttons.firstMatch.tap() }
+                if !row.waitForExistence(timeout: 3) {
+                    if UIDevice.current.userInterfaceIdiom == .pad { app.buttons["skiff-toggle-sidebar"].firstMatch.tap() }
+                    else { app.navigationBars.buttons.firstMatch.tap() }
+                }
                 XCTAssertTrue(row.waitForExistence(timeout: 8))
                 row.tap()
             }

@@ -42,7 +42,7 @@ it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s"
   const zh=lang==="zh";
   const current=dev;
   const request={...card,from_bot_id:ella.bot_id,to_kind:"pai",to_bot_id:dev.bot_id,
-    title:"**Release**",description:"### Notes\n- **Check** [file](file:///fixture)\n\n| A | B |\n|---|---|\n| 1 | 2 |\n"+"testing ".repeat(300)};
+    title:"**Release**",request_preview:"### Notes",description:"### Notes\n- **Check** [file](file:///fixture)\n\n| A | B |\n|---|---|\n| 1 | 2 |\n"+"testing ".repeat(300)};
   const props={lang,bots,api:{attachmentContent:vi.fn()}};
   act(()=>root.render(<>
     <Handoff {...props} current={current} card={request}/>
@@ -83,6 +83,21 @@ it("shows the latest empty anchor in topics, with only a short reply on the fold
   expect(taskCards).not.toHaveBeenCalled();
   await toggle();
   expect(host.textContent).toContain("全文末尾");
+});
+
+it("never copies an unfiltered request into a folded card and simplifies cached topic links",async()=>{
+  const request={...card,to_kind:"pai",status:"pending",progress_note:"",description:"请核对 token=QA1063CANARY 完成情况。"};
+  const session={...emptySession("topic","B"),collaboration_id:"a",last_message_preview:"排队中 · 复核 [资料](file:///fixture)"};
+  act(()=>root.render(<>
+    <AllSessions sessions={[session]} select={vi.fn()} mutate={vi.fn()}/>
+    <Handoff card={request} lang="zh" api={{attachmentContent:vi.fn()}}/>
+    <Handoff card={{...request,id:"b",request_preview:"请核对 token=[redacted] 完成情况。"}} lang="zh" api={{attachmentContent:vi.fn()}}/>
+  </>));
+  expect(host.textContent).not.toContain("QA1063CANARY");
+  expect(host.textContent).toContain("请核对 token=[redacted] 完成情况。");
+  expect(host.querySelector(".all-session-text small")?.textContent).toBe("排队中 · 复核 资料");
+  await toggle();
+  expect(host.querySelector(".activity-content")?.textContent).toContain("QA1063CANARY");
 });
 
 it("keeps a status without a title and does not replace a newer message with a card",()=>{

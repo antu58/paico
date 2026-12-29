@@ -417,7 +417,8 @@ private fun DraftPreview(model: AppModel, session: Conversation, compact: Boolea
 }
 
 private fun Conversation.topicPreview(model: AppModel): String {
-    if (preview.isNotBlank() && preview != sessionTitle(model, this)) return preview.trim()
+    val stored = markdownSummary(preview)
+    if (stored.isNotBlank() && stored != sessionTitle(model, this)) return stored
     val card = messages.lastOrNull()?.takeIf { it.text.isBlank() }?.task_card ?: return ""
     return listOf(statusText(model, card.displayStatus), markdownSummary(card.title.orEmpty())).filter { it.isNotBlank() }.joinToString(" · ")
 }

@@ -42,8 +42,8 @@ export function cardStatus(status: string): CollaborationStatus | "unknown" {
 export function SessionPreview({session, bots, lang, compact}: {session:Session; bots: readonly Bot[]; lang: Lang; compact?:boolean}) {
   const last = session.messages.at(-1);
   const card = !last?.content.trim() && last?.task_card;
-  const summary = session.last_message_preview?.trim();
-  if (summary && summary !== sessionDisplayTitle(session,lang).trim() && (!compact || session.collaboration_id || card)) {
+  const summary = (!compact || session.collaboration_id || card) && markdownSummary(session.last_message_preview);
+  if (summary && summary !== sessionDisplayTitle(session,lang).trim()) {
     return <small className="session-source">{summary}</small>;
   }
   if (card) {

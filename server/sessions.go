@@ -20,16 +20,22 @@ import (
 const chatSessionOwner = `user_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$1 AND subject=$2 AND deleted_at IS NULL)`
 const chatSessionRecent = ` ORDER BY last_message_at DESC,id ASC`
 
+// A generated topic title may already end inside the link destination.
+func plainPreviewSQL(expr string) string {
+	return `trim(regexp_replace(regexp_replace(regexp_replace(` + expr + `,
+		'!?\[([^]]*)\]\([^)]*(?:\)|$)','\1','g'),'file://[^[:space:]<>]+','','gi'),'[[:space:]]+',' ','g'))`
+}
+
 // Look up only the newest message, never an older card behind a normal reply.
 // Requests have a card_id on the receiving side; senders and receipts use origin_message_id.
-const sessionPreview = `coalesce((
+var sessionPreview = `coalesce((
  SELECT concat_ws(' · ', CASE coalesce(original.status,c.status)
    WHEN 'pending' THEN CASE WHEN zh THEN '排队中' ELSE 'Queued' END
    WHEN 'running' THEN CASE WHEN zh THEN '进行中' ELSE 'In progress' END
    WHEN 'done' THEN CASE WHEN zh THEN '已完成' ELSE 'Completed' END
    WHEN 'failed' THEN CASE WHEN zh THEN '失败' ELSE 'Failed' END
    WHEN 'canceled' THEN CASE WHEN zh THEN '已取消' ELSE 'Canceled' END END,
-   nullif(trim(regexp_replace(left(c.title,120),'[[:space:]]+',' ','g')),''))
+   nullif(left(` + plainPreviewSQL("c.title") + `,120),''))
  FROM (SELECT id,role,content,queue_input->>'card_id' AS card_id FROM session_messages
        WHERE session_id=bot_sessions.id ORDER BY position DESC LIMIT 1) m
  JOIN task_cards c ON c.user_id=bot_sessions.user_id AND c.kind<>'decision' AND
@@ -39,9 +45,11 @@ const sessionPreview = `coalesce((
                      FROM users WHERE id=bot_sessions.user_id) locale
  WHERE m.role='assistant' AND m.content='' AND
    (last_message_preview='' OR c.id=m.card_id OR (c.from_kind='pai' AND c.to_kind='pai'))
- LIMIT 1),last_message_preview) AS last_message_preview`
+ LIMIT 1),CASE WHEN collaboration_id IS NOT NULL THEN ` + plainPreviewSQL("last_message_preview") + `
+               ELSE last_message_preview END) AS last_message_preview`
 
-const chatSessionColumns = `id,user_id,bot_id,revision,turn_revision,title,is_main,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
+var chatSessionColumns = `id,user_id,bot_id,revision,turn_revision,
+    CASE WHEN collaboration_id IS NOT NULL THEN ` + plainPreviewSQL("title") + ` ELSE title END AS title,is_main,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
     ` + eventbus.SessionStatusSQL + ` AS status,chat_engine,chat_provider,chat_model,chat_thinking,
     CASE chat_speed WHEN 'priority' THEN 'fast' WHEN 'default' THEN 'standard' WHEN 'normal' THEN 'standard' ELSE chat_speed END AS chat_speed,active_turn_id,deleting_at,unread_count,needs_you,last_read_at,last_message_at,
     ` + sessionPreview + `,created_at,updated_at,live.runtime_activity,
@@ -49,7 +57,8 @@ const chatSessionColumns = `id,user_id,bot_id,revision,turn_revision,title,is_ma
 
 const chatSessionFrom = eventbus.SessionFromSQL
 const deliveryCards = eventbus.DeliveryCardsSQL
-const chatSessionSelect = "SELECT " + chatSessionColumns + chatSessionFrom
+
+var chatSessionSelect = "SELECT " + chatSessionColumns + chatSessionFrom
 
 var publicSessionMessageColumns = `m.id,m.session_id,m.position,m.role,m.content,
     CASE WHEN d.kind='task-question' AND d.payload_json#>'{card,worker_decision,options,0}' IS NOT NULL THEN NULL ELSE ` + replyKind + ` END AS reply_kind,` + publicQuote + ` AS quote,

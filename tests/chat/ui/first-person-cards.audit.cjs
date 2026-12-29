@@ -22,7 +22,7 @@ async function seed({theme,lang,actions}) {
     "Compare the builds.\nCheck download links.\nConfirm offline use.\nReview upgrade steps.\nReady to publish.";
   const description="### 交接要点\n- **说明** [文档](file:///fixture)\n\n| 平台 | 状态 |\n|---|---|\n| 桌面 | 通过 |\n\n"+summary;
   const request={id:"receive",kind:"request",task_id:"release",task_code:"T-137",from_kind:"pai",from_bot_id:ella,
-    to_kind:"pai",to_bot_id:dev,status:"running",need_callback:true,title,description,created_at:now,created_seq:1};
+    to_kind:"pai",to_bot_id:dev,status:"running",need_callback:true,title,description,request_preview:"### 交接要点",created_at:now,created_seq:1};
   const run={...request,id:"run",to_kind:"device",to_bot_id:null,to_name:"MacBook Pro",
     title:zh?"整理发布资料":"Prepare release files",description:"整理本周发布记录，汇总安装包版本和下载入口。"};
   const update={...run,id:"update",kind:"receipt",from_kind:"device",from_name:"MacBook Pro",to_kind:"pai",

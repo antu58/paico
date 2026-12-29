@@ -116,7 +116,7 @@ export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTa
     const local = current ? memberDisplayName(current,lang) : source ? recipient : sender;
     const action = !computer ? (source ? name+" → "+local : local+" → "+name) :
       receipt ? (zh?"收到 "+name+" 回执":"Update from "+name) : (zh?"调用 ":"Using ")+name;
-    const line = !computer && [card.reply_preview,card.reason,active ? card.progress_note : card.result_summary,card.description]
+    const line = !computer && [card.reply_preview,card.reason,active ? card.progress_note : undefined,card.request_preview]
       .find(value=>value?.trim())?.trim().split(/\r?\n/,1)[0];
     const summary = line ? markdownSummary(line.slice(0,120))+(line.length>120?"…":"") : "";
     return <ActivityDisclosure id={card.id} className="handoff-card" device={computer} stopButton={!incoming && stopButton}

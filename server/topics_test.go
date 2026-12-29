@@ -309,6 +309,38 @@ func TestCollaborationTopicPreview(t *testing.T) {
 	preview("下一条")
 }
 
+func TestCollaborationPreviewPrivacy(t *testing.T) {
+	f := topicFixture(t, "检查交接")
+	f.main()
+	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='zh-CN' WHERE id=$1", f.p.UserID)
+	body := "请核对 token=QA1063CANARY 完成情况。\n仅详情可见"
+	title := "复核 [资料](file:///" + strings.Repeat("路径", 40) + ")"
+	c := f.send(f.sender, f.bots[1], map[string]any{"title": title, "body": body}, 202)["collaboration"].(map[string]any)
+	target := c["target_session_id"]
+	for _, id := range []any{c["id"], c["origin_message_id"]} {
+		var row struct {
+			Card struct {
+				Preview string `json:"request_preview"`
+			} `json:"task_card"`
+		}
+		must(json.Unmarshal(one(f.ctx, f.a.db, "SELECT "+publicSessionMessageColumns+" FROM session_messages m"+messageDecision+" WHERE m.id=$2", f.p.UserID, id), &row))
+		if row.Card.Preview != "请核对 token=[redacted] 完成情况。" {
+			t.Error("expected a scrubbed first line on both anchors")
+		}
+	}
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND description=$2", c["id"], body)
+	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE title='复核 资料' AND last_message_preview='排队中 · 复核 资料'", target)
+	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE bot_id=$1 AND collaboration_id=$2) s WHERE last_message_preview LIKE '% · 复核 资料'", f.bots[0], c["id"])
+	for raw, want := range map[string]string{
+		"[旧资料](file:///" + strings.Repeat("长", 130) + ")": "排队中 · 旧资料",
+		"FILE:///fixture": "排队中",
+		"[链接](https://example.org) file:///fixture": "排队中 · 链接",
+	} {
+		exec(f.ctx, f.a.db, "UPDATE task_cards SET title=$2 WHERE id=$1", c["id"], raw)
+		f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE last_message_preview=$2", target, want)
+	}
+}
+
 func TestTopicsCollaboration(t *testing.T) {
 	f := topicFixture(t, "请协作核对项目")
 	f.main()
