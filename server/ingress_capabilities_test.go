@@ -190,6 +190,7 @@ func TestIngressGrantRevocation(t *testing.T) {
 				command(to, 403)
 			}
 			if other != "" {
+				f.fact("SELECT FROM workers w JOIN decisions d ON d.target_id=w.id WHERE w.id=$1 AND w.pending_question_id=$2 AND w.status='waiting_user' AND d.status='pending'", other, unrelated)
 				tx(f.ctx, f.a.db, func(q *sql.Tx) {
 					userLock(f.ctx, q, user)
 					f.a.changeTask(f.ctx, q, f.p, task, "", "done", input{})
@@ -198,7 +199,7 @@ func TestIngressGrantRevocation(t *testing.T) {
 				})
 				f.a.settleIngress(f.ctx)
 				f.fact("SELECT FROM decisions WHERE task_id=$1 AND task_epoch=2 AND status='pending'", task)
-				f.fact("SELECT FROM workers w JOIN decisions d ON d.target_id=w.id WHERE w.id=$1 AND w.pending_question_id=$2 AND w.status='waiting_user' AND d.status='pending'", other, unrelated)
+				f.fact("SELECT FROM workers w JOIN decisions d ON d.target_id=w.id WHERE w.id=$1 AND w.pending_question_id IS NULL AND w.status='canceled' AND d.status='revoked' AND d.revocation_reason='canceled'", other)
 			}
 		})
 	}

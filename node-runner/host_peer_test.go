@@ -52,6 +52,7 @@ case "$1" in
  exec)
   if test "$2" = --help; then echo '`+chatHelpFixture("codex")+`'; exit; fi
   test "$HOME" = "`+private+`" && test "$CODEX_HOME" = "$HOME/.codex" || exit 43
+  if test -f reply.jsonl; then exec /bin/cat reply.jsonl; fi
   if test -f seed; then
     /bin/cat seed > test.txt
   else

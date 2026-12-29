@@ -311,6 +311,14 @@ func (a *app) decideSeat(ctx context.Context, p actor, r *http.Request, op strin
 			release = d.ID
 			onTransactionCommit(t, func() { a.seats.notify(d.ID) })
 			exec(ctx, t, `UPDATE device_seats SET seat_state='released',reason=$2,activation_id='',waiting_for=NULL,reservation_id='',revoke_pending=true WHERE id=$1`, d.ID, reason)
+			if d.node != "" && d.Kind == "desktop" {
+				a.nodesMu.Lock()
+				n := a.nodes[nodeKey(p.UserID, d.node)]
+				a.nodesMu.Unlock()
+				if n != nil && n.seatID == d.ID || n == nil && !exists(ctx, t, "SELECT FROM device_seats WHERE user_id=$1 AND node_id=$2 AND seat_state<>'released'", p.UserID, d.node) {
+					a.stopWorkers(ctx, t, p.UserID, "device_revoked", "w.node_id=$2", d.node)
+				}
+			}
 			a.seatSignal(t, p.UserID, d, reason)
 		}
 		if op == "cancelSeat" || op == "logoutSeat" {

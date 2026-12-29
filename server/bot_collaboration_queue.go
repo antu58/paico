@@ -437,6 +437,13 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 				}
 			}
 		}
+		if state == "running" && runErr != nil && !errors.Is(runErr, modelEmpty) {
+			cause := "upstream_failed"
+			if errors.Is(runErr, context.DeadlineExceeded) {
+				cause = "upstream_timeout"
+			}
+			d.app.stopWorkers(ctx, t, j.User, cause, turnWorkers, j.Session, j.Turn)
+		}
 		blocked := collaborationBlocked(ctx, t, j.User, j.ID, j.Session)
 		success := runErr == nil && (state == "running" || state == "done")
 		if state != "running" || blocked {

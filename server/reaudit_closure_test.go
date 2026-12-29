@@ -127,7 +127,7 @@ func reauditAsk(t *testing.T, a *app, p actor, node, worker string) string {
 	{
 		must(a.db.QueryRow("SELECT connection_id FROM agent_nodes WHERE user_id=$1 AND id=$2", p.UserID, node).Scan(&generation))
 	}
-	if !a.workerQuestion(context.Background(), p.UserID, node, generation, worker, "", &reauditQuestion, "previous-session") {
+	if !a.workerQuestion(context.Background(), p.UserID, node, generation, worker, "", false, &reauditQuestion, "previous-session") {
 		t.Fatal("question rejected")
 	}
 	var qid string

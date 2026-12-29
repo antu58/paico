@@ -4,6 +4,10 @@
 
 隔离 PostgreSQL 运行 `go test -race -count=1 ./server -run '^TestWorkerRoundTrips$'`，20 项技能随同一派工固定版本。成功、重复、过期改稿及旧连接回执只结算当前版本一次，保持原会话、派派和执行偏好。
 
+#1076 在一次性 PostgreSQL、Redis 及隔离 CLI 上运行 `go test -race -count=1 ./packages/protocol ./packages/host ./node-runner ./server -run '^TestWorkerRuntime'`。用合成事件、真实子进程和断线重连验证诊断脱敏、限时对账、补交幂等、调度与停工，并覆盖满额恢复、取消存储故障、协议回退与发版索引。
+
+跨版本报告复测用 Node 24 和隔离测试库。将候选仓 `server/worker_direct_report_test.go` 通过 Go `-overlay` 挂到基线仓同一位置，在基线仓运行 `TestWorkerRuntimeDirectReport`，`PAICO_TEST_RUNNER_ROOT` 指向候选仓绝对路径。留空则测同一检出。
+
 跨派长报告与分段读取见[共通清单](checklist.md)。
 
 [总索引](../index.md) · [公共环境](../shared/environment.md) · [测试清单](checklist.md)

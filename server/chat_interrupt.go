@@ -10,12 +10,12 @@ import (
 )
 
 type stoppedChatTurn struct {
-	turn, replyID string
-	generation    int
+	turn, replyID   string
+	generation      int
+	canceledWorkers int
 }
 
-// Caller holds the account and session locks. Fence the exact model turn;
-// workers, collaboration relations and confirmation state are independent.
+// Caller holds the account and session locks. Fence only this turn and its work.
 func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session string, target ...string) (stopped stoppedChatTurn) {
 	must(t.QueryRowContext(ctx, `SELECT coalesce(active_turn_id,''),coalesce(active_turn_generation,0) FROM bot_sessions WHERE user_id=$1 AND id=$2 FOR UPDATE`, p.UserID, session).Scan(&stopped.turn, &stopped.generation))
 	require(len(target) == 0 || stopped.turn == target[0], 409, "TURN_CHANGED: 当前轮次已变化")
@@ -23,6 +23,11 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 		return
 	}
 	ingressOutcome(ctx, t, session, stopped.turn, "", "stopped")
+	var nodes []string
+	nodes, stopped.canceledWorkers = cancelWorkers(ctx, t, p.UserID, "execution_canceled", turnWorkers, session, stopped.turn)
+	for _, node := range nodes {
+		onTransactionCommit(t, func() { a.pushWorkerCommands(context.WithoutCancel(ctx), p.UserID, node) })
+	}
 	partial := ""
 	var thinkingMS *int64
 	if stream := a.chatStreams.get(p.UserID, session, stopped.turn); stream != nil {
@@ -64,6 +69,9 @@ func (a *app) finishStoppedChat(p actor, session string, stopped stoppedChatTurn
 	}
 	a.chatStreams.finish(p.UserID, session, stopped.turn, "canceled", stopped.replyID)
 	a.revokeTurnCalls(p.UserID, session, stopped.turn)
+	if stopped.canceledWorkers > 0 {
+		a.cleanupDeletedSkills(context.Background(), p.UserID)
+	}
 }
 func (a *app) revokeTurnCalls(user, session, turn string) {
 	a.callsMu.Lock()
@@ -185,6 +193,8 @@ func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	})
+	canceledWorkers += stopped.canceledWorkers
+	stopped.canceledWorkers = 0 // release the attachment lock before the deferred cleanup
 	a.finishStoppedChat(p, session, stopped)
 	a.finishCollaborationStops(ctx, p, stops)
 	for _, node := range nodes {

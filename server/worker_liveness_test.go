@@ -214,7 +214,7 @@ func TestWorkerLifecycleHeartbeat(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	expect(offline, "failed", "设备已断开连接或连接超时")
+	expect(offline, "failed", protocol.ExecutionFailure("disconnect_expired", 0, false).Reason)
 	if events(offline) != eventCount+1 || exists(ctx, db, "SELECT 1 FROM agent_nodes WHERE user_id=$1 AND id=$2 AND online", user, node) {
 		t.Fatal("heartbeat timeout did not commit offline and failed events")
 	}

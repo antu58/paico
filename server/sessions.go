@@ -339,6 +339,7 @@ func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, r
 				}
 				if !succeeded {
 					handoff = exists(ctx, t, deviceHandoff, key, turn)
+					a.stopWorkers(ctx, t, p.UserID, "upstream_failed", turnWorkers, key, turn)
 				} else if host != nil {
 					reply.Text = a.searchRedact(a.sourceMask(ctx, t, p.UserID).text(reply.Text))
 				}
@@ -372,8 +373,7 @@ func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, r
 	return stored, message
 }
 
-// An accepted device execution has its own completion listener. Neither an
-// empty closing response nor a later lease expiry may retract that handoff.
+// Keep the original device card as the receipt anchor, including after stop.
 const deviceHandoff = `SELECT card.history_audience` + dispatchCard
 const dispatchCard = ` FROM session_messages card
 	WHERE card.session_id=$1 AND card.queue_input->>'activity_turn_id'=$2 AND card.queue_input ? 'device_dispatch'`

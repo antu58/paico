@@ -15,7 +15,8 @@ set -e
 test "$(cat absolute)" = marker
 test "$(cat relative)" = marker
 echo written > output
-echo '{"type":"item.completed","item":{"type":"agent_message","text":"completed"}}'`)
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"completed"}}'
+echo '{"type":"turn.completed"}'`)
 	home := filepath.Dir(j.Path)
 	t.Setenv("HOME", home)
 	dir := filepath.Join(home, ".orca", "bots", "bot-5")
@@ -78,7 +79,8 @@ if test -z "${answer:-}"; then
   cd .orca/bots/bot-5
   answer=$(cat MEMORY.md link)
 fi
-printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\n' "$answer"`)
+printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\n' "$answer"
+echo '{"type":"turn.completed"}'`)
 			conn, frames := workerSocket(t)
 			run := func() *protocol.WorkerQuestionPayload {
 				q := runJob(t.Context(), c, &cache{}, conn, j)

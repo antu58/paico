@@ -59,16 +59,17 @@ func TestDispatchTask(t *testing.T) {
 			case "blocked":
 				result, _ = normalizeWorkerResult("succeeded", `{"type":"device_blocked"}`)
 			}
+			if mode == "reopen" {
+				f.fact("SELECT FROM workers WHERE id=$1 AND status='canceled'", worker)
+				f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND epoch=2", task)
+				return
+			}
 			finish(worker, result)
 			if mode == "explicit" {
 				f.fact("SELECT FROM bot_sessions WHERE id=$1 AND last_message_preview IN ('设备执行已完成','Device execution completed')", f.origin)
 			}
 			if parallel != "" {
 				finish(parallel, "succeeded")
-			}
-			if mode == "reopen" {
-				f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND epoch=2", task)
-				return
 			}
 			if callback && mode != "cancel" {
 				f.fact("SELECT FROM items WHERE id=$1 AND status='doing'", task)

@@ -74,8 +74,8 @@ func TestAsyncDeviceReport(t *testing.T) {
 					pos = end
 				}
 			} else {
-				// Timeout first; the accepted job and listener remain untouched.
-				a.finishPlainChat(f.p, f.origin, f.turn, "", "", false, modelTimeout.reason())
+				// A Core restart retains the accepted job inside its reconciliation lease.
+				a.recoverChatTurns(ctx)
 				f.fact("SELECT FROM workers WHERE id=$1 AND status='running'", job.ID)
 			}
 			send(protocol.Message{Type: protocol.WorkerResult, Status: status, Log: summary, ReportBytes: int64(len(report)), ReportDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(report)))})
@@ -90,7 +90,7 @@ func TestAsyncDeviceReport(t *testing.T) {
 				drainDomainEvents(ctx, a)
 			}
 			// A settled dispatch already has its receipt on recovery. Only a
-			// timeout during execution needs the temporary handoff message.
+			// restart during execution needs the temporary handoff message.
 			f.fact("SELECT FROM session_messages WHERE id=$1 AND status='sent' AND error='' AND EXISTS(SELECT FROM session_messages WHERE reply_to_message_id=$1 AND status='sent' AND content<>'' AND queue_input ? 'device_handoff')=$2", mid, !long)
 			f.fact("SELECT FROM task_cards WHERE kind='receipt' AND reply_to_card_id=$1 AND status='pending' HAVING count(*)=1", job.ID)
 			if len(report) > 0 {
@@ -213,7 +213,7 @@ func TestReportRedactionMarkers(t *testing.T) {
 	a, ctx, user := f.a, f.ctx, f.p.UserID
 	task := f.tool(f.sender, "create_task", map[string]any{"title": "Report markers"}, 201)["id"].(string)
 	generation := id()
-	exec(ctx, a.db, "UPDATE agent_nodes SET connection_id=$2 WHERE user_id=$1 AND id='desk'", user, generation)
+	exec(ctx, a.db, "UPDATE agent_nodes SET online=true,connection_id=$2 WHERE user_id=$1 AND id='desk'", user, generation)
 	const mask = "[REDACTED_SECRET:e2e-demo-token]"
 	for _, tc := range []struct {
 		name, body string
@@ -260,7 +260,7 @@ func TestReportFencingAndReservation(t *testing.T) {
 	task := f.tool(f.sender, "create_task", map[string]any{"title": "Report checks"}, 201)["id"].(string)
 	worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
 	generation := id()
-	exec(ctx, a.db, "UPDATE agent_nodes SET connection_id=$2 WHERE user_id=$1 AND id='desk'", user, generation)
+	exec(ctx, a.db, "UPDATE agent_nodes SET online=true,connection_id=$2 WHERE user_id=$1 AND id='desk'", user, generation)
 	u := make(reportUploads)
 	defer u.close()
 	body := "pass" + "word=" + strings.Repeat("x", 80)

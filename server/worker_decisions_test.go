@@ -516,7 +516,7 @@ func TestWorkerPermissionLifecycle(t *testing.T) {
 	}
 	question := protocol.WorkerQuestionPayload{Kind: "permission", Title: "Operation", Summary: "Please review", Options: []protocol.WorkerOption{{ID: "allow", Label: "Allow"}, {ID: "deny", Label: "Deny"}}}
 	noBridge := makeWorker()
-	if !f.a.workerQuestion(ctx, user, "desk", generation, noBridge, "", &question) || !exists(ctx, db, `SELECT FROM workers w WHERE w.id=$1 AND w.status='failed' AND w.failure->>'code'='approval_unavailable'
+	if !f.a.workerQuestion(ctx, user, "desk", generation, noBridge, "", false, &question) || !exists(ctx, db, `SELECT FROM workers w WHERE w.id=$1 AND w.status='failed' AND w.failure->>'code'='approval_unavailable'
      AND NOT EXISTS(SELECT FROM decisions WHERE target_id=w.id)`, noBridge) {
 		t.Error("dead process created an actionable approval")
 	}
@@ -524,16 +524,16 @@ func TestWorkerPermissionLifecycle(t *testing.T) {
 	for _, deadline := range []time.Time{{}, time.Now().Add(-time.Second), time.Now().Add(time.Hour)} {
 		w := makeWorker()
 		question.ExpiresAt = deadline
-		if f.a.workerQuestion(ctx, user, "desk", generation, w, "", &question) || exists(ctx, db, "SELECT FROM decisions WHERE target_id=$1", w) {
+		if f.a.workerQuestion(ctx, user, "desk", generation, w, "", false, &question) || exists(ctx, db, "SELECT FROM decisions WHERE target_id=$1", w) {
 			t.Error("invalid deadline created an actionable approval")
 		}
 	}
 	active := makeWorker()
 	question.ExpiresAt = time.Now().Add(500 * time.Millisecond)
-	if f.a.workerQuestion(ctx, user, "desk", id(), active, "", &question) {
+	if f.a.workerQuestion(ctx, user, "desk", id(), active, "", false, &question) {
 		t.Fatal("another connection opened an approval")
 	}
-	if !f.a.workerQuestion(ctx, user, "desk", generation, active, "", &question) {
+	if !f.a.workerQuestion(ctx, user, "desk", generation, active, "", false, &question) {
 		t.Fatal("live request rejected")
 	}
 	f.fact(`SELECT FROM decisions WHERE target_id=$1 AND status='pending' AND expires_at>now()`, active)

@@ -97,7 +97,8 @@ func TestWorkerPermissionBoundary(t *testing.T) {
 	const desktop = "/Users/fixture/Desktop/report"
 	const failed = `{"type":"item.completed","item":{"type":"command_execution","command":"first","exit_code":1,"aggregated_output":"%s: Permission denied"}}`
 	const retry = `{"type":"item.completed","item":{"type":"command_execution","command":"other","exit_code":0}}`
-	const done = `{"type":"item.completed","item":{"type":"agent_message","text":"complete"}}`
+	const done = `{"type":"item.completed","item":{"type":"agent_message","text":"complete"}}
+{"type":"turn.completed"}`
 	for _, tc := range []struct{ name, path, next string }{
 		{"temporary retry", "/tmp/TestHardwareSamplingAndCaching", retry + "\n" + done},
 		{"successful task", desktop, done},

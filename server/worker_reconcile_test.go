@@ -122,8 +122,8 @@ func TestReauditWorkerReconcile(t *testing.T) {
 	closeSocket(ws, "device")
 	expect(queued, "queued")
 	expect(canceled, "queued")
-	expect(started, "failed")
-	expect(legacy, "failed")
+	expect(started, "running")
+	expect(legacy, "running")
 	callPlatform(t, a, "POST", "/api/v1/workers/"+canceled.WorkerID+"/cancel", "cancelWorker", "", false, 200)
 	expect(canceled, "canceled")
 
@@ -199,8 +199,8 @@ func TestReauditStartupWorkerReconcile(t *testing.T) {
 	}{
 		{"unacknowledged", false, false, "running"},
 		{"acknowledged", true, false, "running"},
-		{"started", true, true, "failed"},
-		{"started without ACK", false, true, "failed"},
+		{"started", true, true, "running"},
+		{"started without ACK", false, true, "running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			worker := reauditInsertWorker(a, p, bot, "device", "codex", "running", "")

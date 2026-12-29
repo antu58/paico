@@ -762,44 +762,18 @@ func (a *app) contract() {
 	})
 	must(json.NewEncoder(os.Stdout).Encode(map[string]any{"version": 1, "gateway_group": "skiff-local", "business_routes": routes}))
 }
-func recoverWorkerStateContext(ctx context.Context, db *sql.DB) error {
-	t, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer t.Rollback()
-	if _, err = t.ExecContext(ctx, "UPDATE agent_nodes SET online=false WHERE online; UPDATE node_agents SET ready=false; UPDATE bots SET setup_status='failed',setup_error='Setup interrupted by server restart' WHERE setup_status='initializing';"); err != nil {
-		return err
-	}
-	cancelLivePermissions(ctx, t, "", "")
-	zh := workerFailureJSON("execution_interrupted", "服务重启，任务中断", region.Chinese)
-	en := workerFailureJSON("execution_interrupted", "Task interrupted by a service restart.", region.English)
-	rows, err := t.QueryContext(ctx, `UPDATE workers w SET status='failed',updated_at=now(),
- failure=CASE WHEN `+recoveryChinese+` THEN $2::jsonb ELSE $3::jsonb END,
- log_summary=CASE WHEN `+recoveryChinese+` THEN $2::jsonb->>'reason' ELSE $3::jsonb->>'reason' END
- FROM users u
- WHERE w.user_id=u.id AND w.status IN ('queued','running') AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(w.user_id,w.node_id,w.id) AND c.command_type='worker_resume' AND c.started_at IS NULL) RETURNING w.user_id,w.id`, region.DefaultLocale(), zh, en)
-	if err != nil {
-		return err
-	}
-	var failed [][2]string
-	for rows.Next() {
-		var row [2]string
-		if err = rows.Scan(&row[0], &row[1]); err != nil {
-			rows.Close()
-			return err
+func recoverWorkerStateContext(ctx context.Context, db *sql.DB) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("worker recovery: %v", v)
 		}
-		failed = append(failed, row)
-	}
-	rows.Close()
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	interruptMessageTransfers(ctx, t)
-	for _, row := range failed {
-		syncWorker(ctx, t, row[0], row[1])
-	}
-	return t.Commit()
+	}()
+	tx(ctx, db, func(t *sql.Tx) {
+		exec(ctx, t, "UPDATE agent_nodes SET online=false WHERE online; UPDATE node_agents SET ready=false; UPDATE bots SET setup_status='failed',setup_error='Setup interrupted by server restart' WHERE setup_status='initializing';")
+		cancelLivePermissions(ctx, t, "", "")
+		interruptMessageTransfers(ctx, t)
+	})
+	return nil
 }
 
 func startServer(usage func(context.Context, deviceUsage)) {
@@ -856,13 +830,13 @@ func startServer(usage func(context.Context, deviceUsage)) {
 	a.refreshBuiltinSkills(ctx)
 
 	a.recoverAsyncDeletions(ctx)
-	// In-flight HTTP turns cannot resume after a server restart. Confirmed
-	// Workers are reconciled in the same recovery transaction.
+	// HTTP turns end on restart. Workers keep their remaining heartbeat lease.
 	a.recoverChatTurns(ctx)
 	tx(ctx, db, func(t *sql.Tx) { expireApprovals(ctx, t, "", "") })
 	if err = recoverWorkerStateContext(ctx, db); err != nil {
 		log.Fatal(err)
 	}
+	a.reapWorkerLeases(ctx)
 	if _, err = db.ExecContext(ctx, "UPDATE device_session_audit SET closed_at=now() WHERE closed_at IS NULL"); err != nil {
 		log.Fatal(err)
 	}

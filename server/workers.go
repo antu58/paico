@@ -17,10 +17,9 @@ import (
 
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/gorilla/websocket"
-	"github.com/lib/pq"
 )
 
-const nodeHeartbeatTimeout = 45 * time.Second
+const nodeHeartbeatTimeout = protocol.WorkerLease
 
 type deviceUsage struct {
 	Owner     string `json:"owner"`
@@ -71,6 +70,8 @@ type nodeConn struct {
 	// The socket read loop owns both baselines for this generation.
 	catalogRevision string
 	missingWorkers  []string
+	recovering      map[string]string
+	workerRuntime   bool
 }
 
 func (n *nodeConn) send(m any) error {
@@ -168,7 +169,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "403 invalid managed registration"), time.Now().Add(time.Second))
 		return
 	}
-	if m.Type != "register" || !validNode.MatchString(m.NodeID) || strings.HasPrefix(m.NodeID, "browser-") || m.UserID != p.UserID || len(m.Engines) > len(allowedEngine) || len(m.Name) > 128 {
+	if !validWorkerSnapshot(m) || m.Type != "register" || !validNode.MatchString(m.NodeID) || strings.HasPrefix(m.NodeID, "browser-") || m.UserID != p.UserID || len(m.Engines) > len(allowedEngine) || len(m.Name) > 128 {
 		return
 	}
 	var caps protocol.DeviceCapabilities
@@ -210,6 +211,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		piWebAccess:           m.PiWebAccess,
 		liveProgressSupported: m.WorkerLiveProgressSupported,
 		steerSupported:        m.WorkerSteerSupported,
+		workerRuntime:         m.WorkerRuntimeV1,
 		workerImages:          m.WorkerImages && m.SessionCache && m.ChatUploads && m.HostProtocol == protocol.HostProtocol && (personal || trusted),
 		chatUploads:           m.SessionCache && m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
 		messageResources:      m.MessageResources && (personal || trusted) && caps.SupportsFileTransfer,
@@ -238,6 +240,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 	ctx := context.Background()
 	// Register under the user lock, and fence the previous connection.
 	var old *nodeConn
+	var drop []protocol.WorkerReconcileItem
 	blocked, revoked := false, false
 	func() {
 		a.registerMu.Lock()
@@ -305,8 +308,8 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				enqueueDeviceEvent(ctx, t, p.UserID, nid, "device.online")
 			}
 
-			// A reconnect cannot adopt another connection's in-flight tasks.
-			failures = failNodeWorkers(ctx, t, p.UserID, nid, "execution_interrupted", "device reconnected", nil)
+			cancelLivePermissions(ctx, t, p.UserID, nid)
+			failures, drop, _ = n.reconcileWorkers(ctx, t, p.UserID, nid, m, true)
 			if personal {
 				// Pending resumes can predate the handshake. An ACK clears the payload;
 				// the runner still checks its durable copy before starting it.
@@ -317,7 +320,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
                     OR EXISTS (SELECT FROM task_events e WHERE e.user_id=w.user_id AND e.activity_id=w.id AND e.event_type='review.requested'))`, p.UserID, nid, n.nativeExecution, n.workerPermissions), &stale))
 				for _, w := range stale {
 					job := workerJob{Job: protocol.Job{ID: w.ID, NodeID: nid, UserID: p.UserID}}
-					stopWorkerTx(ctx, t, job, "", id(), "执行协议已变更，请更新设备后重新发起。", "Execution protocol changed. Update the device and start a new request.")
+					stopWorkerTx(ctx, t, job, "", id(), "device_update_required", "执行协议已变更，请更新设备后重新发起。", "Execution protocol changed. Update the device and start a new request.")
 					failures = append(failures, w.ID)
 				}
 			}
@@ -374,7 +377,8 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				must(err)
 				if count > 0 {
 					exec(ctx, t, "UPDATE node_agents SET ready=false WHERE user_id=$1 AND node_id=$2", p.UserID, nid)
-					failures = failNodeWorkers(ctx, t, p.UserID, nid, "device_offline", "device disconnected or connection timed out", nil)
+					cancelLivePermissions(ctx, t, p.UserID, nid)
+					failures = expireDisconnected(ctx, t, p.UserID, nid)
 					enqueueDeviceEvent(ctx, t, p.UserID, nid, "device.offline")
 					disconnected = true
 				}
@@ -385,7 +389,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			}
 		}()
 	}()
-	if n.sendControl(protocol.Message{Type: "registered", NativeExecution: n.nativeExecution, HostProtocol: m.HostProtocol, WorkerProgress: true, SupportsWorkerUsage: a.deviceUsage != nil && !trusted, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
+	if n.sendControl(protocol.Message{Type: "registered", WorkerRuntimeV1: n.workerRuntime, Reconcile: drop, NativeExecution: n.nativeExecution, HostProtocol: m.HostProtocol, WorkerProgress: true, SupportsWorkerUsage: a.deviceUsage != nil && !trusted, UserID: p.UserID, NodeID: nid, ConnectionID: n.generation}) != nil {
 		return
 	}
 	n.commandMu.Lock()
@@ -481,7 +485,6 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		case protocol.WorkerProgressResult:
 			n.forwardWorkerProgress(m)
 		case protocol.DeviceSecretsResult, protocol.ToolResult, protocol.ResourceResult, protocol.ManageCLIResult:
-			m.DecisionID = wire.DecisionID
 			n.forwardToolResult(m)
 		case protocol.ProbeAgentsResult:
 			a.forwardAgentProbeResult(p, nid, n, m)
@@ -489,7 +492,11 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			lang := userLanguage(ctx, a.db, p.UserID)
 			summary := map[string]string{"skills": localized(lang, "正在准备任务技能", "Preparing task skills"), "launch": localized(lang, "正在启动执行器", "Starting execution"), "output": localized(lang, "正在生成任务结果", "Generating results")}[m.Status]
 			if summary != "" && validID.MatchString(m.WorkerID) {
-				exec(ctx, a.db, "UPDATE workers w SET log_summary=$4,updated_at=now() FROM agent_nodes n WHERE (w.user_id,w.node_id,w.id,w.status)=($1,$2,$3,'running') AND (n.user_id,n.id,n.connection_id)=(w.user_id,w.node_id,$5) AND w.log_summary IS DISTINCT FROM $4", p.UserID, nid, m.WorkerID, summary, n.generation)
+				exec(ctx, a.db, `UPDATE workers w SET log_summary=$4,updated_at=now() FROM agent_nodes n
+					WHERE (w.user_id,w.node_id,w.id,w.status)=($1,$2,$3,'running')
+					AND (n.user_id,n.id,n.connection_id)=(w.user_id,w.node_id,$5) AND n.online AND `+workerEpoch+`
+					AND (`+branchAttempt+`=$6 OR $7 AND $6='' AND NOT (w.resume_history->-1 ? 'guidance'))
+					AND w.log_summary IS DISTINCT FROM $4`, p.UserID, nid, m.WorkerID, summary, n.generation, m.DecisionID, !n.workerRuntime)
 			}
 		case "worker_usage":
 			u := m.Usage
@@ -546,10 +553,13 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			if wire.Question == nil || wire.Question.LiveRequest != "" && !n.workerPermissions {
 				continue
 			}
-			if !a.workerQuestion(ctx, p.UserID, nid, n.generation, m.WorkerID, m.DecisionID, &wire.Question.WorkerQuestionPayload, firstConfigured(wire.SessionRef, wire.Question.SessionRef)) && wire.Question.LiveRequest != "" {
+			if !a.workerQuestion(ctx, p.UserID, nid, n.generation, m.WorkerID, m.DecisionID, !n.workerRuntime, &wire.Question.WorkerQuestionPayload, firstConfigured(wire.SessionRef, wire.Question.SessionRef)) && wire.Question.LiveRequest != "" {
 				if n.sendControl(protocol.Message{Type: protocol.WorkerPermissionResult, WorkerID: m.WorkerID, RequestID: wire.Question.LiveRequest, Status: "deny"}) != nil {
 					return
 				}
+			}
+			if n.workerRuntime && wire.Question.LiveRequest == "" && n.ackWorker(m) != nil {
+				return
 			}
 		case protocol.WorkerRunning, protocol.WorkerResult, "running", "result":
 			if !validID.MatchString(m.WorkerID) {
@@ -586,14 +596,15 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 
 			tx(ctx, a.db, func(t *sql.Tx) {
 				userLock(ctx, t, p.UserID)
-				if !currentWorkerAttempt(ctx, t, p.UserID, nid, n.generation, m.WorkerID, m.DecisionID, !terminal) {
+				if !currentWorkerAttempt(ctx, t, p.UserID, nid, n.generation, m.WorkerID, m.DecisionID, !terminal && !n.workerRuntime) {
 					return
 				}
 				verified := terminal && uploads.finish(m)
 				if failure == nil {
 					summary = protocol.BoundWorkerSummary(a.receiptSafeText(summary))
 				}
-				if (status == "succeeded" || status == "failed") && (m.ReportUnavailable || m.ReportBytes != 0 && (!verified || !commitReport(ctx, t, p.UserID, nid, n.generation, m))) {
+				reportUnavailable := (status == "succeeded" || status == "failed") && (m.ReportUnavailable || m.ReportBytes != 0 && (!verified || !commitReport(ctx, t, p.UserID, nid, n.generation, m)))
+				if reportUnavailable {
 					// An unavailable attachment must not rewrite the execution outcome.
 					note := localized(userLanguage(ctx, t, p.UserID), "完整报告未保存，请检查存储空间或设备连接。", "Full report not saved. Check storage or the device connection.")
 					if status == "succeeded" {
@@ -636,8 +647,14 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				if !terminal {
 					markWorkerResumeStarted(ctx, t, p.UserID, nid, m.WorkerID, wire.CommandID, wire.DecisionID)
 				}
-				syncWorkerActivity(ctx, t, p.UserID, m.WorkerID, session, status, task)
+				syncWorkerActivity(ctx, t, p.UserID, m.WorkerID, session, status, task, reportUnavailable)
+				if failure != nil && (failure.Code == "approval_expired" || failure.Code == "execution_timeout") {
+					a.stopWorkers(ctx, t, p.UserID, "upstream_timeout", sameWorkerTask, m.WorkerID)
+				}
 			})
+			if terminal && n.workerRuntime && n.ackWorker(m) != nil {
+				return
+			}
 			if !terminal || !accepted {
 				continue
 			}
@@ -664,42 +681,11 @@ func (a *app) finalizeFailedWorkers(user string, failures []string) {
 	}
 }
 
-func failNodeWorkers(ctx context.Context, t *sql.Tx, user, node, code, reason string, missing []string) []string {
-	if missing == nil {
-		cancelLivePermissions(ctx, t, user, node)
+func (n *nodeConn) ackWorker(m protocol.Message) error {
+	if !validID.MatchString(m.WorkerID) || m.DecisionID != "" && !validID.MatchString(m.DecisionID) {
+		return fmt.Errorf("invalid result identity")
 	}
-	// Disconnects cannot invalidate a durable queue which has not started.
-	// An online node explicitly omitting a task, however, must not leave an
-	// already acknowledged command running forever.
-	pending := "c.started_at IS NULL"
-	if missing != nil {
-		pending += " AND c.delivered_at IS NULL"
-	}
-	lang := userLanguage(ctx, t, user)
-	summary := deviceFailure(lang, reason)
-	query := `UPDATE workers SET status='failed',log_summary=$3,failure=$4,updated_at=now()
-		WHERE user_id=$1 AND node_id=$2 AND status IN ('queued','running')
-        AND NOT EXISTS(SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(workers.user_id,workers.node_id,workers.id) AND c.command_type='worker_resume' AND ` + pending + `)`
-	args := []any{user, node, summary, workerFailureJSON(code, summary, lang)}
-	if missing != nil {
-		query += ` AND id=ANY($5) AND updated_at <= now()-interval '45 seconds'`
-		args = append(args, pq.Array(missing))
-	}
-	rows, err := t.QueryContext(ctx, query+" RETURNING id", args...)
-	must(err)
-	var failed []string
-	for rows.Next() {
-		var worker string
-		must(rows.Scan(&worker))
-		failed = append(failed, worker)
-	}
-	err = rows.Err()
-	rows.Close()
-	must(err)
-	for _, worker := range failed {
-		syncWorker(ctx, t, user, worker)
-	}
-	return failed
+	return n.sendControl(protocol.Message{Type: protocol.WorkerResultAck, WorkerID: m.WorkerID, DecisionID: m.DecisionID})
 }
 
 func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn, caps protocol.DeviceCapabilities, m protocol.Message) bool {
@@ -743,24 +729,12 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 	}
 	catalogChanged := revision != n.catalogRevision
 	cloudChanged := n.TrustedCloud && m.Engines != nil && engines[protocol.ManagedEngine] != (len(m.Engines) > 0)
-	var active []string
-	if m.ActiveWorkerIDs != nil {
-		active = *m.ActiveWorkerIDs
-		if len(active) > 256 {
-			return false
-		}
-		for _, id := range active {
-			if !validID.MatchString(id) {
-				return false
-			}
-		}
-		// pq.Array(nil) encodes SQL NULL; an explicit empty set is authoritative.
-		if active == nil {
-			active = []string{}
-		}
+	if !validWorkerSnapshot(m) || n.workerRuntime && m.ActiveWorkerIDs == nil {
+		return false
 	}
 	updated := false
 	var failures []string
+	var retry bool
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		if n.seatID != "" {
@@ -817,44 +791,13 @@ func (a *app) nodeHeartbeat(ctx context.Context, user, node string, n *nodeConn,
 		if catalogChanged && !n.resolveModels && m.AgentProbes != nil || caps.DeviceType == "ios" || caps.DeviceType == "android" {
 			notifyDeviceJoined(ctx, t, user, node)
 		}
-		if m.ActiveWorkerIDs == nil {
-			n.missingWorkers = nil
-			return // absent is not an authoritative empty set
-		}
-		exec(ctx, t, `UPDATE workers SET updated_at=now()
-			WHERE user_id=$1 AND node_id=$2 AND status='running' AND id=ANY($3)`, user, node, pq.Array(active))
-		// Only fail workers missing from consecutive explicit heartbeats,
-		// after a 45-second grace since their last known activity/dispatch.
-		rows, err := t.QueryContext(ctx, `SELECT id FROM workers WHERE user_id=$1 AND node_id=$2
-			AND status IN ('queued','running') AND NOT (id=ANY($3))`, user, node, pq.Array(active))
-		must(err)
-		missing := []string{}
-		previous := make(map[string]bool, len(n.missingWorkers))
-		for _, id := range n.missingWorkers {
-			previous[id] = true
-		}
-		consecutive := []string{}
-		for rows.Next() {
-			var id string
-			must(rows.Scan(&id))
-			missing = append(missing, id)
-			if previous[id] {
-				consecutive = append(consecutive, id)
-			}
-		}
-		err = rows.Err()
-		rows.Close()
-		must(err)
-		if len(consecutive) > 0 {
-			failures = failNodeWorkers(ctx, t, user, node, "execution_interrupted", "task no longer reported by the device", consecutive)
-		}
-		n.missingWorkers = missing
+		failures, _, retry = n.reconcileWorkers(ctx, t, user, node, m, false)
 	})
 	if updated {
 		n.catalogRevision = revision
 	}
 	a.finalizeFailedWorkers(user, failures)
-	return updated
+	return updated && (!retry || a.deliverWorkerCommands(ctx, user, node, n))
 }
 
 func (a *app) retireSkill(userID, skill string, version int) {
@@ -1095,7 +1038,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
  SELECT user_id,task_id,task_epoch,id,'system','dispatch.auto' FROM workers WHERE user_id=$1 AND id=$2`, p.UserID, job.ID)
 		}
 		touchTask(ctx, t, p.UserID, job.TaskID, sourceSession)
-		syncWorkerActivity(ctx, t, p.UserID, job.ID, sourceSession, "queued", job.TaskID)
+		syncWorkerActivity(ctx, t, p.UserID, job.ID, sourceSession, "queued", job.TaskID, false)
 		job.Skills = bindWorkerSkills(ctx, t, p.UserID, bot, job.ID)
 		requireNotDraining(ctx, t, p.UserID, job.NodeID, job.NodeID)
 		require(len(refs) == 0 || node.host != nil && len(node.secretPublicKey) == 32, 409, "update the device to use secrets")

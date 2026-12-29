@@ -23,6 +23,7 @@ func (a *app) runForegroundRecovery(ctx context.Context) {
 			a.reapForegroundTurns(ctx)
 			a.expireAdmissions(ctx)
 			a.expireWorkerPermissions(ctx)
+			a.reapWorkerLeases(ctx)
 		}
 	}
 }
@@ -83,6 +84,7 @@ func (a *app) recoverForegroundTurn(parent context.Context, j expiredForeground)
 		}
 		must(err)
 		expireApprovals(ctx, t, j.session, j.turn)
+		a.stopWorkers(ctx, t, j.p.UserID, "upstream_timeout", turnWorkers, j.session, j.turn)
 		if card := turnCollaboration(ctx, t, j.p.UserID, j.session, j.turn); card != "" {
 			settleCard(ctx, t, j.p.UserID, card, "failed", "HOST_TIMEOUT", false)
 		}

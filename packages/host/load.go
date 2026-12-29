@@ -27,6 +27,8 @@ func MaxWorkLoadPercent(local *int, managed bool) int {
 	return min(90, max(50, n))
 }
 
+const WorkerQueueTimeout = 5 * time.Minute
+
 type LoadSample func(context.Context) (cpu, gpu float64)
 
 func WorkLoad(ctx context.Context) (float64, float64) {
@@ -93,8 +95,12 @@ func gpuPercent(ctx context.Context) float64 {
 func (sample LoadSample) Wait(ctx context.Context, limit int, drain func(ready bool) bool) {
 	for ctx.Err() == nil {
 		cpu, gpu := sample(ctx)
-		if ctx.Err() != nil || drain(max(cpu, gpu) < float64(limit)) {
+		ready := max(cpu, gpu) < float64(limit)
+		if ctx.Err() != nil || drain(ready) {
 			return
+		}
+		if ready {
+			continue
 		}
 		select {
 		case <-ctx.Done():

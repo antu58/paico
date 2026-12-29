@@ -82,8 +82,8 @@ func (a *app) acknowledgeWorkerCommand(ctx context.Context, user, node, generati
 // A legacy start (never a result) can attest to a non-guided resume.
 func currentWorkerAttempt(ctx context.Context, t *sql.Tx, user, node, generation, worker, decision string, legacyStart bool) bool {
 	return exists(ctx, t, `SELECT FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
-	WHERE w.user_id=$1 AND w.node_id=$2 AND w.id=$3 AND n.connection_id=$4 AND w.status IN ('queued','running','waiting_user')
-	AND (coalesce(w.resume_history->-1->>'question_id','')=$5 OR $6 AND $5='' AND NOT (w.resume_history->-1 ? 'guidance'))`,
+	WHERE w.user_id=$1 AND w.node_id=$2 AND w.id=$3 AND n.connection_id=$4 AND n.online AND `+workerEpoch+` AND w.status IN ('queued','running','waiting_user')
+	AND (`+branchAttempt+`=$5 OR $6 AND $5='' AND NOT (w.resume_history->-1 ? 'guidance'))`,
 		user, node, worker, generation, decision, legacyStart)
 }
 
@@ -99,7 +99,7 @@ func markWorkerResumeStarted(ctx context.Context, t *sql.Tx, user, node, worker,
 // A durable local queue may survive a disconnect, but it cannot resume a
 // terminal or superseded decision. Resolve against the current generation.
 func (a *app) reconcileWorkerCommands(ctx context.Context, user, node string, n *nodeConn, items []protocol.WorkerReconcileItem) bool {
-	if len(items) > 256 {
+	if len(items) > protocol.MaxWorkerSlots {
 		return false
 	}
 	a.registerMu.Lock()
@@ -107,7 +107,7 @@ func (a *app) reconcileWorkerCommands(ctx context.Context, user, node string, n 
 	// A previously acknowledged resume exists only on the device. Recheck
 	// it against current decisions on re-enable, without dropping it now.
 	if n.paused.Load() {
-		if len(n.pendingReconcile)+len(items) <= 256 {
+		if len(n.pendingReconcile)+len(items) <= protocol.MaxWorkerSlots {
 			n.pendingReconcile = append(n.pendingReconcile, items...)
 		}
 		return true
@@ -128,7 +128,7 @@ func (a *app) reconcileWorkerCommands(ctx context.Context, user, node string, n 
 				err := t.QueryRowContext(ctx, `SELECT w.status,EXISTS(
 					SELECT 1 FROM worker_commands c WHERE (c.user_id,c.node_id,c.worker_id)=(w.user_id,w.node_id,w.id)
 					  AND c.command_type='worker_resume' AND c.started_at IS NULL
-					  AND ($4='' OR c.id=$4 OR c.decision_id=$5))
+					  AND ($4='' OR c.id=$4 OR c.decision_id=$5) AND `+branchAttempt+`=$5 AND `+workerEpoch+`)
 					FROM workers w WHERE w.user_id=$1 AND w.node_id=$2 AND w.id=$3`, user, node, item.WorkerID, item.CommandID, item.DecisionID).Scan(&status, &pending)
 				if err != sql.ErrNoRows {
 					must(err)
@@ -175,7 +175,7 @@ func (a *app) deliverWorkerCommands(ctx context.Context, user, node string, n *n
 	}
 	rows, err := a.db.QueryContext(ctx, `SELECT c.payload FROM worker_commands c JOIN users u ON u.id=c.user_id AND (u.deleted_at IS NULL OR c.command_type='worker_cancel') JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.worker_id) AND w.node_id=c.node_id
         WHERE c.user_id=$1 AND c.node_id=$2 AND c.delivered_at IS NULL AND c.started_at IS NULL
-          AND ((c.command_type='worker_resume' AND NOT $3 AND w.status IN ('queued','running')) OR (c.command_type='worker_cancel' AND w.status IN ('canceled','failed')))
+          AND ((c.command_type='worker_resume' AND NOT $3 AND w.status IN ('queued','running') AND `+workerEpoch+` AND c.decision_id=`+branchAttempt+`) OR (c.command_type='worker_cancel' AND w.status IN ('canceled','failed')))
         ORDER BY c.created_at,c.id`, user, node, n.paused.Load())
 	if err != nil {
 		log.Printf("read pending worker commands: %v", err)

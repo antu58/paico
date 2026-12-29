@@ -12,6 +12,16 @@
 - [自动] `TestTaskEventCursor`、`TestP1Wait` 对照两个同时等待的委派，领取和主人接管均追加可按旧游标读到的动态，不重复唤醒，不回传私有等待条件。
 - [自动] `TestNativeDispatchContract`、`TestWorkerDecisionConversationLifecycle`、`Handoff.test.tsx`：单次设备派工仅传 thinking=max，提交、持久行、原卡与回执、断线后审批恢复沿用本次模型和强度，保留会话及历史。后继无覆盖任务走原默认，其他目标拒绝覆盖。
 
+- [自动] #1076 `TestWorkerRuntimeCancelStorage` 在取消记录损坏或写入失败时先停进程树、清排队，修复后才能确认，错误中不带私有目录。 `TestWorkerRuntimeCancelExpiry` 回收内存标记，持久撤销在重启后仍有效。 `TestWorkerRuntimeProgress` 拒绝缺失或旧决定的进度。 `TestWorkerRuntimeDiagnostics` 拒绝候选摘要之后缺失、截断的 Codex 终帧。
+- [自动] #1076 `TestWorkerRuntimeFullRecovery`、`TestWorkerRuntimeResumeCapacity`、`TestWorkerRuntimeResumeRetry` 验证 256 条已确认指令恢复后能全部继续或超时，满载未接单等名额释放再投递，追加指导和重启不重置排队期限。 `TestWorkerRuntimeDrainCapacity` 满载排空时拒单不得挤走原单交卷或报告，待确认条数也不得超过 256。 `TestWorkerRuntimeDowngrade` 空闲时连续回退旧版能正常心跳。 `TestWorkerRuntimeReleaseSelectors` 执行正式发版索引检查，拒绝零命中。
+- [自动] #1076 `TestWorkerRuntimeLegacyReport` 覆盖无确认协议的成功与失败交卷，报告完整才标可用，读取中断保留不可用提示，资源仅释放一次。`TestWorkerRuntimeDirectReport` 用新版 Runner 直连基线及同版 Core，校验超过 50 KiB 的多字节全文、字节数和 SHA-256 均已发布，摘要无保存警告。
+- [自动] #1076 `TestWorkerRuntimeRevocation` 退出登录时撤销离线节点全部执行，保留其他设备和占用同一设备的新登录。`TestWorkerRuntimeRestoreOutcome` 进程中断只报告一次事实并等确认，绝不重跑。`TestWorkerRuntimeReportRead` 验证存储读取失败仍要确认执行结论，Core 只记录 report_failed，不能发布残篇。`TestWorkerRuntimeHostQueue` 一次负载采样只放行一单，余下超时单在同一轮清退。`TestWorkerRuntimeLockInheritance` 宿主退出但执行进程仍活着时不能抢锁。`TestWorkerRuntimeLeaseClock` 静默连接的读超时计入同一段 45 秒租期，排队项和在跑进程都不能另等一轮，已入库的普通待答问题仍可续答。旧连接的 ACK 不能释放新连接结果，换代中的追加指令不得唤醒旧排队项。
+- [自动] #1076 `TestBotCollaborationFollowUpFencesEarlierReplies` 超时终止本轮 Worker，前次成功不被迟到回复覆盖。`TestCollaborationRequestFailureAfterDispatch` 对照无正文的有效托管仍接收一次设备回执。`TestDispatchTask/reopen` 重开撤销旧代，迟到结果不改变新代。
+- [自动] #1076 `TestWorkerRuntimeAdmission` 验证排空和同任务占用分别回报 `device_updating` 和 `task_already_active`，原单继续，同一派工重送不误报失败。
+- [自动] #1076 `TestWorkerRuntimeDiagnostics`、`TestWorkerRuntimeExit`、`TestWorkerRuntimeFailureIngress` 回放合成 CLI 非零退出、SIGTERM / SIGKILL、turn.failed、坏帧、无终帧、空摘要、排队超时、冲突锁及伪造诊断。核对真实退出码、阶段、细分原因、存在位、耗时与字节数，帧和 Core 日志不含合成正文、路径或密钥。
+- [自动] #1076 `TestWorkerRuntimeReconnect`、`TestWorkerRuntimeLeaseExpiry`、`TestWorkerRuntimeReportReconnect` 用真实连接在执行中和交卷时断网，检查 45 秒内续接、明确失踪与过期失败、补交长报告、重复与迟到回包只确认、旧连接和代次不能改新状态，结算回执与事件只增一次，执行次数始终为一。
+- [自动] #1076 `TestWorkerRuntimeQueueTimeout`、`TestWorkerRuntimeCrashLock`、`TestWorkerRuntimeStopTreeAndQueue` 覆盖高负载逐单采样、限时排队与取消，`TestWorkerRuntimeResample` 作废断线前仍在途的采样，重连后只按新负载放行。真实锁持有者存活时拒绝抢占、崩溃后可收回。用户叫停、任务取消、旧代失效、上游失败和超时同时清理在跑树及排队项，旁支不受影响，排空后才报空闲。`TestWorkerRuntimeSocketReplay` 断线期间请求排空，旧执行与未确认结果仍计忙，重连补交并确认后才退出。`TestWorkerRuntimeStop/all` 验证整场叫停会撤销其他会话里同任务同代的排队单，并保留无关单。
+
 [模块索引与前置](index.md) · [测试总索引](../index.md)
 
 本清单覆盖任务生命周期、跨派派协作、设备派工回执、定时调度及四端核心任务界面行为。
@@ -42,7 +52,7 @@
 - [自动] `tests/tasks/api/cases.py` 经 `python3 tests/run.py api --case T-5`、`--case T-6`、`--case T-7`、`--case T-11` 与 `--case T-12` 验证离线 409 与结构化建议、原卡审批竞答、周期复用、中文工程路径保留及受限入口遮蔽。
 - [自动] `TestP1Wait`：任务完成、与截止时间竞争；原会话忙时不抢占，先到事件不被晚领取误报超时，重投、重启、并发领取、跨账号、撤销或换代不重复唤醒、不另建定时卡；等待回执只写一条可见消息，普通结果与超时均无系统提醒；超时后迟到也不重复唤醒。正常完成、未绑定设备的等待不得获停止权限。
 - [自动] `python3 tests/tasks/evals/task_handoff_eval.py --replay`：E10 等待独立任务只登记一次等待，不抢占、不轮询；超时不取消原执行、不宣称成功，离线回放一次全部通过。
-- [自动] `TestAsyncDeviceReport`、`TestDeviceHandoffReceiptHistory`：设备仍在执行而前台超时才生成交接提示；结果先到、Core 重启时只留原回执，不补过期占位，不丢失内联或附件报告。
+- [自动] `TestAsyncDeviceReport`、`TestDeviceHandoffReceiptHistory`：明确的上游超时会停止旧执行。正常交接、结果先到和 Core 重启时只保留有效回执，不补过期占位，不丢失内联或附件报告。
 - [自动] `TestDeviceHandoffPendingDecision`：设备派发后先弹确认卡，再收到原轮进度或超时；原卡仍待答、会话需主人处理，流式预览清空，不追加进度或兜底消息。关联的任务提问同样接管；正常执行或无关任务待答不吞进度。
 - [自动] `TestHostTurnVersionConflict`：宿主工具以过期版本更新任务返回 `VERSION_CONFLICT` 与当前版本，不误报无权限。
 - [自动] `TestHostReceiptTask`：同伴唯一回执保留主人的原始提问，回执头与同话题主人续聊可见关联任务 task_id、task_code、status、version；回执及口头结论不自动关单，凭上下文 ID 与版本显式 tasks.update 才落 done，版本递增。
@@ -77,7 +87,7 @@
 - [人工必核] dev 轻载体 11：测试机只读计时 18 秒，首个进度出现后在原话题追问“现在干到哪一步了”。核对 `executions.list` / `executions.inspect` 返回的执行 ID、时间与设备实报阶段，须在终态前据实回报；追问不引导、不暂停、不取消、不重派，原 Worker 连续运行至一次正常回执。
 
 - [人工必核] 合成首中尾标记跨派交接、设备派工、报告分片、回执与续轮，校验摘要和末尾跨三个短帧查询、拒绝越权、重连幂等、取消清理与旧内联。
-- [自动] `TestLongDeviceContinuation` 跨派交接后向设备派发超 32 KiB 说明，核验断线、并发恢复、取消、完整回执分页、失败聚合及续轮；`TestWorkerDocument` 核对只读文件权限、尾部与清理。
+- [自动] `TestLongDeviceContinuation` 正常跨派交接后向设备派发超 32 KiB 说明，核验断线、并发恢复、取消、完整回执分页、失败聚合及续轮；`TestWorkerDocument` 核对只读文件权限、尾部与清理。
 - [自动] `TestLongPaiReport` 跨派请求与回执超过 32 KiB 时以原卡只读视图分页，校验首中尾和摘要、错任务、错摘要与上一轮引用拒绝。
 - [自动] `TestHostLongPaiReport` 仅脚本化推理端，真实宿主适配器读取跨派引用最后一页，核对回执携带末尾证据。
 

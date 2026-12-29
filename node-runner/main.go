@@ -711,13 +711,17 @@ type connection struct {
 
 func (c *connection) finishWorkerReport(job *protocol.Job, status, summary string, report *reportSpool, failure *protocol.WorkerFailure) {
 	frame := protocol.Message{WorkerID: job.ID, DecisionID: job.AttemptID(), Status: status, Log: summary, Failure: failure}
+	c.liveProgress.remove(job.ID)
 	if report != nil && status != "canceled" {
 		if report.err == nil {
-			report.err = c.SendReport(&frame, report.section(0, report.size), report.size)
+			// Transfer the spool, including any private spill file, to the ACK queue.
+			owned := *report
+			*report = reportSpool{}
+			c.FinishWorkerReport(frame, owned.section(0, owned.size), owned.reset)
+			return
 		}
-		frame.ReportUnavailable = report.err != nil
+		frame.ReportUnavailable = true
 	}
-	c.liveProgress.remove(job.ID)
 	c.FinishWorker(frame)
 }
 
@@ -741,20 +745,13 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	task := host.TaskKey(j)
-	// An interrupted runner cannot attest that its child exited. Do not
-	// reclaim that task by timeout or PID alone, even after a restart.
-	mark, err := privateStatePath(c.StateDir, filepath.Join(c.StateDir, "worker-active", hash([]byte(task))), true)
+	lock, err := lockWorker(c.StateDir, task)
 	if err != nil {
-		conn.finishWorkerReport(&j, "failed", "无法确认任务进程状态", nil, protocol.ExecutionFailure("execution_interrupted", 0, false))
+		f := protocol.ExecutionFailure("stale_lock_conflict", 0, false).WithDiagnostics(protocol.WorkerDiagnostics{Stage: "preflight"})
+		conn.finishWorkerReport(&j, "failed", f.Reason, nil, f)
 		return
 	}
-	f, err := os.OpenFile(mark, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		conn.finishWorkerReport(&j, "failed", "无法确认原任务进程已退出", nil, protocol.ExecutionFailure("execution_interrupted", 0, false))
-		return
-	}
-	f.Close()
-	defer os.Remove(mark)
+	defer lock.Close()
 	conn.liveProgress.phase(j.ID, "skills", "正在准备任务和技能")
 	started := time.Now()
 	terminal := false
@@ -771,9 +768,11 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		failures, _ = count.(int)
 	}
 	stage := "preflight"
+	var facts protocol.WorkerDiagnostics
+	var processExit int
 	diagnose := func(event, code string, exit int) {
 		line := fmt.Sprintf("event=%s stage=%s class=%s worker_id=%s elapsed_ms=%d", event, stage, code, j.ID, time.Since(started).Milliseconds())
-		if exit > 0 {
+		if facts.ProcessExitCode != nil || exit != 0 {
 			line += fmt.Sprintf(" exit_code=%d", exit)
 		}
 		log.Print(line)
@@ -792,8 +791,9 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			f = protocol.ExecutionFailure("execution_timeout", 0, false)
 			detail = ""
 		} else if ctx.Err() == context.Canceled && f.Code != "agent_auth_expired" {
-			conn.finishWorkerReport(&j, "canceled", "", nil, nil)
-			return
+			f = protocol.ExecutionFailure("execution_canceled", 0, false)
+			stage = "cancel"
+			detail = ""
 		}
 		if (f.Code == "agent_start_failed" || f.Code == "agent_not_installed" || f.Code == "agent_unhealthy") && failures < 3 && conn.starts != nil {
 			conn.starts.Store(task, failures+1)
@@ -801,7 +801,17 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 				detail = circuitBroken
 			}
 		}
+		if f.ExitCode == 0 && facts.ProcessExitCode != nil {
+			f.ExitCode = processExit
+		}
+		facts.Stage = stage
+		facts.ElapsedMS = time.Since(started).Milliseconds()
+		f.WithDiagnostics(facts)
 		diagnose("worker_failure", f.Code, f.ExitCode)
+		if f.Code == "execution_canceled" {
+			conn.finishWorkerReport(&j, "canceled", f.Reason, nil, f)
+			return
+		}
 		if detail == "" {
 			detail = f.Reason
 		}
@@ -856,7 +866,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	withSecrets := len(j.SecretRefs) > 0
 	_, rules, err := routerContextFor(c, withSecrets)
 	if err != nil {
-		fail(protocol.ExecutionFailure("execution_failed", 0, false), "task memory preparation failed")
+		fail(protocol.ExecutionFailure("workspace_unavailable", 0, false), "task memory preparation failed")
 		return
 	}
 	if len(j.Skills) > 50 {
@@ -871,7 +881,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		return
 	}
 	if steps == nil || steps.current.commandID == "" {
-		if err := conn.StartWorker(j.ID, "", ""); err != nil {
+		if err := conn.StartWorker(j.ID, "", j.AttemptID()); err != nil {
 			return
 		}
 	}
@@ -880,7 +890,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	ctx, expire := context.WithCancelCause(ctx)
 	defer expire(nil)
 	if conn.progress {
-		_ = conn.Send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "skills"})
+		_ = conn.SendWorker(protocol.Message{Type: "worker_progress", WorkerID: j.ID, DecisionID: j.AttemptID(), Status: "skills"})
 	}
 	files, err := cache.holdWorkerSkills(ctx, j)
 	if err != nil {
@@ -897,7 +907,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	firstLaunch := resume && refErr == nil && saved.firstLaunch(j.SessionRef)
 	fresh := guidanceOnly && refErr == nil && saved.Engine == ""
-	stage = "directory"
 	cwd, target, err := resolveTaskDir(c, j)
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) || os.IsNotExist(err) {
@@ -927,7 +936,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		fail(protocol.ExecutionFailure("invalid_directory", 0, false), "")
 		return
 	}
-	stage = "profile"
 	agentEnv := safeEnv()
 	if c.toolbox != nil && protocol.ManagedCLI(j.Engine) {
 		agentEnv = managedEnv(e)
@@ -945,7 +953,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	agentEnv, temp, err := c.sessionEnv(agentEnv, j.BotID, j.SessionID, j.CacheID)
 	if err != nil {
-		fail(protocol.ExecutionFailure("execution_failed", 0, false), "worker cache unavailable")
+		fail(protocol.ExecutionFailure("workspace_unavailable", 0, false), "worker cache unavailable")
 		return
 	}
 	if temp != nil {
@@ -954,7 +962,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	promptJob := j
 	instruction, cleanup, err := host.WorkerDocument(j.Task, temp)
 	if err != nil {
-		fail(protocol.ExecutionFailure("execution_failed", 0, false), "task document unavailable")
+		fail(protocol.ExecutionFailure("workspace_unavailable", 0, false), "task document unavailable")
 		return
 	}
 	defer cleanup()
@@ -1003,7 +1011,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			return
 		}
 	}
-	stage = "launch"
 	var d modelDiscovery
 	if j.Engine == "agy" {
 		d = c.agyModels.executionDiscovery(e.Executable)
@@ -1022,9 +1029,13 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	baseTask := promptJob.Task
 	var progress string
 launchStep:
+	stage, facts = "preflight", protocol.WorkerDiagnostics{}
 	stepCtx, err := steps.begin(ctx, &j)
 	if err != nil {
-		_ = conn.Close()
+		conn.Untrack(j.ID)
+		if !errors.Is(err, context.Canceled) {
+			_ = conn.CloseWorkerConnection()
+		}
 		return
 	}
 	decisions, remove, err := host.WorkerDocument(decisionContext(j.ResumeHistory), temp)
@@ -1093,13 +1104,20 @@ launchStep:
 	} else {
 		cmd.Stdin = strings.NewReader(prompt)
 	}
+	stage = "spawn"
 	configureProcess(cmd)
+	if err := inheritWorkerLock(cmd, lock); err != nil {
+		fail(protocol.ExecutionFailure("stale_lock_conflict", 0, false), "")
+		return
+	}
 	cmd.Dir = cwd
 	cmd.Env = agentEnv
 	cmd.WaitDelay = 5 * time.Second
 	result.live = &progressObserver{injected: injection.matcher, store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials}
 	if conn.progress {
-		result.firstOutput = func() { _ = conn.Send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "output"}) }
+		result.firstOutput = func() {
+			_ = conn.SendWorker(protocol.Message{Type: "worker_progress", WorkerID: j.ID, DecisionID: j.AttemptID(), Status: "output"})
+		}
 	}
 	stderrProgress := &progressTextWriter{observer: &progressObserver{injected: injection.matcher, store: &conn.liveProgress, id: j.ID, redact: result.redactCredentials}}
 	cmd.Stdout = result
@@ -1110,7 +1128,7 @@ launchStep:
 		cmd.Stderr = io.MultiWriter(&stderr, stderrProgress)
 	}
 	if conn.progress {
-		_ = conn.Send(protocol.Message{Type: "worker_progress", WorkerID: j.ID, Status: "launch"})
+		_ = conn.SendWorker(protocol.Message{Type: "worker_progress", WorkerID: j.ID, DecisionID: j.AttemptID(), Status: "launch"})
 	}
 	conn.liveProgress.phase(j.ID, "launch", "正在启动执行器")
 	var authOut, authErr agyAuthWatch
@@ -1134,8 +1152,11 @@ launchStep:
 			return conn.requestPermission(live, j.ID, j.AttemptID(), detail, turn)
 		}}
 	}
+	var stdoutBytes, stderrBytes byteCount
+	cmd.Stdout = io.MultiWriter(&stdoutBytes, cmd.Stdout)
+	cmd.Stderr = io.MultiWriter(&stderrBytes, cmd.Stderr)
 	err, cleanupErr := injection.run(cmd, workerActivity{timer, idle}, session, func() {
-		stage = "execute"
+		stage = "run"
 		if conn.starts != nil {
 			conn.starts.Delete(task)
 		}
@@ -1143,13 +1164,23 @@ launchStep:
 	})
 	timer.Stop()
 	result.flush()
+	facts = protocol.WorkerDiagnostics{
+		TerminalFrameSeen: result.terminalSeen, SummaryPresent: result.summary != "", ReportPresent: result.report != nil,
+		StdoutBytes: int64(stdoutBytes), StderrBytes: int64(stderrBytes),
+	}
+	if cmd.ProcessState != nil {
+		processExit = cmd.ProcessState.ExitCode()
+		facts.ProcessExitCode = &processExit
+		facts.Signal = workerSignal(cmd.ProcessState)
+	}
 	if conn.workerUsage {
 		if u := result.usage.snapshot(saved, len(j.ResumeHistory)); u != nil {
-			_ = conn.Send(protocol.Message{Type: "worker_usage", WorkerID: j.ID, Usage: u})
+			_ = conn.SendWorker(protocol.Message{Type: "worker_usage", WorkerID: j.ID, Usage: u})
 		}
 	}
 	if cleanupErr != nil {
-		fail(protocol.ExecutionFailure("execution_failed", 0, false), "凭据清理或输出处理失败")
+		stage = "report"
+		fail(protocol.ExecutionFailure("output_processing_failed", 0, false), "凭据清理或输出处理失败")
 		return
 	}
 	if authOut.detected || authErr.detected {
@@ -1206,6 +1237,10 @@ launchStep:
 			fail(protocol.ExecutionFailure("approval_unavailable", 0, false), "")
 			return
 		}
+		if facts.Signal != "" {
+			fail(protocol.ExecutionFailure("agent_signaled", processExit, false), "")
+			return
+		}
 		if code := result.outcome.failure(); code != "" {
 			fail(protocol.ExecutionFailure(code, exit, false), "")
 			return
@@ -1234,6 +1269,9 @@ launchStep:
 				fail(protocol.ExecutionFailure(code, exit, false), retryWithCredentials)
 				return
 			}
+			if code == "" && result.failed && result.exitCode == 0 {
+				code = "turn_failed"
+			}
 			if exit != 0 && result.summary != "" {
 				report = result.report
 				if code == "" {
@@ -1248,6 +1286,11 @@ launchStep:
 				fail(protocol.ExecutionFailure(code, exit, false), "")
 				return
 			}
+		}
+		if j.Engine == "codex" && !result.terminalSeen && err == nil && !result.failed && exit == 0 {
+			stage = "parse"
+			fail(protocol.ExecutionFailure(result.parseCode(), 0, false), "")
+			return
 		}
 		if result.summary != "" && protocol.WorkerSummaryFailure(result.summary) != "" {
 			report = result.report
@@ -1284,12 +1327,13 @@ launchStep:
 		return
 	}
 	if ctx.Err() != nil || err != nil || result.failed {
-		fail(protocol.ExecutionFailure("execution_failed", 0, false), "")
+		fail(protocol.ExecutionFailure("turn_failed", 0, false), "")
 		return
 	}
 	summary := strings.TrimSpace(result.summary)
 	if summary == "" {
-		fail(protocol.ExecutionFailure("empty_result", 0, false), "执行器未返回有效结果")
+		stage = "parse"
+		fail(protocol.ExecutionFailure(result.parseCode(), 0, false), "")
 		return
 	}
 	report = result.report
@@ -1297,6 +1341,10 @@ launchStep:
 	conn.finishWorkerReport(&j, "succeeded", protocol.BoundWorkerSummary(summary), report, nil)
 	return
 }
+
+type byteCount int64
+
+func (n *byteCount) Write(p []byte) (int, error) { *n += byteCount(len(p)); return len(p), nil }
 
 // Only bytes from the child count, including partial lines and protocol heartbeats.
 type workerActivity struct {
@@ -1320,6 +1368,7 @@ type tokenSource struct {
 	current     atomic.Value
 	updates     chan struct{}
 	maintenance *desktopCacheMaintenance
+	workers     *workerQueue // owned by the authenticated reconnect loop
 }
 
 func newTokenSource(token string) *tokenSource {
@@ -1417,6 +1466,12 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	registration.WorkerLiveProgressSupported = true
 	registration.WorkerSteerSupported = true
 	registration.WorkerPermissions = true
+	registration.WorkerRuntimeV1 = true
+	if q := tokens.workers; q != nil {
+		q.conn.WorkerSnapshot(&registration)
+	} else {
+		registration.ActiveWorkerIDs = &[]string{}
+	}
 	registration.MessageResources = true
 	registration.WorkerImages = true
 	registration.ChatUploads = registration.MessageResources
@@ -1441,7 +1496,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		conn.Close()
 		wg.Wait()
 		operations.wg.Wait()
-		if m := tokens.maintenance; m != nil {
+		if m := tokens.maintenance; m != nil && tokens.workers == nil {
 			m.mu.Lock()
 			m.queue = nil
 			m.mu.Unlock()
@@ -1454,17 +1509,61 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		AgentQuotas:     registration.AgentQuotas,
 	}
 	cache := &cache{root: filepath.Join(c.StateDir, "skill-cache"), origin: c.Server, token: token, tokens: tokens, client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
-	if m := tokens.maintenance; m != nil {
-		m.mu.Lock()
+	queue := tokens.workers
+	if m.WorkerRuntimeV1 {
+		var previous *host.Connection
+		if queue != nil {
+			previous = queue.conn.Connection
+		}
+		if err := client.BindWorkers(previous); err != nil {
+			return err
+		}
+	} else if queue != nil {
+		// A legacy peer cannot acknowledge a previous generation's results.
+		// A drained scheduler, however, has no ownership left to transfer.
+		queue.mu.Lock()
+		idle := len(queue.running)+len(queue.pending)+len(queue.reconciling) == 0 && queue.conn.Idle(nil)
+		queue.mu.Unlock()
+		if !idle {
+			return errors.New("worker reconciliation requires a compatible server")
+		}
+		tokens.releaseWorkers()
+		queue = nil
 	}
-	cache.restoreWorkerPins()
-	queue := &workerQueue{sample: load, threshold: host.MaxWorkLoadPercent(c.MaxWorkLoadPercent, false), telemetry: samples, ctx: child, config: c, cache: cache, conn: conn, wg: &wg, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}
-	if m := tokens.maintenance; m != nil {
-		m.queue = queue
-		m.mu.Unlock()
+	if queue == nil {
+		lifetime, workers := child, &wg
+		if m.WorkerRuntimeV1 {
+			lifetime, workers = ctx, &sync.WaitGroup{}
+		}
+		queue = &workerQueue{sample: load, threshold: host.MaxWorkLoadPercent(c.MaxWorkLoadPercent, false), telemetry: samples, ctx: lifetime, config: c, cache: cache, conn: conn, wg: workers, running: map[string]context.CancelCauseFunc{}, canceled: map[string]bool{}}
+		if live := tokens.maintenance; live != nil {
+			live.mu.Lock()
+		}
+		cache.restoreWorkerPins()
+		if live := tokens.maintenance; live != nil {
+			live.queue = queue
+			live.mu.Unlock()
+		}
+		if err := queue.restoreCommands(); err != nil {
+			return err
+		}
+		if m.WorkerRuntimeV1 {
+			tokens.workers = queue
+		}
+	} else {
+		cache = queue.cache
+		operations.workers = queue.conn
+		if err := queue.reconnect(m.Reconcile); err != nil {
+			queue.disconnected()
+			return err
+		}
+		wg.Go(client.ReplayWorkerResults)
 	}
-	if err := queue.restoreCommands(); err != nil {
-		return err
+	if m.WorkerRuntimeV1 {
+		if ctrl := tokens.control; ctrl != nil {
+			ctrl.workers.Store(queue.conn)
+		}
+		defer queue.disconnected()
 	}
 	generation := m.ConnectionID
 	var kernel *host.Kernel
@@ -1485,8 +1584,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		ctrl.operations.Store(operations)
 		defer ctrl.operations.Store(nil)
 		if ctrl.draining.Load() {
-			ctrl.cancel()
-			return nil
+			ctrl.drain(operations)
 		}
 	}
 	if selfUpdate {
@@ -1519,7 +1617,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 				return true
 			}
 			if m.Type == protocol.WorkerPermissionResult {
-				conn.answerPermission(m)
+				queue.conn.answerPermission(m)
 				return true
 			}
 			if m.Type == protocol.DeviceSecrets {
@@ -1676,7 +1774,34 @@ func (t *tokenSource) lockCache(c config) (*os.File, error) {
 	return lock, nil
 }
 
+func (tokens *tokenSource) releaseWorkers() {
+	q := tokens.workers
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	if q.offline != nil {
+		q.offline.Stop()
+		q.offline = nil
+	}
+	q.mu.Unlock()
+	q.wg.Wait()
+	q.conn.DiscardWorkerResults()
+	tokens.workers = nil
+	if ctrl := tokens.control; ctrl != nil {
+		ctrl.workers.Store(nil)
+	}
+	if live := tokens.maintenance; live != nil {
+		live.mu.Lock()
+		live.queue = nil
+		live.mu.Unlock()
+	}
+}
+
 func runConnections(ctx context.Context, c config, tokens *tokenSource, samples *nodeTelemetry, rejected chan<- struct{}) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer tokens.releaseWorkers()
+	defer cancel()
 	for ctx.Err() == nil {
 		if err := connectWithTokens(ctx, c, tokens, samples, host.WorkLoad); err != nil && ctx.Err() == nil {
 			if deviceRevoked(err) {
@@ -1686,7 +1811,7 @@ func runConnections(ctx context.Context, c config, tokens *tokenSource, samples 
 				fmt.Fprintln(tokens.output(), "SKIFF_REVOKED")
 				return nil
 			}
-			if ctrl := tokens.control; ctrl != nil && ctrl.draining.Load() {
+			if ctrl := tokens.control; ctrl != nil && ctrl.draining.Load() && !ctrl.health().Busy {
 				return nil
 			}
 			if rejected == nil {

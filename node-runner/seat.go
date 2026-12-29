@@ -22,6 +22,7 @@ func (d *deviceOperations) seatFence(id string, active bool) bool {
 		d.seatReservation = ""
 	}
 	d.draining = d.updateDrain || active
+	d.conn.SetDraining(d.draining)
 	if d.kernel != nil {
 		d.kernel.SeatDrain(active)
 	}

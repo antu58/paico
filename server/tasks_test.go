@@ -186,12 +186,17 @@ func TestDurableTaskLifecycle(t *testing.T) {
 		if response["status"] != pair[1] || response["closed_at"] == nil || response["summary"] != "owner finished" {
 			t.Fatal(response)
 		}
-		if pair[1] == "canceled" && response["has_active_workers"] != true {
+		if pair[1] == "canceled" && response["has_active_workers"] != false {
 			t.Fatal(response)
 		}
 		f.fact("SELECT 1 FROM event_outbox WHERE user_id=$1 AND resource_id=$2 AND type='task.updated' AND event_id>$3", p.UserID, pair[0], prior)
 	}
-	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='queued'", workerB)
+	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='canceled'", workerB)
+	cmd := reauditReadCommand(t, ws, protocol.WorkerCancel)
+	if cmd.WorkerID != workerB {
+		t.Fatal("task cancellation missed queued worker")
+	}
+	must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerCommandAck, WorkerID: workerB, CommandID: cmd.CommandID}))
 	delta := get("/api/v1/workspace/delta?since="+url.QueryEscape(snap["cursor"].(string)), "workspaceDelta")
 	if len(delta["tasks"].([]any)) != 1 || delta["tasks"].([]any)[0].(map[string]any)["id"] != extra {
 		t.Fatal(delta["tasks"])
@@ -285,13 +290,13 @@ func TestDurableTaskLifecycle(t *testing.T) {
 	reopened = assertReopened(taskB, "doing", func() map[string]any {
 		return ownerReopen(taskB, `{"summary":"resume queued work"}`)
 	})
-	if reopened["has_active_workers"] != true || reopened["summary"] != "resume queued work" {
+	if reopened["has_active_workers"] != false || reopened["summary"] != "resume queued work" {
 		t.Fatal(reopened)
 	}
-	if again := ownerReopen(taskB, ""); again["updated_at"] != reopened["updated_at"] || again["status"] != "doing" || again["has_active_workers"] != true {
+	if again := ownerReopen(taskB, ""); again["updated_at"] != reopened["updated_at"] || again["status"] != "doing" || again["has_active_workers"] != false {
 		t.Fatal("non-idempotent reopen", again)
 	}
-	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='queued'", workerB)
+	f.fact("SELECT 1 FROM workers WHERE id=$1 AND status='canceled'", workerB)
 	newWorker := dispatch("T-001", taskA)
 	newCollaboration := f.send(token, otherBot, map[string]any{"task_id": taskA}, 202)["collaboration"].(map[string]any)["id"]
 	f.fact("SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3", p.UserID, newWorker, taskA)

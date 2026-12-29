@@ -11,14 +11,72 @@ import (
 type WorkerFailure struct {
 	Code string `json:"code"`
 	// Retryable describes a transient condition, never permission to replay work.
-	Retryable       bool   `json:"retryable"`
-	Reason          string `json:"reason"`
-	SuggestedAction string `json:"suggested_action"`
-	ExitCode        int    `json:"exit_code,omitempty"`
-	Engine          string `json:"engine,omitempty"`
+	Retryable       bool               `json:"retryable"`
+	Reason          string             `json:"reason"`
+	SuggestedAction string             `json:"suggested_action"`
+	ExitCode        int                `json:"exit_code"`
+	Diagnostics     *WorkerDiagnostics `json:"diagnostics,omitempty"`
+	Engine          string             `json:"engine,omitempty"`
+}
+
+// Diagnostics accepts no paths, arbitrary messages, or execution output.
+// ProcessExitCode is the OS status, even when a CLI reports a different tool exit.
+type WorkerDiagnostics struct {
+	Stage             string `json:"stage"`
+	Reason            string `json:"reason"`
+	Signal            string `json:"signal,omitempty"`
+	ProcessExitCode   *int   `json:"process_exit_code,omitempty"`
+	TerminalFrameSeen bool   `json:"terminal_frame_seen"`
+	SummaryPresent    bool   `json:"summary_present"`
+	ReportPresent     bool   `json:"report_present"`
+	ElapsedMS         int64  `json:"elapsed_ms"`
+	StdoutBytes       int64  `json:"stdout_bytes"`
+	StderrBytes       int64  `json:"stderr_bytes"`
+}
+
+// Use the validated code as the wire reason, never the peer's display text.
+func (f *WorkerFailure) WithDiagnostics(d WorkerDiagnostics) *WorkerFailure {
+	switch d.Stage {
+	case "queue", "preflight", "spawn", "run", "parse", "report", "delivery", "cancel", "reconcile":
+	default:
+		d.Stage = "run"
+	}
+	d.Reason = f.Code
+	switch d.Signal {
+	case "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE", "SIGKILL", "SIGUSR1", "SIGSEGV", "SIGUSR2", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGXCPU", "SIGXFSZ", "SIGSYS":
+		f.Reason = d.Signal + " · " + f.Reason
+	default:
+		d.Signal = ""
+	}
+	if n := d.ProcessExitCode; n != nil && (*n < -2147483648 || int64(*n) > 4294967295) {
+		d.ProcessExitCode = nil
+	}
+	d.ElapsedMS = max(0, d.ElapsedMS)
+	d.StdoutBytes = max(0, d.StdoutBytes)
+	d.StderrBytes = max(0, d.StderrBytes)
+	f.Diagnostics = &d
+	return f
 }
 
 var failureText = map[string][4]string{
+	"upstream_failed":            {"发起执行的对话出错，已停止任务。", "核对已完成的工作后重新发起。", "Work stopped because the initiating turn failed.", "Check partial results before resubmitting."},
+	"upstream_timeout":           {"上游处理超时，已停止任务。", "核对已完成的工作后分段重试。", "Work stopped because the upstream operation timed out.", "Check partial results before retrying in smaller steps."},
+	"attempt_superseded":         {"任务已重开，旧执行已停止。", "请在新一轮任务中继续。", "The task reopened and the previous run stopped.", "Continue in the new task run."},
+	"device_revoked":             {"设备授权已结束，任务已停止。", "核对设备授权和已完成的工作。", "Work stopped because device access ended.", "Check device authorization and partial results."},
+	"task_already_active":        {"本机已接收同一任务。", "请先查看原任务进度。", "This device already has the task.", "Check the original task's progress."},
+	"queue_full":                 {"这台设备的任务已满。", "请稍后重试或选择其他设备。", "This device is at capacity.", "Try later or choose another device."},
+	"queue_timeout":              {"电脑负载过高，等待执行超时。", "降低电脑负载或选择其他设备。", "Timed out waiting for device capacity.", "Reduce the load or choose another device."},
+	"stale_lock_conflict":        {"无法确认原任务进程已退出。", "检查原进程和已完成的工作后再发起。", "The previous process may still be running.", "Check the process and prior work before resubmitting."},
+	"agent_signaled":             {"执行进程收到信号后退出。", "检查设备资源和已完成的工作。", "A signal terminated the process.", "Check device resources and partial results."},
+	"turn_failed":                {"执行工具报告本轮失败。", "检查执行工具状态和已完成的工作。", "The tool reported a failed turn.", "Check the tool and partial results."},
+	"parse_failed":               {"无法解析执行工具的输出。", "核对执行工具版本和输出格式。", "The tool output could not be parsed.", "Check the tool version and output format."},
+	"no_terminal_frame":          {"执行工具未返回结束事件。", "核对工具版本和已完成的工作。", "The tool returned no completion event.", "Check the tool version and partial results."},
+	"host_lost":                  {"设备已不再报告该任务的状态", "核对设备上的进程和已完成的工作。", "The device no longer reports this task.", "Check the process and partial results."},
+	"disconnect_expired":         {"设备断连后未在时限内恢复。", "检查设备连接和已完成的工作。", "The device did not reconnect in time.", "Check the connection and partial results."},
+	"report_failed":              {"执行报告未能保存。", "检查存储空间和报告格式。", "The execution report could not be saved.", "Check storage and the report format."},
+	"delivery_failed":            {"执行回报未能送达。", "检查设备连接和已完成的工作。", "The execution result could not be delivered.", "Check the connection and partial results."},
+	"workspace_unavailable":      {"设备工作区准备失败。", "检查工作区和可用存储空间。", "The workspace could not be prepared.", "Check the workspace and free storage."},
+	"output_processing_failed":   {"执行输出处理失败。", "检查工具状态和已完成的工作。", "The tool output could not be processed.", "Check the tool and partial results."},
 	"model_unavailable":          {"设备目录中没有可用的指定来源和模型。", "请核对执行工具、来源和模型。", "The requested provider and model are unavailable on this device.", "Check the engine, provider and model."},
 	"thinking_unsupported":       {"所选执行工具或模型不支持该思考强度。", "请选择目录支持的思考强度。", "The execution tool or model does not support this thinking level.", "Choose a supported thinking level."},
 	"permission_unavailable":     {"无法在指定执行工具上沿用设备的执行权限。", "请使用兼容当前权限的执行工具。", "This engine cannot preserve the device's execution permission.", "Choose an engine compatible with the current permission."},
@@ -76,7 +134,7 @@ func ExecutionFailure(code string, exit int, english bool) *WorkerFailure {
 	case "agent_network_error", "agent_rate_limited", "device_offline", "device_updating", "storage_unavailable":
 		f.Retryable = true
 	}
-	if exit > 0 && exit <= 65535 {
+	if exit != 0 && exit >= -2147483648 && int64(exit) <= 4294967295 {
 		f.ExitCode = exit
 		if english {
 			f.Reason = "Exit code " + strconv.Itoa(exit) + ": " + f.Reason

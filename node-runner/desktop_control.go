@@ -44,6 +44,7 @@ type desktopInstance struct {
 
 type desktopControl struct {
 	operations atomic.Pointer[deviceOperations]
+	workers    atomic.Pointer[connection]
 	draining   atomic.Bool
 	cancel     context.CancelFunc
 	listener   net.Listener
@@ -194,6 +195,9 @@ func (c *desktopControl) health() desktopHealth {
 		if d.config.SelfUpdate {
 			h.Generation = d.conn.generation
 		}
+	} else if w := c.workers.Load(); w != nil {
+		h.Workers = w.ActiveWorkerIDs()
+		h.Busy = !w.Idle(nil)
 	}
 	return h
 }
@@ -209,35 +213,39 @@ func (c *desktopControl) command(action string) {
 		if c.draining.Swap(true) {
 			return
 		}
-		h := c.health()
-		d := c.operations.Load()
-		if d == nil {
+		if d := c.operations.Load(); d != nil {
+			c.drain(d)
+		} else if !c.health().Busy {
 			c.cancel()
-			return
 		}
-		// Core's admission fence also covers outgoing multi-request transfers.
-		go func() {
-			for {
-				interval := 100 * time.Millisecond
-				if h.Generation != "" {
-					if d.conn.Send(protocol.Message{Type: "update_status", Status: "draining", RequestID: h.Generation}) != nil {
-						d.conn.Close()
-						return
-					}
-					interval = time.Second
-				} else if !h.Busy {
-					c.cancel()
-					return
-				}
-				select {
-				case <-d.ctx.Done():
-					return
-				case <-time.After(interval):
-				}
-				h = c.health()
-			}
-		}()
 	}
+}
+
+// Keep the drain request across reconnects, but bind each update fence to
+// one generation. Offline work and pending results still count as busy.
+func (c *desktopControl) drain(d *deviceOperations) {
+	h := d.health(true)
+	go func() {
+		for d.ctx.Err() == nil {
+			interval := 100 * time.Millisecond
+			if d.config.SelfUpdate {
+				if d.conn.Send(protocol.Message{Type: "update_status", Status: "draining", RequestID: d.conn.generation}) != nil {
+					d.conn.Close()
+					return
+				}
+				interval = time.Second
+			} else if !h.Busy {
+				c.cancel()
+				return
+			}
+			select {
+			case <-d.ctx.Done():
+				return
+			case <-time.After(interval):
+			}
+			h = d.health(true)
+		}
+	}()
 }
 
 func (c *desktopControl) confirmIdle(id string) {
@@ -258,5 +266,5 @@ func (d *deviceOperations) dispatch(q *workerQueue, j protocol.Job) {
 
 func deviceRevoked(err error) bool {
 	var e *websocket.CloseError
-	return errors.As(err, &e) && e.Code == websocket.ClosePolicyViolation && (e.Text == "DEVICE_REVOKED" || e.Text == "evicted_by_swap" || e.Text == "evicted_after_drain")
+	return errors.As(err, &e) && e.Code == websocket.ClosePolicyViolation && (e.Text == "DEVICE_REVOKED" || e.Text == "cancelled" || e.Text == "evicted_by_swap" || e.Text == "evicted_after_drain")
 }

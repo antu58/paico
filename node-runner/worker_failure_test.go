@@ -13,7 +13,7 @@ import (
 
 func TestWorkerExecutionTimeout(t *testing.T) {
 	isolatedAgentHome(t)
-	const done = `echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'`
+	const done = `echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'; echo '{"type":"turn.completed"}'`
 	for _, tc := range []struct {
 		name, output string
 		limit        time.Duration
@@ -57,7 +57,7 @@ func Test671ExecutionFailure(t *testing.T) {
 		{"exit", "codex", `echo 'Token=private Cookie: private /Users/private' >&2; echo '{"type":"item.completed","item":{"type":"agent_message","text":"/Users/private"}}'; exit 7`, "agent_exit_nonzero"},
 		{"deadline", "codex", `exit 1`, "execution_timeout"},
 		{"cancel", "codex", `exit 1`, "execution_canceled"},
-		{"success", "codex", `echo 'HTTP 401 Unauthorized' >&2; echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'`, ""},
+		{"success", "codex", `echo 'HTTP 401 Unauthorized' >&2; echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'; echo '{"type":"turn.completed"}'`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, job, file := localFixture(t, tc.engine, tc.script)

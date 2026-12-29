@@ -37,6 +37,8 @@ func TestPreLaunchExternal(t *testing.T) {
 				escaped := strings.ReplaceAll(question, `"`, `\"`)
 				first := `{"type":"thread.started","thread_id":"` + ref + `"}` + "\n" + `{"type":"item.completed","item":{"type":"agent_message","text":"` + escaped + `"}}`
 				next := `{"type":"thread.started","thread_id":"` + ref + `"}` + "\n" + `{"type":"item.completed","item":{"type":"agent_message","text":"resumed"}}`
+				first += "\n" + `{"type":"turn.completed"}`
+				next += "\n" + `{"type":"turn.completed"}`
 				if kind == "claude" {
 					first = `{"type":"system","subtype":"init","session_id":"` + ref + `"}` + "\n" + `{"type":"result","result":"` + escaped + `","session_id":"` + ref + `"}`
 					next = `{"type":"result","result":"resumed","session_id":"` + ref + `"}`
