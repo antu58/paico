@@ -24,6 +24,7 @@ type piPool struct {
 type chatProcess struct {
 	in                           io.WriteCloser
 	frames                       chan []byte
+	readErr                      error // Published by closing frames.
 	cancel                       context.CancelFunc
 	done                         chan struct{}
 	bot, session, user, key, dir string
@@ -240,7 +241,9 @@ func (c config) startChat(e engine, d protocol.TurnStartPayload, pooled bool) (*
 		defer cancel()
 		defer close(proc.frames)
 		scan := bufio.NewScanner(out)
-		scan.Buffer(nil, protocol.MaxHostFrameBytes)
+		// A control byte can become six JSON bytes on the private pipe.
+		// The kernel checks the actual Host v1 envelope separately.
+		scan.Buffer(nil, 6*protocol.MaxAnswerBytes+protocol.MaxHostFrameBytes)
 		for scan.Scan() {
 			select {
 			case proc.frames <- slices.Clone(scan.Bytes()):
@@ -248,6 +251,7 @@ func (c config) startChat(e engine, d protocol.TurnStartPayload, pooled bool) (*
 				return
 			}
 		}
+		proc.readErr = scan.Err()
 	}()
 	return proc, nil
 }

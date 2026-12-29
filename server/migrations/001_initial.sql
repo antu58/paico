@@ -2066,7 +2066,7 @@ BEGIN
     WHERE user_id=NEW.user_id AND id=NEW.id AND status IN ('pending','running');
     RETURN NULL;
 END $$;
-CREATE TRIGGER execution_card AFTER INSERT OR UPDATE OF status ON workers FOR EACH ROW EXECUTE FUNCTION adapter_card();
+CREATE TRIGGER worker_execution_card AFTER INSERT OR UPDATE OF status ON workers FOR EACH ROW EXECUTE FUNCTION adapter_card();
 CREATE TRIGGER owner_card AFTER INSERT OR UPDATE OF status ON decisions FOR EACH ROW EXECUTE FUNCTION adapter_card();
 
 CREATE FUNCTION stop_task_schedule() RETURNS trigger LANGUAGE plpgsql AS $$

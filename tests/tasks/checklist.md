@@ -1,5 +1,7 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
+- [自动] #1070 `TestReferenceReceiptProjection` 按序号和时间回读设备成功先于回执待处理，整理失败不改写设备成功事实。`Tasks.test.tsx` 回放同毫秒倒序、完全同刻和混排，Web 与 Electron 均先显示原请求。`Handoff.test.tsx`、`PaiCoTests`、`MarkdownSummaryTest` 同验失败态与重新整理提示。
+- [实拍复核] #1070 Web / Electron `node tests/chat/ui/first-person-cards.audit.cjs --reply-failed`、iOS `PaiCoTests/testReferenceReceipts`、Android `ReferenceReceiptUiTest#deviceAndPeerReferences` 深浅色收起及展开「设备已完成，但派派整理回复失败」，无绿色完成标记，原结果仍可读。
 - [自动] #1024 `TestHostReceiptTask` 在协作核对与主人选择后各读一次本任务的发起请求，不从回执、敏感轮次或旁支消息取授权。回执轮发选择卡后不另发正文。S16 在原话题等该轮收口，检查可选原卡、唯一回执和拍板后的一条结论。
 - [自动] #1043 `TestPlannedTaskOwnerAndSearch`、`TestConcurrentTaskCodes`：两个账号首单均为 `T-001`，按同号只查改自己的任务，禁止直接改号；同账号 20 并发建单连续取得 `T-001` 至 `T-020`，无重号、死锁。
 - [自动] #1032 `TestTaskPreviewBoundaries`、`TestDispatchReceiptState` 对照创建与派工回执中的同一任务编号、原卡、任务进度和完整原文。360、1600 字截断就近在段落、句末或词间加省略号，未超限不改，长单词与中文连续串有界。

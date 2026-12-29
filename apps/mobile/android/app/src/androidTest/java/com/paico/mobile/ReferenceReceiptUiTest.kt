@@ -35,7 +35,8 @@ class ReferenceReceiptUiTest {
         fun messages(vararg cards: HandoffCard) = cards.map {
             json("id" to it.id, "role" to "assistant", "content" to "", "task_card" to it, "created_at" to "2026-12-17T03:30:00Z")
         }
-        val outgoing = messages(run, request.copy(id = "send"), device, peer.copy(from_bot_id = "bot-2"))
+        val outgoing = messages(run, request.copy(id = "send"), device, peer.copy(from_bot_id = "bot-2"),
+            device.copy(id = "reply-failed", status = "failed", outcome = "failed", phase = "succeeded", created_seq = 4))
         val incoming = messages(request)
         val activity = TaskActivity(request.id, "collaboration", "running", summary, task_id = "task",
             bot_id = "bot-2", session_id = "s-2", message_id = request.id, target_bot_name = "艾拉", updated_at = "2026-12-17T03:30:00Z")
@@ -110,6 +111,10 @@ class ReferenceReceiptUiTest {
             toggle("device").assertTextContains(if (zh) "收到 MacBook Pro 回执" else "Update from MacBook Pro", substring = true)
             compose.onNodeWithText("### Evidence", substring = true).assertDoesNotExist()
             captureUxScreenshot("$scene-send")
+            toggle("reply-failed").performClick()
+            compose.onNodeWithText(if (zh) "重新整理" else "try again", substring = true).performScrollTo().assertIsDisplayed()
+            captureUxScreenshot("$scene-reply-failed")
+            toggle("reply-failed").performClick()
             toggle("peer").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("发布目录暂时无法读取，已完成其余条目的校对。").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("发布目录暂时无法读取，已完成其余条目的校对。").performScrollTo().assertIsDisplayed()

@@ -2868,7 +2868,8 @@ struct HandoffRow: View {
             let name = peer?.displayName(chinese: p.chinese) ?? raw ?? (device ? p.text("设备", "Device") : p.text("派派", "Pai"))
             let title = NativeMarkdown.summary(card.title ?? "")
             let local = current?.displayName(chinese: p.chinese) ?? (source ? card.to_name : card.from_name) ?? p.text("派派", "Pai")
-            let action = device ? (card.receipt ? p.text("收到 " + name + " 回执", "Update from " + name) : p.text("调用 ", "Using ") + name)
+            let action = card.replyFailed ? p.text("设备已完成，但派派整理回复失败", "Device finished, but Pai couldn’t prepare a reply") :
+                device ? (card.receipt ? p.text("收到 " + name + " 回执", "Update from " + name) : p.text("调用 ", "Using ") + name)
                 : (source ? name + " → " + local : local + " → " + name)
             let suffix = !device || source ? card.task_code ?? "" : card.active && title.isEmpty ? card.progress_note ?? "" : title
             ActivityDisclosure(id: card.id, heading: action + (suffix.isEmpty ? "" : " · " + suffix),

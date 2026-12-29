@@ -176,7 +176,7 @@ case "$1" in
   echo '{"id":2,"result":{"thread":{"id":"t"}}}'
   read -r turn
   echo '{"id":3,"result":{"turn":{"id":"r"}}}'
-  echo '{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"type":"agentMessage","text":"done"}}}'
+  echo '{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"type":"agentMessage","id":"a","text":"done"}}}'
   echo '{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"r","status":"completed"}}}' ;;
  features) record features; echo '` + codexFeaturesFixture() + `';;
  exec)

@@ -36,8 +36,12 @@ func (s Socket) ReadJSON(v any) error {
 	return s.Conn.ReadJSON(v)
 }
 func (s Socket) WriteJSON(v any) error {
+	data, err := protocol.MarshalHost(v)
+	if err != nil {
+		return err
+	}
 	_ = s.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	return s.Conn.WriteJSON(v)
+	return s.Conn.WriteMessage(websocket.TextMessage, data)
 }
 
 type Connection struct {

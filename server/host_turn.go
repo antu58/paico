@@ -656,11 +656,7 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 		var err error
 		if !ok {
 			v.SanitizeFailure()
-			exit := -1
-			if v.ExitCode != nil {
-				exit = *v.ExitCode
-			}
-			log.Printf("event=turn_failure turn_id=%s stage=%s elapsed_ms=%d exit_code=%d code=%s cloud=%t", m.TurnID, v.Stage, v.ElapsedMS, exit, v.Code, n.TrustedCloud)
+			log.Printf("event=turn_failure turn_id=%s stage=%s elapsed_ms=%d exit_code=%s code=%s cloud=%t diagnostics=%s", m.TurnID, v.Stage, v.ElapsedMS, mustJSON(v.ExitCode), v.Code, n.TrustedCloud, mustJSON(v.Diagnostics))
 			err = turnFailure{modelFailure(strings.ToLower(v.Code)), n.TrustedCloud}
 		}
 		if x.card != nil {

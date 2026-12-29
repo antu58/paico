@@ -171,7 +171,7 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 	}
 	l := n.host
 	p := l.actor
-	if len(mustJSON(m)) > protocol.MaxHostFrameBytes || !validID.MatchString(m.RequestID) || m.ConnectionID != n.generation || m.UserID != "" && m.UserID != p.UserID || len(m.Payload) == 0 {
+	if !m.FitsHostFrame() || !validID.MatchString(m.RequestID) || m.ConnectionID != n.generation || m.UserID != "" && m.UserID != p.UserID || len(m.Payload) == 0 {
 		return true
 	}
 	switch m.Type {

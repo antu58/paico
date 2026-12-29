@@ -73,7 +73,7 @@ func (a *app) publicFrame(ctx context.Context, x *hostTurn, raw json.RawMessage)
 		return
 	}
 	if v.StepID != "" {
-		if _, err := hex.DecodeString(v.StepID); err != nil || len(v.StepID) != 64 || v.Text == nil || len(*v.Text) >= 128<<10 ||
+		if _, err := hex.DecodeString(v.StepID); err != nil || len(v.StepID) != 64 || v.Text == nil || len(*v.Text) >= protocol.MaxAnswerBytes ||
 			strings.TrimSpace(*v.Text) == "" || strings.ContainsRune(*v.Text, 0) || privateEnvelope(*v.Text) || privateStep.MatchString(*v.Text) || x.card != nil || len(x.receipts) > 0 {
 			return
 		}

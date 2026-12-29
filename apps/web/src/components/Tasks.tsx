@@ -5,6 +5,7 @@ import { ArrowLeft, Circle, CircleAlert, SlidersHorizontal, CircleX, CircleCheck
 import type { TaskActivity, Task, SkiffApi, Workspace } from "../api/models";
 import { nodeNameForId } from "../api/nodeNames";
 import { memberDisplayName } from "../api/memberNames";
+import { timestamp } from "../api/sessions";
 import type { Mutate } from "./BotView";
 import { Avatar, IconButton, Modal, Field } from "./ui";
 import { DialogActions, Popover } from "./overlays";
@@ -117,7 +118,8 @@ function Timeline({task,state,lang,openTask}:{task:Task;state:Workspace;lang:Lan
         <span><strong>{name}</strong> {zh?"创建了任务":"created the task"}</span>
         <time>{taskTime(task.created_at,lang,true)}</time>
       </div></li>
-      {[...task.activities].sort((a,b)=>Date.parse(a.updated_at)-Date.parse(b.updated_at)).map(a=>{
+      {[...task.activities].sort((a,b)=>timestamp(a.updated_at)-timestamp(b.updated_at) ||
+        Number(!!a.reply_to_card_id)-Number(!!b.reply_to_card_id)).map(a=>{
         const done=["done","succeeded","completed","confirmed","allowed","delivered"].includes(a.status);
         const waiting=reviewable(task,a);
         const tone=done?"completed":waiting?"waiting":a.status==="failed" || a.status==="running"?a.status:"neutral";

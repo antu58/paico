@@ -5,6 +5,20 @@ import { previewSeed } from "../api/seed";
 import type { TaskStatus } from "../api/models";
 import { TaskCard, taskAttention } from "./Tasks";
 
+it.each(["92221","922503"])("orders same-millisecond activity before its receipt (.%s)",fraction=>{
+  const state=previewSeed();
+  const at=(part:string)=>"2026-12-29T12:47:23."+part+"+00:00";
+  const task={id:"t",code:"T-001",title:"Review",description:"",created_at:"",updated_at:"",status:"doing" as const,summary:"",
+    activities:[
+      {id:"r",activity_type:"receipt" as const,status:"queued",reply_to_card_id:"d",summary:"receipt",updated_at:at("922503")},
+      {id:"later",activity_type:"device_run" as const,status:"running",summary:"later",updated_at:at("9229")},
+      {id:"d",activity_type:"device_run" as const,status:"succeeded",summary:"original",updated_at:at(fraction)},
+    ]};
+  const host=document.createElement("div");
+  host.innerHTML=renderToStaticMarkup(<TaskCard task={task} state={state} lang="zh" close={()=>{}} openTask={()=>{}} mutate={async()=>true}/>);
+  expect(Array.from(host.querySelectorAll(".timeline-body"),row=>row.textContent)).toEqual(["original","receipt","later"]);
+});
+
 it("shows only the matching nonempty terminal note distinct from the summary",()=>{
   const state=previewSeed();
   function detail(status:TaskStatus,completion_note="交付清单",cancel_reason="需求变更"){

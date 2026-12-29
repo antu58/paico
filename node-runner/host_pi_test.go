@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -72,6 +73,28 @@ func piRun(t *testing.T, c config, d protocol.TurnStartPayload) string {
 	}
 	return result
 }
+
+func TestChatFrameLimit(t *testing.T) {
+	c, d := piFixture(t)
+	d.SessionID = ""
+	c.HostModule = filepath.Join(c.StateDir, "host.mjs")
+	for _, tc := range []struct{ row, reason string }{
+		{"JSON.stringify({type:'finish',text:'\\\\'.repeat(131071)})", ""},
+		{"'x'.repeat(2<<20)", "frame_too_large"},
+		{"'{'", "invalid_frame"},
+	} {
+		writeAgentFixture(t, c.StateDir, "host.mjs", "process.stdin.once('data',()=>console.log("+tc.row+"))", 0600)
+		text, err := c.runChat(t.Context(), d, "", nil, func(string) {}, nil)
+		if tc.reason == "" {
+			if err != nil || text != strings.Repeat("\\", 131071) {
+				t.Errorf("private pipe rejected a legal answer: %v", err)
+			}
+		} else if f, ok := err.(host.RuntimeFailure); !ok || f.Diagnostics == nil || f.Diagnostics.Reason != tc.reason {
+			t.Errorf("expected %s, got %v", tc.reason, err)
+		}
+	}
+}
+
 func TestPiChatProbeCache(t *testing.T) {
 	c, d := piFixture(t)
 	var wg sync.WaitGroup

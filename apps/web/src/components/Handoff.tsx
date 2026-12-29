@@ -91,14 +91,16 @@ export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTa
     && (card.status==="canceled" || (!card.need_callback && ["done","failed"].includes(card.status)));
   const reference = !history && (terminalRequest || (receipt && ["device","pai"].includes(card.from_kind)));
   const [busy,setBusy] = useState(false);
-  const status = receipt ? card.outcome || card.status : card.phase || card.status;
+  const replyFailed = receipt && card.from_kind==="device" && card.status==="failed" && (card.phase==="succeeded" || card.outcome==="done");
+  const status = receipt && card.status==="failed" ? "failed" : (receipt ? card.outcome : card.phase) || card.status;
   const active = !receipt && ["pending","running"].includes(card.status);
   const pai = zh?"派派":"Pai", device = zh?"设备":"Device";
   const sender = card.from_name || (card.from_kind==="device" ? device : card.from_kind==="pai" ? pai :
     card.from_kind==="schedule" ? (zh?"定时":"Schedule") : (zh?"主人":"Owner"));
   const recipient = card.to_name || (card.to_kind==="device" ? device : pai);
   const reason=card.reason || (receipt ? card.description : card.result_summary || "").split("\n",1)[0].trim();
-  const hint = ["failed","canceled","cancelled"].includes(status)
+  const hint = replyFailed ? (zh?"请让派派根据设备结果重新整理回复。":"Ask Pai to try again using the device results.") :
+    ["failed","canceled","cancelled"].includes(status)
     ? (/^[\p{L}\p{N}][\p{L}\p{N} ，。！？：、,.!?:;-]{0,71}$/u.test(reason) && !/^(failed|cancell?ed)$/i.test(reason)
       ? reason : status==="failed" ? (zh?"未能完成任务":"Work could not be completed") : (zh?"执行已停止":"Work stopped"))
     : terminalRequest ? (zh?"结果已返回":"Results available") : (zh?"资料已交给派派整理":"Results sent to Pai for review");
@@ -115,6 +117,7 @@ export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTa
     const title = markdownSummary(card.title);
     const local = current ? memberDisplayName(current,lang) : source ? recipient : sender;
     const action = !computer ? (source ? name+" → "+local : local+" → "+name) :
+      replyFailed ? (zh?"设备已完成，但派派整理回复失败":"Device finished, but Pai couldn’t prepare a reply") :
       receipt ? (zh?"收到 "+name+" 回执":"Update from "+name) : (zh?"调用 ":"Using ")+name;
     const line = !computer && [card.reply_preview,card.reason,active ? card.progress_note : undefined,card.request_preview]
       .find(value=>value?.trim())?.trim().split(/\r?\n/,1)[0];

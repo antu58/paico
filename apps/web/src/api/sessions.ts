@@ -154,7 +154,7 @@ export function activeOutgoingCollaborations(sessionId: string, collaborations: 
 
 // PostgreSQL timestamps can differ below millisecond precision. Stable sort
 // preserves the server order for ties (and interrupted replies in old caches).
-function timestamp(value: string) {
+export function timestamp(value: string) {
   const ms = Date.parse(value);
   const fraction = value?.match(/\.(\d+)/)?.[1] ?? "";
   return Number.isFinite(ms) ? ms * 1000 + Number(fraction.padEnd(6, "0").slice(3, 6)) : 0;

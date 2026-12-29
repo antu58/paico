@@ -9,7 +9,7 @@ const out = process.env.SKIFF_QA_DIR;
 const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:4257/";
 mkdirSync(out,{recursive:true});
 
-async function seed({theme,lang,actions}) {
+async function seed({theme,lang,actions,failed}) {
   const {previewSeed}=await import("/src/api/seed.ts");
   const {emptySession}=await import("/src/api/sessions.ts");
   const state=previewSeed(lang);
@@ -28,12 +28,16 @@ async function seed({theme,lang,actions}) {
   const update={...run,id:"update",kind:"receipt",from_kind:"device",from_name:"MacBook Pro",to_kind:"pai",
     to_bot_id:ella,outcome:"done",description:"**发布资料** 已归档，版本和下载地址均已核对。"};
   const reply={...update,id:"reply",from_kind:"pai",from_bot_id:dev,outcome:"failed",reason:"没有访问权限",description:"无法读取发布目录。"};
+  if(failed){
+    Object.assign(run,{status:"done",phase:"succeeded"});
+    Object.assign(update,{status:"failed",outcome:"failed",phase:"succeeded",need_callback:false,reply_to_card_id:run.id});
+  }
   const row=card=>({role:"assistant",content:"",message_id:card.id,created_at:now,task_card:card});
   if (actions) {
     run.title=zh?"整理本周发布资料，复核各端安装包版本和更新说明并汇总测试结果":"Review release notes, compare desktop and mobile builds and summarize test results";
     run.description=zh?"正在核对更新记录，检查各端发布说明。":"Checking the release history and comparing versions.";
   }
-  const outgoing={...emptySession("outgoing",ella,"发布准备"),messages:[run,{...request,id:"send"},update,reply].map(row)};
+  const outgoing={...emptySession("outgoing",ella,"发布准备"),messages:(failed?[run,update]:[run,{...request,id:"send"},update,reply]).map(row)};
   const incoming={...emptySession("incoming",dev,title),messages:[row(request)]};
   state.sessions=[outgoing,incoming];
   state.workers=[];state.collaborations=[];
@@ -54,7 +58,8 @@ async function check(page,platform,theme,lang) {
     await page.screenshot({path:join(out,[platform,lang,theme,name].join("-")+".png"),animations:"disabled"});
   };
   await page.locator("[data-auth-state=signed-in]").waitFor();
-  await page.evaluate(seed,{theme,lang,actions});
+  const failed=process.argv.includes('--reply-failed');
+  await page.evaluate(seed,{theme,lang,actions,failed});
   await page.reload();
   await page.locator("[data-auth-state=signed-in]").waitFor();
   const enter=async title=>{
@@ -77,6 +82,15 @@ async function check(page,platform,theme,lang) {
   };
   await enter("发布准备");
   await toggle("run").waitFor();
+  if(failed){
+    const card=page.locator('[data-card-id="update"][data-status="failed"]');
+    assert.equal(await toggle("run").locator(".task-status").getAttribute("data-status"),"completed");
+    assert.match(await card.innerText(),zh?/设备已完成，但派派整理回复失败/:/Device finished, but Pai/);
+    await toggle("update").click();
+    assert.match(await card.innerText(),zh?/重新整理/:/try again/);
+    await shot("receipt");
+    return;
+  }
   if (actions) {
     const card=page.locator('[data-card-id="run"]');
     await toggle("run").click();

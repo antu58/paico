@@ -193,6 +193,16 @@ it("stops only the request, anchors the separate receipt and pages the reference
 });
 
 const raw="### Report\n| input | result |\n[file](file:///fixture)\n"+"details ".repeat(300);
+it.each([{outcome:"done"},{outcome:"failed",phase:"succeeded"}])("does not mask a failed device reply: %o",async state=>{
+  const receipt:HandoffCard={...card,...state,kind:"receipt",from_kind:"device",to_kind:"pai",status:"failed",description:"设备输出"};
+  act(()=>root.render(<Handoff card={receipt} lang="zh" api={{attachmentContent:vi.fn()}}/>));
+  expect(host.textContent).toContain("设备已完成，但派派整理回复失败");
+  expect(host.querySelector(".task-status")?.getAttribute("data-status")).toBe("failed");
+  await toggle();
+  expect(host.textContent).toContain("重新整理");
+  expect(host.textContent).toContain("设备输出");
+});
+
 it.each(["device","pai"])("keeps cached %s references out of the transcript",async from_kind=>{
   const receipt:HandoffCard={...card,from_kind,to_kind:"pai",kind:"receipt",outcome:"done",
     description:raw,result_summary:raw,progress_note:raw,need_callback:false};

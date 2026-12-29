@@ -104,15 +104,71 @@ func TestHostUsage(t *testing.T) {
 	k.run(t.Context(), turn, protocol.TurnStartPayload{})
 }
 
+func TestHostAnswerEnvelope(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		fits       bool
+	}{
+		{"plain", strings.Repeat("a", 131071), true},
+		{"markdown", strings.Repeat("<br>", 20000), true},
+		{"escaped", strings.Repeat("\\", 131071), false},
+		{"utf8", strings.Repeat("🧭", 32768), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			turn := &localTurn{frame: protocol.Message{TurnID: "turn"}, memory: &memoryTurn{}, cancel: func() { t.Error("lost terminal") }}
+			k := Kernel{root: t.TempDir(), turns: map[string]*localTurn{"turn": turn}}
+			k.runtime.Run = func(ctx context.Context, _ protocol.TurnStartPayload, _ string, usage *protocol.TokenUsage, stream func(string), _ func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+				usage.Output = 7
+				large := strings.Repeat("\\", 131071)
+				stream(large)
+				if err := StepStream(ctx)(strings.Repeat("a", 64), large); err != nil {
+					t.Fatal("oversized progress stopped the turn")
+				}
+				stream("ok")
+				return tc.text, nil
+			}
+			var streams, ends int
+			k.send = func(m protocol.Message) error {
+				switch m.Type {
+				case protocol.TurnStream:
+					var v protocol.TurnStreamPayload
+					if json.Unmarshal(m.Payload, &v) != nil || v.Text == nil || *v.Text != "ok" {
+						t.Fatal("progress did not restart with a fresh snapshot")
+					}
+					streams++
+				case protocol.TurnFinish:
+					var v protocol.TurnFinishPayload
+					if json.Unmarshal(m.Payload, &v) != nil || v.Usage == nil || v.Usage.Output != 7 {
+						t.Fatal("lost usage")
+					}
+					if tc.fits {
+						if v.Status != "succeeded" || v.Text == nil || *v.Text != tc.text {
+							t.Fatal("valid answer lost")
+						}
+					} else if v.Status != "failed" || v.Text != nil || v.Code != "CLI_INCOMPLETE" || v.Diagnostics == nil || v.Diagnostics.Reason != "answer_too_large" || turn.memory != nil {
+						t.Fatal("expected a sanitized size failure without staged writes")
+					}
+					ends++
+				}
+				return nil
+			}
+			k.run(t.Context(), turn, protocol.TurnStartPayload{Origin: "owner_workbench"})
+			if ends != 1 || streams != 1 {
+				t.Fatalf("got %d snapshots and %d terminals", streams, ends)
+			}
+		})
+	}
+}
+
 func TestHostDeniedToolKind(t *testing.T) {
 	for _, kind := range []string{"exec", "private"} {
 		turn := &localTurn{frame: protocol.Message{TurnID: "turn"}}
 		k := Kernel{root: t.TempDir(), turns: map[string]*localTurn{"turn": turn}}
 		k.runtime.Run = func(context.Context, protocol.TurnStartPayload, string, *protocol.TokenUsage, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
-			return "", RuntimeFailure{Code: "CLI_ACTION_DENIED", Stage: "inference", ToolKind: kind}
+			return "", RuntimeFailure{Code: "CLI_ACTION_DENIED", Stage: "inference", ToolKind: kind, Diagnostics: &protocol.CLIDiagnostics{Reason: "rpc_error", Frames: 4}}
 		}
 		k.send = func(m protocol.Message) error {
-			if strings.Contains(string(m.Payload), "tool_kind") || !strings.Contains(string(m.Payload), "CLI_ACTION_DENIED") {
+			if strings.Contains(string(m.Payload), "tool_kind") || !strings.Contains(string(m.Payload), "CLI_ACTION_DENIED") || !strings.Contains(string(m.Payload), `"reason":"rpc_error"`) {
 				t.Fatal("unexpected failure frame")
 			}
 			return nil

@@ -1882,6 +1882,7 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
         val local = model.memberName(current.orEmpty(), (if (source) card.to_name else card.from_name) ?: model.t("派派", "Pai"))
         val action = when {
             !device -> if (source) "$name → $local" else "$local → $name"
+            card.replyFailed -> model.t("设备已完成，但派派整理回复失败", "Device finished, but Pai couldn’t prepare a reply")
             card.receipt -> model.t("收到 $name 回执", "Update from $name")
             else -> model.t("调用 $name", "Using $name")
         }
