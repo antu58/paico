@@ -68,7 +68,7 @@ func (p *piPool) drop(c *chatProcess, graceful bool) {
 }
 
 func (p *piPool) take(cfg config, e engine, d protocol.TurnStartPayload) (*chatProcess, error) {
-	if cfg.UserID == "" || d.BotID == "" || d.SessionID == "" {
+	if protocol.IsolatedQuestion(d.Origin) || cfg.UserID == "" || d.BotID == "" || d.SessionID == "" {
 		return cfg.startChat(e, d, false)
 	}
 	if d.Engine != "pi-agent" {

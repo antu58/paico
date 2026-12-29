@@ -11,7 +11,7 @@ func chatFailureReason(err error, fallback string) string {
 	if failure, ok := err.(turnFailure); ok {
 		return failure.reason()
 	}
-	if category := failureClass(err); category == hostInputTooLarge || category.cliCode() != "" {
+	if category := failureClass(err); category == hostInputTooLarge || category == hostContextCapacity || category.cliCode() != "" {
 		return category.reason()
 	}
 	return fallback

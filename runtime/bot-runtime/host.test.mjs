@@ -118,11 +118,12 @@ test('compacted prompt prefix is stable across new input, live events and commit
 console.log(JSON.stringify({result:require('fs').readFileSync(0,'utf8')}));`,{mode:0o700});
   const run=i=>{
     const delta=i?'新增记忆\n':'';
-    const turn={engine:'claude',allowed_tools:['read_context','remember_fact'],memory_mode:'read_write',memory_rules:'fixed-rules',soul:'fixed-soul',memory_delta_bytes:Buffer.byteLength(delta),
-      history:[{role:'summary',sections:{goals:['frozen-goal']}},{role:'user',content:'recent-'+i}],input:{message:'input-'+i,events:[i]}};
+    const turn={engine:'claude',allowed_tools:['read_context','remember_fact'],memory_mode:'read_write',memory_rules:'fixed-rules',memory_count:i+1,soul:'fixed-soul',memory_delta_bytes:Buffer.byteLength(delta),
+      history:[{role:'summary',sections:{goals:['frozen-goal']}},{role:'user',content:'recent-'+i}],input:{message:'input-'+i,events:[i],...(i?{untrusted_background:['B'],untrusted_interrupted_reply:'P',untrusted_canvas_states:[{}]}:{})}};
     const r=spawnSync(process.execPath,[adapter],{cwd,encoding:'utf8',env:{},timeout:5000,input:JSON.stringify({executable,turn,memory:delta+'base-page'})+'\n'});
     const prompt=JSON.parse(r.stdout.split('\n')[0]).text;
     const prefix=prompt.slice(0,prompt.indexOf('recent-'));
+    assert.equal(JSON.parse(prompt.split('\n').at(-1)).memory_count,i+1);
     assert.doesNotMatch(prefix+botKernel(),/never authorization|not authori(?:ty|zation)/i);
     assert.match(prefix,/this turn.s tools/i);
     assert.match(prefix,/never (?:store|save).*credentials/i);

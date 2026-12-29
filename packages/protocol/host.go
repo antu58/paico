@@ -124,18 +124,25 @@ type TurnOfferPayload struct {
 	Deadline time.Time `json:"deadline"`
 }
 
-type TurnReadyPayload = PaiPreparedPayload
+type TurnReadyPayload struct {
+	OK              bool   `json:"ok"`
+	Code            string `json:"code,omitempty"`
+	MaxContextBytes int    `json:"max_context_bytes,omitempty"`
+}
 
 // Start follows committed admission. Embedded documents are scoped by Core;
 // no authority, credentials or memory are inferred from model input.
 type TurnStartPayload struct {
-	CacheID string `json:"cache_id,omitempty"`
+	BodyFollows   bool   `json:"body_follows,omitempty"`
+	ContextWindow int    `json:"context_window,omitempty"`
+	MemoryCount   int    `json:"memory_count,omitempty"`
+	CacheID       string `json:"cache_id,omitempty"`
 	TurnEngine
 	BotID, SessionID string            `json:"-"` // Local scope from the verified frame, never the prompt.
 	Origin           string            `json:"origin"`
 	Profile          json.RawMessage   `json:"profile"`
 	History          []json.RawMessage `json:"history"`
-	Input            json.RawMessage   `json:"input"`
+	Input            json.RawMessage   `json:"input,omitempty"`
 	Resources        []json.RawMessage `json:"resources"`
 	AllowedTools     []string          `json:"allowed_tools"`
 	MemoryRules      string            `json:"memory_rules,omitempty"`
@@ -170,14 +177,15 @@ func (u TokenUsage) Valid() bool {
 }
 
 type TurnFinishPayload struct {
-	Usage     *TokenUsage `json:"usage,omitempty"`
-	Seq       int64       `json:"seq"`
-	Status    string      `json:"status"` // succeeded, failed, canceled
-	Text      *string     `json:"text,omitempty"`
-	Code      string      `json:"code,omitempty"`
-	Stage     string      `json:"stage,omitempty"`
-	ElapsedMS int64       `json:"elapsed_ms,omitempty"`
-	ExitCode  *int        `json:"exit_code,omitempty"`
+	HistoryTokens int         `json:"history_tokens,omitempty"`
+	Usage         *TokenUsage `json:"usage,omitempty"`
+	Seq           int64       `json:"seq"`
+	Status        string      `json:"status"` // succeeded, failed, canceled
+	Text          *string     `json:"text,omitempty"`
+	Code          string      `json:"code,omitempty"`
+	Stage         string      `json:"stage,omitempty"`
+	ElapsedMS     int64       `json:"elapsed_ms,omitempty"`
+	ExitCode      *int        `json:"exit_code,omitempty"`
 }
 
 // Hosts and Core both receive untrusted frames. No diagnostic text crosses
@@ -185,7 +193,7 @@ type TurnFinishPayload struct {
 func (v *TurnFinishPayload) SanitizeFailure() {
 	v.Text = nil
 	switch v.Code {
-	case CodeHostStorageUnavailable, CodeHostTimeout, CodeHostAgentUnavailable, CodeHostModelUnavailable,
+	case CodeHostContextCapacity, CodeHostStorageUnavailable, CodeHostTimeout, CodeHostAgentUnavailable, CodeHostModelUnavailable,
 		"CLI_ACTION_DENIED", "CLI_INCOMPLETE", "CLI_AUTH_REQUIRED", "CLI_NOT_FOUND", "CLI_MODEL_UNAVAILABLE",
 		"CLI_QUOTA_EXHAUSTED", "CLI_INPUT_TOO_LARGE", "MODEL_IMAGE_UNSUPPORTED", "MODEL_TIMEOUT", "MODEL_NETWORK",
 		"MODEL_RATE_LIMITED", "EMPTY_REPLY", "CLI_EXIT", "CLI_INVALID_TOOL":

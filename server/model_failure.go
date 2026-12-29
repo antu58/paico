@@ -15,6 +15,7 @@ type modelFailure string
 func (f modelFailure) Error() string { return string(f) }
 
 const (
+	hostContextCapacity   modelFailure = "host_context_capacity"
 	hostInputTooLarge     modelFailure = "host_input_too_large"
 	modelTimeout          modelFailure = "model_timeout"
 	approvalExpired       modelFailure = "approval_expired"
@@ -120,8 +121,10 @@ func (f modelFailure) reason() string {
 		return "当前模型额度不足，请切换模型或联系管理员"
 	case modelImageUnsupported:
 		return "当前模型不支持图片，请切换模型"
+	case hostContextCapacity:
+		return "宿主可接收的上下文容量不足，请稍后重试或缩短输入"
 	case hostInputTooLarge:
-		return "消息和已挂载技能合计超过 256 KiB，请缩短消息或精简、卸载技能后重试"
+		return "当前宿主只支持 256 KiB 的单帧传输，请更新宿主或缩短本次输入后再试"
 	case cliInputTooLarge:
 		return "单次输入过长，请分段发送"
 	case approvalExpired:

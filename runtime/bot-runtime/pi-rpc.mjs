@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { tokens } from "./host-context.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { lstat, mkdir, readdir, readFile, rm } from "node:fs/promises";
@@ -52,26 +53,28 @@ export async function piHistory(home,ref){
 // No Unicode line splitting: JSON strings can contain U+2028 or U+2029.
 // Async iteration also bounds queued stdout while an RPC write is draining.
 export async function* piFrames(stdout){
-  let tail="",total=0;
+  let tail="",total=0,part=0;
   stdout.setEncoding("utf8");
   for await(const chunk of stdout){
     total+=Buffer.byteLength(chunk);
     check(total<=64<<20);
-    const lines=(tail+chunk).split("\n");
-    tail=lines.pop();
-    check(tail.length<=8<<20);
-    for(const line of lines){
-      check(Buffer.byteLength(line)<=8<<20);
-      if(line.trim())yield JSON.parse(line);
+    for(let start=0;start<chunk.length;){
+      const end=chunk.indexOf("\n",start),slice=chunk.slice(start,end<0?chunk.length:end);
+      part+=Buffer.byteLength(slice);
+      check(part<=8<<20);
+      tail+=slice;
+      if(end<0)break;
+      if(tail.trim())yield JSON.parse(tail);
+      tail="";part=0;start=end+1;
     }
   }
   check(!tail);
 }
 const content=(parts,kind)=>parts.filter(p=>p.type===kind&&!p.redacted&&!p.hidden).map(p=>p[kind]).join("\n");
 // Use the projected context, not lifetime usage. Reserve Pi's compaction
-// margin, tools/system, images and tokenizer drift; bound new text by bytes.
+// margin, tools/system, images and tokenizer drift. Wire limits are separate.
 export function piInputBudget(window,images){
-  return Number.isSafeInteger(window)?Math.floor(window*0.9)-16384-8192-images*4096:0;
+  return Number.isSafeInteger(window)?Math.max(0,Math.floor(window*0.9)-Math.min(24576,Math.floor(window/2))-images*4096):0;
 }
 export async function piRPC({home,ref,archive,model,prompt,fitPrompt,images,account,ctx,control,project}){
   const {provider,apiKey,protocol,thinking,vision}=account;
@@ -161,22 +164,20 @@ export async function piRPC({home,ref,archive,model,prompt,fitPrompt,images,acco
           check(e.success&&e.command==="get_state"&&d.model?.provider===provider&&d.model.id===model&&d.thinkingLevel===thinking&&d.sessionId===ref);
           window=d.model.contextWindow;
           if(archive){
-            if(!d.messageCount||archive.provider!==provider||archive.api!==d.model.api)return {history_need_handoff:true};
-            if(archive.model!==model){
-              if(["paico","openrouter","github-copilot"].includes(provider))return {history_need_handoff:true};
-              await send({id:"stats",type:"get_session_stats"});
-              continue;
-            }
-          }else if(fitPrompt){
-            const budget=piInputBudget(window,images.length);
-            prompt=fitPrompt(budget);
-            if(Buffer.byteLength(prompt)>budget)throw Object.assign(new Error("单次输入过长，请分段发送"),{publicCode:"cli_input_too_large"});
+            if(fitPrompt||!d.messageCount||archive.provider!==provider||archive.api!==d.model.api||
+              archive.model!==model&&["paico","openrouter","github-copilot"].includes(provider))return {history_need_handoff:true};
+            await send({id:"stats",type:"get_session_stats"});
+            continue;
+          }else{
+            const budget=piInputBudget(Number.isSafeInteger(window)&&window>=4096&&window<=16777216?window:128<<10,images.length);
+            if(fitPrompt)prompt=fitPrompt(budget);
+            if(tokens(prompt)>budget)throw Object.assign(new Error("单次输入过长，请分段发送"),{publicCode:"cli_input_too_large"});
           }
         }else{
           check(e.id==="stats"&&e.command==="get_session_stats"&&archive);
           const usage=d?.contextUsage;
           if(!e.success||!Number.isSafeInteger(usage?.tokens)||usage.tokens<0||usage.contextWindow!==window||
-            usage.tokens+Buffer.byteLength(prompt)>piInputBudget(window,images.length))return {history_need_handoff:true};
+            usage.tokens+tokens(prompt)>piInputBudget(window,images.length))return {history_need_handoff:true};
         }
         if(tools.length)await ctx.mcpReady(control.signal);
         started=true;

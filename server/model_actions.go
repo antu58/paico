@@ -185,6 +185,11 @@ func (op actionContract) actionInput(i input) (string, input) {
 		}
 		argument(count > 0 && (op.OneOf == nil || count == 1), 400, argInvalidCombination, "invalid action parameter combination")
 	}
+	if op.Backend == "read_context" || op.Backend == "read_topic" {
+		read, query := data["message_id"] != nil, data["query"] != nil
+		argument(!(read && query) && (data["offset"] == nil || read) && (data["before_message_id"] == nil || query) &&
+			(op.Backend != "read_topic" || !read && !query || data.str("session_id") != ""), 400, argInvalidCombination, "invalid original message page")
+	}
 	if op.Timing {
 		field := map[string]string{"once": "run_at", "cron": "cron_expr", "interval": "interval_seconds"}[data.str("schedule_kind")]
 		argument(data[field] != nil, 400, argMissingField, "missing "+field)

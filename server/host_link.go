@@ -14,9 +14,11 @@ import (
 )
 
 type hostWait struct {
-	frame protocol.Message
-	reply string
-	ch    chan protocol.Message
+	frame    protocol.Message
+	reply    string
+	ch       chan protocol.Message
+	delivery sync.Mutex
+	pending  bool
 }
 type hostLink struct {
 	actor         actor
@@ -29,6 +31,7 @@ type hostLink struct {
 	pending       map[string]*hostWait
 	turns         map[string]*hostTurn
 	memoryCommits sync.Map
+	windows       sync.Map // largest normal budget per session on this connection
 }
 
 func hostEnvelope(kind string, m protocol.Message, body any) protocol.Message {
@@ -38,11 +41,15 @@ func matchesHost(x, y protocol.Message) bool {
 	return x.ConnectionID == y.ConnectionID && x.RequestID == y.RequestID && x.BotID == y.BotID && x.HostEpoch == y.HostEpoch && x.SessionID == y.SessionID && x.TurnID == y.TurnID
 }
 func (n *nodeConn) sendHost(m protocol.Message) bool {
-	return len(mustJSON(m)) <= protocol.MaxHostFrameBytes && n.send(m) == nil
+	return len(mustJSON(m))+1 <= protocol.MaxHostFrameBytes && n.send(m) == nil
 }
 func (n *nodeConn) askHost(ctx context.Context, m protocol.Message, reply string, d time.Duration, out any) string {
+	return n.askHostBody(ctx, m, reply, d, out, nil, nil)
+}
+
+func (n *nodeConn) askHostBody(ctx context.Context, m protocol.Message, reply string, d time.Duration, out any, body []byte, valid func() bool) string {
 	l := n.host
-	w := &hostWait{m, reply, make(chan protocol.Message, 1)}
+	w := &hostWait{frame: m, reply: reply, ch: make(chan protocol.Message, 1), pending: len(body) > 0}
 	l.mu.Lock()
 	if len(l.pending) >= 64 {
 		l.mu.Unlock()
@@ -60,6 +67,21 @@ func (n *nodeConn) askHost(ctx context.Context, m protocol.Message, reply string
 		} else if m.Type == protocol.TurnStart {
 			// A one-shot turn never commits. Order cancellation after the start
 			// even when the client disconnects during the socket write.
+			for part := range protocol.ContextParts(body) {
+				last := part.Offset+len(part.Text) == part.Total
+				if (part.Offset == 0 || last) && !valid() {
+					close(failed)
+					break
+				}
+				w.delivery.Lock()
+				ok := ctx.Err() == nil && n.sendHost(hostEnvelope(protocol.TurnContext, m, part))
+				w.pending = !ok || !last
+				w.delivery.Unlock()
+				if !ok {
+					close(failed)
+					break
+				}
+			}
 			<-ctx.Done()
 			_ = n.sendControl(hostEnvelope(protocol.TurnCancel, m, protocol.TurnCancelPayload{Reason: "request ended"}))
 		}
@@ -104,6 +126,9 @@ func (a *app) invalidateHost(p actor, node, bot, session string) {
 			if !assigned {
 				continue
 			}
+		}
+		if session != "" {
+			n.host.windows.Delete(session)
 		}
 		if n.sendControl(protocol.Message{Type: protocol.HostInvalidate, RequestID: id(), ConnectionID: n.generation, BotID: bot, SessionID: session}) != nil {
 			n.ws.Close()
@@ -223,6 +248,12 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 		if w == nil && m.Type == protocol.TurnFinish {
 			a.hostTurnFrame(ctx, n, m)
 		} else if w != nil && w.reply == m.Type && matchesHost(w.frame, m) {
+			w.delivery.Lock()
+			pending := w.pending
+			w.delivery.Unlock()
+			if pending && !earlyFailure(m) {
+				return true
+			}
 			select {
 			case w.ch <- m:
 			default:

@@ -1469,7 +1469,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	generation := m.ConnectionID
 	var kernel *host.Kernel
 	if m.HostProtocol == protocol.HostProtocol && registration.HostProtocol == protocol.HostProtocol {
-		kernel, err = host.NewKernel(child, c.StateDir, c.Server, c.UserID, c.NodeID, generation, host.Runtime{Web: c.web, Ready: c.chatReady, Run: c.runChat, ContainsSecret: store.ContainsValue, Invalidate: c.toolbox.pi.invalidate}, client.Send)
+		kernel, err = host.NewKernel(child, c.StateDir, c.Server, c.UserID, c.NodeID, generation, host.Runtime{MaxContextBytes: protocol.MaxContextBytes, Web: c.web, Ready: c.chatReady, Run: c.runChat, ContainsSecret: store.ContainsValue, Invalidate: c.toolbox.pi.invalidate}, client.Send)
 		if err != nil {
 			return err
 		}

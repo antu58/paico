@@ -124,7 +124,7 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 			if ws.ReadJSON(&m) != nil {
 				return
 			}
-			if v, ok := hostObservers.Load(a); ok && (m.Type == "dispatch" && m.Job != nil && len(m.Job.Images) > 0 || m.Type == protocol.TurnStart || m.Type == protocol.HostToolResult || m.Type == protocol.TurnCommitted || m.Type == protocol.UpkeepResult) {
+			if v, ok := hostObservers.Load(a); ok && (m.Type == "dispatch" && m.Job != nil && len(m.Job.Images) > 0 || m.Type == protocol.TurnStart || m.Type == protocol.TurnContext || m.Type == protocol.HostToolResult || m.Type == protocol.TurnCommitted || m.Type == protocol.UpkeepResult) {
 				v.(chan hostPacket) <- hostPacket{m, send}
 			}
 			var reply protocol.Message
@@ -163,7 +163,9 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 				}
 				continue
 			case protocol.TurnOffer:
-				reply = hostEnvelope(protocol.TurnReady, m, protocol.TurnReadyPayload{OK: true})
+				size, _ := contextLimits.Load(a)
+				limit, _ := size.(int)
+				reply = hostEnvelope(protocol.TurnReady, m, protocol.TurnReadyPayload{OK: true, MaxContextBytes: limit})
 			default:
 				continue
 			}
@@ -214,7 +216,7 @@ func (a *app) startTestCard(t *testing.T, j *collaborationJob) (protocol.TurnSta
 	}
 }
 
-var hostObservers sync.Map
+var hostObservers, contextLimits sync.Map
 
 type hostPacket struct {
 	protocol.Message

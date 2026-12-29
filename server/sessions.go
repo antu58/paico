@@ -295,6 +295,8 @@ func (a *app) deleteCheckedSession(ctx context.Context, p actor, key string, op 
 			}
 		})
 	})
+	a.cancelPreparation(key)
+	a.contextPlans.Delete(key)
 	a.invalidateHost(p, "", bot, key)
 	if endedTurn.Valid {
 		a.chatStreams.finish(p.UserID, key, endedTurn.String, "canceled", "")
@@ -343,6 +345,9 @@ func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, r
 					reply.Text = a.searchRedact(a.sourceMask(ctx, t, p.UserID).text(reply.Text))
 				}
 				stored, committed = finishPlainChatMessageTx(ctx, t, p, key, turn, replyID, reply, succeeded, failureReason...)
+				if stored && committed != "" && succeeded && host != nil && host.compaction != nil {
+					recordContext(ctx, t, host.call, host.compaction)
+				}
 			})
 			return nil
 		}()

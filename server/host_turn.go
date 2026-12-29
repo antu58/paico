@@ -14,8 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lib/pq"
-
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/server/internal/region"
 )
@@ -38,27 +36,37 @@ type hostTurn struct {
 		ID      string `json:"skill_id"`
 		Version int    `json:"version"`
 	}
-	textUploads    []string
-	imageIDs       []string
-	pendingInputs  []string
-	inputOverflow  bool
-	delivery       sync.Mutex
-	card           *collaborationJob
-	n              *nodeConn
-	frame          protocol.Message
-	offer          protocol.TurnOfferPayload
-	preference     protocol.ModelSelection
-	previous       protocol.TurnEngine
-	steps          []toolStep
-	grant          []string
-	call           callContext
-	seq            int64
-	revision       int64
-	mask           sourceMask
-	cancelTool     context.CancelFunc // guarded by hostLink.mu
-	gap            bool
-	contextWindow  int
-	prepareContext func()
+	textUploads     []string
+	imageIDs        []string
+	pendingInputs   []string
+	inputOverflow   modelFailure
+	delivery        sync.Mutex
+	card            *collaborationJob
+	n               *nodeConn
+	frame           protocol.Message
+	offer           protocol.TurnOfferPayload
+	preference      protocol.ModelSelection
+	previous        protocol.TurnEngine
+	steps           []toolStep
+	grant           []string
+	call            callContext
+	seq             int64
+	revision        int64
+	mask            sourceMask
+	cancelTool      context.CancelFunc // guarded by hostLink.mu
+	gap             bool
+	contextWindow   int
+	maxContextBytes int
+	pendingDelivery bool // protected by delivery
+	cancelBuild     context.CancelFunc
+	temporary       bool
+	transientBudget int
+	prepare         *contextPreparation
+	compaction      *contextPoint
+	retryBudget     int
+	retryJob        *foregroundJob
+	historyTokens   int
+	abort           error // protected by delivery
 }
 
 func (a *app) turnRoute(ctx context.Context, q querier, j *foregroundJob) (*hostTurn, hostError) {
@@ -108,6 +116,9 @@ func turnEngine(c protocol.ModelSelection, previous protocol.TurnEngine, message
 }
 
 func (a *app) offerHost(ctx context.Context, j *foregroundJob, mode string) hostError {
+	if mode != "internal" {
+		a.cancelPreparation(j.session)
+	}
 	x, e := a.turnRoute(ctx, a.db, j)
 	if x == nil {
 		return e
@@ -150,6 +161,7 @@ func (a *app) offerHost(ctx context.Context, j *foregroundJob, mode string) host
 		}
 	}
 	if e.code == "" {
+		x.maxContextBytes = max(0, min(ready.MaxContextBytes, protocol.MaxContextBytes))
 		j.host = x
 	}
 	return e
@@ -228,15 +240,37 @@ func (a *app) activateHost(ctx context.Context, t *sql.Tx, j *foregroundJob) {
 }
 func (a *app) startHost(j *foregroundJob) {
 	x, p := j.host, j.p
-	ctx := context.Background()
+	until := x.call.Until
+	if until.IsZero() {
+		until = time.Now().Add(10 * time.Minute)
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), until)
+	defer cancel()
+	x.cancelBuild = cancel
 	l := x.n.host
-	started := false
+	started, registered, header := false, false, false
 	var failure error = context.Canceled
 	defer func() {
 		if recover() != nil || !started {
-			l.mu.Lock()
-			delete(l.turns, j.turn)
-			l.mu.Unlock()
+			if registered {
+				l.mu.Lock()
+				own := l.turns[j.turn] == x
+				if own {
+					delete(l.turns, j.turn)
+				}
+				l.mu.Unlock()
+				if !own {
+					return
+				}
+				x.delivery.Lock()
+				if x.abort != nil {
+					failure = x.abort
+				}
+				x.delivery.Unlock()
+				if header {
+					_ = x.n.sendControl(hostEnvelope(protocol.TurnCancel, x.frame, protocol.TurnCancelPayload{Reason: "context unavailable"}))
+				}
+			}
 			if x.card != nil {
 				a.collaborationDispatcher().saveOutcome(x.card, chatModelReply{}, failure)
 			} else {
@@ -253,8 +287,14 @@ func (a *app) startHost(j *foregroundJob) {
 		started = true
 		return
 	}
-	data := protocol.TurnStartPayload{TurnEngine: x.offer.TurnEngine, MemoryMode: "none", Resources: []json.RawMessage{}, History: []json.RawMessage{}, ExpiresAt: time.Now().Add(10 * time.Minute)}
+	data := protocol.TurnStartPayload{TurnEngine: x.offer.TurnEngine, MemoryMode: "none", Resources: []json.RawMessage{}, History: []json.RawMessage{}, ExpiresAt: until}
 	x.call.Until = data.ExpiresAt
+	data.ContextWindow = protocol.CleanContextWindow(x.contextWindow)
+	var mask sourceMask
+	var stamp string
+	var imageBytes int64
+	imageCount := 0
+	payload := map[string]any{}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		require(x.live(ctx, t), 409, "expired turn")
@@ -268,10 +308,11 @@ func (a *app) startHost(j *foregroundJob) {
 		admitWorkspaceOrigin(ctx, t, &x.call)
 		pass := x.call.pass()
 		data.Origin = x.call.origin()
-		mask := a.sourceMask(ctx, t, p.UserID)
+		mask = a.sourceMask(ctx, t, p.UserID)
 		message := a.searchRedact(mask.text(j.message))
 		if pass.direct {
 			x.call.sourceGuard = &sourceGuard{}
+			stamp = contextSources(ctx, t, p.UserID)
 		}
 		hints := map[string]any{}
 		runtimeToolHints(ctx, t, hints, p.UserID, j.bot, j.session, j.turn)
@@ -279,7 +320,6 @@ func (a *app) startHost(j *foregroundJob) {
 			hints["is_main"] = a.mainSession(ctx, t, p, j.bot) == j.session
 		}
 		hints["pi_web_access"] = x.n.piWebAccess && (data.Engine == "pi-agent" || data.Engine == protocol.ManagedEngine)
-		payload := map[string]any{}
 		if pass.execute || data.Origin == originBusinessEvent {
 			x.skillIndex(ctx, t, payload, 0)
 		}
@@ -405,8 +445,6 @@ func (a *app) startHost(j *foregroundJob) {
 			x.textUploads = append(x.textUploads, upload)
 			documents = append(documents, map[string]string{"filename": name, "message_id": "upload-" + upload, "read_action": "context.read"})
 		}
-		var imageBytes int64
-		imageCount := 0
 		if j.expectedAttachments > 0 {
 			must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,a.size_bytes::text AS size_bytes,a.mime_type,u.saved_path AS path,u.sha256 FROM session_attachments a
 				JOIN chat_uploads u ON (u.id,u.user_id,u.session_id)=(a.id,a.user_id,a.session_id)
@@ -458,70 +496,6 @@ func (a *app) startHost(j *foregroundJob) {
 			payload["text_uploads"] = documents
 		}
 		data.Input = mustJSON(payload)
-		if pass.direct {
-			budget := contextBudget(x.contextWindow, len(mustJSON(data)))
-			data.History = a.ownerContext(ctx, t, x.call, mask, budget, 95)
-			if x.previousOwner != "" {
-				if refs := many(ctx, t, `SELECT m.id AS message_id,v.version AS rev,'context.read' AS read_action`+previousCanvases+
-					` ORDER BY m.id LIMIT 8`, p.UserID, j.session, x.previousOwner); len(refs) > 2 {
-					payload["previous_canvases"] = refs
-					data.Input = mustJSON(payload)
-				}
-			}
-			if x.inputOverflow {
-				failure = cliInputTooLarge
-				if budget == 0 {
-					failure = hostInputTooLarge
-				}
-				return
-			}
-			if len(x.pendingInputs) > 0 {
-				// Only an unanswered owner suffix may carry unfinished progress.
-				// Keep it out of completed history, summaries and memory evidence.
-				var excerpt string
-				err := t.QueryRowContext(ctx, `SELECT m.content FROM session_messages m
-                    JOIN session_messages origin ON (origin.session_id,origin.id,origin.turn_id)=(m.session_id,m.reply_to_message_id,m.turn_id)
-                    WHERE m.session_id=$1 AND origin.id=ANY($2) AND `+ownerHistorySource+`
-                      AND m.interrupted AND m.status='sent' AND m.history_audience='' AND NOT m.webhook_origin
-                      AND NOT (m.queue_input ?| array['sensitive','source','failed_source','secret_export_card','resource_card'])
-                    ORDER BY m.position DESC LIMIT 1`, j.session, pq.Array(x.pendingInputs)).Scan(&excerpt)
-				mustUnlessNoRows(err)
-				if excerpt != "" {
-					text := textPreview(a.contextText(mask, excerpt), 1600)
-					if contextTokens(mustJSON(data.History))+contextTokens(mustJSON(text))+16 < budget {
-						payload["untrusted_interrupted_reply"] = text
-						data.Input = mustJSON(payload)
-					}
-				}
-				// Attach previous images only to inference, never to worker grants.
-				// Pending inputs are newest first. Reserve the whole current message.
-				var candidates []json.RawMessage
-				must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,a.mime_type,a.size_bytes::text AS size_bytes,u.saved_path AS path,u.sha256 FROM session_attachments a
- LEFT JOIN chat_uploads u ON (u.id,u.user_id,u.session_id)=(a.id,a.user_id,a.session_id) AND u.node_id=$4 AND NOT u.deleting AND NOT a.deleting
- WHERE a.user_id=$1 AND a.session_id=$2 AND a.message_id=ANY($3) AND a.mime_type LIKE 'image/%'
- ORDER BY array_position($3::text[],a.message_id),a.created_at DESC,a.id DESC LIMIT $5`, p.UserID, j.session, pq.Array(x.pendingInputs), l.node, protocol.MaxChatAttachments+1), &candidates))
-				images := candidates[:0]
-				for _, raw := range candidates {
-					var img struct {
-						Path string
-						Size int64 `json:"size_bytes,string"`
-					}
-					must(json.Unmarshal(raw, &img))
-					if img.Path == "" || imageCount >= protocol.MaxChatAttachments || imageBytes+img.Size > protocol.MaxChatImageBytes {
-						continue
-					}
-					images = append(images, raw)
-					imageCount++
-					imageBytes += img.Size
-				}
-				if len(images) < len(candidates) {
-					payload["omitted_history_images"] = true
-					data.Input = mustJSON(payload)
-				}
-				slices.Reverse(images)
-				data.Resources = append(images, data.Resources...)
-			}
-		}
 		if x.publicSource(ctx, t) {
 			x.mask = mask
 			onTransactionCommit(t, func() {
@@ -529,22 +503,40 @@ func (a *app) startHost(j *foregroundJob) {
 			})
 		}
 		l.mu.Lock()
+		x.pendingDelivery = true
 		l.turns[j.turn] = x
+		registered = true
 		l.mu.Unlock()
 	})
-	x.delivery.Lock()
-	defer x.delivery.Unlock()
-	l.mu.Lock()
-	live := l.turns[j.turn] == x
-	l.mu.Unlock()
-	if live {
+	if !x.call.pass().direct {
 		frame := hostEnvelope(protocol.TurnStart, x.frame, data)
-		if len(mustJSON(frame)) > protocol.MaxHostFrameBytes {
+		if len(mustJSON(frame))+1 > protocol.MaxHostFrameBytes {
 			failure = hostInputTooLarge
 			return
 		}
-		started = x.n.send(frame) == nil
+		started = x.sendPiece(frame, true)
+		return
 	}
+	select {
+	case contextProjections <- struct{}{}:
+		defer func() { <-contextProjections }()
+	default:
+		failure = hostContextCapacity
+		return
+	}
+	if x.maxContextBytes > 0 {
+		header = x.sendPiece(hostEnvelope(protocol.TurnStart, x.frame, contextHeader(data)), false)
+		if !header {
+			return
+		}
+	}
+	revision, err := a.projectContext(ctx, j, &data, payload, mask, stamp, imageBytes, imageCount)
+	if err != nil {
+		failure = err
+		return
+	}
+	failure = a.deliverContext(ctx, j, data, stamp, revision)
+	started = failure == nil
 }
 
 // Verify the admitted connection and generation, even when the Pai has
@@ -580,11 +572,26 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 	if x == nil || x.n != n || !matchesHost(m, x.frame) {
 		return
 	}
+	x.delivery.Lock()
+	if x.pendingDelivery {
+		if earlyFailure(m) {
+			var v protocol.TurnFinishPayload
+			must(json.Unmarshal(m.Payload, &v))
+			v.SanitizeFailure()
+			x.abort = turnFailure{modelFailure(strings.ToLower(v.Code)), n.TrustedCloud}
+			x.cancelBuild()
+		}
+		x.delivery.Unlock()
+		return
+	}
+	x.delivery.Unlock()
 	p := x.call.Actor
 	switch m.Type {
 	case protocol.TurnStream:
+		x.retryJob = nil
 		a.publicFrame(ctx, x, m.Payload)
 	case protocol.HostToolCall:
+		x.retryJob = nil
 		var v protocol.ToolCallPayload
 		if json.Unmarshal(m.Payload, &v) != nil || !x.live(ctx, a.db) {
 			return
@@ -613,6 +620,19 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 		busy := x.cancelTool != nil
 		l.mu.Unlock()
 		if busy {
+			return
+		}
+		if x.retryJob != nil && v.Status == "failed" && v.Code == "CLI_INPUT_TOO_LARGE" && v.Seq == 1 && x.seq == 0 && v.Usage == nil && v.Text == nil && v.HistoryTokens > 0 && v.HistoryTokens < x.historyTokens && (v.Stage == "setup" || v.Stage == "inference") {
+			l.mu.Lock()
+			live := l.turns[m.TurnID] == x
+			if live {
+				delete(l.turns, m.TurnID)
+			}
+			l.mu.Unlock()
+			if live {
+				n.commitTurn(m, protocol.TurnCommittedPayload{Status: "failed"})
+				go a.retryContext(x, v.HistoryTokens)
+			}
 			return
 		}
 		if !n.TrustedCloud && a.deviceUsage != nil && v.Usage != nil && v.Usage.Valid() {
@@ -685,9 +705,6 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 			return
 		}
 		if stored {
-			if ok && x.prepareContext != nil {
-				go x.prepareContext()
-			}
 			result.MessageID = message
 			if message == "" {
 				// A fast receipt superseded the text. Acknowledge the durable
@@ -702,6 +719,9 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 			}
 		}
 		n.commitTurn(m, result)
+		if ok && stored && message != "" && x.prepare != nil {
+			a.scheduleContext(x, reply.Text)
+		}
 	}
 }
 
@@ -974,6 +994,9 @@ func (a *app) cancelHost(p actor, turn string) bool {
 	a.nodesMu.Unlock()
 	if x == nil {
 		return false
+	}
+	if x.cancelBuild != nil {
+		x.cancelBuild()
 	}
 	x.delivery.Lock()
 	defer x.delivery.Unlock()

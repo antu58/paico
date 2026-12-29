@@ -283,3 +283,63 @@ async function blockedReply(t,cwd,gates,input,args){
   }
   return JSON.parse((await rows.next()).value);
 }
+
+for(const [engine,executable] of [['codex',codex],['pi-agent',pi]])if(executable)
+test(engine+' 800k projected history reaches loopback intact with current pixels',async t=>{
+  const cwd=fixture(t),requests=[],base_url=await loopback(t,requests);
+  const channel={id:'fixture',base_url};
+  const model=engine==='codex'?'gpt-6.3-astra':'vision';
+  if(engine==='pi-agent'){
+    const provider={baseUrl:base_url,api:'openai-completions',apiKey:'fixture-only',models:[{id:model,input:['text','image'],contextWindow:1<<20}]};
+    writeFileSync(join(cwd,'models.json'),JSON.stringify({providers:{fixture:provider}}));
+  }
+  const content='HEAD'+'甲'.repeat(400000)+'MIDDLE'+'乙'.repeat(400000)+'TAIL';
+  const payload=JSON.parse(frame(executable,engine,{origin:'owner_workbench',provider:'fixture',model,context_window:1<<20,history:[{role:'user',content}]}));
+  const body=JSON.stringify({...payload,codex:channel}),total=Buffer.byteLength(body);
+  let input='',offset=0;
+  for(let n=0;n<body.length;n+=30000){
+    const text=body.slice(n,n+30000);
+    input+=JSON.stringify({offset,total,text})+'\n';
+    offset+=Buffer.byteLength(text);
+  }
+  const out=await run(cwd,process.execPath,[adapter,...(engine==='pi-agent'?['--pi-rpc']:[])],input);
+  assert.equal(out.at(-1).text,'ok');
+  assert.equal(requests.length,1);
+  const msg=(requests[0].messages??requests[0].input).findLast(row=>row.role==='user');
+  assert.ok(msg.content.some(part=>part.text?.includes(content)));
+  assert.ok(JSON.stringify(msg.content).includes(red));
+});
+
+for(const [engine,executable] of [['codex',codex],['pi-agent',pi]])if(executable)
+test(engine+' loopback receives identical prefix until grant revocation',async t=>{
+  const requests=[],base_url=await loopback(t,requests),prefixes=[];
+  for(let i=0;i<3;i++){
+    const cwd=fixture(t),model=engine==='codex'?'gpt-6.3-astra':'vision';
+    if(engine==='pi-agent'){
+      const provider={baseUrl:base_url,api:'openai-completions',apiKey:'fixture-only',models:[{id:model,input:['text','image']}]};
+      writeFileSync(join(cwd,'models.json'),JSON.stringify({providers:{fixture:provider}}));
+    }
+    const history=[{role:'summary',sections:{constraints:['fixed-quote']}},{role:'user',content:'fixed-suffix'}];
+    if(i)history.push({role:'assistant',content:'previous'});
+    const input={message:'new-'+i};
+    if(i)input.untrusted_background=[{body:'background-'+i}];
+    const payload=JSON.parse(frame(executable,engine,{origin:'owner_workbench',provider:'fixture',model,history,input,
+      resources:[],profile:{name:'stable-profile'},soul:'single-soul',memory_rules:'fixed-rules',memory_count:i+1,
+      allowed_tools:i===2?[]:['read_context','read_memory_index']}));
+    await run(cwd,process.execPath,[adapter,...(engine==='pi-agent'?['--pi-rpc']:[])],
+      JSON.stringify({...payload,codex:{id:'fixture',base_url}})+'\n');
+    assert.equal(requests.length,i+1);
+    const row=(requests[i].messages??requests[i].input).findLast(m=>m.role==='user');
+    const prompt=typeof row.content==='string'?row.content:row.content.find(p=>p.text?.includes('fixed-suffix')).text;
+    assert.equal(prompt.split('single-soul').length,2);
+    assert.equal(JSON.parse(prompt.split('\n').at(-1)).memory_count,i+1);
+    const end='fixed-suffix"}';
+    assert.ok(prompt.includes(end));
+    const head=prompt.slice(0,prompt.indexOf(end)+end.length);
+    assert.ok(head.includes('fixed-quote')&&head.includes('stable-profile'));
+    assert.equal(head.includes('context.read'),i!==2);
+    prefixes.push(head);
+  }
+  assert.equal(prefixes[0],prefixes[1]);
+  assert.notEqual(prefixes[1],prefixes[2]);
+});

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -48,6 +49,12 @@ if(['--version','--help'].includes(arg)) {
  if(type==='new_session'){dirty=false;return}
  if(type!=='prompt'||dirty||!process.argv.includes('--no-tools')||!process.argv.includes('--no-session'))process.exit(2);
  if(message.split("fixed-agent").length!==2||message.split("fixed-soul").length!==2||message.includes("committed-page"))process.exit(3);
+ if(message.includes('large-probe')){
+   if(!['HEAD','MIDDLE','TAIL'].every(s=>message.includes(s)))process.exit(4);
+   const user={role:'user',content:[{type:'text',text:message}]};
+   send({type:'message_start',message:user});send({type:'message_end',message:user});end();
+   send({type:'agent_end',messages:[user]});send({type:'agent_settled',aborted:false});return
+ }
  dirty=true;
  const url=message.match(/http:\/\/127[.]0[.]0[.]1:[0-9]+/);
  if(url){require('node:http').get(url[0],res=>{
@@ -345,5 +352,23 @@ fs.writeFileSync(os.tmpdir()+"/example.py","script");`), 0600); err != nil {
 	}
 	if _, err := os.Stat(previous); !os.IsNotExist(err) {
 		t.Fatal("temporary files remain after clearing")
+	}
+}
+
+func TestContextStartup(t *testing.T) {
+	c, d := piFixture(t)
+	d.ContextWindow = 1 << 20
+	pid := piRun(t, c, d)
+	d.History = []json.RawMessage{json.RawMessage(`{"role":"user","content":"HEAD` + strings.Repeat("字", 400000) + `MIDDLE` + strings.Repeat("图", 400000) + `TAIL"}`)}
+	d.Input = json.RawMessage(`{"message":"large-probe"}`)
+	if piRun(t, c, d) != pid {
+		t.Fatal("large startup bypassed warm Pi")
+	}
+	aux := d
+	aux.History = nil
+	aux.Input = json.RawMessage(`{"message":"select"}`)
+	aux.Origin = protocol.ContextSelectOrigin
+	if piRun(t, c, aux) == pid || piRun(t, c, d) != pid {
+		t.Fatal("isolated selection displaced the foreground process")
 	}
 }
