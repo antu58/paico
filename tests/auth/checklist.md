@@ -2,6 +2,8 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
+- [实拍复核] #1057 `apps/web/src/components/Updates.audit.cjs`、`PaiCoUITests/testUpdateSettingsNavigation`、`TransferSettingsUiTest`：四端在偏好设置逐档切换消息列表文字大小，立即核对样例、双方正文与全文；重启保留，标准档可恢复。深浅色和窄屏下「关于 → 派派协作」品牌、版本构建号、检查与结果可读；登录前强更不依赖进入设置。
+
 本清单覆盖跨端共通的身份契约、会话边界、时区同步与更新准入；各客户端差异行为见模块索引登记的分端清单。
 
 - [自动] `TestDeletedAccountFencesBackgroundWork` 注销后待发结论清空，重放不恢复。

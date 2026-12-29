@@ -73,10 +73,10 @@ class TransferSettingsUiTest {
                 compose.onNodeWithTag("tablet-user-menu-trigger").performClick()
                 compose.onNodeWithTag("tablet-user-Settings").performClick()
             } else compose.onNodeWithTag("nav-Me").performClick()
-            val entry = compose.onNodeWithTag(if (wide) "updates-check" else "settings-updates")
+            val entry = compose.onNodeWithTag("settings-updates")
             entry.performScrollTo().assertIsDisplayed()
             captureUxScreenshot("update-entry-$lang")
-            if (!wide) entry.performClick()
+            entry.performClick()
             val toggle = compose.onNodeWithContentDescription(model.t("接收 Beta 版更新", "Receive Beta Updates"))
             val check = compose.onNodeWithTag("updates-check")
             compose.onNodeWithText("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})").assertIsDisplayed()
@@ -135,7 +135,10 @@ class TransferSettingsUiTest {
             compose.onNodeWithText(model.t("检查更新失败", "Could not check for updates")).assertIsDisplayed()
             captureUxScreenshot("update-check-failure-$lang")
             if (lang == Language.zh) toggle.performClick()
-            if (wide) compose.onNodeWithContentDescription(model.t("关闭设置", "Close settings")).performClick()
+            if (wide) {
+                compose.onNodeWithContentDescription(model.t("返回设置", "Back to settings")).performClick()
+                compose.onNodeWithContentDescription(model.t("关闭设置", "Close settings")).performClick()
+            }
             else compose.onNodeWithContentDescription(model.t("返回", "Back")).performClick()
         }
     }
@@ -173,8 +176,11 @@ class TransferSettingsUiTest {
         compose.runOnIdle {
             assertEquals(1, calls)
             model.changeBetaUpdates(true)
+            model.changeMessageSize(130)
             val restored = AppModel(compose.activity.application, model.gateway, model.releaseTransport)
             assertTrue(restored.betaUpdates)
+            assertEquals(130, restored.messageSize)
+            model.changeMessageSize(100)
             model.changeBetaUpdates(false)
         }
         compose.waitUntil { model.updateCheck == UpdateCheck.Current }
@@ -238,10 +244,10 @@ class TransferSettingsUiTest {
                 captureUxScreenshot("p2p-$theme-user-menu")
                 compose.onNodeWithTag("tablet-user-Settings").performClick()
                 compose.onNodeWithTag("tablet-settings-dialog").assertIsDisplayed()
-                compose.onNodeWithText("General").assertIsDisplayed()
+                compose.onNodeWithText("Preferences").assertIsDisplayed()
                 compose.onNodeWithText("Language").assertIsDisplayed()
                 compose.onNodeWithText("Appearance").assertIsDisplayed()
-                compose.onNodeWithTag("updates-check").performScrollTo().assertIsDisplayed()
+                compose.onNodeWithTag("settings-updates").performScrollTo().assertIsDisplayed()
                 captureUxScreenshot("p2p-$theme-settings")
                 compose.onNodeWithText("Appearance").performClick()
                 compose.onNodeWithText(if (appearance == Appearance.dark) "Light" else "Dark").performClick()
@@ -253,7 +259,7 @@ class TransferSettingsUiTest {
                 compose.onNodeWithTag("tablet-settings-privacy").performScrollTo().performClick()
                 compose.onNodeWithText("PaiCo privacy policy").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Back to settings").performClick()
-                compose.onNodeWithText("General").assertIsDisplayed()
+                compose.onNodeWithText("Preferences").assertIsDisplayed()
                 compose.onNodeWithContentDescription("Close settings").performClick()
                 compose.onNodeWithTag("tablet-settings-dialog").assertDoesNotExist()
             } else {

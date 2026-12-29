@@ -328,7 +328,7 @@ func TestGatewayWebSocketUpgradeAndBidirectionalStream(t *testing.T) {
 	}
 	defer connection.Close()
 	_ = connection.SetDeadline(time.Now().Add(5 * time.Second))
-	_, _ = fmt.Fprintf(connection, "GET /socket HTTP/1.1\r\nHost: orders.api.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGVzdC13ZWJzb2NrZXQta2V5\r\n\r\n")
+	_, _ = fmt.Fprintf(connection, "GET /socket HTTP/1.1\r\nHost: orders.api.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\n\r\n", base64.StdEncoding.EncodeToString([]byte("websocket-sample")))
 	reader := bufio.NewReader(connection)
 	statusLine, err := reader.ReadString('\n')
 	if err != nil {

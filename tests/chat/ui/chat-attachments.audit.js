@@ -1,4 +1,4 @@
-// Chrome in real headless mode against a production preview bundle:
+// Chrome against Vite --mode preview (synthetic Host v1 workspace).
 
 // SKIFF_QA_URL=<loopback preview> python3 tests/run.py ui/chat/chat-attachments.audit.js
 
@@ -14,7 +14,22 @@ module.exports = async (page) => {
     await page.setViewportSize({width,height});
     await page.goto(url);
     await page.evaluate(theme=>{localStorage.clear();sessionStorage.clear();localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language","zh");},theme);
-    await page.reload();await page.locator(".bot-workspace").waitFor();
+    await page.reload();
+    await page.waitForFunction(()=>localStorage.getItem("skiff.preview.v2"));
+    await page.evaluate(async()=>{
+      const {api}=await import("/src/api/index.ts");
+      if(api.mode!=="preview")throw Error("Preview only");
+      const {fixtureHosts}=await import("/src/hostFixture.ts");
+      api.hosts=fixtureHosts(JSON.parse(localStorage.getItem("skiff.preview.v2")));
+    });
+    const mobile=width<768;
+    await page.locator(".sidebar-member-row").filter({hasText:"开发派派"}).first().locator(".sidebar-pai-main").click();
+    await page.locator(".bot-workspace").waitFor();
+    const details=page.locator(mobile?".phone-pai":".bot-panel:visible");
+    async function topics(){
+      if(!await details.count())await button(mobile?"展开 派派详情":"展开派派详情").click();
+      if(!await details.locator(".new-topic").isVisible())await button("话题",details).click();
+    }
     const shot=async name=>{await page.locator(".toast").waitFor({state:"detached"});await page.screenshot({animations:"disabled",path:`${process.env.SKIFF_QA_DIR}/${theme}-${width}-${name}.png`});};
     const boundary=async(locator)=>{const x=await locator.boundingBox();assert(x&&x.x>=-1&&x.y>=-1&&x.x+x.width<=width+1&&x.y+x.height<=height+1,`overlay out of bounds: ${JSON.stringify(x)}`);};
     const png=await page.evaluate(()=>{
@@ -28,49 +43,55 @@ module.exports = async (page) => {
     });
     const image={name:"screen.png",mimeType:"image/png",buffer:Buffer.from(png,"base64")};
     const text={name:"notes.txt",mimeType:"text/plain",buffer:Buffer.from("Attachment fixture data.\n".repeat(10000))};
-    await button("新建会话",page.locator(width>=768?".workspace-titlebar":".topbar")).click();
-    await page.locator(".composer").waitFor();
+    await topics();
+    await details.locator(".new-topic").click();
+    await page.locator("dialog[open] input").fill("附件测试");
+    await page.locator("dialog[open] .primary").click();
+    await page.locator(".session-tab.active",{hasText:"附件测试"}).waitFor();
     const draftId=await page.locator(".bot-workspace").getAttribute("data-session-id");
-    assert(/^[a-f0-9]{32}$/.test(draftId),"draft ID is not lowercase hex");
-    assert(!(await snapshot()).sessions.some(s=>s.session_id===draftId),"unused chat entered history");
     const selectFiles=async files=>{const [chooser]=await Promise.all([page.waitForEvent("filechooser"),button("添加附件").click()]);assert(chooser.isMultiple(),"file chooser is not multiple");await chooser.setFiles(files);};
     await selectFiles([]);
-    assert(!(await snapshot()).sessions.some(s=>s.session_id===draftId),"cancelled picker created a chat");
-    await selectFiles([image,text]);
-    await page.waitForFunction(()=>document.querySelectorAll(".draft-attachment").length===2&&!document.querySelector('[aria-label="发送消息"]').disabled&&document.querySelector(".draft-attachment img")?.naturalWidth>0);
+    assert(!await page.locator(".draft-attachment").count(),"cancelled picker left a draft");
+    await selectFiles([image,{...image,name:"second.png"},text]);
+    await page.waitForFunction(()=>document.querySelectorAll(".draft-attachment").length===3&&!document.querySelector('[aria-label="发送消息"]').disabled&&document.querySelector(".draft-attachment img")?.naturalWidth>0);
     const plus=await button("添加附件").boundingBox(),send=await button("发送消息").boundingBox();
     assert(plus.x<send.x,"attachment input action is not left of send");
     await shot("drafts");
     await button("移除文件 notes.txt").click();
-    await page.waitForFunction(()=>document.querySelectorAll(".draft-attachment").length===1);
+    await page.waitForFunction(()=>document.querySelectorAll(".draft-attachment").length===2);
     await page.locator(".composer").evaluate((el,bytes)=>{const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(bytes)],"notes.txt",{type:"text/plain"}));el.dispatchEvent(new DragEvent("drop",{bubbles:true,cancelable:true,dataTransfer:dt}));},[...text.buffer]);
-    await page.waitForFunction(()=>document.querySelectorAll(".draft-attachment").length===2&&!document.querySelector('[aria-label="发送消息"]').disabled);
+    await page.waitForFunction(()=>document.querySelectorAll(".draft-attachment").length===3&&!document.querySelector('[aria-label="发送消息"]').disabled);
     await button("发送消息").click();
-    await page.locator(".user-message .attachment-image img").waitFor();
+    await page.locator(".user-message .attachment-image img").nth(1).waitFor();
     await page.waitForFunction(()=>!document.querySelector(".draft-attachments")&&!document.querySelector(".stream-cursor")&&document.querySelector(".user-message .attachment-image img")?.naturalWidth===640);
     assert(await page.locator(".user-message .attachment-file").count()===1,"missing file capsule");
     const state=await snapshot(),selected=await page.locator(".bot-workspace").getAttribute("data-session-id"),session=state.sessions.find(s=>s.session_id===selected);
     const attachments=session.messages.find(m=>m.role==="user").attachments;
     const user=session.messages.find(m=>m.role==="user");
-    assert(attachments.length===1&&user.content===""&&state.nodes.some(n=>n.node_id===user.local_files?.[0]?.node_id)&&user.local_files[0].path.endsWith("notes (1).txt"),"mixed image and device reference missing");
-    assert(await page.locator(".user-message img").getAttribute("src").then(src=>src.startsWith("blob:")),"preview image is not a Blob URL");
+    assert(draftId===selected&&attachments.length===2&&user.content===""&&state.nodes.some(n=>n.node_id===user.local_files?.[0]?.node_id)&&user.local_files[0].path.endsWith("notes (1).txt"),"mixed image and device reference missing");
+    assert(await page.locator(".user-message img").first().getAttribute("src").then(src=>src.startsWith("blob:")),"preview image is not a Blob URL");
+    async function squares(){
+      const boxes=await page.locator(".user-message .attachment-image img").evaluateAll(imgs=>imgs.map(img=>{
+        const {width,height,x,y}=img.getBoundingClientRect();return {width,height,x,y,fit:getComputedStyle(img).objectFit};
+      }));
+      assert(boxes.length===2&&boxes.every(b=>b.width>=44&&b.width===b.height&&b.fit==="cover")&&boxes[0].y===boxes[1].y&&boxes[0].x<boxes[1].x,JSON.stringify(boxes));
+    }
+    await squares();
     await shot("message");
     const preview=page.locator(".user-message").getByRole("button",{name:"预览图片 screen.png"});
     await preview.click();const dialog=page.locator("dialog.attachment-preview-modal[open]");await dialog.waitFor();
     await boundary(dialog);assert(await dialog.locator("img").evaluate(img=>img.naturalWidth)===640,"full image did not load");
     await shot("image-preview");await page.keyboard.press("Escape");await dialog.waitFor({state:"detached"});
     await preview.click();await dialog.waitFor();await dialog.getByRole("button",{name:"关闭"}).click();await dialog.waitFor({state:"detached"});
-    await preview.click();await dialog.waitFor();const rect=await dialog.boundingBox();
-    if(rect.y>3){await page.mouse.click(width/2,1);await dialog.waitFor({state:"detached"});}else await page.keyboard.press("Escape");
     assert(await page.locator(".user-message .local-file-card").getAttribute("title")===user.local_files[0].path,"wrong device path");
     // IndexedDB retains image bytes across reload, not just the React memory.
-    await page.reload();await page.waitForFunction(()=>document.querySelector(".user-message .attachment-image img")?.naturalWidth===640);
-    if(!(await page.locator(".bot-panel").isVisible()))await button(width>=768?"展开派派详情":"展开 派派详情").click();
-    await button("会话记录",page.locator(".bot-panel")).click();
-    if(width<768) {
-      await button("会话操作 "+session.title,page.locator(".bot-panel")).click();
-      await button("删除会话").click();
-    } else await button("删除会话 "+session.title,page.locator(".bot-panel")).click();
+    await page.reload();
+    await page.getByText("附件测试",{exact:true}).first().click();
+    await page.waitForFunction(()=>document.querySelector(".user-message .attachment-image img")?.naturalWidth===640);
+    await squares();
+    await topics();
+    await details.locator(".all-session-row",{hasText:"附件测试"}).locator(".topic-more").click();
+    await button("删除话题",page.locator(".agent-menu")).click();
     const confirm=page.locator("dialog[open]").last();await confirm.waitFor();
     await boundary(confirm);await shot("delete-confirm");await button("确认删除",confirm).click();
     await page.waitForFunction(id=>!JSON.parse(localStorage.getItem("skiff.preview.v2")).sessions.some(s=>s.session_id===id),selected);
@@ -83,7 +104,7 @@ module.exports = async (page) => {
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow");
     assert(await page.locator("html").getAttribute("data-theme")===theme,"theme mismatch");
     assert(errors.length===0,`console errors: ${errors.join(" | ")}`);
-    results.push(`PASS ${theme} ${width}×${height}: + multiple real PNG/text, draft cancellation, drop, device target, image preview (Escape/backdrop/close), reload, session deletion`);
+    results.push(`PASS ${theme} ${width}×${height}: + multiple real PNG/text, draft cancellation, drop, device target, image preview (Escape/close), reload, session deletion`);
   }
   return results.join("\n");
 }

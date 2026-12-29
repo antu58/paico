@@ -58,6 +58,13 @@ export function useLanguagePreference() {
   return [language, setLanguage, language === "system" ? system : language] as const;
 }
 
+export const sizes = ["0.9", "1", "1.15", "1.3"] as const;
+export function useMessageSize() {
+  const [size, change] = usePreference("skiff.messageSize", sizes, "1");
+  useEffect(()=>{ document.documentElement.style.setProperty("--message-scale",size); },[size]);
+  return [size, change] as const;
+}
+
 export function useThemePreference() {
   const [theme, setTheme] = usePreference(themeKey, themes, "system");
   const [system, setSystem] = useState(systemTheme);

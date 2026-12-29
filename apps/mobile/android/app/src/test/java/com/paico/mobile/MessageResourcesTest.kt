@@ -36,6 +36,14 @@ class MessageResourcesTest {
         assertEquals("plan.txt", file.copy(name = "x\\plan.txt").filename)
     }
 
+    @Test fun legacyHTML() {
+        for (marker in listOf("{}", "null", """{"schema":1}""")) {
+            val page = card(artifact.replace("\"version\":2", "\"version\":2,\"canvas\":$marker")).items.last()
+            assertEquals("design.html", page.name)
+            assertNull(page.canvas)
+        }
+    }
+
     @Test fun samplesAndFallback() {
         assertEquals("report.pdf", Message.from(message(files)).resource?.items?.single()?.name)
         assertEquals(512L, card(transfer).items.single().bytes_done)

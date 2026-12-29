@@ -116,7 +116,8 @@ func TestWorkspaceSearch(t *testing.T) {
 	wildUnderline := msg(manual, "user", "literal under_score", recent)
 	wildSlash := msg(manual, "assistant", `literal C:\path`, recent)
 	msg(manual, "user", "literal 100X done underXscore C:path", recent)
-	credential := "sk-fixtureabcd123456 secret=private-value Bearer bearer-fixture-token authorization: Basic basic-fixture-token https://fixture-user:fixture-pass@example.test " +
+	fixture := "fixture" + strings.Repeat("a", 10)
+	credential := "sk-" + fixture + " secret=private-value Bearer bearer-fixture-token authorization: Basic basic-fixture-token https://fixture-user:fixture-pass@example.test " +
 		"-----BEGIN PRIVATE KEY-----\nfixture-private-key-data\n-----END PRIVATE KEY----- " + a.sourceSecret
 	secretMessage := msg(manual, "user", "安全关键词 "+credential+" "+strings.Repeat("边", 220), recent)
 	msg(manual, "assistant", strings.Repeat("长", 300)+"😀边界词"+strings.Repeat("长", 300), recent)
@@ -247,7 +248,7 @@ func TestWorkspaceSearch(t *testing.T) {
 		t.Fatal(r)
 	}
 
-	for _, query := range []string{"foreign-marker", "hidden-preview-token", "private-value", "bearer-fixture-token", "basic-fixture-token", "fixture-private-key-data", "fixture-pass", "runtime-fixture-secret", "fixtureabcd123456", "only-hidden-needle", "已脱敏", "internal-session-marker", "internal-queue-marker", "internal-thinking-marker"} {
+	for _, query := range []string{"foreign-marker", "hidden-preview-token", "private-value", "bearer-fixture-token", "basic-fixture-token", "fixture-private-key-data", "fixture-pass", "runtime-fixture-secret", fixture, "only-hidden-needle", "已脱敏", "internal-session-marker", "internal-queue-marker", "internal-thinking-marker"} {
 		r := q(query, "all")
 		if r.Counts["messages"]+r.Counts["sessions"]+r.Counts["tasks"] != 0 {
 			t.Fatalf("private/internal text matched: %s %+v", query, r.Counts)

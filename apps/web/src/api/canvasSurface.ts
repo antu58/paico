@@ -253,8 +253,6 @@ export function coreCanvas(base:string,owner:string,session:string,current:()=>b
           port.port1.onmessage=({data})=>{
             if (signal.aborted) return;
             if (data==="ready") resolve();
-            else if (Number.isSafeInteger(data) && data>=96 && data<=560)
-              frame.style.setProperty("--canvas-height",data+"px");
             else revoke();
           };
           disconnect=()=>{port.port1.close();port.port2.close();resolve();};

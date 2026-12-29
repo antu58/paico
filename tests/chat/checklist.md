@@ -2,6 +2,10 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
+- [实拍复核] #1057 `chat-attachments.audit.js` 与移动端同话题重放多张长图、横图和文件混排；历史重开仍横滑、等宽高、居中裁切，点开显示原比例。非图片只见文件链接；点击后独立预览 HTML、代码、文本与 PDF。源码与预览反复切换、同修订补标记或列表重绘均不退页；关闭保留阅读位置，iPhone 从详情、搜索逐级返回四个 Tab 根页均有底栏。
+- [自动] #1057 `messageResources.test.ts`、`MessageResourcesTest`、`MessageResourceTests` 回放历史 HTML 缺失、null 和空对象标记；文件保留，不能由无效标记获得脚本权限。
+- [实拍复核] #1057 `tests/chat/ui/chat-queue-browser.audit.cjs running` 与移动端同步回放：同时有排队、设备、协作时，逐项点按只切换输入框上方同一明细，再点收起，停止、引导与定位保持独立。保留草稿与消息位置。
+- [实拍复核] T-244 以 `tests/chat/ui/topics.audit.cjs`、`PaiCoUITests/PaiCoUITests/testMarkdownReplyLight` 和 `ChatReplyUiTest#markdownReplyDark` 的会话为起点，Chrome、Electron、iPhone、iPad、Android 手机和平板用同一长回复分别检查单会话和多话题。浅深色、大字、旋转或分屏后首行可读。慢滚同一行至话题、头像、导航和状态栏，逐帧核对字缘连续扩散到细节消失，无硬线、重影和白雾，前景锐利且可操作。快速往返记录帧耗时，定位历史后全屏预览须盖住顶栏，关闭时原行位置保持。减少透明度和旧系统检查前景对比度与正文边界。
 - [实拍复核] #1029 `tests/chat/ui/reply.audit.cjs` 的 `reader`、`PaiCoUITests/PaiCoUITests/testMessageReaderLight`、`ChatReplyUiTest#messageReaderDark` 对照[同一正文](../fixtures/chat/markdown/reply.md)。本人直发气泡扣除附件、引用、时间和状态后，8 行完整显示，9 行或窄屏换行超限时只留约 6 行，渐隐到实际气泡底色。「查看全文（X 字）」无边框，字数按原文 Unicode 码点含空格、换行和标记计算。转发、协作来信、派派回复与流式内容不折叠。附件、失败重试、时间行与复制原文可用。独立阅读保留纯文本的换行和空行，沿用派派回复排版，能选字、滚至末尾、复制全文并看到提示。表格可独立展开、全屏。退出回到原气泡，列表高度不变。
 - [自动] #1032 `TestToolActivityReplay`、`TestPublicStepBeforeTool` 核对开始与结束、三次工具共用一条系统消息，过渡正文先于回执，原卡独立，按序号去重。旧轮、未授权、伪装为过渡正文的工具 JSON 和带参数的帧不落库，步骤不冒充正文、推送或会话历史。
 - [自动] `TestTopicSplitDevice` 覆盖在跑任务移入新话题时清理缓存的竞争。执行期间原会话和新话题均拒绝清理，结束后原会话可清理，任务回执只到新话题。
@@ -92,7 +96,7 @@
 - [自动] `TestActionBridgeReplay` 全量对照动作目录，核对主对话直接发布、原消息改稿、拒绝外联和跨类型覆盖。远程结果分页缺失报告返回 404，拒绝空资料更新，实调资源获取/归还、一次性登记与推荐选项，含设备执行列表与不存在活动的查询、取消、引导拒绝，不能漏掉新增动作或调用已移除动作。
 - [自动] `TestQuotedQuestionRaceAndApprovalFence` 与 `TestChatIntentReceipt` 验证审批防线、迟到回执不覆写与高并发同键去重。
 - [自动] `TestSessionAttachmentsPostgres`、`TestTurnImages`、`TestChatImage`、`node --test host-images.test.mjs`：仅本轮已绑定、在宿主对应会话目录且摘要与 MIME 匹配的图片可进视觉输入；越界、链接、篡改、缺失与普通文件不得读入。Codex 首轮与工具续跑、Pi RPC、Claude 传图，派工契约区分同机原图和跨机任务，不支持时明确告知；真实 Codex 回环核对首次与 resume 的本轮像素。指定 gpt-6.3-astra 的带图修复请求及续轮只经授权的 `cards.send` 派工，顶层和 `additional_tools` 均不发布原生执行、文件、搜索或协作工具。
-- [自动] `TestArtifactPreview`：普通 HTML 经授权下发原文，拒绝状态写入和伪造 standalone 声明。用 `testStandaloneCard` 和 `standaloneCard` 验证原卡点击、全屏复用、导航拦截和源码。核对未授权文件仍显示原有文件信息。
+- [自动] `TestArtifactPreview`：普通 HTML 经授权下发原文，拒绝状态写入和伪造 standalone 声明。用 `testStandaloneCard` 和 `standaloneCard` 验证文件链接按需打开、独立页切换源码和导航拦截。核对未授权文件仍显示原有文件信息。
 - [自动] #1024 `node --test runtime/bot-runtime/host.test.mjs` 区分主人请求的对话样板与定稿后的代码实施。S16 在未定稿时要有可操作的内联样板，不能只复述确认，仍须零任务、零设备作业。
 - [自动] `TestCanvasInline`、`node --test runtime/bot-runtime/host.test.mjs runtime/bot-runtime/host-pi.test.mjs` 验证主人直发仅凭标题和 HTML 发布与改稿，原件恰好 64 KiB 可读、超限与外部资源拒绝，重复请求同一条，跨账号与旧版本拒绝，消息及事件不含原件，无设备作业。
 - [自动] `TestCanvasAdmission`、`TestCanvasSurface` 与 `TestSessionAttachmentsPostgres` 验证画布 v1 版本冲突、单次交付水位、附件跨机落盘及删除回收。

@@ -49,7 +49,7 @@ const client:CanvasClient={state,async authorize(spec,instance) {
 }};
 
 function Demo() {
-  const [closed,collapse]=useState<string>();
+  const [opened,open]=useState<string>();
   const [dark,theme]=useState(false),[offline,setOffline]=useState(false);
   const [text,draft]=useState("就按我调好的继续"),[receipt,setReceipt]=useState("");
   const [pending,hold]=useState<{key:string;canvas?:FrozenCanvas;text:string}>();
@@ -76,8 +76,8 @@ function Demo() {
       const message={...fixture,message_id:id,resource_card:{...fixture.resource_card,id}} as Message;
       return <article key={id}><b>派派</b><p>{content}</p>
         <section className="message-resource">
-        {closed===id?<button onClick={()=>collapse(undefined)}>返回预览</button>:
-        <CanvasResource owner="example" session="chat" client={client} spec={canvasSpec(message)!} zh actions={null} close={()=>collapse(id)}>
+        <button className="file-link" onClick={()=>open(id)}>{id}.html</button>
+        {opened===id&&<CanvasResource title={id+".html"} owner="example" session="chat" client={client} spec={canvasSpec(message)!} zh actions={null} close={()=>open(undefined)}>
           <p>原件预览 · 本地示例</p>
         </CanvasResource>}
         </section>

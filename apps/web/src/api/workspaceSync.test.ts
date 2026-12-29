@@ -4,6 +4,14 @@ import {emptySession} from "./sessions";
 import {previewSeed} from "./seed";
 import {reconcileWorkspace,sameSnapshot,mergeSessionDelta,mergeChatReceipt,mergeMessageChanges} from "./workspaceSync";
 describe("SSE snapshot reconciliation",()=>{
+ it("keeps paged history only on an overlapping full resync of the same revision",()=>{
+   const rows=["earlier","latest"].map(message_id=>({message_id,role:"assistant" as const,created_at:"",content:message_id}));
+   const old={...emptySession("chat","pai"),revision:5,messages:rows,next_before_cursor:"older"};
+   const snapshot={...old,messages:rows.slice(1),next_before_cursor:"older-page"};
+   expect(mergeMessageChanges(old,snapshot)).toEqual(old);
+   for (const next of [{...snapshot,revision:6},{...snapshot,messages:[]},{...snapshot,bot_id:"other"}])
+     expect(mergeMessageChanges(old,next)).toEqual(next);
+ });
  it("never revives a terminal split from a late main or focus edit",()=>{
   const main={...emptySession("main","bot"),is_main:true};
   const split={proposal_id:"p",title:"Plan",context_summary:"Notes",status:"pending" as const};

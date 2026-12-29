@@ -118,38 +118,33 @@ final class MessageResourceTests: XCTestCase {
         defer { window.isHidden = true; previous?.makeKeyAndVisible() }
         state.preferences.language = dark ? .en : .zh
         window.overrideUserInterfaceStyle = dark ? .dark : .light
-        let open = controls.fullScreen
-        controls.fullScreen = false
         let content = Group {
             if thread {
                 NavigationStack { BotChat(bot: state.workspace.bots[0], requestedSession: "s") }
+            } else if let item = card.versions?.last, state.canvasHost != nil || controls.preview != nil {
+                ResourcePage(route: .init(sessionID: "s", card: card, item: item, owner: state.draftGeneration, kind: nil),
+                             controls: controls, source: name.hasPrefix("source"))
             } else {
                 VStack(alignment: .leading, spacing: 7) {
                     Text("Ella").font(.caption).foregroundStyle(LinearStyle.muted)
                     Text(dark ? "Here is your report." : "报告整理好了。")
-                    MessageResourceView(sessionID: "s", card: card, owner: state.draftGeneration, pause: {}, controls: controls)
+                    MessageResourceView(sessionID: "s", card: card, owner: state.draftGeneration, present: { _ in }, controls: controls)
                 }.padding(.leading, 54).padding(.trailing, 16)
             }
         }
             .environmentObject(state).environmentObject(state.preferences).environment(\.locale, state.preferences.locale)
         window.rootViewController = UIHostingController(rootView: content)
         window.makeKeyAndVisible()
-        if open {
-            try await Task.sleep(for: .milliseconds(100))
-            controls.fullScreen = true
-        }
-        try await Task.sleep(for: .milliseconds(220))
+        try await Task.sleep(for: .milliseconds(350))
         let mounted = controls.surface?.view
-        if let panel = (state.canvasHost as? FixtureCanvasHost)?.panel, !controls.original {
+        if let panel = (state.canvasHost as? FixtureCanvasHost)?.panel {
             XCTAssertTrue(mounted === panel.view)
-            if open {
-                let slider = try XCTUnwrap(find(UISlider.self, in: panel.view))
-                slider.value = 6
-                slider.sendActions(for: .valueChanged)
-            }
+            let slider = try XCTUnwrap(find(UISlider.self, in: panel.view))
+            slider.value = 6
+            slider.sendActions(for: .valueChanged)
         }
-        let surface = open ? try XCTUnwrap(scene.windows.first { $0.isKeyWindow }) : window
-        XCTAssertEqual(surface !== window, open)
+        let surface = window
+        XCTAssertTrue(window.isKeyWindow)
         if let mounted {
             XCTAssertTrue(mounted.window === surface)
             if let action = mounted as? UIButton, action.isUserInteractionEnabled {
@@ -163,19 +158,26 @@ final class MessageResourceTests: XCTestCase {
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
-        if open {
-            let scale = controls.zoom.scale
-            controls.fullScreen = false
-            try await Task.sleep(for: .milliseconds(100))
-            XCTAssertTrue(window.isKeyWindow)
-            if let mounted {
-                XCTAssertTrue(controls.surface?.view === mounted)
-                XCTAssertTrue(mounted.window === window)
-                if controls.surface is CanvasPanel {
-                    XCTAssertEqual(find(UISlider.self, in: mounted)?.value, 6)
-                }
-            } else { XCTAssertNotNil(controls.preview) }
-            XCTAssertEqual(controls.zoom.scale, scale)
+    }
+
+    func testRefreshKeepsSameRevisionViewerOnly() async throws {
+        let (app, card) = try await fixture(artifact, id: "c")
+        let owner = app.draftGeneration
+        let marker = #"{"schema":1,"kind":"html","complete":true,"mode":"standalone","assets":[]}"#
+        let refreshed = artifact.replacingOccurrences(of: #""version":2"#, with: #""version":2,"canvas":"# + marker)
+        app.conversations[0].messages[0] = try message(refreshed, id: "c")
+        XCTAssertTrue(app.isCurrent(card, "s", owner))
+        XCTAssertFalse(app.isCurrent(card, "s", UUID()))
+        app.conversations[0].messages[0] = try message(refreshed.replacingOccurrences(of: #""rev":2"#, with: #""rev":3"#), id: "c")
+        XCTAssertFalse(app.isCurrent(card, "s", owner))
+    }
+
+    func testLegacyHTML() throws {
+        for marker in ["{}", "null", #"{"schema":1}"#] {
+            let json = artifact.replacingOccurrences(of: #""version":2"#, with: #""version":2,"canvas":"# + marker)
+            let page = try XCTUnwrap(JSONDecoder().decode(MessageResource.self, from: Data(json.utf8)).versions?.last)
+            XCTAssertEqual(page.name, "design.html")
+            XCTAssertNil(page.canvas)
         }
     }
 
@@ -677,13 +679,13 @@ private final class ResourceLoopback: URLProtocol {
 }
 
 extension MessageResourceTests {
-    func testInlineArtifactPreview() async throws {
+    func testIndependentArtifactPreview() async throws {
         let html = """
         {"schema":1,"id":"c","rev":1,"kind":"artifact","title":"设备状态设计稿","versions":[
           {"version":1,"name":"device-status-card-redesign.html","mime_type":"text/html","size_bytes":27000,
            "canvas":{"schema":1,"kind":"html","complete":true,"mode":"isolated","assets":[]}}]}
         """
-        for (name, dark, full) in [("inline-light", false, false), ("inline-dark", true, false), ("panel-full", false, true)] {
+        for dark in [false, true] {
             let (app, card) = try await fixture(html, id: "c")
             app.conversations[0].messages[0].status = "sent"
             let host = FixtureCanvasHost(account: "one")
@@ -701,15 +703,9 @@ extension MessageResourceTests {
             host.panel = CanvasPanel(document, message: "c", version: 1, origin: "fixture")
             app.canvasHost = host
             let controls = MessageResourceControls()
-            controls.fullScreen = full
-            try await render(name, app, card, controls, dark: dark)
-            if full { continue }
+            try await render("panel-full-\(dark)", app, card, controls, dark: dark)
             XCTAssertEqual(host.presentations, 1)
             XCTAssertNil(controls.preview)
-            controls.original = true
-            controls.stop()
-            try await render("inline-closed-\(dark)", app, card, controls, dark: dark)
-            XCTAssertEqual(host.presentations, 1)
         }
     }
 
@@ -723,7 +719,6 @@ extension MessageResourceTests {
             let host = FixtureCanvasHost(account: "one")
             app.canvasHost = host
             let controls = MessageResourceControls()
-            controls.fullScreen = true
             try await render("hosted-" + mode, app, card, controls)
             XCTAssertEqual(host.presentations, 1)
             XCTAssertEqual(host.bound, mode == "isolated")
@@ -740,8 +735,6 @@ extension MessageResourceTests {
         let (state, card) = try await fixture(artifact, id: "c")
         let controls = MessageResourceControls()
         controls.preview = .source("<h1>作品</h1>\n<script>alert(1)</script>")
-        controls.previewKey = "2"
-        controls.fullScreen = true
         try await render("source-full", state, card, controls, dark: true)
         let (imageState, imageCard) = try await fixture(artifact.replacingOccurrences(of: "design.html", with: "chart.png")
             .replacingOccurrences(of: "text/html", with: "image/png"), id: "c")
@@ -759,12 +752,9 @@ extension MessageResourceTests {
         attachment.mime_type = "image/jpeg"
         XCTAssertThrowsError(try attachmentRaster(bytes, for: attachment, edge: 960))
         controls.preview = .image(image)
-        controls.previewKey = "2"
-        controls.fullScreen = true
-        controls.zoom.scale = 1.1
         try await render("image-full", imageState, imageCard, controls)
         controls.stop()
-        XCTAssertEqual(controls.zoom.scale, 1)
+        XCTAssertNil(controls.preview)
     }
 
     func testCanvasBoundary() throws {
@@ -1099,12 +1089,9 @@ extension MessageResourceTests {
             let item = try XCTUnwrap(message.canvasCandidate)
             let version = try XCTUnwrap(item.version)
             let controls = MessageResourceControls()
-            let view = VStack(alignment: .leading, spacing: 8) {
-                Text(bot.name).font(.caption).foregroundStyle(LinearStyle.muted)
-                if !message.content.isEmpty { Text(verbatim: message.content) }
-                MessageResourceView(sessionID: session, card: card, owner: app.draftGeneration, bodyText: message.content,
-                                    pause: {}, controls: controls)
-            }.padding().environmentObject(app).environmentObject(app.preferences)
+            let view = ResourcePage(route: .init(sessionID: session, card: card, item: item,
+                                                    owner: app.draftGeneration, kind: nil), controls: controls)
+                .environmentObject(app).environmentObject(app.preferences)
             let controller = UIHostingController(rootView: view.frame(maxWidth: .infinity))
             window.rootViewController = controller
             window.makeKeyAndVisible()
@@ -1113,43 +1100,16 @@ extension MessageResourceTests {
             try await Task.sleep(for: .milliseconds(250))
             let panel = try XCTUnwrap(controls.surface as? CanvasPanel, "Missing authorized " + mode)
             XCTAssertTrue(panel.view.window === window)
-            let initialSize = panel.view.bounds.size
-            XCTAssertEqual(initialSize.height, panel.height, accuracy: 1)
-            capture(mode + "-inline", window)
-            if action == "read", !tablet {
-                let width = initialSize.width
-                controller.rootView = view.frame(maxWidth: 296)
-                try await Task.sleep(for: .milliseconds(200))
-                XCTAssertTrue(panel.view.window === window)
-                XCTAssertLessThan(panel.view.bounds.width, width)
-                XCTAssertGreaterThan(panel.view.bounds.width, 0)
-                XCTAssertEqual(panel.view.bounds.height, panel.height, accuracy: 1)
-                print("Apple layout", mode, initialSize, panel.view.bounds.size)
-                capture(mode + "-narrow", window)
-                controller.rootView = view.frame(maxWidth: .infinity)
-                try await Task.sleep(for: .milliseconds(200))
-                XCTAssertTrue(panel.view.window === window)
-                XCTAssertEqual(panel.view.bounds.width, width, accuracy: 1)
-                XCTAssertEqual(panel.view.bounds.height, initialSize.height, accuracy: 1)
-                XCTAssertEqual(panel.view.bounds.height, panel.height, accuracy: 1)
-            }
-            controls.fullScreen = true
-            try await Task.sleep(for: .milliseconds(250))
-            let overlay = try XCTUnwrap(scene.windows.first { $0.isKeyWindow })
-            XCTAssertTrue(overlay !== window && panel.view.window === overlay)
-            capture(mode + "-full", overlay)
+            XCTAssertTrue(window.isKeyWindow)
+            XCTAssertGreaterThan(panel.view.bounds.height, 0)
+            capture(mode + "-full", window)
             if mode == "isolated", action == "write" {
                 let slider = try XCTUnwrap(find(UISlider.self, in: panel.view))
                 slider.value = slider.value == 17 ? 18 : 17
                 slider.sendActions(for: .valueChanged)
                 try await Task.sleep(for: .milliseconds(700))
             }
-            controls.fullScreen = false
-            try await Task.sleep(for: .milliseconds(180))
-            XCTAssertTrue(panel.view.window === window, "inline=\(controls.inlineSlot?.window === window), selected=\(panel.view.superview === controls.inlineSlot), overlay=\(panel.view.window === overlay)")
-            XCTAssertTrue(controls.surface?.view === panel.view)
-            XCTAssertEqual(panel.view.bounds.height, initialSize.height, accuracy: 1)
-            if panel.view.window === window { capture(mode + "-return", window) }
+            XCTAssertTrue(panel.view.window === window)
             XCTAssertEqual(app.draftText(for: session), "草稿保留")
             if mode == "isolated" {
                 func readback() async throws -> CanvasDocument {
@@ -1264,7 +1224,7 @@ extension MessageResourceTests {
         state.setDraftText("Draft", sessionID: "s")
         state.preferences.language = dark ? .en : .zh
         window.overrideUserInterfaceStyle = dark ? .dark : .light
-        let body = MessageResourceView(sessionID: "s", card: card, owner: owner, pause: {}, controls: controls)
+        let body = MessageResourceView(sessionID: "s", card: card, owner: owner, present: { _ in }, controls: controls)
             .frame(maxWidth: dark ? 286 : 460).padding()
             .environmentObject(state).environmentObject(state.preferences)
             .environment(\.locale, state.preferences.locale)
@@ -1275,12 +1235,16 @@ extension MessageResourceTests {
         if landscape { window.frame = CGRect(x: 0, y: 0, width: 1210, height: 834) }
         try await capture(name + "-card", window)
         if landscape { XCTAssertGreaterThan(window.bounds.width, window.bounds.height) }
-        controls.openFile(card.visibleItems[0], card: card, state: state, sessionID: "s", owner: owner)
+        let file = card.visibleItems[0]
+        let kind = try XCTUnwrap(controls.fileKind(file))
+        let page = ResourcePage(route: .init(sessionID: "s", card: card, item: file, owner: owner, kind: kind), controls: controls)
+            .environmentObject(state).environmentObject(state.preferences)
+        window.rootViewController = UIHostingController(rootView: page)
+        try await Task.sleep(for: .milliseconds(200))
         let preview = try XCTUnwrap(controls.filePreview)
         await preview.work?.value
-        try await Task.sleep(for: .milliseconds(200))
         let overlay = try XCTUnwrap(scene.windows.first { $0.isKeyWindow })
-        XCTAssertFalse(overlay === window)
+        XCTAssertTrue(overlay === window)
         if landscape {
             overlay.frame = window.bounds
             overlay.layoutIfNeeded()
@@ -1503,7 +1467,8 @@ extension MessageResourceTests {
             defer { controls.stop(); window.isHidden = true; previous?.makeKeyAndVisible() }
             window.overrideUserInterfaceStyle = dark ? .dark : .light
             window.rootViewController = UIHostingController(rootView:
-                MessageResourceView(sessionID: "s", card: card, owner: app.draftGeneration, pause: {}, controls: controls)
+                ResourcePage(route: .init(sessionID: "s", card: card, item: try XCTUnwrap(card.versions?.last),
+                                         owner: app.draftGeneration, kind: nil), controls: controls)
                 .padding().environmentObject(app).environmentObject(app.preferences))
             window.makeKeyAndVisible()
             for _ in 0..<100 {
@@ -1524,30 +1489,10 @@ extension MessageResourceTests {
                 shot.lifetime = .keepAlways
                 add(shot)
             }
-            func waitForHeight(_ expected: (CGFloat) -> Bool) async throws {
-                for _ in 0..<100 {
-                    if expected(web.bounds.height) { return }
-                    try await Task.sleep(for: .milliseconds(50))
-                }
-                XCTFail("Canvas height did not settle: \(web.bounds.height)")
-            }
-            try await waitForHeight { $0 > 176 }
-            let initialHeight = web.bounds.height
-            XCTAssertTrue((96...310).contains(initialHeight), "Short canvas should fit its content")
-            _ = try await web.evaluateJavaScript("document.querySelector('main').style.height='1800px'")
-            try await waitForHeight { $0 > initialHeight }
-            XCTAssertLessThanOrEqual(web.bounds.height, 560)
-            XCTAssertGreaterThan(web.scrollView.contentSize.height, web.bounds.height)
-            _ = try await web.evaluateJavaScript("document.querySelector('main').style.height=''")
-            try await waitForHeight { abs($0 - initialHeight) <= 2 }
-            for (step, full, click, expected) in [("inline",false,false,"待机|rgb(48, 74, 203)"),
-                ("active",false,true,"运行中|rgb(8, 118, 90)"),("full",true,false,"运行中|rgb(8, 118, 90)"),
-                ("paused",true,true,"待机|rgb(48, 74, 203)"),("back",false,false,"待机|rgb(48, 74, 203)")] {
-                controls.fullScreen = full
-                try await Task.sleep(for: .milliseconds(400))
-                XCTAssertTrue(web.window?.isKeyWindow == true)
-                XCTAssertEqual(web.window === window, !full)
-                if !full { try await waitForHeight { abs($0 - initialHeight) <= 2 } }
+            for (step, click, expected) in [("full",false,"待机|rgb(48, 74, 203)"),
+                ("active",true,"运行中|rgb(8, 118, 90)"),("paused",true,"待机|rgb(48, 74, 203)")] {
+                XCTAssertTrue(window.isKeyWindow)
+                XCTAssertTrue(web.window === window)
                 if click { _ = try await web.evaluateJavaScript("document.querySelector('button').click()") }
                 let result = try await web.evaluateJavaScript("document.querySelector('b').textContent+'|'+getComputedStyle(document.querySelector('main')).backgroundColor")
                 XCTAssertEqual(result as? String, expected)
@@ -1560,7 +1505,6 @@ extension MessageResourceTests {
             _ = try await web.evaluateJavaScript("location.href='https://example.invalid/'")
             try await Task.sleep(for: .milliseconds(300))
             XCTAssertEqual(web.url?.absoluteString, "about:blank")
-            controls.original = true
             controls.read([try XCTUnwrap(card.versions?.last)], card: card, state: app, sessionID: "s", owner: app.draftGeneration)
             await controls.work?.value
             guard case .source(let text) = controls.preview else { return XCTFail("missing source") }

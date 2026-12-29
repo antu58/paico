@@ -28,14 +28,8 @@ import androidx.compose.ui.unit.dp
 internal fun UpdatesEntry(model: AppModel, open: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = open)
         .testTag("settings-updates").padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
-        val tint = linear.secondary
-        Canvas(Modifier.size(20.dp)) {
-            val u = size.width / 20
-            drawCircle(tint, 8*u, style = Stroke(1.5f*u))
-            drawLine(tint, Offset(10*u, 6*u), Offset(10*u, 14*u), 1.5f*u, StrokeCap.Round)
-            for (x in listOf(7, 13)) drawLine(tint, Offset(x*u, 11*u), Offset(10*u, 14*u), 1.5f*u, StrokeCap.Round)
-        }
-        Text(model.t("更新", "Updates"), Modifier.weight(1f).padding(start = 12.dp),
+        BrandIcon(Modifier.size(20.dp))
+        Text(model.t("派派协作", "PaiCo"), Modifier.weight(1f).padding(start = 12.dp),
             color = linear.ink, style = MaterialTheme.typography.bodyMedium)
         LinearChevronRight(color = linear.secondary, size = 14.dp)
     }
@@ -46,7 +40,7 @@ internal fun UpdatesScreen(model: AppModel, back: () -> Unit) {
     BackHandler(onBack = back)
     val t = model::t
     Column(Modifier.fillMaxSize().background(ProfileStyle.canvas), horizontalAlignment = Alignment.CenterHorizontally) {
-        PageTopBar(model, t("更新", "Updates"), back, containerColor = ProfileStyle.canvas)
+        PageTopBar(model, t("派派协作", "PaiCo"), back, containerColor = ProfileStyle.canvas)
         Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             ProfileCard { UpdateSettings(model) }
@@ -62,6 +56,8 @@ internal fun UpdateSettings(model: AppModel) {
     val checking = model.updateCheck == UpdateCheck.Checking
     val failed = model.updateCheck == UpdateCheck.Failed
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        BrandIcon(Modifier.size(60.dp).align(Alignment.CenterHorizontally))
+        Text(t("和多位派派一起分工、交接，随时查看进展。", "Work with your Pais to share tasks, hand off work and follow progress."), color = linear.ink)
         Text(t("当前版本", "Current version"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
         Text("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
             color = linear.ink, style = MaterialTheme.typography.titleLarge)

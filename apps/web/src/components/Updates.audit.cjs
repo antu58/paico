@@ -37,7 +37,10 @@ async function run(electron, origin) {
         checkUpdate:async()=>window.publish({status:"current"}),
         installUpdate:async()=>window.publish({...state,status:"downloading",progress:46})};
     });
-    const dialog=page.locator(".settings-dialog");
+    const dialog=page.locator(".about-dialog");
+    const settings=page.locator(".settings-dialog:not(.about-dialog)");
+    const sizes=settings.locator('select[aria-label*="消息"],select[aria-label="Message text size"]');
+    const about=async name=>settings.getByRole("button",{name,exact:true}).click();
     const shot=async name=>{
       assert.deepEqual(errors,[]);
       await page.mouse.move(0,0);
@@ -46,6 +49,17 @@ async function run(electron, origin) {
     };
     const click=name=>dialog.getByRole("button",{name,exact:true}).click();
     await page.goto(origin);
+    const values=[];
+    for (const value of ["0.9","1","1.15","1.3"]) {
+      await sizes.selectOption(value);
+      await page.waitForFunction(v=>document.documentElement.style.getPropertyValue("--message-scale")===v,value);
+      values.push(await settings.locator(".message-sample").evaluate(e=>parseFloat(getComputedStyle(e).fontSize)));
+    }
+    assert.ok(values.every((n,i)=>!i||n>values[i-1]));
+    await page.reload();
+    assert.equal(await sizes.inputValue(),"1.3");
+    await page.screenshot({path:join(out,(electron?"desktop-":"chrome-")+"size.png"),animations:"disabled",scale:"css"});
+    await about("派派协作");
     await dialog.waitFor();
     const toggle=dialog.locator(".updates").getByRole("switch");
     assert.equal(await toggle.getAttribute("aria-checked"),"false");
@@ -68,6 +82,7 @@ async function run(electron, origin) {
       await dialog.getByText("打开官网下载页").waitFor();
       await shot("failed");
       await page.goto(origin+"/?en");
+      await about("PaiCo");
       await toggle.click();
       await page.evaluate(()=>window.publish({status:"available",manual:{id:"portable",forced:false,channel:"beta",label:"1.0.0 (3)",notes:"Test fixture · Portable ZIP"}}));
       await dialog.getByText("Open download page").waitFor();
@@ -133,6 +148,7 @@ async function run(electron, origin) {
     await page.waitForFunction(()=>window.saved==="PaiCo.zip");
     await page.setViewportSize({width:360,height:720});
     await page.goto(origin+"/?en");
+    await about("PaiCo");
     assert.equal(await toggle.getAttribute("aria-checked"),"true");
     mode="fail";
     await click("Check for updates");

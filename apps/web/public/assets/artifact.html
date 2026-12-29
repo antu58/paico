@@ -22,21 +22,9 @@ addEventListener("message", event => {
   addEventListener("securitypolicyviolation", e => {
     if (e.effectiveDirective === "frame-src") port.postMessage("blocked");
   });
-  // Only a bounded layout value can leave the opaque child. Never forward author objects.
-  let height = 0, pending = 0;
-  addEventListener("message", e => {
-    if (e.source !== page.contentWindow || e.origin !== "null" || !Number.isSafeInteger(e.data)) return;
-    height = Math.max(96, Math.min(560, e.data));
-    pending ||= setTimeout(() => { pending = 0; port.postMessage(height); }, 80);
-  });
   page.srcdoc = `<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
     <meta http-equiv="x-dns-prefetch-control" content="off">
     <script>
-    addEventListener("DOMContentLoaded", () => {
-      const root = document.documentElement;
-      new ResizeObserver(() => parent.postMessage(Math.max(root.offsetHeight,
-        root.scrollHeight > innerHeight ? root.scrollHeight : 0), "*")).observe(root);
-    }, {once:true});
     addEventListener("click", e => {
       if (e.composedPath().some(n => n instanceof HTMLInputElement && n.type === "file")) e.preventDefault();
     }, true);

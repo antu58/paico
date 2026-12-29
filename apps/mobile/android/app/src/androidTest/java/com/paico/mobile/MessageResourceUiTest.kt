@@ -381,9 +381,9 @@ class MessageResourceUiTest {
             item.copy(id = "", version = it, name = "notes.txt", size_bytes = 65536, mime_type = "text/plain")
         }
         open("artifact", versions, binary = mapOf("" to content.toByteArray()))
-        tag("preview-").performClick()
-        compose.waitUntil(5000) { model.resourceJobs.isEmpty() }
-        tag("resource-source").performScrollToIndex(14)
+        tag("resource-open-res").performClick()
+        waitFor("file-source")
+        tag("file-source").performScrollToIndex(14)
         compose.onNodeWithText("END", substring = true).assertIsDisplayed()
         shot("full")
     }
@@ -441,6 +441,8 @@ class MessageResourceUiTest {
             hosts["s-1"] = CanvasHost(kotlinx.coroutines.MainScope(), client, "one",
                 CanvasSession(model.draftAccountScope, "s-1", System::currentTimeMillis), { _, _ -> }) { true }
         }
+        tag("artifact-page").assertDoesNotExist()
+        tag("resource-open-res").performClick()
         waitFor("artifact-page")
         val web = compose.runOnIdle {
             val msg = model.book.sessions.first { it.id == "s-1" }.messages.first { it.id == "res" }
@@ -460,77 +462,58 @@ class MessageResourceUiTest {
             Thread.sleep(350)
             shot(scene)
         }
-        tag("chat-history").performTouchInput { swipeDown() }
-        tag("canvas-expand").performScrollTo().assertIsDisplayed()
+        tag("resource-fullscreen").assertIsDisplayed()
         verify("initial", false)
         assertEquals(dark.toString(), js("matchMedia('(prefers-color-scheme: dark)').matches"))
-        tag("resource-versions").assertDoesNotExist()
-        compose.onNodeWithText(entry.name).assertDoesNotExist()
-        fun height() = compose.runOnIdle { web.height / web.resources.displayMetrics.density }
-        val initial = height()
-        assertTrue("Expected a compact canvas, got $initial", initial in 96f..310f)
-        js("document.querySelector('main').style.height='1800px'")
-        compose.waitUntil(5000) { height() > initial && height() <= 561f }
-        assertEquals("true", js("document.body.scrollHeight>innerHeight"))
-        js("document.querySelector('main').style.height=''")
-        compose.waitUntil(5000) { kotlin.math.abs(height() - initial) < 3 }
         js("document.querySelector('button').click()")
         verify("active", true)
-        tag("canvas-expand").performScrollTo().performClick()
-        waitFor("resource-fullscreen")
-        verify("full", true)
         js("document.querySelector('button').click()")
         verify("paused", false)
-        androidx.test.espresso.Espresso.pressBack()
-        tag("resource-fullscreen").assertDoesNotExist()
-        waitFor("artifact-page")
-        compose.waitUntil(5000) { kotlin.math.abs(height() - initial) < 3 }
-        verify("back", false)
         assertEquals("true", js("!window.Android && !window.open && !window.RTCPeerConnection && origin==='null'"))
         js("fetch('https://example.invalid/').then(()=>window.sent=true,()=>window.sent=false);void 0")
         compose.waitUntil(3000) { js("window.sent") == "false" }
         js("location.href='https://example.invalid/'")
         verify("blocked", false)
-        tag("preview-").performScrollTo().performClick()
-        waitFor("resource-source")
+        tag("resource-source-toggle").performClick()
+        waitFor("file-source")
         shot("source")
-        tag("canvas-return").performClick()
+        tag("resource-source-toggle").performClick()
         waitFor("artifact-page")
+        androidx.test.espresso.Espresso.pressBack()
+        tag("resource-fullscreen").assertDoesNotExist()
+        tag("resource-open-res").assertIsDisplayed()
     }
 
     @Test fun htmlWithoutGrantOffersSourceOnDemand() {
         open("artifact", listOf(item.copy(name = "device-status-card-redesign.html", mime_type = "text/html",
             version = 1L, id = "", device_name = "", size_bytes = 27000L)), dark = dark,
             binary = mapOf("" to "<h1>Devices</h1>".padEnd(27000).toByteArray()))
-        tag("resource-source").assertDoesNotExist()
-        compose.onNodeWithText(if (dark) "Safe preview unavailable. Source available." else "安全预览不可用，可查看源码").assertIsDisplayed()
-        shot("artifact-fallback")
-        compose.onNodeWithContentDescription(if (dark) "View source" else "查看源码").performClick()
-        waitFor("resource-source")
+        tag("artifact-page").assertDoesNotExist()
+        tag("resource-open-res").performClick()
+        waitFor("artifact-page")
+        shot("artifact-static")
+        tag("resource-source-toggle").performClick()
+        waitFor("file-source")
         shot("artifact-source")
-        compose.onNodeWithContentDescription(if (dark) "Close preview" else "关闭预览").performClick()
-        tag("resource-source").assertDoesNotExist()
+        androidx.test.espresso.Espresso.pressBack()
+        tag("file-source").assertDoesNotExist()
         assertEquals(1, reads.size)
     }
 
     @Test fun switchVersion() {
         open("artifact", (1L..2L).map { item.copy(version = it, id = "", device_name = "") })
-        tag("preview-").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText(source).fetchSemanticsNodes().isNotEmpty() }
+        tag("resource-open-res").performClick()
+        waitFor("file-source")
+        androidx.test.espresso.Espresso.pressBack()
         tag("resource-versions").performClick()
         compose.onNodeWithText("v1").performClick()
-        compose.waitUntil(5_000) { reads.size == 2 && model.resourceJobs.isEmpty() }
+        tag("resource-open-res").performClick()
+        waitFor("file-source")
         assertEquals(listOf("2", "1"), reads.map { it.substringAfterLast("/") })
-        tag("resource-expand").performClick()
-        tag("resource-full-source").assertIsDisplayed()
-        compose.onAllNodesWithText(source).assertCountEquals(2)
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-        automation.waitForIdle(300, 5000)
-        shot("version-full")
-        compose.onNodeWithContentDescription("退出全屏").performClick()
-        tag("resource-full-source").assertDoesNotExist()
         compose.onNodeWithText(source).assertIsDisplayed()
-        automation.waitForIdle(300, 5000)
+        shot("version-full")
+        androidx.test.espresso.Espresso.pressBack()
+        tag("file-source").assertDoesNotExist()
         shot("version")
     }
 

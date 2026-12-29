@@ -30,14 +30,36 @@ import java.io.IOException
 import kotlin.math.roundToInt
 
 @Composable
-internal fun FilePdf(model: AppModel, ranges: PreviewRanges, fail: (Exception) -> Unit) {
+internal fun FilePdf(model: AppModel, ranges: PreviewRanges?, fail: (Exception) -> Unit, local: java.io.File? = null) {
     val storage = LocalContext.current.getSystemService(StorageManager::class.java)
     var pages by remember { mutableIntStateOf(0) }
     var index by remember { mutableIntStateOf(0) }
     var image by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(ranges) {
+    LaunchedEffect(ranges, local) {
         try {
             withContext(Dispatchers.IO) {
+                suspend fun render(fd: ParcelFileDescriptor) {
+                    PdfRenderer(fd).use { pdf ->
+                        require(pdf.pageCount > 0)
+                        pages = pdf.pageCount
+                        snapshotFlow { index }.collect { i ->
+                            pdf.openPage(i).use { page ->
+                                val scale = 2560f / maxOf(page.width, page.height).coerceAtLeast(1)
+                                val bitmap = Bitmap.createBitmap((page.width * scale).roundToInt(),
+                                    (page.height * scale).roundToInt(), Bitmap.Config.ARGB_8888)
+                                bitmap.eraseColor(android.graphics.Color.WHITE)
+                                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                ensureActive()
+                                if (index == i) image = bitmap
+                            }
+                        }
+                    }
+                }
+                if (local != null) {
+                    ParcelFileDescriptor.open(local, ParcelFileDescriptor.MODE_READ_ONLY).use { render(it) }
+                    return@withContext
+                }
+                requireNotNull(ranges)
                 val worker = HandlerThread("PdfReader").apply { start() }
                 try {
                     val callback = object : ProxyFileDescriptorCallback() {
@@ -53,23 +75,7 @@ internal fun FilePdf(model: AppModel, ranges: PreviewRanges, fail: (Exception) -
                             throw ErrnoException("read", OsConstants.EIO)
                         }
                     }
-                    storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, callback, Handler(worker.looper)).use { fd ->
-                        PdfRenderer(fd).use { pdf ->
-                            require(pdf.pageCount > 0)
-                            pages = pdf.pageCount
-                            snapshotFlow { index }.collect { i ->
-                                pdf.openPage(i).use { page ->
-                                    val scale = 2560f / maxOf(page.width, page.height).coerceAtLeast(1)
-                                    val bitmap = Bitmap.createBitmap((page.width * scale).roundToInt(),
-                                        (page.height * scale).roundToInt(), Bitmap.Config.ARGB_8888)
-                                    bitmap.eraseColor(android.graphics.Color.WHITE)
-                                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                    ensureActive()
-                                    if (index == i) image = bitmap
-                                }
-                            }
-                        }
-                    }
+                    storage.openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, callback, Handler(worker.looper)).use { render(it) }
                 } finally { worker.quitSafely() }
             }
         } catch (e: CancellationException) { throw e }

@@ -4216,9 +4216,12 @@ it.each(["isolated","snapshot","denied","inactive"])("718 hosts %s in the real c
   });
   bridge.apiOverride={...api,canvas:()=>client,resourceClient:()=>resources,load:async()=>workspace,sync:async()=>workspace,send};
   await render();
+  expect(authorize).not.toHaveBeenCalled();
+  expect(host.querySelector(".fixture-718,dialog.preview-surface")).toBeNull();
+  await click(host.querySelector<HTMLButtonElement>(".artifact-resource .file-link")!);
   if(mode==="inactive"){
     expect(authorize).not.toHaveBeenCalled();
-    expect(host.querySelector(".artifact-actions .lucide-code-xml")).toBeTruthy();
+    expect(host.querySelector(".preview-surface .lucide-code-xml")).toBeTruthy();
     expect(resources.bytes).not.toHaveBeenCalled();
     return;
   }
@@ -4239,12 +4242,12 @@ it.each(["isolated","snapshot","denied","inactive"])("718 hosts %s in the real c
   expect(host.querySelector(".artifact-resource select")).toBeTruthy();
   expect(dialog.querySelector(".lucide-download")).toBeTruthy();
   expect(dialog.querySelector(".lucide-code-xml")).toBeTruthy();
-  await click(dialog.querySelector<HTMLButtonElement>("button[aria-label=全屏],button[aria-label=\"Full screen\"]")!);
   expect(dialog.open).toBe(true);
   await click(button!);
   await act(async()=>{dialog.dispatchEvent(new Event("cancel",{cancelable:true}));});
   expect(dialog.open).toBe(false);
-  expect(host.querySelector(".fixture-718")).toBe(button);
+  expect(host.querySelector(".fixture-718")).toBeNull();
+  expect(close).toHaveBeenCalledOnce();
   await typeText(host.querySelector<HTMLTextAreaElement>(".composer textarea")!,"就按我调好的继续");
   await click(host.querySelector<HTMLButtonElement>(".send-button")!);
   expect(send).toHaveBeenCalledOnce();

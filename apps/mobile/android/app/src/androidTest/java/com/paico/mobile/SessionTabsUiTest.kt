@@ -97,7 +97,7 @@ class SessionTabsUiTest {
                 tag("me-identity").assertDoesNotExist()
                 tag("usage-entry").assertDoesNotExist()
                 tag("account-signout").assertDoesNotExist()
-                tag("updates-check").performScrollTo().assertIsDisplayed()
+                tag("settings-updates").performScrollTo().assertIsDisplayed()
                 tag("tablet-settings-privacy").performScrollTo().assertIsDisplayed()
                 compose.onNodeWithContentDescription(model.t("关闭设置", "Close settings")).performClick()
                 user.performClick()

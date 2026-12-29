@@ -37,7 +37,7 @@ type Entry = {
   work:Work; rev:number; json:string; dirty?:Edit; conflict?:boolean;
   timer?:ReturnType<typeof setTimeout>; saving?:Promise<void>; flush?:()=>Promise<void>;
   pending?:()=>boolean; restore?:(json:string)=>void;
-  expires?:number; delivered?:number;
+  expires?:number; delivered?:number; finished?:boolean;
   savedId?:string; held?:Map<string,Edit>;
   writing?:Edit; request?:AbortController;
 };
@@ -98,7 +98,7 @@ export class CanvasState {
     };
     this.entries.set(work.message_id,entry);
     entry.expires=saved.expires_at;
-    entry.flush=flush; entry.pending=pending;
+    entry.flush=flush; entry.pending=pending; entry.finished=false;
     entry.restore=undefined;
     this.receive(saved);
     entry.restore=restore;
@@ -116,8 +116,10 @@ export class CanvasState {
         entry.dirty={json:next,id:crypto.randomUUID(),at:Date.now()};
         entry.timer=setTimeout(()=>void this.save(entry),300);
       },
-      detach:()=>{
+      detach:(finished=false)=>{
         if(entry.flush===flush) {
+          // Explicit close keeps only a drained, undelivered edit, never a live renderer.
+          entry.finished=finished && !!entry.dirty && !entry.dirty.reserved;
           clearTimeout(entry.timer);
           entry.flush=undefined; entry.pending=undefined; entry.restore=undefined;
           entry.request?.abort();
@@ -196,10 +198,10 @@ export class CanvasState {
       const deadline=this.opening.size ? timeout() : undefined;
       if (deadline) await Promise.race([Promise.all(this.opening),deadline]);
       // Only the trusted host knows about coalesced inputs not yet reported to edit().
-      entries=[...this.entries.values()].filter(e=>e.flush && this.live(e));
+      entries=[...this.entries.values()].filter(e=>(e.flush || e.finished) && this.live(e));
       const waits:Promise<void>[]=[];
       for (const e of entries) {
-        if (e.pending?.()!==false) waits.push(e.flush!().then(()=>e.saving));
+        if (e.flush && e.pending?.()!==false) waits.push(e.flush().then(()=>e.saving));
         else if (e.saving) waits.push(e.saving);
       }
       if (waits.length) await Promise.race([Promise.all(waits),deadline??timeout()]);
@@ -209,7 +211,7 @@ export class CanvasState {
     const chosen=entries.filter(e=>e.dirty && !e.dirty.reserved && Date.now()-e.dirty.at<=lifetime)
       .sort((a,b)=>b.dirty!.at-a.dirty!.at).slice(0,3);
     if (!chosen.length) return;
-    const fresh=(e:Entry,at:number)=>this.live(e) && !!e.flush && !e.conflict && Date.now()>=at && Date.now()-at<=lifetime;
+    const fresh=(e:Entry,at:number)=>this.live(e) && !!(e.flush || e.finished) && !e.conflict && Date.now()>=at && Date.now()-at<=lifetime;
     const edits=chosen.map(e=>e.dirty!);
     if (chosen.some((e,i)=>!fresh(e,edits[i].at))) {
       this.issue(chosen.some(e=>e.conflict)?"conflict":"expired");

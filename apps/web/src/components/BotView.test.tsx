@@ -4,6 +4,7 @@ import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Plugin } from "unified";
+import { ChatTopEdge, readingTop } from "./ChatTopEdge";
 import { BotView } from "./BotView";
 import { chatMarkdownCache, Markdown } from "./ui";
 import { AgentApproval } from "./AgentApproval";
@@ -233,6 +234,36 @@ it("conversation order attributes pure worker cards to the current Pai, renders 
   expect(row("legacy").querySelector(".markdown strong")?.textContent).toBe("Historical explanation");
   expect(row("thinking").querySelector(".thinking")).not.toBeNull();
   expect(row("thinking").querySelector(".message-content > .markdown")).toBeNull();
+});
+
+it("tracks the readable top across tab and safe area changes without scrolling", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let resize!: () => void;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const pane = document.createElement("div"), root = createRoot(pane);
+  const render = (tabs: boolean) => act(async () => root.render(<>
+    <header/>{tabs && <nav/>}<ChatTopEdge/><div className="chat-scroll"/>
+  </>));
+  await render(false);
+  const view = pane.querySelector<HTMLElement>(".chat-scroll")!;
+  view.scrollTop = 280;
+  Object.defineProperty(pane, "clientHeight", {value: 700});
+  pane.getBoundingClientRect = () => new DOMRect(0, 12, 390, 700);
+  let height = 78;
+  const marker = view.previousElementSibling!;
+  marker.getBoundingClientRect = () => new DOMRect(0, 12 + height, 390, 0);
+  resize();
+  expect(pane.style.getPropertyValue("--chat-top")).toBe("78px");
+  height += 44;
+  await render(true);
+  expect(pane.style.getPropertyValue("--chat-top")).toBe("122px");
+  expect(readingTop(view)).toBe(134);
+  expect(view.scrollTop).toBe(280);
+  await act(async () => root.unmount());
 });
 
 it.each([true,false])("renders topic cards with safe fallback and locks archives (phone %s)",async phone=>{

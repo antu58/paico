@@ -280,6 +280,7 @@ struct WorkspaceList: View {
         .navigationDestination(for: Destination.self) { dest in
             WorkspaceDetail(area: area, id: dest.id, requestedSession: dest.conversation,
                             startNewSession: dest.startNewSession, showsBackButton: true).id(dest)
+                .toolbar(.hidden, for: .tabBar)
         }
     }
 

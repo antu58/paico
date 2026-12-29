@@ -14,6 +14,8 @@ const reveal=vi.fn();
 let host:HTMLDivElement,root:Root;
 beforeEach(()=>{
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  HTMLDialogElement.prototype.showModal=function(){ this.open=true; };
+  HTMLDialogElement.prototype.close=function(){ this.open=false; };
   host=document.createElement("div");
   document.body.append(host);
   root=createRoot(host);
@@ -49,6 +51,19 @@ it("only offers an explicitly supported preview, refreshes a missing kind once",
   expect(host.querySelector("h1")?.textContent).toBe("Heading");
   expect(host.querySelector("img,script,a,iframe")).toBeNull();
   expect(host.textContent).toContain("1 MiB");
+});
+it("opens historical HTML in a scriptless modal and keeps it open while reading source",async()=>{
+  preview.mockResolvedValueOnce({text:"<h1>Preview</h1><script>bad()</script>",truncated:false});
+  await render({...file,name:"plan.html",mime_type:"text/html",preview_kind:"text"});
+  expect(host.querySelector("iframe,dialog")).toBeNull();
+  await click("Preview");
+  expect(host.querySelector("iframe")?.getAttribute("sandbox")).toBe("");
+  const dialog=host.querySelector("dialog")!;
+  await act(async()=>dialog.querySelector("button")!.click());
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector("pre")?.textContent).toContain("<script>");
+  await act(async()=>dialog.querySelector("button")!.click());
+  expect(dialog.querySelector("iframe")).toBeTruthy();
 });
 it.each(["html","svg","xml"])("forces %s to inert source despite mismatched metadata",async ext=>{
   await render({...file,name:"sample."+ext,mime_type:"image/png"});

@@ -6,9 +6,10 @@ import { PreviewSurface, ZoomControls } from "./PreviewSurface";
 // The authorizer owns the isolated page and its lifetime.
 export function CanvasResource({spec,client,owner,session,zh,actions,close,children,title,source}:{
   spec:Spec; client:CanvasClient; owner:string; session:string; zh:boolean;
-  actions:ReactNode; close?:()=>void; children:ReactNode; title?:string; source?:string;
+  actions:ReactNode; close:()=>void; children:ReactNode; title?:string; source?:string;
 }) {
   const target=useRef<HTMLDivElement>(null);
+  const finish=useRef<(()=>Promise<void>)|null>(null);
   const [zoom,setZoom]=useState(1);
   const [ready,setReady]=useState(false);
   const [attempt,retry]=useState(0);
@@ -35,11 +36,11 @@ export function CanvasResource({spec,client,owner,session,zh,actions,close,child
       observer.disconnect();
       controller.abort();
       detach?.();
+      finish.current=null;
       lease?.close();
     };
     const revoke=()=>{
       if (signal.aborted) return;
-      node.closest<HTMLDialogElement>("dialog[open]")?.close();
       client.state.revoke(spec.message_id);
       stop();
       setReady(false);
@@ -65,7 +66,15 @@ export function CanvasResource({spec,client,owner,session,zh,actions,close,child
       theme();
       await frame.present(node,event=>{try { receive(event); } catch { revoke(); }});
       clearTimeout(timeout);
-      if (!signal.aborted) setReady(true);
+      if (!signal.aborted) {
+        if(handle) finish.current=async()=>{
+          try {
+            await frame.flush();
+            if(!signal.aborted)handle.detach(true);
+          } catch { revoke(); }
+        };
+        setReady(true);
+      }
     }).catch(revoke);
     if (spec.mode==="isolated")client.state.waitForGrant(opening,signal);
     const offline=()=>revoke();
@@ -85,21 +94,20 @@ export function CanvasResource({spec,client,owner,session,zh,actions,close,child
     };
   },[client,owner,session,identity,attempt]);
   const label=title ?? (spec.mode==="snapshot" ? (zh?"网页快照":"Page snapshot") : (zh?"作品":"Artifact"));
-  return <>
-    {failed && !ready && children}
-    {!failed && !ready && <small role="status">{zh?"正在加载预览…":"Loading preview…"}</small>}
-    {failed && !ready && <button type="button" className="secondary" onClick={reload}>
-      {zh?"重新载入预览":"Reload preview"}
-    </button>}
-    <div key={identity+attempt+String(failed)} hidden={!ready}>
-      <PreviewSurface title={label} zh={zh} close={close} actions={<>
-        {actions}
-        {spec.mode==="images" && <ZoomControls zoom={zoom} setZoom={setZoom} zh={zh}/>}
-      </>}>
-        {source!==undefined && <pre>{source}</pre>}
-        <div hidden={source!==undefined} ref={target} data-zoomed={zoom>1||undefined} style={{minHeight:96,overflow:"auto",
-          ...(zoom>1?{width:"min("+720*zoom+"px, "+100*zoom+"%)"}:{})}}/>
-      </PreviewSurface>
-    </div>
-  </>;
+  // Drain the last coalesced edit while its authorized surface is still visible.
+  const dismiss=async()=>{
+    await finish.current?.();
+    close();
+  };
+  return <PreviewSurface title={label} zh={zh} close={dismiss} actions={<>
+    {actions}
+    {spec.mode==="images" && <ZoomControls zoom={zoom} setZoom={setZoom} zh={zh}/>}
+  </>}>
+    {source!==undefined ? <pre>{source}</pre> : failed ? <>
+      {children}
+      <button type="button" className="secondary" onClick={reload}>{zh?"重新载入预览":"Reload preview"}</button>
+    </> : !ready && <small role="status">{zh?"正在加载预览…":"Loading preview…"}</small>}
+    <div key={identity+attempt} hidden={!ready || source!==undefined} ref={target} data-zoomed={zoom>1||undefined}
+      style={{minHeight:96,overflow:"auto",...(zoom>1?{width:"min("+720*zoom+"px, "+100*zoom+"%)"}:{})}}/>
+  </PreviewSurface>;
 }

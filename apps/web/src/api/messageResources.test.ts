@@ -41,6 +41,11 @@ it("preserves the body when a resource arrives later, without resurrecting delet
   expect(reconcileResources(merged,[session])[0].messages).toEqual([]);
 });
 
+it.each([undefined, null, {}])("keeps a historical HTML file without a usable canvas marker: %j", canvas => {
+  const card = {...artifact, versions:[{...artifact.versions[0], canvas}]};
+  expect(parseResourceCard(card, card.id)).toEqual(card);
+});
+
 function login(id: string) {
   const session = JSON.stringify({token:"fixture",loginId:id,email:"fixture@example.test",expiresAt:Date.now()+900_000});
   vi.stubGlobal("sessionStorage",{getItem:(key:string)=>key==="skiff.auth.session"?session:null});

@@ -1,9 +1,7 @@
-/* A closed dialog stays in the inline layout until showModal promotes it. */
-dialog.preview-surface {
+dialog.preview-surface[open] {
   display: flex;
   flex-direction: column;
   width: 100%;
-  position: static;
   margin: 0;
   padding: 0;
   border: 0;
@@ -11,8 +9,6 @@ dialog.preview-surface {
   color: var(--text);
   font: inherit;
   overflow: hidden;
-}
-dialog.preview-surface[open] {
   position: fixed;
   inset: 0;
   height: 100dvh;
@@ -55,14 +51,10 @@ dialog.preview-desktop[open] { padding-top: var(--titlebar-height, 42px); }
 }
 .preview-body {
   overflow: auto;
-  max-height: min(60dvh, 560px);
-  border-radius: 7px;
+  flex: 1;
   background: var(--surface);
 }
 .preview-surface[open] .preview-body {
-  flex: 1;
-  max-height: none;
-  border-radius: 0;
   overscroll-behavior: contain;
 }
 .preview-body .preview-raster {
@@ -72,7 +64,7 @@ dialog.preview-desktop[open] { padding-top: var(--titlebar-height, 42px); }
   max-width: none;
   object-fit: contain;
 }
-.preview-surface:not([open]) .preview-body:has(.preview-raster) { height: min(40dvh, 280px); }
+.preview-body pre { padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .canvas-panel {
   display: flex;
   flex-wrap: wrap;
@@ -97,6 +89,6 @@ dialog.preview-desktop[open] { padding-top: var(--titlebar-height, 42px); }
   display: block;
   border: 0;
   width: 100%;
-  height: clamp(96px, var(--canvas-height, 240px), min(60dvh, 560px));
+  height: 100%;
 }
-.inline-canvas dialog[open] .preview-body :is(div,.artifact-page) { height: 100%; }
+.preview-body :is(div:has(> .canvas-panel:has(.artifact-page)), .canvas-panel:has(.artifact-page)) { height: 100%; }

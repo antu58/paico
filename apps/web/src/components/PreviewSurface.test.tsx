@@ -19,22 +19,14 @@ afterEach(()=>{
 });
 const click=(label:string)=>act(()=>document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
 
-it("promotes the same interactive content and restores the inline viewport on cancel",()=>{
-  act(()=>root.render(<PreviewSurface title="Comparison" zh={false}><input defaultValue="A"/></PreviewSurface>));
-  const dialog=host.querySelector("dialog")!, body=host.querySelector<HTMLElement>(".preview-body")!, field=host.querySelector("input")!;
-  field.value="B";
-  body.scrollTop=123;
-  click("Full screen");
+it("opens directly and closes only on explicit dismissal",()=>{
+  const close=vi.fn();
+  act(()=>root.render(<PreviewSurface title="Comparison" zh={false} close={close}><input defaultValue="A"/></PreviewSurface>));
+  const dialog=host.querySelector("dialog")!;
   expect(dialog.open).toBe(true);
-  expect(host.querySelector("input")).toBe(field);
-  expect(field.value).toBe("B");
-  field.value="C";
-  body.scrollTop=55;
+  expect(close).not.toHaveBeenCalled();
   act(()=>dialog.dispatchEvent(new Event("cancel",{cancelable:true})));
-  expect(dialog.open).toBe(false);
-  expect(host.querySelector("input")).toBe(field);
-  expect(field.value).toBe("C");
-  expect(body.scrollTop).toBe(123);
+  expect(close).toHaveBeenCalledOnce();
 });
 
 it("retains zoom for one thumbnail across opens and resets it for another image",()=>{
@@ -43,7 +35,7 @@ it("retains zoom for one thumbnail across opens and resets it for another image"
   ));
   render("blob:a",true);
   click("放大");
-  click("退出全屏");
+  click("关闭预览");
   expect(document.querySelector("dialog")).toBeNull();
   render("blob:a",true);
   expect(document.querySelector("img")!.style.width).toBe("200%");

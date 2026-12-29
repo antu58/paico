@@ -829,15 +829,6 @@ struct Workbench: View {
     private var sidebarWidth: CGFloat {
         min(304, max(232, (windowWidth * 0.27 + 40).rounded()))
     }
-    private var showsPhoneTabBar: Bool {
-        switch area {
-        case .bots: botPath.isEmpty && !phoneSearch
-        case .nodes: nodePath.isEmpty
-        case .me: profilePath.isEmpty
-        case .notifications: true
-        default: false
-        }
-    }
 
     private var shell: some View {
         Group {
@@ -1224,29 +1215,31 @@ struct Workbench: View {
     }
 
     private func tabletConversation(_ activeBot: Bot?, settingUp: Bool) -> some View {
-        VStack(spacing: 0) {
-            ZStack(alignment: .bottom) {
-                if let activeBot, !settingUp {
-                    ChatPortrait(bot: activeBot, paused: focus != nil || standaloneDetail)
+        TabletChatWorkspace(tabs: $tabs, activeBot: activeBot)
+            .chatTopBar {
+                VStack(spacing: 0) {
+                    ZStack(alignment: .bottom) {
+                        if let activeBot, !settingUp {
+                            ChatPortrait(bot: activeBot, paused: focus != nil || standaloneDetail)
+                        }
+                        HStack {
+                            if !sidebarOpen { sidebarToggle.chatGlassControl() }
+                            Spacer()
+                            if !settingUp && !memberInspector && activeBot != nil { inspectorToggle.chatGlassControl() }
+                        }
+                        .padding(.leading, 6)
+                        .padding(.trailing, 18)
+                        .frame(height: 48)
+                    }
+                    .frame(height: 54, alignment: .bottom)
+                    .padding(.top, 6)
+                    if let active = tabs.active, !settingUp {
+                        SessionTabBar(active: active) { openTab(active.botID, $0) }
+                    }
                 }
-                HStack {
-                    if !sidebarOpen { sidebarToggle }
-                    Spacer()
-                    if !settingUp && !memberInspector && activeBot != nil { inspectorToggle }
-                }
-                .padding(.leading, 6)
-                .padding(.trailing, 18)
-                .frame(height: 48)
             }
-            .frame(height: 54, alignment: .bottom)
-            .padding(.top, 6)
-            if let active = tabs.active, !settingUp {
-                SessionTabBar(active: active) { openTab(active.botID, $0) }
-            }
-            TabletChatWorkspace(tabs: $tabs, activeBot: activeBot)
-        }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
-        .foregroundStyle(SkiffTheme.ink)
+            .background(SkiffTheme.canvas.ignoresSafeArea())
+            .foregroundStyle(SkiffTheme.ink)
     }
 
     private func conversationList(_ activeBot: Bot?) -> some View {
@@ -1372,34 +1365,20 @@ struct Workbench: View {
 
     private var phoneShell: some View {
         let selection = Binding(get: { area.phoneTab }, set: { area = $0 })
-        return Group {
-            if UIDevice.current.userInterfaceIdiom == .phone {
-                TabView(selection: selection) {
-                    ForEach(Area.phoneTabs) { tab in
-                        phoneStack(tab)
-                            .toolbar(showsPhoneTabBar ? .visible : .hidden, for: .tabBar)
-                            .tabItem {
-                                if tab == .notifications, state.hasPendingNotifications {
-                                    Label { Text(tab.label(p)) } icon: { Image(uiImage: notificationIcon) }
-                                        .accessibilityIdentifier("skiff-phone-tab-notifications")
-                                        .accessibilityValue(p.text("有待处理通知", "Pending notifications"))
-                                } else {
-                                    Label(tab.label(p), image: tab.icon.rawValue)
-                                        .accessibilityIdentifier("skiff-phone-tab-" + tab.rawValue)
-                                }
-                            }
-                            .tag(tab)
+        return TabView(selection: selection) {
+            ForEach(Area.phoneTabs) { tab in
+                phoneStack(tab)
+                    .tabItem {
+                        if tab == .notifications, state.hasPendingNotifications {
+                            Label { Text(tab.label(p)) } icon: { Image(uiImage: notificationIcon) }
+                                .accessibilityIdentifier("skiff-phone-tab-notifications")
+                                .accessibilityValue(p.text("有待处理通知", "Pending notifications"))
+                        } else {
+                            Label(tab.label(p), image: tab.icon.rawValue)
+                                .accessibilityIdentifier("skiff-phone-tab-" + tab.rawValue)
+                        }
                     }
-                }
-            } else {
-                // Narrow iPad windows keep their existing bottom navigation.
-                VStack(spacing: 0) {
-                    phoneStack(area.phoneTab)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if showsPhoneTabBar {
-                        NarrowPadTabBar(selection: selection)
-                    }
-                }
+                    .tag(tab)
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
@@ -1725,56 +1704,6 @@ private struct SettingsPresentation: PresentationSizing {
     }
 }
 
-// MARK: - Narrow iPad Bottom Tab Bar
-
-private struct NarrowPadTabBar: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    @Binding var selection: Area
-
-    var body: some View {
-        VStack(spacing: 0) {
-            SkiffHairlineDivider()
-            HStack(spacing: 0) {
-                ForEach(Area.phoneTabs) { tab in
-                    let active = selection == tab
-                    Button {
-                        selection = tab
-                    } label: {
-                        VStack(spacing: 3) {
-                            tab.icon.image()
-                                .frame(height: 22)
-                                .overlay(alignment: .topTrailing) {
-                                    if tab == .notifications && state.hasPendingNotifications {
-                                        Circle().fill(SkiffTheme.statusComplete).frame(width: 7, height: 7)
-                                    }
-                                }
-                            Text(tab.label(p))
-                                .font(.caption2.weight(active ? .semibold : .medium))
-                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-                        .foregroundStyle(active ? SkiffTheme.accentText : SkiffTheme.muted)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 50)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(tab.label(p))
-                    .accessibilityAddTraits(active ? .isSelected : [])
-                    .accessibilityIdentifier("skiff-phone-tab-" + tab.rawValue)
-                }
-            }
-            .padding(.horizontal, 4)
-            .padding(.top, 2)
-        }
-        .background(SkiffTheme.sidebar.ignoresSafeArea(edges: .bottom))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("skiff-phone-tab-bar")
-    }
-}
-
 // MARK: - iPad Chat Workspace
 
 struct TabletChatWorkspace: View {
@@ -1988,6 +1917,7 @@ struct ProfileView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("关于", "About")).padding(.horizontal, 10)
                         ProfileGroup {
+                            AboutEntry()
                             NavigationLink(value: ProfileRoute.privacy) {
                                 SkiffSurfaceRow(title: p.text("隐私政策", "Privacy Policy"), chevron: true, leading: {
                                     Image(systemName: "hand.raised")
@@ -2013,14 +1943,14 @@ struct ProfileView: View {
             }
         }
         .background(ProfileStyle.canvas.ignoresSafeArea())
-        .navigationDestination(for: SettingsRoute.self) { _ in UpdateSettingsView() }
+        .navigationDestination(for: SettingsRoute.self) { _ in UpdateSettingsView().toolbar(.hidden, for: .tabBar) }
         .navigationDestination(for: ProfileRoute.self) { route in
             Group {
                 switch route {
                 case .account: AccountCenterView()
                 case .privacy: PrivacyPolicyView()
                 }
-            }
+            }.toolbar(.hidden, for: .tabBar)
         }
         .sheet(isPresented: $accountSheet) {
             AccountCenterView(sheet: true).skiffSheetNavigation()
@@ -2185,13 +2115,18 @@ struct PreferenceRows: View {
             }
             .buttonStyle(.plain)
             ProfileSeparator(inset: 47)
-            NavigationLink(value: SettingsRoute.updates) {
-                SkiffSurfaceRow(title: p.text("更新", "Updates"), chevron: true, leading: {
-                    Image(systemName: "arrow.down.circle").foregroundStyle(SkiffTheme.muted).frame(width: 22)
-                })
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("skiff-updates")
+            Menu {
+                Picker(p.text("消息列表文字大小", "Message text size"), selection: $p.messageSize) {
+                    ForEach(p.sizeLabels.indices, id: \.self) { Text(p.sizeLabels[$0]).tag($0) }
+                }
+            } label: {
+                SkiffSurfaceRow(title: p.text("消息列表文字大小", "Message text size"), leading: {
+                    Image(systemName: "textformat.size").foregroundStyle(SkiffTheme.muted).frame(width: 22)
+                }, trailing: { Text(p.sizeLabels[p.messageSize]).font(.subheadline).foregroundStyle(SkiffTheme.muted) })
+            }.buttonStyle(.plain)
+            Text(p.text("你好，今天想一起做什么？", "Hi, what shall we work on today?"))
+                .font(.system(size: 15 * p.messageScale)).foregroundStyle(SkiffTheme.inkMuted)
+                .padding(.leading, 47).padding(.bottom, 12)
         }
     }
 }
@@ -2213,6 +2148,16 @@ struct PhysicalDevicesEmptyState: View {
 }
 
 private enum SettingsRoute: Hashable { case updates }
+
+private struct AboutEntry: View {
+    @EnvironmentObject private var p: Preferences
+    var body: some View {
+        NavigationLink(value: SettingsRoute.updates) {
+            SkiffSurfaceRow(title: p.text("派派协作", "PaiCo"), chevron: true, leading: { SkiffMark(size: 22) })
+        }.buttonStyle(.plain).accessibilityIdentifier("skiff-updates")
+        ProfileSeparator(inset: 47)
+    }
+}
 
 private struct TokenUsageCard: View {
     @EnvironmentObject private var state: AppState
@@ -2245,13 +2190,14 @@ struct TabletSettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 8) {
-                        SkiffSectionHeader(p.text("通用", "General")).padding(.horizontal, 10)
+                        SkiffSectionHeader(p.text("偏好设置", "Preferences")).padding(.horizontal, 10)
                         PreferenceRows()
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("关于", "About")).padding(.horizontal, 10)
                         ProfileGroup {
+                            AboutEntry()
                             NavigationLink {
                                 PrivacyPolicyView()
                             } label: {

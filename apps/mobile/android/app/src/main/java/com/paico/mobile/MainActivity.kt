@@ -424,9 +424,11 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
         }
         // Keep the covered list at the same height so its last hit stays anchored on return.
         val showBottomNav = showBottomNavigation(rail, current, detail)
+        // Keep the status area inside Scaffold's clip for the chat underlay.
+        val chatTop = if (current == Page.Bots) safe.only(WindowInsetsSides.Top) else WindowInsets(0, 0, 0, 0)
         Scaffold(
             modifier = Modifier.background(linear.canvas)
-                .windowInsetsPadding(if (rail) safe.only(WindowInsetsSides.Top + WindowInsetsSides.Start) else safe)
+                .windowInsetsPadding((if (rail) safe.only(WindowInsetsSides.Top + WindowInsetsSides.Start) else safe).exclude(chatTop))
                 .padding(safePane)
                 .then(if (model.taskDetail == null) Modifier else Modifier.clearAndSetSemantics {}),
             containerColor = Color.Transparent,
@@ -437,7 +439,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
                 }
             }
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+            Box(Modifier.fillMaxSize().windowInsetsPadding(chatTop).padding(padding).consumeWindowInsets(padding)) {
                 Row(Modifier.fillMaxSize()) {
                     if (rail) TabletRail(model, current, menus) { model.page = it }
                     Column(
@@ -1087,16 +1089,13 @@ private fun DisplayChoices(model: AppModel) {
         Appearance.light to model.t("浅色", "Light"),
         Appearance.dark to model.t("深色", "Dark")
     ), model::changeAppearance) { AppearanceGlyph() }
-}
-
-@Composable
-private fun ProfilePreferences(model: AppModel, title: String, updates: () -> Unit) {
-    ProfileCard(title) {
-        DisplayChoices(model)
-        ProfileDivider(icon = true)
-        ProfileDivider(icon = true)
-        UpdatesEntry(model, updates)
-    }
+    ProfileDivider(icon = true)
+    ProfileChoice(model.t("消息列表文字大小", "Message text size"), model.messageSize, listOf(
+        90 to model.t("小", "Small"), 100 to model.t("标准", "Standard"),
+        115 to model.t("大", "Large"), 130 to model.t("特大", "Extra large")
+    ), model::changeMessageSize) { Text("Aa", color = linear.secondary) }
+    Text(model.t("你好，今天想一起做什么？", "Hi, what shall we work on today?"),
+        Modifier.padding(start = 47.dp, end = 15.dp, bottom = 12.dp), fontSize = (15 * model.messageSize / 100f).sp, color = linear.secondary)
 }
 
 @Composable
@@ -1120,8 +1119,8 @@ private fun MeEntry(model: AppModel, title: String, page: Page) {
 internal enum class TabletUserAction { Account, Settings }
 internal val tabletUserActions = TabletUserAction.entries
 internal enum class TabletSettingsPage {
-    General, Privacy;
-    fun back() = if (this == Privacy) General else null
+    General, Privacy, About;
+    fun back() = if (this == General) null else General
 }
 
 @Composable
@@ -1144,27 +1143,33 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
     RailDialog("tablet-settings-dialog", ::back, maxWidth = 480.dp) {
         Column(Modifier.fillMaxWidth()) {
             LinearTopBar(
-                title = { Text(if (privacy) pageTitle(model, Page.Privacy) else model.t("设置", "Settings")) },
+                title = { Text(when(page) {
+                    TabletSettingsPage.General -> model.t("设置", "Settings")
+                    TabletSettingsPage.Privacy -> pageTitle(model, Page.Privacy)
+                    TabletSettingsPage.About -> model.t("派派协作", "PaiCo")
+                }) },
                 containerColor = linear.floating,
                 navigationIcon = {
-                    if (privacy) LinearIconAction("‹", model.t("返回设置", "Back to settings"), ::back)
+                    if (page != TabletSettingsPage.General) LinearIconAction("‹", model.t("返回设置", "Back to settings"), ::back)
                     else LinearIconAction("×", model.t("关闭设置", "Close settings"), close)
                 }
             )
             key(page) {
                 Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(12.dp)) {
                     if (privacy) PrivacyPolicyContent(model, Modifier.padding(8.dp))
+                    else if (page == TabletSettingsPage.About) {
+                        UpdateSettings(model)
+                        if (model.appUpdate != null) UpdateCard(model, expanded = true)
+                    }
                     else {
                         @Composable fun section(title: String) {
                             Text(title, Modifier.padding(horizontal = 15.dp, vertical = 6.dp),
                                 style = MaterialTheme.typography.titleSmall, color = linear.ink)
                         }
-                        section(model.t("通用", "General"))
+                        section(model.t("偏好设置", "Preferences"))
                         DisplayChoices(model)
-                        section(model.t("更新", "Updates"))
-                        UpdateSettings(model)
-                        if (model.appUpdate != null) UpdateCard(model, expanded = true)
                         section(model.t("关于", "About"))
+                        UpdatesEntry(model) { page = TabletSettingsPage.About }
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { page = TabletSettingsPage.Privacy }
                             .testTag("tablet-settings-privacy").padding(horizontal = 15.dp),
                             verticalAlignment = Alignment.CenterVertically) {
@@ -1221,8 +1226,10 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                         MeEntry(model, pageTitle(model, Page.Mcp), Page.Mcp)
                     }
                 }
-                if (!wide) ProfilePreferences(model, model.t("偏好设置", "Preferences")) { updatesOpen = true }
+                if (!wide) ProfileCard(model.t("偏好设置", "Preferences")) { DisplayChoices(model) }
                 ProfileCard(model.t("关于", "About")) {
+                    UpdatesEntry(model) { updatesOpen = true }
+                    ProfileDivider(icon = true)
                     MeEntry(model, pageTitle(model, Page.Privacy), Page.Privacy)
                 }
                 Spacer(Modifier.height(8.dp))

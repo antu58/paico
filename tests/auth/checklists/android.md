@@ -7,7 +7,7 @@
 - [自动] `AuthRenewalTest.rejectedChatDoesNotRefreshAndReplay` 与 `SystemZoneTest` 验证鉴权 401 不盲目重放写请求，系统时区仅差异上报。
 - [自动] `AppUpdateTest` 验证更新通道判定与版本比较契约。
 - [自动] `NotificationCenterTest#tabletMenuRoutesAndPrivacyBackStaySeparateFromPhoneNavigation` 验证平板用户菜单只有账号、设置，手机导航保持不变。
-- [实拍复核] `SessionTabsUiTest#railOverlay` 和 `TransferSettingsUiTest` 逐图核对平板左下只留账号、设置，悬停和触控均可直达。设置单页可滚动，语言、外观、版本与更新、关于均可达，无重复头像和退出入口。退出取消保留账号页；返回工作台保留会话、草稿和侧栏。
+- [实拍复核] `SessionTabsUiTest#railOverlay` 和 `TransferSettingsUiTest` 逐图核对平板左下只留账号、设置，悬停和触控均可直达。设置单页可滚动，语言、外观、文字大小与关于均可达，点派派协作查看版本与更新，无重复头像和退出入口。退出取消保留账号页；返回工作台保留会话、草稿和侧栏。
 - [实拍复核] `AccountSafetyUiTest` 与 `PhoneAuthUiTest#linksAndChangesPhoneAfterExistingContactVerification` 在手机与平板采集深浅截图，确认退出/注销边界与手机号换绑状态无截断。平板左下菜单点账号直达账号中心，退出需确认，取消后仍在账号页且账号仍登录，设置、账号中心卡片可独立关闭。
 - [实拍复核] `TransferSettingsUiTest#preloginUpdateGate` 与 `TransferSettingsUiTest#updateNotificationsAndBetaPreference` 确认登录前强更门禁与测试版通道开关表现正常。
 - [人工必核] 在真机或隔离模拟器执行退出登录并按系统返回键，确认不可回到受保护工作台且进程重开后保持未登录状态。

@@ -161,6 +161,11 @@ struct UpdateSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                VStack(spacing: 12) {
+                    SkiffMark()
+                    Text(p.text("和多位派派一起分工、交接，随时查看进展。", "Work with your Pais to share tasks, hand off work and follow progress."))
+                        .font(.callout).multilineTextAlignment(.center)
+                }.frame(maxWidth: .infinity)
                 ProfileGroup {
                     LabeledContent(p.text("当前版本", "Current version"),
                                    value: "\(AppUpdate.version) (\(AppUpdate.build))")
@@ -191,7 +196,7 @@ struct UpdateSettingsView: View {
             .frame(maxWidth: .infinity)
         }
         .background(ProfileStyle.canvas.ignoresSafeArea())
-        .navigationTitle(p.text("更新", "Updates"))
+        .navigationTitle(p.text("派派协作", "PaiCo"))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: phase) {
             guard phase == .active else { return }

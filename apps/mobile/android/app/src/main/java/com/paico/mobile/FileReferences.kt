@@ -41,26 +41,14 @@ internal fun FileReferences(model: AppModel, session: String, card: MessageResou
         Text("$prefix${fileSizeLabel(item.size_bytes)} · ${item.device_name}", color = if (disconnected) linear.warning else linear.muted,
             style = MaterialTheme.typography.labelMedium, maxLines = if (open) 2 else 1, overflow = TextOverflow.Ellipsis)
     }
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }.then(tap)
-        .testTag("resource-files-${card.id}").padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
+    if (single == null) Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = !open }.then(tap)
+        .testTag("resource-files-${card.id}").padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         FileGlyph()
-        Column(Modifier.weight(1f)) {
-            Text(single?.filename ?: model.t("$count 个文件", "$count files"), color = linear.ink,
-                style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-            if (single != null) Source(single)
-            else {
-                val devices = items.map { it.device_name }.distinct()
-                val source = devices.singleOrNull() ?: model.t("${devices.size} 台设备", "${devices.size} devices")
-                Text("${fileSizeLabel(items.sumOf { it.size_bytes })} · $source", color = linear.muted,
-                    style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Text(if (open) model.t("收起", "Collapse") else model.t("展开", "Expand"),
-            color = linear.secondary, style = MaterialTheme.typography.labelLarge)
+        Text(model.t("$count 个文件", "$count files"), Modifier.weight(1f).padding(start = 10.dp), color = linear.ink)
+        Text(if (open) model.t("收起", "Collapse") else model.t("展开", "Expand"), color = linear.secondary)
     }
     var refreshed by remember { mutableStateOf<MessageResource?>(null) }
-    if (!open) return
+    if (single == null && !open) return
     if (client != null && current && online && refreshed == null && items.any { it.preview_kind == null }) {
         var failure by remember { mutableStateOf<Pair<String, String>?>(null) }
         LaunchedEffect(card) {
@@ -77,23 +65,25 @@ internal fun FileReferences(model: AppModel, session: String, card: MessageResou
         Text(model.t("全部下载", "Download all"))
     }
     items.forEach { item ->
-        if (single == null) {
-            Text(item.filename, Modifier.padding(top = 6.dp), maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
-                style = MaterialTheme.typography.titleSmall, color = linear.ink)
-            Source(item)
-        }
-        (errors[item] ?: item.error_code.takeIf { it.isNotBlank() }?.let(::resourceError))?.let {
-            Text(model.t(it.first, it.second), color = linear.danger, style = MaterialTheme.typography.labelMedium)
-        }
         val file = authorized.items.first { it.id == item.id }
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            if (file.previewKind != null && client != null) LinearTextButton({ preview = file },
-                tap.testTag("preview-${item.id}"), current && !offline(item)) {
-                Text(model.t("预览", "Preview"), color = if (offline(item)) linear.weak else linear.link)
+        val enabled = file.previewKind != null && client != null && current && !offline(item)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FileGlyph()
+            Column(Modifier.weight(1f).then(tap)
+                .then(if (file.previewKind != null) Modifier.testTag("preview-${item.id}") else Modifier)
+                .clickable(enabled = enabled, role = Role.Button) { preview = file }.padding(horizontal = 8.dp),
+                verticalArrangement = Arrangement.Center) {
+                Text(item.filename, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                    style = MaterialTheme.typography.bodyMedium, color = if (enabled) linear.link else linear.secondary,
+                    textDecoration = if (enabled) androidx.compose.ui.text.style.TextDecoration.Underline else null)
+                Source(item)
             }
             LinearTextButton({ download(listOf(item)) }, tap.testTag("download-${item.id}"), !busy && !offline(item)) {
                 Text(model.t("下载", "Download"))
             }
+        }
+        (errors[item] ?: item.error_code.takeIf { it.isNotBlank() }?.let(::resourceError))?.let {
+            Text(model.t(it.first, it.second), color = linear.danger, style = MaterialTheme.typography.labelMedium)
         }
     }
     if (!current || client == null) {
@@ -157,7 +147,7 @@ private fun FileReader(model: AppModel, client: ResourceClient, card: MessageRes
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { fail(e) }
             }
-            content?.let { FileDocument(model, it, file.previewKind == "markdown") } ?: FileLoading()
+            content?.let { FileDocument(model, it, file.previewKind == "markdown", file.isHTML && !it.truncated) } ?: FileLoading()
         }
     }
 }
@@ -169,8 +159,21 @@ internal fun FileLoading() {
     }
 }
 
+internal val ResourceItem.isHTML get() = name.endsWith(".html", true) || name.endsWith(".htm", true)
+
 @Composable
-private fun FileDocument(model: AppModel, value: FileText, markdown: Boolean) {
+internal fun FileDocument(model: AppModel, value: FileText, markdown: Boolean = false, html: Boolean = false) {
+    if (html) {
+        var source by remember { mutableStateOf(false) }
+        Column {
+            LinearTextButton({ source = !source }, Modifier.testTag("resource-source-toggle")) {
+                Text(if (source) model.t("预览", "Preview") else model.t("源码", "Source"))
+            }
+            if (source) FileDocument(model, value)
+            else StaticPage(value.text)
+        }
+        return
+    }
     val blocks = remember(value) { resourceTextBlocks(value.text.ifEmpty { model.t("空文件", "Empty file") }) }
     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (value.truncated) Text(model.t("已截断，仅展示前 1 MiB，可下载查看完整文件",

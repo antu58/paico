@@ -78,7 +78,17 @@ export function mergeMessageChanges(old: Session | undefined, row: Session, chan
     const messages=keepDecisions(row.messages,id=>knownSplit(old,id));
     if(messages!==row.messages)row={...row,messages};
   }
-  if (!changed) return row;
+  if (!changed) {
+    // An equal revision is the only full snapshot that cannot hide earlier
+    // edits or deletions. Keep its loaded prefix and cursor, not stale tail rows.
+    if (old && row.revision !== undefined && row.revision === old.revision && row.next_before_cursor &&
+        row.session_id === old.session_id && row.user_id === old.user_id && row.bot_id === old.bot_id) {
+      const start = old.messages.findIndex(m=>m.message_id === row.messages[0]?.message_id);
+      if (start > 0) return {...row, messages:[...old.messages.slice(0,start), ...row.messages],
+        next_before_cursor:old.next_before_cursor, historyFocus:old.historyFocus};
+    }
+    return row;
+  }
   const updates = new Map(row.messages.map(m => [m.message_id, m]));
   const changedIds = new Set(changed);
   const loaded = new Set<string>();

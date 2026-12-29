@@ -216,7 +216,9 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
             } else if (chatVisible) {
                 if (conversationVisible) {
                     Column(Modifier.weight(1f).fillMaxHeight()) {
-                        Column(Modifier.then(if (wide) Modifier.testTag("session-tab-bar").padding(top = 8.dp) else Modifier)) {
+                        var topEdge by remember { mutableStateOf(0.dp) }
+                        Column(Modifier.chatHeaderEdge { topEdge = it }
+                            .then(if (wide) Modifier.testTag("session-tab-bar").padding(top = 8.dp) else Modifier)) {
                             ChatHeader(model, bot, conversation, wide, paused = overlay || model.canvasWindow != null,
                                 back = if (!wide) ::backToList else if (showMemberList || overlay) null else ({
                                     if (pinned) {
@@ -229,7 +231,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                         }
                         Box(Modifier.weight(1f).fillMaxWidth().testTag("chat-pane")) {
                             chatState.SaveableStateProvider(conversation?.id ?: "main:${bot.id}") {
-                                Chat(model, bot, conversation, wide)
+                                Chat(model, bot, conversation, wide, topEdge)
                             }
                         }
                     }
@@ -544,7 +546,7 @@ private fun ChatHeader(model: AppModel, member: Bot, conversation: Conversation?
         expandedHeight = if (source == null) 63.dp else 63.dp + 20.dp * LocalDensity.current.fontScale,
         windowInsets = WindowInsets(0, 0, 0, 0),
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = linear.canvas, scrolledContainerColor = linear.canvas, titleContentColor = linear.ink,
+            containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent, titleContentColor = linear.ink,
             navigationIconContentColor = linear.secondary, actionIconContentColor = linear.secondary
         ),
         title = {
@@ -570,7 +572,7 @@ private fun ChatHeader(model: AppModel, member: Bot, conversation: Conversation?
 
 @Composable
 private fun Chat(
-    model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean
+    model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, topEdge: Dp
 ) {
     val drafts = model.drafts(conversation?.id.orEmpty())
     if (conversation != null && conversation.isMain == false && conversation.connectorKind.isBlank()) {
@@ -704,20 +706,12 @@ private fun Chat(
             if (messages.isEmpty() && unlinkedWorkers.isEmpty() && local.isEmpty()) {
                 RiverEmpty(model, River.Call, model.t("开启新对话", "Start a conversation"), Modifier.fillMaxSize().testTag("chat-history-empty"))
             } else {
-                val canvas = linear.canvas
                 LazyColumn(
-                    Modifier.fillMaxSize().testTag("chat-history").drawWithCache {
-                        val height = if (wide) 20.dp.toPx() else 16.dp.toPx()
-                        val gradient = Brush.verticalGradient(listOf(canvas, canvas.copy(alpha = 0f)), endY = height)
-                        onDrawWithContent {
-                            drawContent()
-                            drawRect(gradient, size = size.copy(height = height))
-                        }
-                    }.padding(top = if (wide) 8.dp else 0.dp),
+                    Modifier.fillMaxSize().testTag("chat-history").chatTopEdge(topEdge, linear.canvas),
                     state = list,
                     contentPadding = PaddingValues(
                         start = if (wide) 24.dp else 14.dp, end = if (wide) 24.dp else 14.dp,
-                        top = if (wide) 12.dp else 16.dp, bottom = 52.dp
+                        top = topEdge + (if (wide) 20.dp else 16.dp), bottom = 52.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -825,12 +819,12 @@ private fun Chat(
                                             Box(Modifier.clickable(role = Role.Button, onClickLabel = model.t("回复", "Reply")) {
                                                 model.setReply(conversation.id, message)
                                             }.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                                                SharedMarkdown(model, text, reply = message.role == "assistant")
+                                                MessageTypography(model) { SharedMarkdown(model, text, reply = message.role == "assistant") }
                                             }
                                         }
                                         else if (text != null && !(message.canvasEligible && text == message.resource?.title &&
                                             canvasMode(message.resource.items.lastOrNull()?.canvas) == "standalone"))
-                                            SharedMarkdown(model, text, reply = message.role == "assistant")
+                                            MessageTypography(model) { SharedMarkdown(model, text, reply = message.role == "assistant") }
                                         message.resource?.let { card ->
                                             key(model.activeRepository, model.workspaceAccount?.user_id, conversation.id, conversation.topicStatus, card.id) {
                                                 MessageResourceCard(model, conversation.id, card, text, message)
@@ -947,7 +941,7 @@ private fun ReplyBadge(model: AppModel, message: Message, answer: String?, reply
 
 @Composable
 private fun LiveReply(model: AppModel, row: AppModel.StreamRow) {
-    SharedMarkdown(model, row.text, streaming = !row.ended, reply = true)
+    MessageTypography(model) { SharedMarkdown(model, row.text, streaming = !row.ended, reply = true) }
 }
 
 @Composable
@@ -1112,7 +1106,7 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                         }
                         quote?.let { QuoteLink(model, it, session = conversation) }
                         if (text != null) {
-                            if (message.source == null) UserMessageBody(model, text) else SharedMarkdown(model, text)
+                            if (message.source == null) UserMessageBody(model, text) else MessageTypography(model) { SharedMarkdown(model, text) }
                         }
                         MessageAttachments(model, conversation.id, message.attachments)
                         message.localFiles.forEach { DeviceFileChip(model, it) }
@@ -1129,7 +1123,14 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
 }
 
 @Composable
-private fun UserMessageBody(model: AppModel, content: String) {
+private fun MessageTypography(model: AppModel, body: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides androidx.compose.ui.unit.Density(
+        density.density, density.fontScale * model.messageSize / 100f), content = body)
+}
+
+@Composable
+private fun UserMessageBody(model: AppModel, content: String) = MessageTypography(model) {
     var reading by rememberSaveable(content) { mutableStateOf(false) }
     val blocks = remember(content) { messageBlocks(content) }
     // Allow half a line for fallback fonts and per-line rounding at large font scales.

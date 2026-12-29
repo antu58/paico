@@ -50,12 +50,17 @@ enum Appearance: String, CaseIterable { case system, light, dark
 @MainActor
 final class Preferences: ObservableObject {
     let defaults: UserDefaults
+    @Published var messageSize: Int { didSet { defaults.set(messageSize, forKey: "messageSize") } }
+    var messageScale: CGFloat { [0.9, 1, 1.15, 1.3][messageSize] }
+    var sizeLabels: [String] { chinese ? ["小", "标准", "大", "特大"] : ["Small", "Standard", "Large", "Extra large"] }
     @Published var betaUpdates: Bool { didSet { defaults.set(betaUpdates, forKey: "betaUpdates") } }
     @Published var language: Language { didSet { defaults.set(language.rawValue, forKey: "language") } }
     @Published var appearance: Appearance { didSet { defaults.set(appearance.rawValue, forKey: "appearance") } }
     let installationID: String
     init(defaults: UserDefaults = SkiffStorage.current.defaults) {
         self.defaults = defaults
+        let size = defaults.object(forKey: "messageSize") as? Int ?? 1
+        messageSize = (0...3).contains(size) ? size : 1
         betaUpdates = defaults.bool(forKey: "betaUpdates")
         language = Language(rawValue: defaults.string(forKey: "language") ?? "") ?? .system
         appearance = Appearance(rawValue: defaults.string(forKey: "appearance") ?? "") ?? .system

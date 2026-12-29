@@ -15,6 +15,7 @@ import java.util.UUID
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -221,6 +222,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal var clipboard: AppClipboard = SystemClipboard(application)
     internal val storage = AppStorage.current(application)
     private val settings = storage.settings()
+    var messageSize by mutableIntStateOf(settings.getInt("messageSize", 100))
+        private set
+    fun changeMessageSize(size: Int) {
+        messageSize = size
+        settings.edit().putInt("messageSize", size).apply()
+    }
     private val store = SecureSession(storage)
     var display by mutableStateOf(DisplaySettings(
         runCatching { Language.valueOf(settings.getString("language", "system")!!) }.getOrDefault(Language.system),
@@ -491,7 +498,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (id !in canvases) {
             val state = CanvasSession(draftAccountScope, id, System::currentTimeMillis)
             canvases[id] = CanvasHost(viewModelScope, client, account.user_id, state, { key, hash ->
-                if (canvasWindow?.key == key && canvasWindow?.hash != hash) canvasWindow = null
+                canvasWindow?.takeIf { it.key == key }?.let { window ->
+                    if (window.hash != null && window.hash != hash) canvasWindow = null
+                    else window.hash = hash
+                }
             }) {
                 repository === repo && workspace.canvasEnabled && workspace.account?.user_id == account.user_id &&
                     draftAccountScope == state.account && viewedConversation == id && foreground && toolNetworkAvailable &&

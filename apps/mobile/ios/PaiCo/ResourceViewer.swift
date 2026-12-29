@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -24,92 +25,187 @@ struct PreviewZoom {
     var center = CGPoint(x: 0.5, y: 0.5)
 }
 
-// A scene-local window leaves the transcript, its scroll anchor and composer mounted.
-// Chat attachments use a session-owned cover and preserve uploads on disappearance.
-struct ResourceViewer: UIViewRepresentable {
-    let title: String
-    let preview: ResourcePreview?
-    var hosted: MessageResourceControls? = nil
-    @Binding var zoom: PreviewZoom
-    var file: FilePreview? = nil
-    let close: () -> Void
+struct ResourceRoute: Identifiable {
+    let sessionID: String
+    let card: MessageResource
+    let item: MessageResource.Item
+    let owner: UUID
+    let kind: FilePreview.Kind?
+    var id: String { card.id }
+}
+
+extension MessageResource.Item {
+    var isHTML: Bool { ["html", "htm"].contains((name as NSString).pathExtension.lowercased()) }
+}
+
+// The conversation, not a recycled row, owns this route. Source is a display
+// mode inside the cover; it never replaces the route or the authorized view.
+struct ResourcePage: View {
+    let route: ResourceRoute
+    @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
-    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+    @State var controls = MessageResourceControls()
+    @State var source = false
+    @State private var zoom = PreviewZoom()
 
-    final class Anchor: UIView {
-        var viewer: UIHostingController<AnyView>?
-        private var overlay: UIWindow?
-        private weak var previous: UIWindow?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            hideViewer()
-            guard let window, window.isKeyWindow, let scene = window.windowScene, let viewer else { return }
-            let overlay = UIWindow(windowScene: scene)
-            previous = window
-            overlay.rootViewController = viewer
-            overlay.makeKeyAndVisible()
-            self.overlay = overlay
-        }
-
-        func hideViewer() {
-            guard let overlay else { return }
-            if overlay.isKeyWindow { previous?.makeKey() }
-            overlay.isHidden = true
-            overlay.rootViewController = nil
-            self.overlay = nil
-        }
-    }
-
-    func makeUIView(context: Context) -> Anchor {
-        let anchor = Anchor()
-        anchor.isUserInteractionEnabled = false
-        anchor.viewer = UIHostingController(rootView: content)
-        return anchor
-    }
-
-    func updateUIView(_ view: Anchor, context: Context) {
-        view.viewer?.rootView = content
-    }
-
-    static func dismantleUIView(_ view: Anchor, coordinator: ()) {
-        view.hideViewer()
-        view.viewer = nil
-    }
-
-    private var content: AnyView {
-        if let file {
-            return AnyView(FilePreviewScreen(preview: file, close: close)
-                .id(ObjectIdentifier(file)).environmentObject(p).environment(\.locale, p.locale).preferredColorScheme(scheme))
-        }
-        return AnyView(NavigationStack {
-            Group {
-                switch preview {
-                case nil:
-                    if let hosted { CanvasMount(controls: hosted, overlay: true).padding() }
-                case .image(let image):
-                    ZoomedRaster(image: image, zoom: $zoom)
-                        .accessibilityLabel(title)
-                case .source(let source):
-                    ScrollView {
-                        Text(verbatim: source).font(.callout.monospaced()).textSelection(.enabled)
-                            .foregroundStyle(LinearStyle.ink).frame(maxWidth: .infinity, alignment: .leading).padding()
-                    }
+    var body: some View {
+        Group {
+            if let file = controls.filePreview {
+                FilePreviewScreen(preview: file) { dismiss() }
+                    .onChange(of: file.issue) { _, issue in if let issue { file.stop(issue) } }
+            } else {
+                NavigationStack {
+                    content
+                        .navigationTitle(Text(verbatim: route.item.name))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            if route.item.isHTML {
+                                ToolbarItem(placement: .topBarLeading) { SourceButton(source: $source) }
+                            }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                SkiffSheetButton(.close) { dismiss() }.keyboardShortcut(.cancelAction)
+                            }
+                        }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(LinearStyle.canvas.ignoresSafeArea())
-            .navigationTitle(Text(verbatim: title))
+        }
+        .task {
+            let item = route.item
+            if let kind = route.kind {
+                controls.openFile(item, card: route.card, state: state, sessionID: route.sessionID, owner: route.owner, kind: kind)
+            } else if controls.preview == nil, let host = state.canvasHost, let row = state.chatConversation(route.sessionID)?.messages.first(where: { $0.id == route.id }),
+                      row.canvasCandidate?.version == item.version {
+                if let core = host as? CoreCanvasHost {
+                    core.load(route.id, controls)
+                    await controls.readCanvas?.value
+                } else { controls.surface = host.attach(row) }
+                if !Task.isCancelled && controls.surface == nil { read() }
+            } else if controls.preview == nil { read() }
+        }
+        .onChange(of: source) { _, showing in if showing && controls.preview == nil && controls.work == nil { read() } }
+        .onChange(of: state.isCurrent(route.card, route.sessionID, route.owner), initial: true) { _, valid in
+            if !valid { dismiss() }
+        }
+        .onDisappear {
+            (state.canvasHost as? CoreCanvasHost)?.detach(route.id, controls)
+            controls.stop()
+        }
+    }
+
+    private func read() {
+        controls.read([route.item], card: route.card, state: state, sessionID: route.sessionID, owner: route.owner)
+    }
+
+    @ViewBuilder private var content: some View {
+        if let surface = controls.surface, !source {
+            CanvasMount(surface: surface).id(ObjectIdentifier(surface))
+        } else if let error = controls.errors[route.item.key] {
+            let reason = resourceError(error)
+            ContentUnavailableView(p.text(reason.zh, reason.en), systemImage: "doc.badge.ellipsis")
+        } else if let preview = controls.preview {
+            switch preview {
+            case .source(let text):
+                if route.item.isHTML && !source { StaticPage(html: text) }
+                else { FileSource(text: text) }
+            case .image(let image): ZoomedRaster(image: image, zoom: $zoom)
+            }
+        } else { ProgressView() }
+    }
+}
+
+struct SourceButton: View {
+    @EnvironmentObject private var p: Preferences
+    @Binding var source: Bool
+    var body: some View {
+        Button(source ? p.text("预览", "Preview") : p.text("源码", "Source")) { source.toggle() }
+            .accessibilityIdentifier("resource-source-toggle")
+    }
+}
+
+// Unmarked HTML is a document, never a canvas grant.
+struct StaticPage: UIViewRepresentable {
+    let html: String
+    final class Delegate: NSObject, WKNavigationDelegate {
+        private var initial = true
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            let allow = initial && action.request.url?.absoluteString == "about:blank"
+            initial = false
+            decisionHandler(allow ? .allow : .cancel)
+        }
+    }
+    func makeCoordinator() -> Delegate { Delegate() }
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.allowsContentJavaScript = false
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = context.coordinator
+        view.allowsLinkPreview = false
+        let policy = #"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'"><meta name="viewport" content="width=device-width">"#
+        view.loadHTMLString(policy + html, baseURL: nil)
+        return view
+    }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+}
+
+struct AttachmentPage: View {
+    let item: Attachment
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    @Environment(\.dismiss) private var dismiss
+    @State private var data: Data?
+    @State private var source = false
+    @State private var failed = false
+    private var html: Bool { ["html", "htm"].contains((item.filename as NSString).pathExtension.lowercased()) }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let data {
+                    if data.starts(with: "%PDF-".utf8), let provider = CGDataProvider(data: data as CFData),
+                       let pdf = CGPDFDocument(provider), pdf.numberOfPages > 0 {
+                        ScrollView {
+                            LazyVStack {
+                                ForEach(1...pdf.numberOfPages, id: \.self) { page in
+                                    PDFSheet(page: pdf.page(at: page))
+                                }
+                            }
+                        }
+                    } else if let text = String(data: data, encoding: .utf8), !text.contains("\0") {
+                        if html && !source { StaticPage(html: text) } else { FileSource(text: text) }
+                    } else { Text(p.text("不支持此预览", "Preview unavailable")) }
+                } else if failed { Text(p.text("读取失败", "Could not read file")) }
+                else { ProgressView() }
+            }
+            .navigationTitle(Text(verbatim: item.filename))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(action: close) {
-                        Label(p.text("退出全屏", "Exit full screen"), systemImage: "arrow.down.right.and.arrow.up.left")
-                    }.keyboardShortcut(.cancelAction)
+                if html { ToolbarItem(placement: .topBarLeading) { SourceButton(source: $source) } }
+                ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { dismiss() } }
+                if let data {
+                    ToolbarItem(placement: .bottomBar) { ShareLink(item: data, preview: SharePreview(item.filename)) }
                 }
             }
-            .accessibilityAction(.escape, close)
-        }.environment(\.locale, p.locale).preferredColorScheme(scheme))
+        }
+        .task {
+            do { data = try await state.attachmentData(item) }
+            catch { failed = true }
+        }
+    }
+}
+
+private struct PDFSheet: View {
+    let page: CGPDFPage?
+    @State private var image: CGImage?
+    var body: some View {
+        Group {
+            if let image { Image(decorative: image, scale: 1).resizable().scaledToFit() }
+            else { ProgressView().frame(minHeight: 300) }
+        }
+        .task { image = await FilePage.raster(page) }
+        .onDisappear { image = nil }
     }
 }
 

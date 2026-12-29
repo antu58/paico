@@ -14,6 +14,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -353,8 +355,7 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
     if (attachments.isEmpty()) return
 
     val context = LocalContext.current
-    val coroutine = rememberCoroutineScope()
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         attachments.forEach { attachment ->
             if (attachment.cleared) ClearedFile(model, attachment.filename, attachment.kind == "image")
             else if (attachment.kind == "image" && attachment.mime_type in setOf("image/png", "image/jpeg", "image/webp", "image/gif")) {
@@ -363,7 +364,7 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
                 val viewport = rememberImageViewport(owner, sessionId, attachment.id)
                 Surface(
                     shape = LinearTokens.md, color = linear.canvas, tonalElevation = 0.dp,
-                    modifier = Modifier.widthIn(max = 220.dp).fillMaxWidth().height(152.dp)
+                    modifier = Modifier.size(96.dp)
                         .clickable { selected = true }
                         .semantics { contentDescription = model.t("预览图片 ", "Preview image ") + attachment.filename }
                 ) {
@@ -373,38 +374,57 @@ internal fun MessageAttachments(model: AppModel, sessionId: String, attachments:
                     AttachmentImage(model, sessionId, attachment, Modifier.fillMaxSize(), viewport)
                 }
             } else {
-                var downloading by remember(attachment.id) { mutableStateOf(false) }
-                Surface(
-                    shape = LinearTokens.md, color = linear.canvas, tonalElevation = 0.dp,
-                    modifier = Modifier.widthIn(max = 260.dp).fillMaxWidth().clickable(enabled = !downloading) {
-                        coroutine.launch {
-                            downloading = true
-                            try {
-                                val file = model.downloadAttachment(sessionId, attachment) ?: error("missing attachment")
-                                val uri = FileProvider.getUriForFile(context, context.packageName + attachmentAuthoritySuffix, file)
-                                val mime = attachment.mime_type.substringBefore(';').trim().lowercase().let {
-                                    if (it in setOf("text/html", "application/xhtml+xml", "image/svg+xml")) "application/octet-stream"
-                                    else it.ifBlank { "application/octet-stream" }
-                                }
-                                val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).apply {
+                var selected by remember(sessionId, attachment.id) { mutableStateOf(false) }
+                Row(Modifier.widthIn(max = 260.dp).clickable { selected = true }
+                    .heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FileGlyph()
+                    Text(attachment.filename, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, color = linear.link,
+                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                }
+                if (selected) {
+                    var file by remember { mutableStateOf<File?>(null) }
+                    var failed by remember { mutableStateOf(false) }
+                    LaunchedEffect(attachment) {
+                        try { file = model.downloadAttachment(sessionId, attachment) ?: error("Missing attachment") }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { failed = true }
+                    }
+                    ResourceFullscreen(attachment.filename, model.t("关闭", "Close"), { selected = false }, actions = {
+                        file?.let { local ->
+                            LinearTextButton({
+                                val uri = FileProvider.getUriForFile(context, context.packageName + attachmentAuthoritySuffix, local)
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "application/octet-stream"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     clipData = ClipData.newRawUri(attachment.filename, uri)
                                 }
-                                context.startActivity(Intent.createChooser(intent, model.t("打开文件", "Open file")))
-                            } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { model.showOperationToast("无法下载或打开文件", "Unable to download or open file", error = true) }
-                            finally { downloading = false }
+                                context.startActivity(Intent.createChooser(intent, model.t("共享文件", "Share file")))
+                            }) { Text(model.t("共享", "Share")) }
                         }
-                    }.semantics { contentDescription = model.t("下载并打开 ", "Download and open ") + attachment.filename }
-                ) {
-                    Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (downloading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
-                        else FileGlyph()
-                        Column(Modifier.weight(1f)) {
-                            Text(attachment.filename, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
-                            Text(fileSizeLabel(attachment.size_bytes), Modifier.padding(start = 16.dp, bottom = 14.dp), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
+                    }) {
+                        val local = file
+                        when {
+                            failed -> Text(model.t("读取失败", "Could not read file"))
+                            local == null -> FileLoading()
+                            attachment.filename.endsWith(".pdf", true) -> FilePdf(model, null, { failed = true }, local)
+                            else -> {
+                                val text by produceState<FileText?>(null, local) {
+                                    try {
+                                        value = withContext(Dispatchers.IO) {
+                                            local.inputStream().use { it.readFileText(local.length() > (1 shl 20)) }
+                                        }
+                                    } catch (e: CancellationException) { throw e }
+                                    catch (_: Exception) { failed = true }
+                                }
+                                text?.let {
+                                    val ext = attachment.filename.substringAfterLast('.').lowercase()
+                                    if ('\u0000' in it.text) Text(model.t("不支持此预览", "Preview unavailable"))
+                                    else FileDocument(model, it, ext == "md", ext in setOf("html", "htm") && !it.truncated)
+                                } ?: FileLoading()
+                            }
                         }
-                        FileGlyph(download = true)
                     }
                 }
             }

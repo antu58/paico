@@ -1,8 +1,8 @@
 import {available,enabled,consent} from "../api/health";
 import { useRef, useLayoutEffect, useState } from "react";
-import { ChevronRight, Globe, SunMoon, ShieldCheck } from "lucide-react";
+import { ChevronRight, Globe, SunMoon, ShieldCheck, Type, Info } from "lucide-react";
 import { desktop } from "../desktop";
-import type { Lang, LanguagePreference, Theme } from "../preferences";
+import { sizes, type useMessageSize, type Lang, type LanguagePreference, type Theme } from "../preferences";
 import type { Account } from "../api/models";
 import {HostExtension,type HostExtensions} from "./HostExtensions";
 import { Modal } from "./ui";
@@ -17,6 +17,7 @@ type Props = {
   preview: boolean;
   initialTab?: SettingsTab;
   close: () => void;
+  messageSize?: ReturnType<typeof useMessageSize>;
   language: LanguagePreference;
   setLanguage: (value: LanguagePreference) => void;
   regionBusy?: boolean;
@@ -46,18 +47,36 @@ export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl
   </>;
 }
 
-export function ProfilePreferences({lang, language, setLanguage, regionBusy, theme, setTheme, offline}: Props) {
+export function ProfilePreferences({messageSize, lang, language, setLanguage, regionBusy, theme, setTheme, offline}: Props) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   return <div className="profile-card">
     <label className="profile-item"><Globe/><strong>{t("语言", "Language")}</strong><select aria-label={t("语言", "Language")} value={language} disabled={offline||regionBusy} onChange={e=>setLanguage(e.target.value as LanguagePreference)}>{(["system", "zh", "en"] as const).map(value=><option value={value} key={value}>{languageLabel(value,lang)}</option>)}</select></label>
     <label className="profile-item"><SunMoon/><strong>{t("外观", "Appearance")}</strong><select aria-label={t("外观", "Appearance")} value={theme} onChange={e=>setTheme(e.target.value as Theme)}><option value="system">{t("跟随系统", "System")}</option><option value="light">{t("浅色", "Light")}</option><option value="dark">{t("深色", "Dark")}</option></select></label>
+    {messageSize && <>
+      <label className="profile-item"><Type/><strong>{t("消息列表文字大小","Message text size")}</strong>
+        <select aria-label={t("消息列表文字大小","Message text size")} value={messageSize[0]} onChange={e=>messageSize[1](e.target.value as typeof sizes[number])}>
+          {sizes.map((size,i)=><option key={size} value={size}>{[t("小","Small"),t("标准","Standard"),t("大","Large"),t("特大","Extra large")][i]}</option>)}
+        </select>
+      </label>
+      <div className="message-sample">{t("你好，今天想一起做什么？","Hi, what shall we work on today?")}</div>
+    </>}
   </div>;
 }
 
-export function ProfileAbout({lang}: Pick<Props, "lang">) {
+export function ProfileAbout({lang,initialTab}: Pick<Props, "lang"|"initialTab">) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [privacy, setPrivacy] = useState(false);
+  const [about, setAbout] = useState(initialTab==="updates");
+  const name=t("派派协作","PaiCo");
   return <div className="profile-card">
+    <button className="profile-item" onClick={()=>setAbout(true)}><Info/><strong>{name}</strong><ChevronRight size={16}/></button>
+    {about&&<Modal className="settings-dialog about-dialog" title={name} close={()=>setAbout(false)} closeLabel={t("关闭","Close")}>
+      <div className="settings-content profile-canvas">
+        <div className="about-intro"><img width="64" height="64" alt="" src={import.meta.env.BASE_URL+"apple-touch-icon.png"}/>
+          {t("和多位派派一起分工、交接，随时查看进展。","Work with your Pais to share tasks, hand off work and follow progress.")}</div>
+        <Updates zh={lang==="zh"}/>
+      </div>
+    </Modal>}
     <button className="profile-item settings-policy-row" onClick={()=>setPrivacy(true)}><ShieldCheck/><strong>{t("隐私政策", "Privacy Policy")}</strong><ChevronRight size={16}/></button>
     {privacy && <PrivacyPolicy lang={lang} close={()=>setPrivacy(false)}/>}
   </div>;
@@ -73,6 +92,7 @@ export function SettingsDialog(props: Props) {
   },[initialTab]);
   return <Modal className="settings-dialog" title={t("设置", "Settings")} close={close} closeLabel={t("关闭", "Close")}>
     <div className="settings-content profile-canvas" ref={content}>
+      <h2 className="profile-label">{t("偏好设置","Preferences")}</h2>
       <ProfilePreferences {...props}/>
       {(desktop?.isDesktop || preview) && <div data-settings="device">
         <PreventSleepSetting lang={lang} preview={preview} minimal />
@@ -81,8 +101,8 @@ export function SettingsDialog(props: Props) {
           <ReceiveDirectorySetting lang={lang} preview={preview}/>
         </section>}
       </div>}
-      <div data-settings="updates"><Updates zh={lang === "zh"}/></div>
-      <div data-settings="about"><ProfileAbout lang={lang}/></div>
+      <h2 className="profile-label">{t("关于","About")}</h2>
+      <div data-settings="about"><ProfileAbout lang={lang} initialTab={initialTab}/></div>
     </div>
   </Modal>;
 }
