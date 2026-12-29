@@ -11,7 +11,8 @@
 - [实拍复核] `tests/auth/ui/settings-polish-browser.audit.cjs` 与 `tests/auth/ui/desktop-power-save-browser.audit.cjs` 核对设置页深浅双语布局、桌面托盘和防休眠状态同步。
 - [自动] `tests/auth/e2e/keychain-mac.audit.cjs` 验证 macOS Electron 凭据读写走独立测试用户目录且不污染日常 Keychain。
 - [自动] `tests/auth/e2e/keychain-bundle-id-mac.audit.cjs` 验证 `com.paico.app` Bundle ID 与 Keychain 服务名绑定一致。
-- [自动] `apps/web/src/components/AccountCenter.test.tsx` 验证联系方式折叠展开、旧方式校验、长值单行省略与无障碍读屏标签。
+- [自动] `apps/web/src/components/AccountCenter.test.tsx` 验证联系方式折叠展开、旧方式校验、长值单行省略与无障碍读屏标签，以及创建个人访问令牌后仅复制原值、提示不带令牌。
+- [实拍复核] `apps/web/src/components/AccountCenter.audit.cjs`：用 WebKit 和 Chrome 深浅主题创建预览令牌并复制。`Copied` 须在顶部居中、单行紧凑，不得拉伸或盖住弹窗，超时消失后令牌仍可见。
 - [自动] `apps/desktop/test/app-updater.test.cjs` 与 `apps/desktop/test/native-updates.test.cjs` 验证检查不自动下载、旧 `auto_update` 读回 false、坏包拒绝与确认安装。
 - [人工必核] 使用真实旧签名桌面包在干净环境验证匿名冷启、断网、强更提示、坏包拒绝与菜单检查兜底，升级后旧本地数据可读。
 

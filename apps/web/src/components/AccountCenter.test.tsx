@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach,beforeEach,describe,expect,it,vi } from "vitest";
 import { AccountCenter } from "./AccountCenter";
+import { ToastProvider } from "./Toast";
 import { AuthRequestError } from "../api/auth";
 import { confirmation, type AccountRequest, type AccountProfile, type PersonalToken } from "../api/account";
 
@@ -71,7 +72,7 @@ describe("embedded account center",()=>{
       if(path==="/api/reauth"){expect(body).toEqual({verification_code:"123456"});recent=true;return {};}
       throw Error("Unexpected "+path);
     });
-    await act(async()=>root.render(<AccountCenter signOut={async()=>true} account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request as AccountRequest}/>));
+    await act(async()=>root.render(<ToastProvider lang="en"><AccountCenter signOut={async()=>true} account={user} preview={false} lang="en" close={()=>{}} deleted={async()=>{}} request={request as AccountRequest}/></ToastProvider>));
     await click("+ Create");
     await fill(top().querySelector("input")!,"CLI");
     await act(async()=>top().querySelector("form")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true})));
@@ -79,6 +80,11 @@ describe("embedded account center",()=>{
     await fill(top().querySelector("input")!,"123456");
     await click("Verify and continue");
     expect(top().textContent).toContain("one-time-preview");
+    const writeText=vi.fn();
+    vi.stubGlobal("navigator",{clipboard:{writeText}});
+    await click("Copy");
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("one-time-preview");
+    expect(top().querySelector(".toast[data-passive] [role=status]")?.textContent).toBe("Copied");
     await click("Done");
     expect(top().textContent).not.toContain("one-time-preview");
     expect(top().textContent).toContain("CLI");
