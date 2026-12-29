@@ -469,7 +469,7 @@ case "$1 $2" in
  printf "%s" "$HTTPS_PROXY"
  echo signed-in > "$HOME/session";;
  "login status") test -f "$HOME/session" && echo "Logged in" || echo "Not logged in";;
- "exec "*) echo '{"type":"item.completed","item":{"type":"agent_message","text":"managed result"}}';;
+ "exec "*) echo '{"type":"item.completed","item":{"type":"agent_message","text":"managed result"}}'; echo '{"type":"turn.completed"}';;
  *) exit 8;;
 esac
 `, 0700)

@@ -27,14 +27,15 @@ func releaseOrderSession(ctx context.Context, t *sql.Tx, user, session string) b
 func syncWorker(ctx context.Context, t *sql.Tx, user, worker string) {
 	var session, status, task string
 	must(t.QueryRowContext(ctx, `SELECT coalesce(session_id,''),status,coalesce(task_id,'') FROM workers WHERE user_id=$1 AND id=$2`, user, worker).Scan(&session, &status, &task))
-	syncWorkerActivity(ctx, t, user, worker, session, status, task)
+	syncWorkerActivity(ctx, t, user, worker, session, status, task, false)
 }
 
 // A callback creates a pending receipt in the same transaction; only a
 // terminal execution without a remaining activity can settle its own task.
-func syncWorkerActivity(ctx context.Context, t *sql.Tx, user, worker, session, status, task string) {
+func syncWorkerActivity(ctx context.Context, t *sql.Tx, user, worker, session, status, task string, reportUnavailable bool) {
 	terminal := status == "succeeded" || status == "failed" || status == "canceled"
 	if terminal {
+		logWorkerTerminal(ctx, t, user, worker, status, reportUnavailable)
 		if session != "" && status != "canceled" {
 			placeDeviceReceipt(ctx, t, user, worker, session)
 		}

@@ -8,10 +8,24 @@ import (
 	"os/exec"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Electron creates the private runner group with detached:true.
 func ownDesktopTree() error { return nil }
+
+func workerSignal(state *os.ProcessState) string {
+	if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return unix.SignalName(status.Signal())
+	}
+	return ""
+}
+
+func inheritWorkerLock(cmd *exec.Cmd, lock *os.File) error {
+	cmd.ExtraFiles = append(cmd.ExtraFiles, lock)
+	return nil
+}
 
 func configureProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

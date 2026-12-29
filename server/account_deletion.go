@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/server/eventrouter"
 	"github.com/nats-io/nats.go"
 )
@@ -65,13 +64,7 @@ func (a *app) consumeIdentityEvent(ctx context.Context, msg *nats.Msg) (err erro
 		exec(ctx, t, `UPDATE admissions SET status='revoked',revoked_at=now() WHERE user_id=$1 AND status IN ('active','pending')`, user)
 		// Clearing connection_id intentionally fences the ordinary disconnect
 		// handler. Terminate even durable or waiting jobs before doing so.
-		var jobs []struct{ ID, Node, Path, Session, Decision string }
-		must(json.Unmarshal(many(ctx, t, `SELECT id,node_id AS node,local_path AS path,coalesce(session_id,'') AS session,coalesce(pending_question_id,'') AS decision
-            FROM workers WHERE user_id=$1 AND status IN `+collaborationActive+` FOR UPDATE`, user), &jobs))
-		for _, row := range jobs {
-			job := workerJob{Job: protocol.Job{ID: row.ID, NodeID: row.Node, Path: row.Path, UserID: user}}
-			cancelWorkerTx(ctx, t, job, row.Session, firstConfigured(row.Decision, id()))
-		}
+		cancelWorkers(ctx, t, user, "device_revoked", "true")
 		exec(ctx, t, `UPDATE node_agents SET ready=false WHERE user_id=$1 AND ready`, user)
 		exec(ctx, t, `UPDATE bot_sessions SET status='idle',active_turn_id=NULL,active_turn_expires_at=NULL WHERE user_id=$1 AND active_turn_id IS NOT NULL`, user)
 		exec(ctx, t, `DELETE FROM pending_outputs WHERE user_id=$1`, user)

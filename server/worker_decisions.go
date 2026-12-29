@@ -15,7 +15,7 @@ import (
 
 // Only the node currently assigned to a running worker can suspend it. The
 // question, card and worker transition share one transaction and one ID.
-func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker, attempt string, question *protocol.WorkerQuestionPayload, refs ...string) bool {
+func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker, attempt string, legacy bool, question *protocol.WorkerQuestionPayload, refs ...string) bool {
 	if question == nil || !validID.MatchString(worker) {
 		return false
 	}
@@ -47,7 +47,7 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 	terminal := false
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
-		if !currentWorkerAttempt(ctx, t, user, node, generation, worker, attempt, true) {
+		if !currentWorkerAttempt(ctx, t, user, node, generation, worker, attempt, legacy) {
 			return
 		}
 		var session, turn sql.NullString
@@ -137,21 +137,23 @@ func (a *app) workerQuestion(ctx context.Context, user, node, generation, worker
 	return stored
 }
 
-// A live RPC cannot be resumed on another connection. Retire its card and
-// return the job to the normal interrupted-worker recovery in the same tx.
+// A live permission RPC cannot be resumed or replayed on another connection.
 func cancelLivePermissions(ctx context.Context, t *sql.Tx, user, node string) {
-	var live []struct{ User, Session, Activity, Worker string }
-	must(json.Unmarshal(many(ctx, t, `SELECT w.user_id AS "User",w.session_id AS "Session",d.id AS "Activity",w.id AS "Worker"
+	var live []struct{ User, Session, Activity, Worker, Node string }
+	must(json.Unmarshal(many(ctx, t, `SELECT w.user_id AS "User",w.session_id AS "Session",d.id AS "Activity",w.id AS "Worker",w.node_id AS "Node"
 	FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
 	WHERE w.status='waiting_user' AND d.payload_json#>>'{card,worker_decision,live_request}' IS NOT NULL AND ($1='' OR (w.user_id=$1 AND w.node_id=$2)) FOR UPDATE OF w,d`, user, node), &live))
 	for _, v := range live {
 		settleDecision(ctx, t, v.User, v.Session, v.Activity, "canceled", nil)
-		changed(ctx, t, "UPDATE workers SET status='running',pending_question_id=NULL WHERE user_id=$1 AND id=$2", v.User, v.Worker)
+		f := protocol.ExecutionFailure("approval_unavailable", 0, userLanguage(ctx, t, v.User) == region.English).WithDiagnostics(protocol.WorkerDiagnostics{Stage: "cancel"})
+		changed(ctx, t, "UPDATE workers SET status='failed',pending_question_id=NULL,log_summary=$3,failure=$4,updated_at=now() WHERE user_id=$1 AND id=$2", v.User, v.Worker, f.Reason, string(mustJSON(f)))
+		syncWorker(ctx, t, v.User, v.Worker)
+		storeWorkerCommand(ctx, t, workerJob{Job: protocol.Job{ID: v.Worker, NodeID: v.Node, UserID: v.User}}, protocol.WorkerCancel, id(), nil)
 	}
 }
 
 // Normally the adapter reports timeout itself. If that frame is lost but
-// heartbeats continue, retire the exact request and stop only its worker.
+// heartbeats continue, retire the exact request and stop its task generation.
 func (a *app) expireWorkerPermissions(ctx context.Context) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -177,10 +179,11 @@ func (a *app) expireWorkerPermissions(ctx context.Context) {
 			}
 			must(err)
 			settleDecision(ctx, t, d.User, session, d.Activity, "expired", nil)
-			failure := protocol.ExecutionFailure("approval_expired", 0, userLanguage(ctx, t, d.User) == region.English)
+			failure := protocol.ExecutionFailure("approval_expired", 0, userLanguage(ctx, t, d.User) == region.English).WithDiagnostics(protocol.WorkerDiagnostics{Stage: "cancel"})
 			changed(ctx, t, `UPDATE workers SET status='failed',pending_question_id=NULL,failure=$3,log_summary=$4,
                 updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, d.User, j.ID, string(mustJSON(failure)), failure.Reason)
 			syncWorker(ctx, t, d.User, j.ID)
+			a.stopWorkers(ctx, t, d.User, "upstream_timeout", sameWorkerTask, j.ID)
 			storeWorkerCommand(ctx, t, j, protocol.WorkerCancel, question, nil)
 			onTransactionCommit(t, func() { a.workerCanceled(ctx, j.UserID, j.NodeID) })
 		})
@@ -315,8 +318,7 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 	settleDecision(ctx, t, p.UserID, session, activity, cardStatus, answer)
 	decision := workerDecision{WorkerDecisionPayload: protocol.WorkerDecisionPayload{QuestionID: qid, OptionID: chosen.ID, OptionLabel: chosen.Label, CustomInput: note}, QuestionTitle: q.Title, QuestionSummary: q.Summary}
 	if cancel {
-		cancelWorkerTx(ctx, t, job, session, qid)
-		onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
+		a.stopWorkers(ctx, t, p.UserID, "execution_canceled", sameWorkerTask, worker)
 		return "canceled", ""
 	}
 	if q.Kind == "permission" {
@@ -347,7 +349,7 @@ func (a *app) blockLegacyResume(ctx context.Context, t *sql.Tx, job workerJob, s
 	if !exists(ctx, t, `SELECT FROM task_events WHERE user_id=$1 AND activity_id=$2 AND event_type='review.requested'`, job.UserID, job.ID) {
 		return ""
 	}
-	reason := stopWorkerTx(ctx, t, job, session, qid, "旧版只审工作已停止，请重新发起。", "This legacy review-only job was stopped. Start a new request.")
+	reason := stopWorkerTx(ctx, t, job, session, qid, "execution_canceled", "旧版只审工作已停止，请重新发起。", "This legacy review-only job was stopped. Start a new request.")
 	onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), job.UserID, job.NodeID) })
 	return reason
 }
@@ -401,11 +403,14 @@ func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decisi
 // Both entry points commit terminal state, card updates and the outbox command
 // before sending anything to the node.
 func cancelWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisionID string) {
-	stopWorkerTx(ctx, t, job, session, decisionID, "用户取消任务", "Task canceled by user")
+	stopWorkerTx(ctx, t, job, session, decisionID, "execution_canceled", "用户取消任务", "Task canceled by user")
 }
-func stopWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisionID, zh, en string) string {
+func stopWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisionID, code, zh, en string) string {
 	lang := userLanguage(ctx, t, job.UserID)
-	reason := localized(lang, zh, en)
+	f := protocol.ExecutionFailure(code, 0, lang == region.English).WithDiagnostics(protocol.WorkerDiagnostics{Stage: "cancel"})
+	if zh != "" {
+		f.Reason = localized(lang, zh, en)
+	}
 	if session != "" {
 		var activity string
 		err := t.QueryRowContext(ctx, `SELECT d.id FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
@@ -416,10 +421,10 @@ func stopWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisi
 		}
 	}
 	changed(ctx, t, `UPDATE workers SET status='canceled',pending_question_id=NULL,log_summary=$3,failure=$4,updated_at=now()
-        WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID, reason, workerFailureJSON("execution_canceled", reason, lang))
+        WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID, f.Reason, string(mustJSON(f)))
 	syncWorker(ctx, t, job.UserID, job.ID)
 	storeWorkerCommand(ctx, t, job, protocol.WorkerCancel, decisionID, nil)
-	return reason
+	return f.Reason
 }
 
 func (a *app) cancelWorker(w http.ResponseWriter, r *http.Request) {
@@ -484,12 +489,14 @@ func (a *app) controlMemberWorker(ctx context.Context, p actor, worker string, c
 		}
 		require(owner == p.Subject, 403, "device owner mismatch")
 		if guidance == "" {
-			cancelWorkerTx(ctx, t, job, session, firstConfigured(question, id()))
-			result["status"] = "canceled"
-			if call != nil {
+			if call == nil {
+				a.stopWorkers(ctx, t, p.UserID, "execution_canceled", sameWorkerTask, worker)
+			} else {
+				cancelWorkerTx(ctx, t, job, session, firstConfigured(question, id()))
+				onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
 				result["accepted"] = true
 			}
-			onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
+			result["status"] = "canceled"
 			return
 		}
 		requireDeviceWork(ctx, t, p.UserID, job.NodeID)

@@ -506,8 +506,9 @@ func TestBotCollaborationFollowUpFencesEarlierReplies(t *testing.T) {
 	d.saveOutcome(second, chatModelReply{}, context.DeadlineExceeded)
 	d.saveOutcome(j, chatModelReply{Text: "late"}, nil)
 	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done' AND result_summary='first'", key)
-	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='running' AND parent_id=$2", worker, second.ID)
-	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='running' AND result_summary=''", second.ID)
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='canceled' AND parent_id=$2", worker, second.ID)
+	f.fact("SELECT FROM workers WHERE id=$1 AND status='canceled'", worker)
+	f.fact("SELECT FROM task_cards WHERE id=$1 AND status='failed' AND result_summary<>''", second.ID)
 }
 
 func TestBotCollaborationSummaryRedaction(t *testing.T) {

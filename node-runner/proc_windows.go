@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -34,6 +35,17 @@ func ownDesktopTree() error {
 }
 
 func reapDesktopTree(int) error { return syscall.EINVAL } // Contained by the Job instead.
+
+func workerSignal(*os.ProcessState) string { return "" }
+
+func inheritWorkerLock(cmd *exec.Cmd, lock *os.File) error {
+	h := windows.Handle(lock.Fd())
+	if err := windows.SetHandleInformation(h, windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT); err != nil {
+		return err
+	}
+	cmd.SysProcAttr.AdditionalInheritedHandles = []syscall.Handle{syscall.Handle(h)}
+	return nil
+}
 
 func configureProcess(cmd *exec.Cmd) {
 	host.HideWindow(cmd)

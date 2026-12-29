@@ -37,6 +37,8 @@ type workerSummary struct {
 	blockedReason      string
 	blocked            *protocol.WorkerFailure
 	failed             bool
+	terminalSeen       bool
+	parseFailed        bool
 	exitCode           int
 	question           *protocol.WorkerQuestionPayload
 	secrets            []string
@@ -266,6 +268,7 @@ func (s *workerSummary) Write(p []byte) (int, error) {
 func (s *workerSummary) flush() {
 	if s.largeLine != nil {
 		if err := s.largeEvent(); err != nil {
+			s.parseFailed = true
 			s.report.reset()
 			// An unreadable event is not proof of a final answer. Never
 			// upgrade noise or a previous candidate into a successful result.
@@ -277,6 +280,7 @@ func (s *workerSummary) flush() {
 		s.event(s.line)
 	}
 	if s.dropping {
+		s.parseFailed = true
 		s.live.event("status", "执行器产生较长输出（已省略）", "")
 		s.summary = ""
 		s.question = nil
@@ -331,6 +335,7 @@ func (s *workerSummary) managedEvent(line []byte) {
 		}
 	}
 	if json.Unmarshal(line, &row) != nil {
+		s.parseFailed = true
 		return
 	}
 	if s.engine == "pi-agent" {
@@ -346,8 +351,10 @@ func (s *workerSummary) managedEvent(line []byte) {
 			s.set("")
 			switch row.Message.StopReason {
 			case "error", "aborted":
+				s.terminalSeen = true
 				s.failed = true
 			case "stop":
+				s.terminalSeen = true
 				s.refreshSecrets()
 				var text strings.Builder
 				for _, part := range row.Message.Content {
@@ -373,10 +380,12 @@ func (s *workerSummary) managedEvent(line []byte) {
 	case "step_finish":
 		s.usage.read(s.engine, row.Part.Tokens)
 		if row.Part.Reason == "stop" {
+			s.terminalSeen = true
 			s.refreshSecrets()
 			s.finishCandidate()
 		}
 	case "error":
+		s.terminalSeen = true
 		s.failed = true
 	}
 }
@@ -388,6 +397,16 @@ func (s *workerSummary) finishCandidate() {
 		s.set(s.geminiText.buf.String())
 	}
 	s.geminiText.reset()
+}
+
+func (s *workerSummary) parseCode() string {
+	if s.parseFailed {
+		return "parse_failed"
+	}
+	if !s.terminalSeen {
+		return "no_terminal_frame"
+	}
+	return "empty_result"
 }
 
 func (s *workerSummary) event(line []byte) {
@@ -408,6 +427,7 @@ func (s *workerSummary) event(line []byte) {
 			Delta                       bool
 		}
 		if json.Unmarshal(line, &e) != nil {
+			s.parseFailed = true
 			return
 		}
 		switch e.Type {
@@ -427,6 +447,7 @@ func (s *workerSummary) event(line []byte) {
 		case "error":
 			s.failureDiagnostic = string(line)
 		case "result":
+			s.terminalSeen = true
 			s.usage.read(s.engine, e.Stats)
 			s.failed = e.Status != "success"
 			if s.failed && s.failureDiagnostic == "" {
@@ -482,6 +503,7 @@ func (s *workerSummary) event(line []byte) {
 	}
 	// A tool result is an object while Claude's terminal result is text.
 	if json.Unmarshal(line, &event) != nil {
+		s.parseFailed = true
 		if s.engine == "qwen" {
 			return
 		}
@@ -491,6 +513,17 @@ func (s *workerSummary) event(line []byte) {
 		}
 		s.observeText(line)
 		return
+	}
+	if s.engine == "codex" {
+		// Only the current turn can certify a candidate assistant message.
+		switch event.Type {
+		case "turn.started", "item.started", "item.completed", "item.failed":
+			s.terminalSeen = false
+		case "turn.completed", "turn.failed":
+			s.terminalSeen = true
+		}
+	} else if event.Type == "result" || event.Type == protocol.WorkerResult {
+		s.terminalSeen = true
 	}
 	switch {
 	case (s.engine == "claude" || s.engine == "qwen") && event.Type == "assistant":
@@ -719,10 +752,12 @@ func (s *workerSummary) agyEvent(line []byte) {
 		}
 	}
 	if json.Unmarshal(line, &event) != nil {
+		s.parseFailed = true
 		s.observeText(line)
 		return
 	}
 	if event.Event == "result" {
+		s.terminalSeen = true
 		s.usage.read(s.engine, event.Result.Usage)
 	}
 	if event.Event == "result" {

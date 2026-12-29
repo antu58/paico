@@ -20,14 +20,16 @@ type queuedWorker struct {
 	job         protocol.Job
 	decisionKey string
 	commandID   string
+	deadline    time.Time
 }
 
-// One scheduler per authenticated connection; queued IDs remain in the
-// authoritative heartbeat set until pressure falls or they are canceled.
+// A negotiated scheduler survives transport changes for one authenticated node.
 type workerQueue struct {
 	sample      host.LoadSample
 	threshold   int
 	probing     bool
+	resample    bool
+	offline     *time.Timer
 	telemetry   *nodeTelemetry
 	mu          sync.Mutex
 	ctx         context.Context
@@ -60,6 +62,9 @@ func (s *workerSteps) begin(ctx context.Context, j *protocol.Job) (context.Conte
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if s.pending != nil {
+		if ctx.Err() != nil || q.canceled[j.ID] || q.offline != nil {
+			return nil, context.Canceled
+		}
 		if err := q.ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -97,10 +102,19 @@ func (q *workerQueue) receipt(id, key string) string {
 func (q *workerQueue) submitDispatch(j protocol.Job, decisionKey string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.submitLocked(j, decisionKey, "")
+	// A completed cancel may have aged out of memory or predate this process.
+	state, err := loadCommandState(q.config, j.ID)
+	if err != nil {
+		_ = q.conn.CloseWorkerConnection()
+		return
+	}
+	if state.Canceled {
+		return
+	}
+	q.submitLocked(j, decisionKey, "", time.Now())
 	q.startLocked()
 }
-func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string) {
+func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string, accepted time.Time) {
 	if q.ctx.Err() != nil || q.canceled[j.ID] || q.running[j.ID] != nil || q.reconciling[j.ID].Job != nil {
 		return
 	}
@@ -111,20 +125,20 @@ func (q *workerQueue) submitLocked(j protocol.Job, decisionKey, commandID string
 	}
 	if !q.conn.ReserveWorker(j) {
 		if commandID != "" && q.updateCommandOutcome(j.ID, commandID, "handled", q.conn.TakeUnsent(j.ID)) != nil {
-			_ = q.conn.Close()
+			_ = q.conn.CloseWorkerConnection()
 		}
 		return
 	}
-	q.pending = append(q.pending, queuedWorker{job: j, decisionKey: decisionKey, commandID: commandID})
+	q.pending = append(q.pending, queuedWorker{job: j, decisionKey: decisionKey, commandID: commandID, deadline: accepted.Add(host.WorkerQueueTimeout)})
 	q.conn.liveProgress.enqueue(j.ID, j.Engine, len(q.pending))
 }
 
 func (q *workerQueue) startLocked() {
-	if len(q.pending) == 0 || q.probing || q.ctx.Err() != nil {
+	if len(q.pending) == 0 || q.probing || q.ctx.Err() != nil || q.offline != nil {
 		return
 	}
 	if q.sample == nil {
-		q.launchLocked()
+		q.launchLocked(true)
 		return
 	}
 	q.probing = true
@@ -132,26 +146,40 @@ func (q *workerQueue) startLocked() {
 		q.sample.Wait(q.ctx, q.threshold, func(ready bool) bool {
 			q.mu.Lock()
 			defer q.mu.Unlock()
-			if !ready && len(q.pending) > 0 {
-				return false
+			if q.offline == nil && !q.resample && q.ctx.Err() == nil {
+				q.launchLocked(ready)
 			}
-			q.probing = false
-			q.launchLocked()
-			return true
+			q.resample = false
+			q.probing = len(q.pending) > 0 && q.offline == nil && q.ctx.Err() == nil
+			return !q.probing
 		})
 	})
 }
 
-func (q *workerQueue) launchLocked() {
+func (q *workerQueue) launchLocked(ready bool) {
 	for q.ctx.Err() == nil && len(q.pending) > 0 {
+		expired := !time.Now().Before(q.pending[0].deadline)
+		if !ready && !expired {
+			return
+		}
 		next := q.pending[0]
 		q.pending[0] = queuedWorker{}
 		q.pending = q.pending[1:]
 		j := next.job
+		if expired {
+			q.conn.liveProgress.remove(j.ID)
+			q.conn.QueueTimeout(j)
+			if next.commandID != "" && q.updateCommandOutcome(j.ID, next.commandID, "handled", q.conn.TakeUnsent(j.ID)) != nil {
+				q.conn.CloseWorkerConnection()
+			}
+			q.cleanup(j.ID)
+			q.conn.liveProgress.queuePositions(q.pending)
+			continue
+		}
 		if next.commandID != "" {
 			if err := q.updateCommand(j.ID, next.commandID, "started"); err != nil {
 				q.pending = append([]queuedWorker{next}, q.pending...)
-				_ = q.conn.Close()
+				_ = q.conn.CloseWorkerConnection()
 				return
 			}
 		}
@@ -170,6 +198,9 @@ func (q *workerQueue) launchLocked() {
 				delete(q.running, j.ID)
 				delete(q.runningJobs, j.ID)
 				q.conn.liveProgress.remove(j.ID)
+				if q.updateCommandOutcome(j.ID, next.commandID, "handled", q.conn.TakeUnsent(j.ID)) != nil {
+					q.conn.CloseWorkerConnection()
+				}
 				return
 			}
 		}
@@ -197,7 +228,7 @@ func (q *workerQueue) launchLocked() {
 					if err := writePrivateFile(q.config.StateDir, q.receipt(j.ID, next.decisionKey), []byte("handled")); err != nil {
 						// A local I/O failure cannot safely promise replay
 						// deduplication. Stop this connection.
-						_ = q.conn.Close()
+						_ = q.conn.CloseWorkerConnection()
 					}
 				}
 				if question != nil {
@@ -212,7 +243,7 @@ func (q *workerQueue) launchLocked() {
 					frame = &protocol.Message{Type: protocol.WorkerQuestion, WorkerID: j.ID, DecisionID: next.decisionKey, Question: question, SessionRef: question.SessionRef}
 				}
 				if err := q.updateCommandOutcome(j.ID, next.commandID, "handled", frame); err != nil {
-					_ = q.conn.Close()
+					_ = q.conn.CloseWorkerConnection()
 				}
 			}
 			delete(q.running, j.ID)
@@ -220,11 +251,15 @@ func (q *workerQueue) launchLocked() {
 			delete(q.steps, j.ID)
 			// A steer accepted after the last step check still owns a fresh
 			// execution. Only submit it once the previous reservation is gone.
-			if pending := steps.pending; pending != nil {
-				q.submitLocked(pending.job, pending.decisionKey, pending.commandID)
+			if pending := steps.pending; pending != nil && !q.canceled[j.ID] {
+				q.submitLocked(pending.job, pending.decisionKey, pending.commandID, pending.deadline.Add(-host.WorkerQueueTimeout))
 			}
+			delete(q.canceled, j.ID)
 			q.startLocked()
 		})
+		if q.sample != nil {
+			return
+		}
 	}
 }
 
@@ -237,7 +272,10 @@ func (q *workerQueue) cleanup(id string) {
 }
 
 func (q *workerQueue) cancelLocked(id string, job *protocol.Job) {
-	q.canceled[id] = true
+	if stop := q.running[id]; stop != nil {
+		q.canceled[id] = true
+		stop(nil)
+	}
 	q.conn.liveProgress.remove(id)
 	delete(q.reconciling, id)
 	q.conn.CancelWorker(id)
@@ -248,13 +286,11 @@ func (q *workerQueue) cancelLocked(id string, job *protocol.Job) {
 			break
 		}
 	}
-	if stop := q.running[id]; stop != nil {
-		stop(nil)
+	if q.running[id] != nil {
 		return // Release private state only after process exit.
 	}
 	q.conn.Untrack(id)
 	q.cleanup(id)
-	q.completeCancel(id)
 }
 
 // Accept the command durably before emitting its ACK. Replay of an accepted
@@ -265,6 +301,10 @@ func (q *workerQueue) accept(m protocol.Message) error {
 	defer q.mu.Unlock()
 	if q.ctx.Err() != nil {
 		return q.ctx.Err()
+	}
+	// A storage fault must withhold the ACK, never the stop signal.
+	if m.Type == protocol.WorkerCancel && validID.MatchString(m.WorkerID) {
+		q.cancelLocked(m.WorkerID, m.Job)
 	}
 	decision := m.DecisionID
 	if decision == "" && m.Decision != nil {
@@ -278,7 +318,7 @@ func (q *workerQueue) accept(m protocol.Message) error {
 		if m.CommandID == "" && m.DecisionID == "" {
 			return nil
 		}
-		return q.conn.Send(protocol.Message{Type: protocol.WorkerCommandAck, WorkerID: m.WorkerID, CommandID: m.CommandID, DecisionID: m.DecisionID})
+		return q.conn.SendWorker(protocol.Message{Type: protocol.WorkerCommandAck, WorkerID: m.WorkerID, CommandID: m.CommandID, DecisionID: m.DecisionID})
 	}
 	for _, r := range state.Records {
 		if m.CommandID != "" && r.CommandID == m.CommandID {
@@ -321,15 +361,10 @@ func (q *workerQueue) accept(m protocol.Message) error {
 		return ack()
 	}
 	steer := m.Type == protocol.WorkerResume && m.Decision != nil && m.Decision.Guidance != ""
-	if m.Type == protocol.WorkerResume && !steer {
-		if q.running[m.WorkerID] != nil || q.reconciling[m.WorkerID].Job != nil {
-			return errors.New("worker already executing")
-		}
-		for _, p := range q.pending {
-			if p.job.ID == m.WorkerID {
-				return errors.New("worker already queued")
-			}
-		}
+	queued := slices.IndexFunc(q.pending, func(p queuedWorker) bool { return p.job.ID == m.WorkerID })
+	existing := q.running[m.WorkerID] != nil || q.reconciling[m.WorkerID].Job != nil || queued >= 0
+	if m.Type == protocol.WorkerResume && !steer && existing {
+		return errors.New("worker already executing or queued")
 	}
 	key := m.CommandID
 	if key == "" {
@@ -339,6 +374,13 @@ func (q *workerQueue) accept(m protocol.Message) error {
 	if m.Type == protocol.WorkerCancel {
 		state.Canceled = true
 		record.Job = nil
+		if q.running[m.WorkerID] == nil {
+			record.Status = "handled"
+		}
+	} else if queued >= 0 {
+		record.AcceptedAt = q.pending[queued].deadline.Add(-host.WorkerQueueTimeout).UnixNano()
+	} else if prior := q.reconciling[m.WorkerID]; prior.Job != nil {
+		record.AcceptedAt = prior.AcceptedAt
 	}
 	if m.Type == protocol.WorkerCancel || steer {
 		for i := range state.Records {
@@ -353,34 +395,44 @@ func (q *workerQueue) accept(m protocol.Message) error {
 			}
 		}
 	}
+	fresh := m.Type == protocol.WorkerResume && !existing
+	if fresh && !q.conn.TrackAttempt(m.WorkerID, decision) {
+		return nil
+	}
 	state.Records = append(state.Records, record)
 	if err = saveCommandState(q.config, m.WorkerID, state); err != nil {
+		if fresh {
+			q.conn.Untrack(m.WorkerID)
+		}
 		return err
 	}
 	if m.Type == protocol.WorkerCancel {
-		q.cancelLocked(m.WorkerID, m.Job)
-	} else if steer {
-		next := queuedWorker{job: *m.Job, decisionKey: decision, commandID: key}
+		return ack()
+	}
+	if steer {
+		if !fresh {
+			q.conn.TrackAttempt(m.WorkerID, decision)
+		}
+		next := queuedWorker{job: *m.Job, decisionKey: decision, commandID: key, deadline: time.Unix(0, record.AcceptedAt).Add(host.WorkerQueueTimeout)}
 		if s := q.steps[m.WorkerID]; s != nil {
 			s.pending = &next
 			if s.interrupt != nil {
 				s.interrupt()
 			}
-		} else if i := slices.IndexFunc(q.pending, func(p queuedWorker) bool { return p.job.ID == m.WorkerID }); i >= 0 {
-			q.pending[i] = next
+		} else if queued >= 0 {
+			q.pending[queued] = next
 		} else {
 			// A result, cancellation or reconnect may already have overtaken this frame.
 			if q.reconciling == nil {
 				q.reconciling = map[string]workerCommandRecord{}
 			}
 			q.reconciling[m.WorkerID] = record
-			q.conn.Track(m.WorkerID)
-			if err = q.conn.Send(protocol.Message{Type: protocol.WorkerReconcile, Reconcile: []protocol.WorkerReconcileItem{{WorkerID: m.WorkerID, CommandID: key, DecisionID: decision, Status: "accepted"}}}); err != nil {
+			if err = q.conn.SendWorker(protocol.Message{Type: protocol.WorkerReconcile, Reconcile: []protocol.WorkerReconcileItem{{WorkerID: m.WorkerID, CommandID: key, DecisionID: decision, Status: "accepted"}}}); err != nil {
 				return err
 			}
 		}
 	} else {
-		q.submitLocked(*m.Job, decision, key)
+		q.submitLocked(*m.Job, decision, key, time.Unix(0, record.AcceptedAt))
 	}
 	if err = ack(); err != nil {
 		return err
@@ -435,14 +487,14 @@ func (q *workerQueue) restoreCommands() error {
 	defer q.mu.Unlock()
 	dir, err := privateStatePath(q.config.StateDir, filepath.Join(q.config.StateDir, "worker-state"), false)
 	if err != nil {
-		return err
+		return errors.New("invalid worker command directory")
 	}
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
-		return err
+		return errors.New("worker command directory read failed")
 	}
 	var accepted []workerCommandRecord
 	for _, entry := range entries {
@@ -458,10 +510,10 @@ func (q *workerQueue) restoreCommands() error {
 			return err
 		}
 		if state.Canceled {
-			q.canceled[id] = true
 			for _, r := range state.Records {
 				if r.CommandType == protocol.WorkerCancel && r.Status == "accepted" {
 					q.cancelLocked(id, nil)
+					q.completeCancel(id)
 					break
 				}
 			}
@@ -471,29 +523,29 @@ func (q *workerQueue) restoreCommands() error {
 			if r.CommandType != protocol.WorkerResume {
 				continue
 			}
-			if r.Outcome != nil {
-				r.Outcome.DecisionID = r.DecisionID
-				if r.Outcome.Type == protocol.WorkerQuestion {
-					q.conn.Track(id)
+			if r.Outcome == nil {
+				switch r.Status {
+				case "accepted":
+					if r.Job != nil && r.Job.ID == id && r.Job.UserID == q.config.UserID && r.Job.NodeID == q.config.NodeID {
+						accepted = append(accepted, r)
+					}
+					continue
+				case "started":
+					// The interrupted process may have produced side effects.
+					f := protocol.ExecutionFailure("execution_interrupted", 0, false).WithDiagnostics(protocol.WorkerDiagnostics{Stage: "reconcile"})
+					r.Outcome = &protocol.Message{Type: protocol.WorkerResult, Status: "failed", Log: f.Reason, Failure: f}
+				default:
+					continue
 				}
-				if err := q.conn.Send(*r.Outcome); err != nil {
-					return err
-				}
-				if err := q.updateCommand(id, r.CommandID, "handled"); err != nil {
-					return err
-				}
-			} else if r.Status == "accepted" && r.Job != nil && r.Job.ID == id && r.Job.UserID == q.config.UserID && r.Job.NodeID == q.config.NodeID {
-				accepted = append(accepted, r)
-			} else if r.Status == "started" {
-				// A process crash may have left side effects. Never blindly repeat
-				// the decision; report an interrupted run instead.
-				summary := "节点执行中断，无法确认任务已完成，请检查已保留的成果"
-				if err := q.conn.Send(protocol.Message{Type: protocol.WorkerResult, WorkerID: id, DecisionID: r.DecisionID, Status: "failed", Log: summary, Failure: protocol.ExecutionFailure("execution_interrupted", 0, false)}); err != nil {
-					return err
-				}
-				if err := q.updateCommand(id, r.CommandID, "handled"); err != nil {
-					return err
-				}
+			}
+			r.Outcome.WorkerID, r.Outcome.DecisionID = id, r.DecisionID
+			if r.Outcome.Type == protocol.WorkerQuestion && r.Outcome.Question != nil {
+				q.conn.QuestionWorker(id, r.DecisionID, r.Outcome.Question)
+			} else {
+				q.conn.FinishWorker(*r.Outcome)
+			}
+			if err := q.updateCommandOutcome(id, r.CommandID, "handled", q.conn.TakeUnsent(id)); err != nil {
+				return err
 			}
 		}
 	}
@@ -504,12 +556,20 @@ func (q *workerQueue) restoreCommands() error {
 		if _, exists := q.reconciling[r.WorkerID]; exists {
 			return errors.New("multiple accepted commands for worker")
 		}
+		if !q.conn.TrackAttempt(r.WorkerID, r.DecisionID) {
+			// Older schedulers could persist more work than fits in a snapshot.
+			// Refuse excess attempts explicitly and leave their receipts intact.
+			f := protocol.ExecutionFailure("queue_full", 0, false).WithDiagnostics(protocol.WorkerDiagnostics{Stage: "queue"})
+			if err := q.conn.SendWorker(protocol.Message{Type: protocol.WorkerResult, WorkerID: r.WorkerID, DecisionID: r.DecisionID, Status: "failed", Failure: f, Log: f.Reason}); err != nil {
+				return err
+			}
+			continue
+		}
 		q.reconciling[r.WorkerID] = r
-		q.conn.Track(r.WorkerID)
 		items = append(items, protocol.WorkerReconcileItem{WorkerID: r.WorkerID, CommandID: r.CommandID, DecisionID: r.DecisionID, Status: "accepted"})
 	}
 	if len(items) > 0 {
-		return q.conn.Send(protocol.Message{Type: protocol.WorkerReconcile, Reconcile: items})
+		return q.conn.SendWorker(protocol.Message{Type: protocol.WorkerReconcile, Reconcile: items})
 	}
 	return nil
 }
@@ -545,7 +605,7 @@ func (q *workerQueue) reconcile(items []protocol.WorkerReconcileItem) error {
 			if err = saveCommandState(q.config, item.WorkerID, state); err != nil {
 				return err
 			}
-			q.canceled[item.WorkerID] = true
+			q.conn.CancelWorker(item.WorkerID)
 		} else if err := q.updateCommand(item.WorkerID, r.CommandID, "handled"); err != nil {
 			return err
 		}
@@ -554,7 +614,78 @@ func (q *workerQueue) reconcile(items []protocol.WorkerReconcileItem) error {
 	}
 	sort.SliceStable(ready, func(i, j int) bool { return ready[i].AcceptedAt < ready[j].AcceptedAt })
 	for _, r := range ready {
-		q.submitLocked(*r.Job, r.DecisionID, r.CommandID)
+		q.submitLocked(*r.Job, r.DecisionID, r.CommandID, time.Unix(0, r.AcceptedAt))
+	}
+	q.startLocked()
+	return nil
+}
+
+// A transport drop freezes admission but leaves processes alone until the
+// bounded lease lapses. Only the current timer can retire this session.
+func (q *workerQueue) disconnected() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.conn.permissions.Range(func(key, value any) bool {
+		if ch, ok := q.conn.permissions.LoadAndDelete(key); ok {
+			ch.(chan bool) <- false
+		}
+		return true
+	})
+	if q.offline != nil {
+		return
+	}
+	q.resample = q.probing // An in-flight sample belongs to the old connection.
+	var timer *time.Timer
+	timer = time.AfterFunc(q.conn.WorkerLeaseRemaining(), func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if q.offline == timer {
+			for id, stop := range q.running {
+				q.canceled[id] = true
+				stop(nil)
+			}
+			// A durable unstarted resume still needs Core's decision. Ordinary
+			// queued work expires with its assignment. An answered question
+			// is resumed by a new command, never by the old process.
+			for i := len(q.pending) - 1; i >= 0; i-- {
+				if p := q.pending[i]; p.commandID == "" {
+					q.cancelLocked(p.job.ID, nil)
+				}
+			}
+		}
+	})
+	q.offline = timer
+}
+
+func (q *workerQueue) reconnect(items []protocol.WorkerReconcileItem) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.offline != nil {
+		q.offline.Stop()
+		q.offline = nil
+	}
+	for _, item := range items {
+		if item.Status == "superseded" {
+			if stop := q.running[item.WorkerID]; stop != nil {
+				stop(nil)
+			} else {
+				q.pending = slices.DeleteFunc(q.pending, func(p queuedWorker) bool {
+					return p.job.ID == item.WorkerID && p.decisionKey == item.DecisionID
+				})
+				q.conn.Untrack(item.WorkerID)
+			}
+		} else if item.Status == "drop" || item.Status == "canceled" {
+			q.cancelLocked(item.WorkerID, nil)
+		}
+	}
+	if len(q.reconciling) > 0 {
+		var pending []protocol.WorkerReconcileItem
+		for _, r := range q.reconciling {
+			pending = append(pending, protocol.WorkerReconcileItem{WorkerID: r.WorkerID, CommandID: r.CommandID, DecisionID: r.DecisionID, Status: "accepted"})
+		}
+		if err := q.conn.SendWorker(protocol.Message{Type: protocol.WorkerReconcile, Reconcile: pending}); err != nil {
+			return err
+		}
 	}
 	q.startLocked()
 	return nil

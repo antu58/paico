@@ -57,7 +57,11 @@ func (s *workerSummary) accountEvent(line []byte) {
 		Message   struct{ Content json.RawMessage }
 	}
 	if json.Unmarshal(line, &e) != nil {
+		s.parseFailed = true
 		return
+	}
+	if e.Type == "result" || e.Type == "turn.ended" || e.Type == "session.error" {
+		s.terminalSeen = true
 	}
 	if s.engine == "kimi" && e.Role != "tool" && (e.Type == "usage.record" || e.Type == "usage" || e.Type == "result" || e.Type == "turn.ended") {
 		s.usageModel(e.Model)

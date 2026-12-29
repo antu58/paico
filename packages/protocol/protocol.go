@@ -271,6 +271,9 @@ const (
 	WorkerResume           = "worker_resume"
 	WorkerCancel           = "worker_cancel"
 	WorkerCommandAck       = "worker_command_ack"
+	WorkerResultAck        = "worker_result_ack"
+	WorkerLease            = 45 * time.Second
+	MaxWorkerSlots         = 256
 	WorkerReconcile        = "worker_reconcile"
 	WorkerReconcileResult  = "worker_reconcile_result"
 	WorkerResult           = "worker_result"
@@ -579,6 +582,7 @@ type Message struct {
 	ManagedCLISupported         bool                `json:"managed_cli_supported,omitempty"`
 	ProbeAgentsSupported        bool                `json:"probe_agents_supported,omitempty"`
 	LiveProgress                *WorkerLiveProgress `json:"live_progress,omitempty"`
+	WorkerRuntimeV1             bool                `json:"worker_runtime_v1,omitempty"`
 	SupportsWorkerUsage         bool                `json:"supports_worker_usage,omitempty"`
 	Usage                       *WorkerUsage        `json:"usage,omitempty"`
 	WorkerProgress              bool                `json:"worker_progress,omitempty"`

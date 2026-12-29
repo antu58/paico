@@ -113,6 +113,7 @@ type deviceOperations struct {
 	resources       resourceReceivers
 	ctx             context.Context
 	conn            *connection
+	workers         *connection
 	config          config
 	mu              sync.Mutex
 	sessions        map[string]*localSession
@@ -130,7 +131,7 @@ func newDeviceOperations(ctx context.Context, c config, conn *connection) *devic
 		c.discovery = &agentDiscovery{box: c.toolbox}
 	}
 	return &deviceOperations{
-		ctx: ctx, conn: conn, output: os.Stdout,
+		ctx: ctx, conn: conn, workers: conn, output: os.Stdout,
 		config:          c,
 		progressReaders: make(chan struct{}, 16),
 		probeReaders:    make(chan struct{}, 4),
@@ -143,6 +144,7 @@ func (d *deviceOperations) health(drain bool) desktopHealth {
 	defer d.admission.Unlock()
 	d.updateDrain = d.updateDrain || drain
 	d.draining = d.updateDrain || d.seatReservation != ""
+	d.conn.SetDraining(d.draining)
 	h := desktopHealth{Draining: d.draining, Workers: d.conn.ActiveWorkerIDs()}
 	if d.kernel != nil {
 		h.Turns = d.kernel.ActiveTurns(d.updateDrain)
@@ -154,7 +156,7 @@ func (d *deviceOperations) health(drain bool) desktopHealth {
 	d.resources.Lock()
 	h.Transfers += len(d.resources.active)
 	d.resources.Unlock()
-	h.Busy = h.Busy || h.Transfers != 0 || h.Turns != 0 || len(h.Workers) != 0 || len(d.probeReaders) > 0
+	h.Busy = h.Busy || h.Transfers != 0 || h.Turns != 0 || !d.conn.Idle(nil) || len(d.probeReaders) > 0
 	if b := d.config.toolbox; b != nil {
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -206,7 +208,7 @@ func (d *deviceOperations) handle(m protocol.Message) bool {
 			case d.progressReaders <- struct{}{}:
 				d.wg.Go(func() {
 					defer func() { <-d.progressReaders }()
-					snapshot := d.conn.liveProgress.snapshot(m.WorkerID)
+					snapshot := d.workers.liveProgress.snapshot(m.WorkerID)
 					if d.ctx.Err() == nil {
 						_ = d.conn.Send(protocol.Message{Type: protocol.WorkerProgressResult, RequestID: m.RequestID, WorkerID: m.WorkerID, LiveProgress: &snapshot})
 					}

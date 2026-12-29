@@ -92,10 +92,11 @@ func TestReportChunksAndSummary(t *testing.T) {
 	if !strings.Contains(reportText(t, s.report), "[redacted]") || strings.Contains(reportText(t, s.report), marker) {
 		t.Fatal("report not scrubbed")
 	}
+	want := reportText(t, s.report)
 	conn, frames := workerSocket(t)
 	conn.finishWorkerReport(&protocol.Job{ID: "run", ResumeHistory: []protocol.WorkerDecisionPayload{{QuestionID: "current"}}}, "succeeded", s.summary, s.report, nil)
 	var assembled strings.Builder
-	for int64(assembled.Len()) < s.report.size {
+	for assembled.Len() < len(want) {
 		m := requireFrame(t, frames, protocol.WorkerReportChunk, "run")
 		if m.DecisionID != "current" || m.ReportOffset != int64(assembled.Len()) || !utf8.ValidString(m.ReportChunk) || len(m.ReportChunk) > protocol.MaxReportChunkBytes {
 			t.Fatal("bad report chunk")
@@ -103,7 +104,7 @@ func TestReportChunksAndSummary(t *testing.T) {
 		assembled.WriteString(m.ReportChunk)
 	}
 	last := requireFrame(t, frames, protocol.WorkerResult, "run")
-	if last.DecisionID != "current" || last.ReportBytes != int64(assembled.Len()) || last.Log != s.summary || assembled.String() != reportText(t, s.report) || last.ReportChunk != "" {
+	if last.DecisionID != "current" || last.ReportBytes != int64(assembled.Len()) || last.Log != s.summary || assembled.String() != want || last.ReportChunk != "" {
 		t.Fatal("report transport mismatch")
 	}
 	s.closeReports()

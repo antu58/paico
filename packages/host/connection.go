@@ -32,7 +32,7 @@ type Transport interface {
 type Socket struct{ *websocket.Conn }
 
 func (s Socket) ReadJSON(v any) error {
-	_ = s.SetReadDeadline(time.Now().Add(45 * time.Second))
+	_ = s.SetReadDeadline(time.Now().Add(protocol.WorkerLease))
 	return s.Conn.ReadJSON(v)
 }
 func (s Socket) WriteJSON(v any) error {
@@ -51,10 +51,7 @@ type Connection struct {
 	mu                               sync.Mutex
 	catalogRevision                  string
 	tools                            []protocol.DeviceTool
-	active, canceled                 map[string]bool
-	unsent                           map[string]protocol.Message
-	queued                           []protocol.Job
-	tasks                            map[string]string // worker ID -> task; includes queued work
+	*workerState
 }
 
 // NewConnection wraps an already authenticated socket with its immutable identity.
@@ -63,7 +60,9 @@ func NewConnection(ws *websocket.Conn, userID, nodeID string) *Connection {
 }
 
 func NewTransport(ws Transport, userID, nodeID string) *Connection {
-	return &Connection{ws: ws, userID: userID, nodeID: nodeID, active: map[string]bool{}, canceled: map[string]bool{}, unsent: map[string]protocol.Message{}}
+	c := &Connection{ws: ws, userID: userID, nodeID: nodeID}
+	c.workerState = &workerState{sender: c, active: map[string]protocol.WorkerReconcileItem{}, canceled: map[string]bool{}, unsent: map[string]protocol.Message{}, tasks: map[string]string{}}
+	return c
 }
 
 func (c *Connection) Close() error { return c.ws.Close() }
@@ -187,7 +186,7 @@ func (c *Connection) Run(ctx context.Context, l Loop) error {
 	defer func() { cancel(); c.Close(); wg.Wait() }()
 	var latest atomic.Pointer[protocol.Message]
 	latest.Store(&l.Initial)
-	// Non-durable adapters share one asynchronous pressure sample per batch.
+	// One probe at a time. A low sample admits exactly one queued job.
 	if dispatch := l.Dispatch; !l.OwnQueue && dispatch != nil {
 		threshold := MaxWorkLoadPercent(nil, true)
 		if l.Load == nil {
@@ -195,31 +194,53 @@ func (c *Connection) Run(ctx context.Context, l Loop) error {
 		}
 		probing := false
 		l.Dispatch = func(j protocol.Job) {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			c.queued = append(c.queued, j)
+			c.workMu.Lock()
+			defer c.workMu.Unlock()
+			c.queued = append(c.queued, queuedJob{j, time.Now().Add(WorkerQueueTimeout)})
 			if probing {
 				return
 			}
 			probing = true
 			wg.Go(func() {
 				l.Load.Wait(ctx, threshold, func(ready bool) bool {
-					c.mu.Lock()
-					if !ready && len(c.queued) != 0 {
-						c.mu.Unlock()
-						return false
+					for {
+						c.workMu.Lock()
+						if len(c.queued) == 0 {
+							probing = false
+							c.workMu.Unlock()
+							return true
+						}
+						job := c.queued[0]
+						expired := !time.Now().Before(job.deadline)
+						if !ready && !expired {
+							c.workMu.Unlock()
+							return false
+						}
+						c.queued = slices.Delete(c.queued, 0, 1)
+						c.workMu.Unlock()
+						if !expired {
+							dispatch(job.job)
+							return false
+						}
+						c.QueueTimeout(job.job)
 					}
-					batch := c.queued
-					c.queued = nil
-					probing = false
-					c.mu.Unlock()
-					for _, m := range batch {
-						dispatch(m)
-					}
-					return true
 				})
 			})
 		}
+	}
+	if c.pending != nil {
+		wg.Go(func() {
+			retry := time.NewTicker(15 * time.Second)
+			defer retry.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-retry.C:
+					c.ReplayWorkerResults()
+				}
+			}
+		})
 	}
 	enriched := make(chan struct{}, 1)
 	if l.Sample != nil {
@@ -261,6 +282,11 @@ func (c *Connection) Run(ctx context.Context, l Loop) error {
 		if err := c.ws.ReadJSON(&m); err != nil {
 			return err
 		}
+		if c.pending != nil {
+			c.workMu.Lock()
+			c.lastContact = time.Now()
+			c.workMu.Unlock()
+		}
 		if m.Type == "heartbeat" || l.Handle != nil && l.Handle(m) {
 			continue
 		}
@@ -279,6 +305,9 @@ func (c *Connection) NativeAllowed(j protocol.Job) bool {
 
 func (c *Connection) worker(l *Loop, m protocol.Message) error {
 	switch m.Type {
+	case protocol.WorkerResultAck:
+		c.AckWorkerResult(m.WorkerID, m.DecisionID)
+		return nil
 	case protocol.WorkerReconcileResult:
 		if l.Reconcile != nil {
 			return l.Reconcile(m.Reconcile)
@@ -289,15 +318,15 @@ func (c *Connection) worker(l *Loop, m protocol.Message) error {
 		}
 		if workerID.MatchString(m.WorkerID) {
 			if !l.OwnQueue {
-				c.mu.Lock()
-				c.queued = slices.DeleteFunc(c.queued, func(p protocol.Job) bool {
-					if p.ID != m.WorkerID {
+				c.workMu.Lock()
+				c.queued = slices.DeleteFunc(c.queued, func(p queuedJob) bool {
+					if p.job.ID != m.WorkerID {
 						return false
 					}
 					delete(c.tasks, m.WorkerID)
 					return true
 				})
-				c.mu.Unlock()
+				c.workMu.Unlock()
 				c.CancelWorker(m.WorkerID)
 			}
 			return l.Accept(m)
@@ -312,8 +341,9 @@ func (c *Connection) worker(l *Loop, m protocol.Message) error {
 			return nil
 		}
 		if !c.NativeAllowed(*j) {
-			f := protocol.ExecutionFailure("device_update_required", 0, false)
-			return c.Send(protocol.Message{Type: protocol.WorkerResult, WorkerID: j.ID, CommandID: m.CommandID, DecisionID: m.DecisionID, Status: "failed", Log: f.Reason, Failure: f})
+			f := protocol.ExecutionFailure("device_update_required", 0, false).WithDiagnostics(protocol.WorkerDiagnostics{Stage: "preflight"})
+			c.FinishWorker(protocol.Message{WorkerID: j.ID, CommandID: m.CommandID, DecisionID: m.DecisionID, Status: "failed", Log: f.Reason, Failure: f})
+			return nil
 		}
 		if m.Type == protocol.WorkerResume {
 			if l.Accept == nil {

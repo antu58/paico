@@ -47,6 +47,41 @@ func privateStatePath(root, path string, createParents bool) (string, error) {
 	return filepath.Join(current, parts[len(parts)-1]), nil
 }
 
+// Never unlink a locked inode. Empty or foreign marks can belong to an
+// older runner that still uses O_EXCL and must not be taken over.
+func lockWorker(state, task string) (*os.File, error) {
+	const version = "worker-lock-v1"
+	path, err := privateStatePath(state, filepath.Join(state, "worker-active", hash([]byte(task))), true)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	name := filepath.Base(path)
+	if f, err := dir.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600); err == nil {
+		_, err = f.WriteString(version)
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+	} else if !os.IsExist(err) {
+		return nil, err
+	}
+	f, err := lockStateFile(dir, name)
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(len(version)+1)))
+	if err != nil || string(data) != version {
+		f.Close()
+		return nil, errors.New("unknown worker lock")
+	}
+	return f, nil
+}
+
 func readPrivateState(root, path string, max int64) ([]byte, error) {
 	f, err := openPrivateState(root, path)
 	if err != nil {
@@ -125,21 +160,23 @@ func loadCommandState(c config, id string) (workerCommandState, error) {
 		return state, nil
 	}
 	if err != nil {
-		return state, err
+		return state, errors.New("worker command read failed")
 	}
-	err = json.Unmarshal(body, &state)
-	if err == nil && (state.UserID != c.UserID || state.NodeID != c.NodeID) {
+	if json.Unmarshal(body, &state) != nil {
+		return workerCommandState{}, errors.New("invalid worker command record")
+	}
+	if state.UserID != c.UserID || state.NodeID != c.NodeID {
 		return workerCommandState{}, errCommandStateOwner
 	}
-	return state, err
+	return state, nil
 }
 func saveCommandState(c config, id string, state workerCommandState) error {
 	state.UserID, state.NodeID = c.UserID, c.NodeID
 	body, err := json.Marshal(state)
-	if err != nil {
-		return err
+	if err != nil || writePrivateFile(c.StateDir, commandStatePath(c, id), body) != nil {
+		return errors.New("worker command write failed")
 	}
-	return writePrivateFile(c.StateDir, commandStatePath(c, id), body)
+	return nil
 }
 func commandMatch(r workerCommandRecord, m protocol.Message, decision string) bool {
 	return m.CommandID != "" && r.CommandID == m.CommandID ||

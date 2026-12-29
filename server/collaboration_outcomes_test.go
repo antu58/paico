@@ -18,7 +18,7 @@ func TestCollaborationRequestFailureAfterDispatch(t *testing.T) {
 	worker := f.worker(j.Session, j.Bot, "worker", "running")
 	exec(ctx, db, "UPDATE workers SET collaboration_id=$2 WHERE id=$1", worker, j.Collaboration)
 	f.tool(token, "reply_collaboration", map[string]any{"collaboration_id": j.Collaboration, "status": "failed", "summary": "尚无回执"}, 409)
-	if !d.saveOutcome(j, chatModelReply{}, context.DeadlineExceeded) {
+	if !d.saveOutcome(j, chatModelReply{}, modelEmpty) {
 		t.Fatal("handoff")
 	}
 	f.fact("SELECT 1 FROM task_cards WHERE id=$1 AND status='running'", j.Collaboration)

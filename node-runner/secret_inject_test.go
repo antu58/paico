@@ -67,6 +67,9 @@ printf '%s\n' "$M4_ENV" >&2
 					"codex-question":   `printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"type\":\"device_question\",\"kind\":\"decision\",\"title\":\"test\",\"summary\":\"confirm\",\"options\":[{\"id\":\"retry\",\"label\":\"yes\"}]}"}}'`,
 				}
 				script = preflight + events[mode]
+				if mode == "codex-ok" || mode == "codex-question" {
+					script += "\n" + `echo '{"type":"turn.completed"}'`
+				}
 			}
 			marker := filepath.Join(t.TempDir(), "file-location")
 			c, j, _ := localFixture(t, engine, strings.Replace(script, "> file-location", "> '"+marker+"'", 1))
@@ -137,7 +140,7 @@ printf '%s\n' "$M4_ENV" >&2
 			if mode == "timeout" && (result.Failure == nil || result.Failure.Code != "execution_timeout") {
 				t.Fatal("deadline not identified")
 			}
-			if mode == "exit" && (result.Failure == nil || result.Failure.ExitCode != 7 || strings.Contains(result.Log, "M4_ENV")) {
+			if mode == "exit" && (result.Failure == nil || result.Failure.ExitCode != 7 || result.Failure.Diagnostics == nil || result.Failure.Diagnostics.ProcessExitCode == nil || *result.Failure.Diagnostics.ProcessExitCode != 0 || strings.Contains(result.Log, "M4_ENV")) {
 				t.Fatal("missing exit code or leaked secret handle")
 			}
 			if mode == "codex-approval" && (result.Failure == nil || result.Log != result.Failure.Reason || result.Failure.Code != "approval_required" || !strings.Contains(diagnostics.String(), "class="+approvalFailure+" ")) {

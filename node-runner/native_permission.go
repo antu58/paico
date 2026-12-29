@@ -81,7 +81,7 @@ func (c *connection) requestPermission(ctx context.Context, worker, decision, de
 	}
 	q := &protocol.WorkerQuestionPayload{Kind: "permission", Title: "权限申请", Summary: detail, LiveRequest: request, ExpiresAt: deadline.UTC(),
 		Options: []protocol.WorkerOption{allow, {ID: "deny", Label: "拒绝", LabelEN: "Deny", Style: "secondary"}}}
-	if err := c.Send(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, DecisionID: decision, Question: q}); err != nil {
+	if err := c.SendWorker(protocol.Message{Type: protocol.WorkerQuestion, WorkerID: worker, DecisionID: decision, Question: q}); err != nil {
 		return false, err
 	}
 	select {

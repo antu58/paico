@@ -437,6 +437,13 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 		}
 	}
 
+	if status == "canceled" || reopen {
+		cause := "execution_canceled"
+		if reopen {
+			cause = "attempt_superseded"
+		}
+		a.stopWorkers(ctx, t, user, cause, `w.task_id=$2 AND EXISTS(SELECT FROM items i WHERE i.user_id=$1 AND i.id=$2 AND (i.status='canceled' OR w.task_epoch<i.epoch))`, key)
+	}
 	if status == "done" || status == "canceled" || (current == "needs-you" || current == "blocked") && status != "" && status != "needs-you" {
 		var pending []struct{ ID, Session string }
 		must(json.Unmarshal(many(ctx, t, `SELECT id,session_id AS session FROM decisions WHERE user_id=$1 AND task_id=$2 AND status='pending'

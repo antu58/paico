@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"log"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -107,13 +110,24 @@ func dispatchFailure(ctx context.Context, q querier, user string, route executio
 // code or a short blocked conclusion, never policy or arbitrary advice.
 func terminalFailure(m protocol.Message, summary, lang string) *protocol.WorkerFailure {
 	en := region.Language(lang) == region.English
-	switch {
-	case m.Status == "canceled":
-		return protocol.ExecutionFailure("execution_canceled", 0, en)
-	case m.Failure != nil && m.Failure.Code == protocol.DeviceBlocked:
-		return protocol.BlockedFailure(m.Failure.Reason, en)
-	case m.Failure != nil:
-		return protocol.ExecutionFailure(m.Failure.Code, m.Failure.ExitCode, en)
+	if m.Status == "canceled" || m.Failure != nil {
+		var f *protocol.WorkerFailure
+		switch {
+		case m.Status == "canceled":
+			exit := 0
+			if m.Failure != nil {
+				exit = m.Failure.ExitCode
+			}
+			f = protocol.ExecutionFailure("execution_canceled", exit, en)
+		case m.Failure.Code == protocol.DeviceBlocked:
+			f = protocol.BlockedFailure(m.Failure.Reason, en)
+		default:
+			f = protocol.ExecutionFailure(m.Failure.Code, m.Failure.ExitCode, en)
+		}
+		if m.Failure != nil && m.Failure.Diagnostics != nil {
+			f.WithDiagnostics(*m.Failure.Diagnostics)
+		}
+		return f
 	}
 	f := protocol.LegacyFailure(summary, en)
 	if m.Status == "succeeded" && protocol.SafeFailureConclusion(summary) {
@@ -126,7 +140,11 @@ func terminalFailure(m protocol.Message, summary, lang string) *protocol.WorkerF
 func workerFailureJSON(code, reason, lang string) string {
 	f := protocol.ExecutionFailure(code, 0, lang == region.English)
 	f.Reason = reason
-	return string(mustJSON(f))
+	stage := "cancel"
+	if code == "device_offline" {
+		stage = "delivery"
+	}
+	return string(mustJSON(f.WithDiagnostics(protocol.WorkerDiagnostics{Stage: stage})))
 }
 
 // Scan single rows without translating a failure back through its display text.
@@ -171,4 +189,39 @@ func legacyWorkerFailure(status, summary string) *protocol.WorkerFailure {
 		}
 	}
 	return protocol.LegacyFailure(summary, !containsHan(summary))
+}
+
+// Only committed transitions are logged. Never interpolate a device-provided
+// log, path, report, model, display reason or unvalidated diagnostic.
+func logWorkerTerminal(ctx context.Context, t *sql.Tx, user, worker, status string, reportUnavailable bool) {
+	if !validID.MatchString(worker) {
+		return
+	}
+	var epoch, attempt int64
+	var raw []byte
+	must(t.QueryRowContext(ctx, `SELECT coalesce(task_epoch,0),jsonb_array_length(resume_history)+1,failure FROM workers WHERE user_id=$1 AND id=$2`, user, worker).Scan(&epoch, &attempt, &raw))
+	var f protocol.WorkerFailure
+	d := protocol.WorkerDiagnostics{Stage: "delivery", Reason: status}
+	if reportUnavailable {
+		d.Stage, d.Reason = "report", "report_failed"
+	}
+	if len(raw) > 0 && json.Unmarshal(raw, &f) == nil {
+		safe := protocol.ExecutionFailure(f.Code, f.ExitCode, false)
+		if f.Code == protocol.DeviceBlocked {
+			safe.Code = f.Code
+		}
+		if f.Diagnostics != nil {
+			d = *safe.WithDiagnostics(*f.Diagnostics).Diagnostics
+		} else {
+			d.Reason = safe.Code
+		}
+	}
+	processExit := "none"
+	if d.ProcessExitCode != nil {
+		processExit = strconv.Itoa(*d.ProcessExitCode)
+	}
+	onTransactionCommit(t, func() {
+		log.Printf("event=worker_terminal worker_id=%s attempt=%d epoch=%d status=%s stage=%s reason=%s exit_code=%d signal=%s process_exit_code=%s terminal_frame_seen=%t summary_present=%t report_present=%t report_unavailable=%t elapsed_ms=%d stdout_bytes=%d stderr_bytes=%d",
+			worker, attempt, epoch, status, d.Stage, d.Reason, f.ExitCode, d.Signal, processExit, d.TerminalFrameSeen, d.SummaryPresent, d.ReportPresent, reportUnavailable, d.ElapsedMS, d.StdoutBytes, d.StderrBytes)
+	})
 }

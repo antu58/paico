@@ -128,6 +128,7 @@ func (a *app) stageReportChunk(parent context.Context, user, node, generation st
 			return
 		}
 		if m.ReportOffset == 0 {
+			exec(ctx, t, `DELETE FROM task_reports WHERE user_id=$1 AND worker_id=$2 AND connection_id IS NOT NULL`, user, m.WorkerID)
 			report := id()
 			exec(ctx, t, `INSERT INTO task_reports(user_id,report_id,worker_id,task_id,bot_id,session_id,task_epoch,filename,connection_id,reserved_bytes)
 				SELECT w.user_id,$5,w.id,w.task_id,w.bot_id,w.session_id,w.task_epoch,$6,$3,$7 FROM workers w

@@ -62,7 +62,7 @@ func TestLongDeviceContinuation(t *testing.T) {
 				t.Fatal("dispatch mismatch")
 			}
 			d := a.collaborationDispatcher()
-			if !d.saveOutcome(j, chatModelReply{}, context.DeadlineExceeded) {
+			if !d.saveOutcome(j, chatModelReply{}, modelEmpty) {
 				t.Fatal("handoff failed")
 			}
 			qid := reauditAsk(t, a, f.p, "device", job.ID)

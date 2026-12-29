@@ -17,10 +17,10 @@
 ## Worker 生命周期与结果
 
 - Worker 执行过程、工具调用与 stdout/stderr 留在节点本地。节点通过 `worker_running` 告知开始运行，每 15 秒随 `heartbeat` 上报 `active_worker_ids`（含等待用户确认中的任务；空数组表示空闲），遇权限或决策卡点上报固定结构化 `worker_question` 挂起并等待 `worker_resume`/`worker_cancel`，结束时以 `worker_result` 上报 `succeeded` / `failed` / `canceled` 和精炼终态摘要。
-- 进展观察器随原有流式扫描提取 Codex、Agy、Claude 的步骤和通用 CLI 文本，在节点连接内存保留阶段、1-based 排队位次、最近活动与静默时间、待确认摘要、最多 12 条精炼事件及最多 2 KiB 文本尾部。凭据脱敏，UTF-8 安全截断，单次 RPC 回包最多 4 KiB。注册声明 `worker_live_progress_supported`；仅收到 `worker_progress_read` 时短协程回复 `worker_progress_result`（回显 RequestID、Worker ID），没有记录时返回 `not_found`。终态及取消立即清除，连接结束释放内存；最多保留 512 个最近待确认快照。进展查询不读会话文件、不暂停或重启执行器，不主动上传日志。
+- 进展观察器随原有流式扫描提取 Codex、Agy、Claude 的步骤和通用 CLI 文本，在节点执行期间保留阶段、1-based 排队位次、最近活动与静默时间、待确认摘要、最多 12 条精炼事件及最多 2 KiB 文本尾部。凭据脱敏，UTF-8 安全截断，单次 RPC 回包最多 4 KiB。注册声明 `worker_live_progress_supported`；仅收到 `worker_progress_read` 时短协程回复 `worker_progress_result`（回显 RequestID、Worker ID），没有记录时返回 `not_found`。终态及取消立即清除。支持断线续接时，短暂断网保留进展，最多保留 512 个最近待确认快照。进展查询不读会话文件、不暂停或重启执行器，不主动上传日志。
 - `copilot`、`cursor-agent` 使用账号配置的私有副本。Cursor 仅在完整扫描核对 `agent --help` 特征后接受通用别名，不运行同名编辑器。GitHub Copilot CLI 和 Kimi Code CLI 使用设备授权，Cursor CLI 使用浏览器验证链接。
 - 分别读取 Copilot JSONL、Cursor stream-json 和 Kimi assistant 消息。仅使用本任务记录的会话标识续跑；托管 Kimi 使用原生 `session.resume_hint` 中的 ID。独立 HOME 中的 stdio MCP 只提供设备规则，不继承派派授权；无 Node 的实体电脑仍通过任务提示接收规则。
-- Codex 提取最终 `agent_message`，Agy（Antigravity CLI 1.5.31）通过 `--output-format stream-json` 的终态 `result` 提取最终答复，ZCode 非交互适配器通过 stdout 单行 JSON `{"type":"worker_result","summary":"最终答复"}` 标识结果。未提供有效最终答复时报告失败（不伪报成功）；仅当结构化工具失败还未解决，或进程非零退出/明确报告失败且诊断包含权限错误时，转为权限卡片；成功摘要引用权限错误原文不发卡。摘要上限 8 KiB，过滤已知登录凭据、Agent 环境密钥和常见凭据格式；失败通过 `failure` 提供安全的 `code`、`reason` 和 `suggested_action`，与派工拒绝、回执、任务动态口径一致。
+- Codex 提取最终 `agent_message`，Agy（Antigravity CLI 1.5.31）通过 `--output-format stream-json` 的终态 `result` 提取最终答复，ZCode 非交互适配器通过 stdout 单行 JSON `{"type":"worker_result","summary":"最终答复"}` 标识结果。未提供有效最终答复时报告失败（不伪报成功）；仅当结构化工具失败还未解决，或进程非零退出/明确报告失败且诊断包含权限错误时，转为权限卡片；成功摘要引用权限错误原文不发卡。摘要上限 1600 字符，过滤已知登录凭据、Agent 环境密钥和常见凭据格式；失败通过 `failure` 提供安全的 `code`、`reason` 和 `suggested_action`，与派工拒绝、回执、任务动态口径一致。
 
 设计文档见 [设备节点与Agent执行器](../docs/okf/services/设备节点与Agent执行器.md)。
 
@@ -130,11 +130,13 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 本机任务通过标准输入提交，Agy 使用 `--input-format=stream-json` 的单行 user 事件。用量只取当前进程实际报告的完成事件；未上报时不估算，也不读取 CLI 私有转录。
 
-**最大工作占用**默认 85%，硬范围 50%–90%（越界钳位，0 不关闭）。桌面与独立 Server 可在本机配置中设置 `max_work_load_percent`，未设时使用部署参数 `PAICO_MAX_WORK_LOAD_PERCENT`。托管宿主或设置 `PAICO_WORK_LOAD_LOCKED=1` 时只用部署值。CPU 或可读取的 GPU 占用达到阈值时，新任务按序排队，约每秒复测；低于阈值不按派派或 Worker 数量限流。Linux 优先按 cgroup v2/v1 CPU 配额计算，无限额时采样系统 CPU；缺少 GPU 指标不阻塞。
+**最大工作占用**默认 85%，硬范围 50%–90%（越界钳位，0 不关闭）。桌面与独立 Server 可在本机配置中设置 `max_work_load_percent`，未设时使用部署参数 `PAICO_MAX_WORK_LOAD_PERCENT`。托管宿主或设置 `PAICO_WORK_LOAD_LOCKED=1` 时只用部署值。CPU 或可读取的 GPU 占用达到阈值时，新任务排队，约每秒复测。一次低负载采样只放行一单，换代后重新测量。等待满 5 分钟返回 `queue_timeout`。Linux 优先按 cgroup v2/v1 CPU 配额计算，无限额时采样系统 CPU；缺少 GPU 指标不阻塞。
 
-同一任务（无任务 ID 时按 Worker ID）只允许一份在途执行。连续三次启动异常后该任务熔断，节点进程内跨重连保留；成功启动重置连续计数。异常退出留下的 `state_dir/worker-active/<任务标识的 SHA-256>` 不按超时回收，须先人工确认旧进程退出再清理对应标记和残留沙箱，已挂载的目录必须先卸载。
+同一任务（无任务 ID 时按 Worker ID）只允许一份在途执行。连续三次启动异常后该任务熔断，节点进程内跨重连保留。成功启动重置连续计数。`state_dir/worker-active/` 内的文件供系统加锁，持锁进程退出后可重新取得锁。不要删除锁文件。仍有进程持锁、标记来自旧版本或无法确认归属时，返回 `stale_lock_conflict`，须核实旧执行是否已退出。
 
 追加引导沿用原执行和工作区。排队时原位合并；运行时只中断本步，等待进程退出后携带累计引导继续。CLI 公开会话标识首次出现即写入本任务私有记录；标识出现前的引导沿用原任务、现有进展和工作文件。须复核原生目录身份和会话绑定，不从引导读取权限或会话标识。原卡决定的续跑仍要求匹配本地记录。
+
+协商 `worker_runtime_v1` 后，普通执行断线暂停放行新单，从最后一次通信起最多保留 45 秒。重连先对账，再恢复仍有效的排队项。交卷按 Worker 和本次决定编号暂存，长报告重传从首段开始。收到 `worker_result_ack` 或等待满 5 分钟后释放暂存。排空时拒绝新单，排队、执行、待答和待确认交卷均计忙，断线期间也一样。
 
 排队任务纳入心跳活跃集。带命令标识的 `worker_resume` / `worker_cancel` 先原子写入 `state_dir/worker-state/`，接单与取消生效后回复 `worker_command_ack`；断线补投相同命令或决定只重发 ACK，不重复执行。已 ACK 但未开工的续跑在重连后先通过 worker_reconcile 按命令及决定 ID 与服务端对账，期间仍纳入活跃集，只有收到 proceed 才恢复执行，否则丢弃；开工时 worker_running 携带命令及决定 ID。若进程崩溃时执行已开始、无法确认是否完成，则明确报中断而不盲目重跑。取消支持排队、刚接单、运行与挂起状态；停止进程后释放技能及会话，不删除任务目录或历史工作副本。
 

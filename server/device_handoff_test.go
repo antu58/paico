@@ -58,10 +58,13 @@ func TestDeviceHandoffPendingDecision(t *testing.T) {
 			f.fact("SELECT WHERE EXISTS(SELECT FROM session_messages WHERE reply_to_message_id=$1)=$2", mid, keep)
 			if keep {
 				f.fact("SELECT FROM session_messages WHERE id=$1 AND content=$2", end.MessageID, text)
+			} else if mode == "timeout" {
+				f.fact(`SELECT FROM workers w JOIN bot_sessions s ON s.id=w.session_id WHERE w.id=$1 AND w.status='canceled'
+                    AND NOT s.needs_you AND NOT EXISTS(SELECT FROM decisions WHERE target_id=w.id AND status='pending')`, worker)
 			} else {
 				f.fact(`SELECT FROM bot_sessions s JOIN decisions d ON d.session_id=s.id JOIN session_messages m ON m.id=d.id
 				 WHERE s.id=$1 AND s.active_turn_id IS NULL AND s.needs_you AND d.status='pending' AND d.task_id=$2`, f.origin, task)
-				if mode == "worker" || mode == "timeout" || mode == "no-callback" {
+				if mode == "worker" || mode == "no-callback" {
 					f.fact("SELECT FROM bot_sessions WHERE id=$1 AND status='idle'", f.origin)
 				}
 			}
@@ -69,10 +72,10 @@ func TestDeviceHandoffPendingDecision(t *testing.T) {
 	}
 }
 
-// A host timeout cannot retract a committed device dispatch. Its receipt
-// must refer to the original request, never the latest message or a sibling.
+// A completed or interrupted handoff retains its original request. An
+// explicit upstream failure fences unfinished device work.
 func TestDeviceHandoffReceiptHistory(t *testing.T) {
-	for _, mode := range []string{"fresh", "resumed", "restart", "interleaved", "fast-failure", "fast-timeout", "pending"} {
+	for _, mode := range []string{"fresh", "resumed", "restart", "interleaved", "fast-failure", "fast-timeout", "pending", "upstream-failure"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			ctx, a := f.ctx, f.a
@@ -127,15 +130,25 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 				}
 				return
 			}
+			var note string
 			if mode == "restart" {
 				a.recoverChatTurns(ctx)
-			} else {
+				must(a.db.QueryRow(`SELECT a.content FROM session_messages u JOIN session_messages a ON (a.session_id,a.turn_id,a.reply_to_message_id)=(u.session_id,u.turn_id,u.id)
+                    WHERE u.id=$1 AND u.status='sent' AND a.status='sent' AND a.queue_input ? 'device_handoff'`, data.MessageID).Scan(&note))
+			} else if mode == "upstream-failure" {
 				must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: "CLI_AUTH_REQUIRED"})))
 				next(protocol.TurnCommitted)
+				f.fact("SELECT FROM workers WHERE id=$1 AND status='canceled'", worker)
+				if cmd := reauditReadCommand(t, ws, protocol.WorkerCancel); cmd.WorkerID != worker {
+					t.Fatal("stopped wrong dispatch")
+				}
+				return
+			} else {
+				note = "已提交设备任务，结果会另行汇报。"
+				must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &note})))
+				next(protocol.TurnCommitted)
+				f.fact("SELECT FROM session_messages WHERE reply_to_message_id=$1 AND status='sent' AND content=$2", data.MessageID, note)
 			}
-			var note string
-			must(a.db.QueryRow(`SELECT a.content FROM session_messages u JOIN session_messages a ON (a.session_id,a.turn_id,a.reply_to_message_id)=(u.session_id,u.turn_id,u.id)
- WHERE u.id=$1 AND u.status='sent' AND a.status='sent' AND a.queue_input ? 'device_handoff'`, data.MessageID).Scan(&note))
 			if mode == "interleaved" {
 				f.nextWorkspaceTurn()
 				exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,queue_input) VALUES($1,$2,$3,'user',$4,'{"owner_workbench":true}')`, id(), f.origin, f.turn, unrelated)

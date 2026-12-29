@@ -19,10 +19,6 @@ func localized(lang, zh, en string) string {
 	return en
 }
 
-// Recovery statements span users. Use this predicate with a joined user profile
-// (or a correlated subquery) and the deployment locale as $1.
-const recoveryChinese = `lower(split_part(coalesce(preferred_locale,$1),'-',1))='zh'`
-
 // Async work has no HTTP request. Resolve against its owner in the same transaction.
 func userLanguage(ctx context.Context, q querier, user string) string {
 	if lang, ok := ctx.Value(languageKey{}).(string); ok {
