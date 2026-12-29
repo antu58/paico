@@ -127,7 +127,7 @@ else if(results[0]['topics.read']?.properties&&!results[0]['resources.lease'])en
   }
 });
 
-test('structured owner message arrives before a blocked tool result; reasoning stays private',async t=>{
+test('legacy transition text and reasoning stay private',async t=>{
   const opts=fixture(t,`if(prompt.results.length<2)end(JSON.stringify({tool:'tasks.list',args:{},user_message:'step'+prompt.results.length}));
     else end('final');`,['list_tasks']);
   const frame=JSON.parse(opts.input);
@@ -142,7 +142,7 @@ test('structured owner message arrives before a blocked tool result; reasoning s
     assert.doesNotMatch(line,/private/);
     const item=JSON.parse(line);
     assert.equal(item.type,'tool');
-    assert.equal(item.user_message,'step'+i);
+    assert.equal(item.user_message,undefined);
     assert.deepEqual(item.args,{});
     p.stdin.write('{"ok":true}\n');
   }
@@ -152,7 +152,24 @@ test('structured owner message arrives before a blocked tool result; reasoning s
   p.stdin.end();
 });
 
-test('Pi discovery streams two snapshots before message_end',async t=>{
+test('a committed proposal ends Pi without a second inference',async t=>{
+  const opts=fixture(t,`if(!prompt.contracts['pais.create']||prompt.results.length)process.exit(1);
+    end(JSON.stringify({tool:'pais.create',args:{name:'QA',summary:'QA',persona:'QA'}}));`,['create_pai']);
+  const frame=JSON.parse(opts.input);
+  frame.turn.origin='owner_workbench';
+  const p=spawn(process.execPath,[adapter],opts);
+  t.after(()=>p.kill());
+  const {createInterface}=await import('node:readline');
+  const rows=createInterface({input:p.stdout})[Symbol.asyncIterator]();
+  p.stdin.write(JSON.stringify(frame)+'\n');
+  assert.equal(JSON.parse((await rows.next()).value).tool,'create_pai');
+  p.stdin.write(JSON.stringify({ok:true,committed:{status:'succeeded',message_id:'a'.repeat(32)}})+'\n');
+  const end=JSON.parse((await rows.next()).value);
+  assert.equal(end.type,'finish');
+  assert.equal(end.text,undefined);
+});
+
+test('Pi discovery emits only the action identifier',async t=>{
   const opts=fixture(t,`
 if(prompt.results.length)end('final');
 else {
@@ -162,15 +179,10 @@ else {
     const partial={role:'assistant',content:[{type:'thinking',thinking:'PRIVATE'},{type:'text',text}]};
     emit({type:'message_update',message:partial,assistantMessageEvent:{type:'text_delta',contentIndex:1,delta,partial}});
   }
-  async function barrier(name){
-    while(!fs.existsSync(name))await new Promise(resolve=>setTimeout(resolve,5));
-  }
   (async()=>{
     emit({type:'message_update',assistantMessageEvent:{type:'text_delta',delta:'PRIVATE'}});
     delta('{"tool":"find_actions","args":{"query":"topics.read","user_message":"PRIVATE"},"user_message":"一');
-    await barrier('more');
     delta('二');
-    await barrier('finish');
     end(text+'"}');
   })();
 }`,['list_tasks','read_topic']);
@@ -183,12 +195,9 @@ else {
   p.stdin.write(JSON.stringify(frame)+'\n');
   const next=async()=>JSON.parse((await rows.next()).value??'null');
   const first=await next();
-  assert.equal(first?.text,'一');
+  assert.equal(first.type,'discovery');
+  assert.equal(first.text,undefined);
   assert.match(first.operation_id,/^[a-f0-9]{64}$/);
-  writeFileSync(join(opts.cwd,'more'),'');
-  assert.deepEqual(await next(),{...first,text:'一二'});
-  writeFileSync(join(opts.cwd,'finish'),'');
-  assert.deepEqual(await next(),{type:'discovery',operation_id:first.operation_id});
   assert.deepEqual(await next(),{type:'stream',text:'final'});
   assert.equal((await next()).type,'finish');
   p.stdin.end();

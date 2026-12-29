@@ -16,10 +16,9 @@ type approvalWaiter struct {
 	answer chan string
 }
 
-func (a *app) approveTool(w http.ResponseWriter, ctx context.Context, call callContext, token string, i input, preview ...string) {
+func (a *app) approveTool(w http.ResponseWriter, ctx context.Context, call callContext, i input, preview ...string) {
 	require(call.pass().execute, 403, "owner turn required")
-	scheduleFields(i, "operation", "target", "timeout_seconds", "action", "args_digest", "item_digest", "connector_id", "session_id", "name", "summary", "host_node_id")
-	require(i["host_node_id"] == nil || call.host != nil, 400, "unexpected host")
+	scheduleFields(i, "operation", "target", "timeout_seconds", "action", "args_digest", "item_digest", "connector_id", "session_id")
 	lang := userLanguage(ctx, a.db, call.Actor.UserID)
 	op := i.str("operation")
 	label := map[string]string{"command": localized(lang, "执行命令", "run a command"), "file": localized(lang, "修改文件", "modify files"), "permissions": localized(lang, "扩大访问权限", "expand access"), "tool": localized(lang, "调用外部工具", "use an external tool")}[op]
@@ -37,10 +36,7 @@ func (a *app) approveTool(w http.ResponseWriter, ctx context.Context, call callC
 		require(target == "skiff" && len(preview) == 2, 403, "topic preview required")
 		spec.Label, spec.LabelEN = preview[0], preview[1]
 	}
-	pai := action == "pais.create"
-	if !pai {
-		require(i["name"] == nil && i["summary"] == nil, 400, "unexpected Pai preview")
-	}
+	require(action != "pais.create", 403, "proposal required")
 	if target == "skiff" {
 		if strings.HasPrefix(action, "mcp.") {
 			spec.Backend, known = "call_mcp_tool", true
@@ -53,21 +49,6 @@ func (a *app) approveTool(w http.ResponseWriter, ctx context.Context, call callC
 			spec.Label = "MCP · " + server.name + " · " + tool
 			spec.LabelEN = spec.Label
 			destination = server.destination()
-		}
-		if pai {
-			spec.Properties["name"].validate("name", i["name"])
-			spec.Properties["summary"].validate("summary", i["summary"])
-			require(i.str("name") != "" && i.str("summary") != "", 400, "missing Pai preview")
-			suffix = " · " + i.str("name") + " — " + i.str("summary")
-			if call.host != nil {
-				node := i.raw("host_node_id")
-				require(validNode.MatchString(node), 400, "invalid host")
-				if _, code := a.prepareTarget(ctx, a.db, call.Actor, node); code != "" {
-					panic(hostError{code, node, false})
-				}
-				suffix += " → " + node
-			}
-			destination = paiPreviewDigest(i)
 		}
 		if action == "connectors.send" {
 			name, fingerprint := connectorDestination(ctx, a.db, call, i)
@@ -99,22 +80,10 @@ func (a *app) approveTool(w http.ResponseWriter, ctx context.Context, call callC
 		card["action_key"] = action
 		card["action_label"] = actionLabel + suffix
 		card["action_label_en"] = spec.LabelEN + suffix
-		if pai {
-			title, summary = actionLabel+" · "+i.str("name"), actionLabel+suffix
-			card["title"], card["description"] = title, i.str("summary")
-			if call.host != nil {
-				card["description"] = i.str("summary") + " → " + i.raw("host_node_id")
-			}
-		}
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, call.Actor.UserID)
-		if pai {
-			authorizeCreatePai(ctx, t, call)
-			a.checkPaiText(ctx, t, call.Actor.UserID, token, i.str("name"), i.str("summary"))
-		} else {
-			requireWorkspaceTurn(ctx, t, call)
-		}
+		requireWorkspaceTurn(ctx, t, call)
 		require(deadline.After(time.Now()), 409, approvalExpiredCode+": approval expired")
 		if target == "skiff" {
 			require(!exists(ctx, t, `SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND queue_input->>'approval_item'=$3`, call.Session, call.Turn, i.raw("item_digest")), 409, "duplicate approval item")
@@ -163,9 +132,9 @@ var approvalHash = regexp.MustCompile("^[0-9a-f]{64}$")
 func consumeApproval(ctx context.Context, q querier, c callContext, i input, r *http.Request) string {
 	approval, item := r.Header.Get("X-Skiff-Approval"), r.Header.Get("X-Skiff-Item")
 	if approval == "" && item == "" {
-		require(i.raw("action") != "connectors.send" && i.raw("action") != "pais.create", 403, "approval required")
+		require(i.raw("action") != "connectors.send", 403, "approval required")
 		if !actionCatalog[i.raw("action")].Internal && (c.ChatEngine == "codex" || !readOnlyCollaborationTool(actionCatalog[i.raw("action")].Backend)) {
-			require(!exists(ctx, q, `SELECT FROM session_messages m JOIN decisions d USING(session_id,id,turn_id) WHERE session_id=$1 AND turn_id=$2 AND d.user_id=$3 AND queue_input ? 'approval_item' AND d.payload_json#>>'{card,action_key}' NOT IN ('connectors.send','pais.create')`, c.Session, c.Turn, c.Actor.UserID), 403, "approval required")
+			require(!exists(ctx, q, `SELECT FROM session_messages m JOIN decisions d USING(session_id,id,turn_id) WHERE session_id=$1 AND turn_id=$2 AND d.user_id=$3 AND queue_input ? 'approval_item' AND d.payload_json#>>'{card,action_key}' <>'connectors.send'`, c.Session, c.Turn, c.Actor.UserID), 403, "approval required")
 		}
 		return ""
 	}

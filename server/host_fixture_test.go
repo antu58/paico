@@ -51,8 +51,8 @@ func (a *app) toolTestHandler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("POST /internal/tools/{tool}", a.internalTool)
 	m.HandleFunc("POST /internal/v1/approvals", func(w http.ResponseWriter, r *http.Request) {
-		call, token := a.testCallback(r)
-		a.approveTool(w, r.Context(), call, token, readInputLimit(w, r, 2048))
+		call, _ := a.testCallback(r)
+		a.approveTool(w, r.Context(), call, readInputLimit(w, r, 2048))
 	})
 	m.Handle("/", a.handler())
 	return recoverHTTP(m)

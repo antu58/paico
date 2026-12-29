@@ -532,10 +532,10 @@ func TestInterruptBlockedTool(t *testing.T) {
 		t.Fatal("tool not reached")
 	}
 	raw, _ := historyPage(f.ctx, f.a.db, f.p.UserID, f.origin, 50)
-	if strings.Count(string(raw), body) != 1 {
-		t.Fatal("step not visible while tool blocked")
+	if strings.Contains(string(raw), body) {
+		t.Fatal("legacy text persisted while tool blocked")
 	}
-	t.Log("step visible before release", time.Since(start))
+	t.Log("tool reached before release", time.Since(start))
 	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
 	start = time.Now()
 	api.send("next request", "interrupt", nil, 202)

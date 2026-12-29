@@ -450,7 +450,7 @@ func recordReplyFailure(ctx context.Context, t *sql.Tx, session, turn, reason st
 // one transaction, while regular conversations use the same message updates.
 func committedCard(ctx context.Context, q querier, session, turn string) bool {
 	return exists(ctx, q, `SELECT FROM decisions WHERE session_id=$1 AND turn_id=$2
- UNION ALL SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND queue_input->>'activity_turn_id'=$2
+ UNION ALL SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND queue_input->>'activity_turn_id'=$2 AND NOT queue_input ? 'step_source'
  UNION ALL SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2 AND kind='request' AND from_kind='pai' AND status='done'
  UNION ALL SELECT FROM task_cards j WHERE j.target_session_id=$1 AND j.turn_id=$2 AND `+scheduleConclusion+`
  UNION ALL SELECT FROM task_cards c JOIN admissions a ON (a.user_id,a.id)=(c.user_id,c.grant_ref)
@@ -479,9 +479,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	}
 
 	// A receipt or pending owner decision supersedes the dispatching turn's progress.
-	if content != "" && (exists(ctx, t, proposedInTurn, key, turn) || exists(ctx, t, supersededProgress, key, turn, p.UserID) ||
-		exists(ctx, t, `SELECT FROM session_messages m WHERE m.session_id=$1 AND m.queue_input->>'activity_turn_id'=$2
-        AND m.queue_input ? 'step_source' AND m.content=$3 AND EXISTS(SELECT 1`+dispatchCard+`)`, key, turn, content)) {
+	if content != "" && (exists(ctx, t, proposedInTurn, key, turn) || exists(ctx, t, supersededProgress, key, turn, p.UserID)) {
 		content = ""
 	}
 	important := false

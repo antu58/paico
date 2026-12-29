@@ -1,14 +1,11 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -20,8 +17,6 @@ import (
 
 	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
-	"github.com/antu58/paico/server/eventbus"
-	"github.com/antu58/paico/server/notification"
 )
 
 // Only the managed inference executable is scripted. The actual adapter, Kernel
@@ -88,10 +83,6 @@ func auditHost(t *testing.T, m hostPacket, next func(string) hostPacket, script 
 			case "stream":
 				if frame.OperationID == "" {
 					stream(frame.Text)
-				} else if send := host.StepStream(ctx); send != nil {
-					if err := send(frame.OperationID, frame.Text); err != nil {
-						return "", err
-					}
 				}
 			case "finish":
 				return frame.Text, nil
@@ -486,70 +477,21 @@ func TestHostLongPaiReport(t *testing.T) {
 	}
 }
 
-// The managed CLI cannot finish its first inference until the notification
-// client has fetched each successive snapshot of the same message.
 func TestLiveStepClient(t *testing.T) {
 	f := newCollaborationFixture(t)
 	m, next := f.startOwnerTurn("live")
-	ctx, cancel := context.WithTimeout(f.ctx, 12*time.Second)
-	defer cancel()
-	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
-	bus := &eventbus.Memory{}
-	hub := &notification.Hub{}
-	go hub.Run(ctx, bus)
-	queueEventually(t, hub.Ready)
-	svc := notification.Service{Hub: hub, Authenticate: func(*http.Request) (string, time.Time, bool) { return f.p.UserID, f.p.Expires, true }}
-	srv := httptest.NewServer(svc.Handler())
-	defer srv.Close()
-	req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/notifications/stream", nil)
-	must(err)
-	resp, err := srv.Client().Do(req)
-	must(err)
-	defer resp.Body.Close()
-	scan := bufio.NewScanner(resp.Body)
-	exec(ctx, f.a.db, "DELETE FROM event_outbox")
-	dir := t.TempDir()
-	read := func() []any { return api.call(f.a.chatSessionMessages, "GET", f.origin, "", "", 200)["items"].([]any) }
-	observe := func(kind string) hostPacket {
-		if kind == protocol.HostToolResult {
-			var first string
-			for i, want := range []string{"甲", "甲乙"} {
-				queueEventually(t, func() bool {
-					return exists(ctx, f.a.db, "SELECT FROM event_outbox WHERE payload IS NOT NULL AND type='message.created'")
-				})
-				_, err := eventbus.DispatchBatch(ctx, f.a.db, bus)
-				must(err)
-				var e eventbus.Event
-				for scan.Scan() {
-					if strings.HasPrefix(scan.Text(), "data: ") && json.Unmarshal([]byte(strings.TrimPrefix(scan.Text(), "data: ")), &e) == nil && e.Type == "message.created" {
-						break
-					}
-				}
-				rows := read()
-				msg := rows[len(rows)-1].(map[string]any)
-				if msg["content"] != want || msg["id"] != e.ResourceID || i > 0 && e.ResourceID != first || strings.Contains(string(mustJSON(rows)), "PRIVATE") {
-					t.Fatal("missing or unsafe live bubble", i)
-				}
-				first = e.ResourceID
-				t.Logf("client received %s before result and tool", want)
-				must(os.WriteFile(filepath.Join(dir, fmt.Sprint(i)), nil, 0600))
-			}
-		}
-		return next(kind)
-	}
-	auditHost(t, m, observe, fmt.Sprintf(`
+	auditHost(t, m, next, `
  if(results.length)return;
- const fs=require('fs'), emit=event=>console.log(JSON.stringify({type:'stream_event',event}));
+ const emit=event=>console.log(JSON.stringify({type:'stream_event',event}));
  emit({type:'content_block_start',index:0,content_block:{type:'text',text:''}});
- for(const [i,text] of ['{"tool":"tasks.list","args":{},"user_message":"甲','乙'].entries()){
+ for(const text of ['{"tool":"tasks.list","args":{},"user_message":"甲','乙']){
  emit({type:'content_block_delta',index:0,delta:{type:'thinking_delta',thinking:'PRIVATE'}});
  emit({type:'content_block_delta',index:0,delta:{type:'text_delta',text}});
- const until=Date.now()+8000;
- while(!fs.existsSync(%q+'/'+i)){if(Date.now()>until)process.exit(1);Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,5)}
  }
- return {tool:'tasks.list',args:{},user_message:'甲乙'};`, dir), "")
-	rows := read()
-	if rows[len(rows)-1].(map[string]any)["content"] != "done" || strings.Count(string(mustJSON(rows)), "甲乙") != 1 {
-		t.Fatal("duplicate or missing final")
+ return {tool:'tasks.list',args:{},user_message:'甲乙'};`, "")
+	raw, _ := historyPage(f.ctx, f.a.db, f.p.UserID, f.origin, 50)
+	if strings.Contains(string(raw), "甲") || strings.Contains(string(raw), "PRIVATE") || strings.Count(string(raw), `"thinking_ms":`) == 0 {
+		t.Fatal("unsafe tool output or missing terminal answer")
 	}
+	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' HAVING count(*)=1 AND min(content)='done'", f.origin)
 }

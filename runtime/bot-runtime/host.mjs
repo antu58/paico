@@ -431,10 +431,9 @@ function flushProgress() {
   lastProgress = performance.now();
 }
 
-function showProgress(turn, step, tools) {
-  return publicStream((text, action, tool) => {
-    if (action && (turn.origin !== 'owner_workbench' || !tools.includes(tool))) return;
-    pending = action ? {type: 'stream', operation_id: step, text} : {type: 'stream', text};
+function showProgress() {
+  return publicStream(text => {
+    pending = {type:'stream', text};
     const delay = 32 - (performance.now() - lastProgress);
     if (streamed === undefined || delay <= 0) flushProgress();
     else progressTimer ??= setTimeout(flushProgress, delay);
@@ -504,7 +503,7 @@ async function run({executable,script,turn,memory,codex}){
   const periodic=turn.origin==='schedule'&&turn.input?.schedule_contract;
   const core={};
   if(pi){
-    for(const name of ['web_search','fetch_content','memory','memory.remember','memory.forget','skills.read','suggest_topic_split'])
+    for(const name of ['web_search','fetch_content','memory','memory.remember','memory.forget','skills.read','pais.create','suggest_topic_split'])
       if(contracts[name])core[name]=contracts[name];
     if(contracts['resources.canvas']){
       const {description,required}=contracts['resources.canvas'];
@@ -531,7 +530,7 @@ async function run({executable,script,turn,memory,codex}){
     final=i>=maxTools;
     const instruction=final?'No tools remain. Give the final answer in natural language using the results so far. Do not output tool JSON. '+
       (i>maxTools?'The previous request was not executed. Return only the conclusion. ':''):
-      tools.length?'Tool requests must be a single JSON object {"tool":name,"args":object}. Each contract describes args only. Never return bare arguments or fenced tool JSON. Only an explicit public assistant message may accompany a tool as top-level user_message (string); omit for tool-only steps. Otherwise return the answer. ':'';
+      tools.length?'Tool requests must be a single JSON object {"tool":name,"args":object}. Each contract describes args only. Never return bare arguments or fenced tool JSON. Otherwise return the answer. ':'';
     if(final)delete context.contracts;
     stage='inference';
     exitCode=undefined;
@@ -541,7 +540,7 @@ async function run({executable,script,turn,memory,codex}){
     ]}})+'\n':prompt;
     const step=createHash('sha256').update(JSON.stringify([turn.message_id,i])).digest('hex');
     streamed=piBlocks=undefined;
-    progress = final?()=>{}:showProgress(turn, step, tools);
+    progress = final?()=>{}:showProgress();
     const text=session?await session.infer(prompt,images):
       command.args[0]==='app-server'?await codexStream(executable,command,turn.model,prompt,images):
       await infer(executable,command,turn.engine,stdin);
@@ -569,13 +568,11 @@ async function run({executable,script,turn,memory,codex}){
     if(pi&&call.tool==='find_actions'){
       const name=call.args?.query;
       if(typeof name!=='string'||!Object.hasOwn(contracts,name))throw new Failure('CLI_INVALID_TOOL');
-      if(turn.origin==='owner_workbench')progress(text,true);
       flushProgress();
       if(turn.origin==='owner_workbench')write({type:'discovery',operation_id:step});
       results.push({[name]:contracts[name]});
       continue;
     }
-    const user_message=turn.origin==='owner_workbench'&&typeof call.user_message==='string'?call.user_message:undefined;
     if(pi&&call.tool==='use_action'){
       call={tool:call.args?.action,args:call.args?.input};
       if(!tools.includes(call.tool)||call.tool==='use_action'||call.tool==='find_actions')throw new Failure('CLI_INVALID_TOOL');
@@ -592,11 +589,14 @@ async function run({executable,script,turn,memory,codex}){
     if(['remember_fact','forget_fact'].includes(call.tool)) {
       if(turn.memory_mode!=='read_write'||turn.input.untrusted_canvas_states)throw new Failure('CLI_INVALID_TOOL');
     }
-    if(streamed!==undefined)progress(text,true);
     flushProgress();
     const operation_id=createHash('sha256').update(JSON.stringify([turn.message_id,i,call.tool,args])).digest('hex');
-    write({type:'tool',operation_id,tool:call.tool,args:call.args,user_message:streamed===undefined?user_message:undefined});
+    write({type:'tool',operation_id,tool:call.tool,usage:call.tool==='create_pai'?usage:undefined,args:call.args});
     const result=await receive();
+    if(call.tool==='create_pai'&&result.ok&&result.committed?.message_id){
+      write({type:'finish',usage});
+      return;
+    }
     if(periodic&&call.tool==='ask_task'&&result.ok)return publish('NO_REPLY',true);
     results.push(result);
   }

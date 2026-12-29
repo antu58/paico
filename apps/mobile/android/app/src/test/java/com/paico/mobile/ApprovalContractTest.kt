@@ -8,6 +8,24 @@ import org.junit.Test
 import java.time.Instant
 
 class ApprovalContractTest {
+    @Test fun paiProposalNeverResubmitsProfile() = runBlocking {
+        val repo = Repository(object : Endpoint by PreviewEndpoint(true) {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                assertEquals("/api/v1/sessions/s/pai-create", path)
+                assertEquals(setOf("activity_id", "task_id", "decision", "expected_revision"), body!!.keySet())
+                assertEquals(1, body["expected_revision"].asInt)
+                return json("persona" to "full profile")
+            }
+        }, "preview")
+        val card = QuestionCard.from(json("kind" to "pai-create", "activity_id" to "a", "task_id" to "t",
+            "device" to "Desk", "revision" to 1))
+        val row = Message("assistant", "", "a", question_card = card)
+        assertTrue(row.isPendingCard && !row.isApproval)
+        assertEquals("Desk", card.device)
+        assertEquals("full profile", repo.paiDecision("s", row, "preview"))
+        assertTrue(runCatching { repo.paiDecision("s", row.copy(id = "b"), "confirm") }.isFailure)
+    }
+
     @Test fun unassignedTaskPreservesGlobalNumber() = runBlocking {
         val fixture = PreviewEndpoint(true)
         var sent: JsonObject? = null

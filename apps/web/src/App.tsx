@@ -957,15 +957,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         const label=next.nodes.find(n=>n.node_id===action.node_id)?.agents.find(a=>a.kind===action.engine)?.name || action.engine;
         noticeSuccess(lang==="zh" ? (action.enabled?"已启用 ":"已停用 ")+label : label+(action.enabled?" enabled":" disabled"));
       }
-      else if (action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "approval.answer" && action.type !== "node.save" && action.type !== "node.rename" && action.type !== "account.logout") noticeSuccess(lang === "zh" ? "已更新" : "Updated");
+      else if (action.type !== "session.read" && action.type !== "session.close" && action.type !== "bot.save" && action.type !== "bot.profile" && action.type !== "bot.delete" && action.type !== "worker.decision" && action.type !== "approval.answer" && action.type !== "pai.decide" && action.type !== "node.save" && action.type !== "node.rename" && action.type !== "account.logout") noticeSuccess(lang === "zh" ? "已更新" : "Updated");
       return true;
     } catch (e) {
       if(epoch!==authEpoch.current)return false;
       if(e instanceof RemoteRequestError && e.status===409)report("conflict");
-      if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="bot.save" || action.type==="approval.answer" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "session.retry") {
+      if ((action.type.startsWith("task.") && e instanceof RemoteRequestError && e.status===409) || action.type==="bot.save" || action.type==="approval.answer" || action.type==="pai.decide" || action.type === "workspace.action.answer" || action.type === "execution.confirm" || action.type === "worker.decision" || action.type === "session.retry") {
         // A skill batch can commit a prefix. Read it back before allowing a retry.
         const options=action.type.startsWith("task.")?{domains:["tasks"]}:action.type==="bot.save"?{domains:["bots","skills","tasks"]}
-          :action.type==="workspace.action.answer"?{sessionIds:[action.session_id]}:undefined;
+          :action.type==="workspace.action.answer"||action.type==="pai.decide"?{sessionIds:[action.session_id]}:undefined;
         try {
           const refreshed=await (api.sync?.(options)??api.load());
           if(epoch===authEpoch.current){
@@ -981,7 +981,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           setState(prev=>prev?{...prev,sessions:prev.sessions.map(s=>s.session_id===action.session_id?{...s,messages:s.messages.map(m=>matchesWorkspaceAction(m,action)?{...m,card_status:"expired"}:m)}:s)}:prev);
       }
       if (action.type !== "session.read") {
-        const raw = cleanClientError(e,lang);
+        const raw = action.type==="pai.decide" && e instanceof RemoteRequestError &&
+          ["PAI_HOST_OFFLINE","HOST_STORAGE_UNAVAILABLE","HOST_TIMEOUT","DEVICE_PAUSED"].includes(e.code??"")
+          ? (lang==="zh"?"设备暂不可用，请检查连接和存储后重试。":"Device unavailable. Check its connection and storage and retry.")
+          : cleanClientError(e,lang);
         const workspaceError = action.type==="workspace.action.answer" && e instanceof RemoteRequestError && e.status===409
           ? e.responseStatus==="expired"
             ? (lang==="zh"?"配置已变化，确认卡已失效，请重新提出。":"Configuration changed. This request expired; ask again.")
@@ -1896,6 +1899,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           outbox={outbox} retryLocal={retryLocal}
           chatOperation={chatOperation}
           attachmentApi={api}
+          openPai={openMain}
           connectorApi={api}
           connectorSyncVersion={connectorSyncVersion}
           openConnectorSession={openConnectorSession}

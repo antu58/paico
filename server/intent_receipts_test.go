@@ -130,7 +130,13 @@ func TestChatIntentReceipt(t *testing.T) {
 	f.fact("SELECT 1 FROM session_messages WHERE id=$1 AND status='sent' AND error=''", failed)
 	var anchor string
 	must(f.a.db.QueryRow("SELECT id FROM session_messages WHERE queue_input->>'failed_source'=$1 AND status='failed'", failed).Scan(&anchor))
+	card := id()
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input,engine_switch)
+	SELECT v.id,m.session_id,v.role,v.body,jsonb_build_object('activity_turn_id',m.turn_id)||v.data,CASE WHEN v.role='system' THEN 'null'::jsonb END FROM session_messages m CROSS JOIN
+	(VALUES ($2::text,'assistant','legacy',jsonb_build_object('step_source',$1::text)), ($3,'system','', '{"tool_steps":[]}'::jsonb), ($4,'assistant','business','{"card_id":"fixture"}'::jsonb)) v(id,role,body,data)
+	WHERE m.id=$1`, failed, id(), id(), card)
 	api.call(f.a.retryChatSession, "POST", api.session, string(mustJSON(map[string]string{"message_id": anchor})), "", 202)
+	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND id=$2 AND NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND (queue_input ?| ARRAY['step_source','tool_steps','failed_source']))", api.session, card)
 	api.waitReply(failed, "reply fail queued")
 	for _, retryID := range []string{anchor, failed} {
 		api.call(f.a.retryChatSession, "POST", api.session, string(mustJSON(map[string]string{"message_id": retryID})), "", 200)

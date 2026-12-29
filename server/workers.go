@@ -1029,7 +1029,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			// worker/session association and pending-state change commit together.
 			if permission == "plain_chat" {
 				changed(ctx, t, "UPDATE bot_sessions SET updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND active_turn_id=$4 AND deleting_at IS NULL", p.UserID, origin.Session, bot, origin.Turn)
-				a.sealCardStream(ctx, t, p.UserID, origin.Session, origin.Turn, true)
+				a.sealCardStream(t, p.UserID, origin.Session, origin.Turn)
 			} else {
 				changed(ctx, t, "UPDATE bot_sessions SET status='running',active_turn_id=NULL,active_turn_expires_at=NULL,last_message_at=now(),last_message_preview=$5,unread_count=unread_count+1,updated_at=now() WHERE user_id=$1 AND id=$2 AND bot_id=$3 AND (active_turn_id=$4 OR ($6 AND active_turn_id IS NULL)) AND deleting_at IS NULL", p.UserID, origin.Session, bot, origin.Turn, localized(userLanguage(ctx, t, p.UserID), "任务已提交", "Task submitted"), origin.Activity != "")
 				exec(ctx, t, "UPDATE session_messages SET status='sent' WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status='sending'", origin.Session, origin.Turn)

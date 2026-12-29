@@ -259,7 +259,7 @@ export type WorkerDecisionCard = {
 };
 export type WorkspaceAction = {proposal_id:string; action:"update_skill"|"delete_skill"|"disable_device_agent"|"trigger_update"; target_id:string; affected_members?:string[]|null};
 export type DecisionRef = { task_id?:string; activity_id?:string };
-export type QuestionCard = DecisionRef & { target_kind?:string; target_id?:string; revision?:number; decision_id?:string; decision_only?:boolean; version?:number; decision?:string; approval_id?:string; expires_at?:string; action_label?:string; action_label_en?:string; engine_name?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; description?: string; fields?: QuestionField[]; worker_decision?:WorkerDecisionCard };
+export type QuestionCard = DecisionRef & { device?:string; bot_id?:string|null; target_kind?:string; target_id?:string; revision?:number; decision_id?:string; decision_only?:boolean; version?:number; decision?:string; approval_id?:string; expires_at?:string; action_label?:string; action_label_en?:string; engine_name?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; description?: string; fields?: QuestionField[]; worker_decision?:WorkerDecisionCard };
 export type ExecutionRoute = DecisionRef & {status:"ready"|"select_node"|"agent_unavailable"|"node_offline"|"device_paused"|"update_required"|"updating";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
 export type WorkerSummary = DecisionRef & {id:string;status:"queued"|"running"|"waiting_user"|"succeeded"|"failed"|"canceled"|"cancelled";summary?:string;error?:string;updated_at?:string};
 export type Worker = {
@@ -424,6 +424,7 @@ export type Action =
   | { type: "session.delete"; session_id: string }
   | { type: "session.state"; session_id: string; patch: SessionPatch }
   | Required<DecisionRef> & {type:"task.answer";expected_version:number;decision:string;cancel:boolean}
+  | { type:"pai.decide"; session_id:string; task_id:string; activity_id:string; expected_revision:number; decision:"confirm"|"cancel" }
   | { type:"approval.answer"; session_id:string; task_id:string; activity_id:string; approval_id:string; decision:"allow"|"deny" }
   | Required<DecisionRef> & { type:"workspace.action.answer"; session_id:string; proposal_id:string; choice:"confirm"|"cancel" }
   | { type:"task.create"; client_request_id?:string; status?:"todo"|"planned"|"doing"; title:string; description:string }
@@ -535,6 +536,7 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   uploadAttachment(file: File, context?: AttachmentContext): Promise<Attachment>;
   deleteAttachment(id: string): Promise<void>;
   attachmentContent(id: string, signal?: AbortSignal): Promise<Blob>;
+  paiPreview?(session:string, ref:Required<DecisionRef>, revision:number):Promise<string>;
   canvas?(owner:string,session:string): import("./canvasHost").CanvasClient | undefined;
   resourceClient?(userId: string): import("./resourceRequests").ResourceClient;
   getProfile?(signal?: AbortSignal): Promise<UserProfile>;

@@ -10,7 +10,7 @@ import (
 // single response slot; several user messages can quote the same source.
 const replyKind = `CASE
  WHEN m.role NOT IN ('user','assistant') OR m.status<>'sent' OR m.interrupted
-   OR m.queue_input ?| ARRAY['sensitive','secret_export_card','resource_card','failed_source'] THEN NULL
+   OR m.queue_input ?| ARRAY['sensitive','secret_export_card','resource_card','failed_source','step_source'] THEN NULL
  WHEN d.kind IN ('task-question','item-decision') OR (d.kind='worker-decision'
    AND d.payload_json#>'{card,worker_decision}' @> '{"kind":"decision","allow_custom_input":true}'
    AND NOT d.payload_json#>'{card,worker_decision,options}' @> '[{"id":"choose_task_directory"}]') THEN 'question'

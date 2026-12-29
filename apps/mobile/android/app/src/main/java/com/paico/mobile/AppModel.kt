@@ -2391,6 +2391,29 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         finally { if (repository === repo) requestWorkspaceSync(forcedDomains = setOf("tasks"), sessionIds = setOf(id)) }
     }
 
+    internal fun paiDecision(id: String, message: Message, decision: String, preview: (String) -> Unit) {
+        val repo = repository ?: return
+        val row = book.sessions.firstOrNull { it.id == id }?.message(message.id) ?: return
+        if (!approvalsOnline || row.id in approvalRequests || row != message || !row.bound ||
+            row.question_card?.deadline?.isAfter(java.time.Instant.now()) != true) return
+        approvalRequests += row.id
+        viewModelScope.launch {
+            try {
+                val text = repo.paiDecision(id, row, decision)
+                if (repository !== repo) return@launch
+                if (decision == "preview" && text.isNotBlank()) { preview(text); return@launch }
+            } catch (e: CancellationException) { throw e }
+            catch (e: SessionExpired) { if (repository === repo) resetWorkspace() }
+            catch (e: Exception) {
+                if (repository !== repo) return@launch
+                if (e is ApiFailure && e.body.str("code") in setOf("PAI_HOST_OFFLINE", "HOST_AGENT_UNAVAILABLE", "HOST_STORAGE_UNAVAILABLE", "HOST_TIMEOUT", "DEVICE_PAUSED"))
+                    showOperationToast("设备暂不可用，请检查连接和智能体后重试。", "Device unavailable. Check the connection and agent, then retry.", true)
+                else showOperationToast("未能处理创建申请，请核对原卡后重试。", "Could not process the request. Check the card and try again.", true)
+            } finally { if (repository === repo) approvalRequests -= row.id }
+            if (repository === repo) requestWorkspaceSync(forcedDomains = setOf("bots", "tasks"), sessionIds = setOf(id))
+        }
+    }
+
     internal fun answerApproval(id: String, message: Message, decision: String) {
         val repo = repository ?: return
         val current = book.sessions.firstOrNull { it.id == id }?.message(message.id) ?: return

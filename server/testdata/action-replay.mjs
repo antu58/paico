@@ -11,18 +11,6 @@ async function invoke(action,input={},expected=200){
   seen.add(action);
   const headers={Authorization:"Bearer "+token,"X-Skiff-Tool-Operation":hash("sha256",String(++seq))};
   const body=JSON.stringify({action,input});
-  if(action==="pais.create"){
-    const canonical=JSON.stringify({action,input:Object.fromEntries(Object.entries(input).sort())}).replaceAll("&","\\u0026");
-    const {name,summary,host_node_id}=input;
-    const item_digest=hash("sha256",body);
-    const approval=await fetch(callback+"/internal/v1/approvals",{method:"POST",headers,body:JSON.stringify({
-      operation:"tool",target:"skiff",action,name,summary,host_node_id,item_digest,args_digest:hash("sha256",canonical),timeout_seconds:5
-    })});
-    const proof=await approval.json();
-    assert.equal(proof.status,"allowed");
-    headers["X-Skiff-Approval"]=proof.approval_id;
-    headers["X-Skiff-Item"]=item_digest;
-  }
   const res=await fetch(callback+"/internal/tools/use_action",{method:"POST",headers,body});
   if(res.status!==expected)failures.push(action+" expected "+expected+" got "+res.status);
   return res.json().catch(()=>({}));
@@ -93,7 +81,7 @@ async function invoke(action,input={},expected=200){
   assert.equal(wait.status,"registered");
   await invoke("pais.list");
   await invoke("pais.update_profile",{},400);
-  await invoke("pais.create",{host_node_id:"fixture-host",name:"Bridge Pai",summary:"Design & UI",persona:"Accessibility"},201);
+  await invoke("pais.create",{host_node_id:"fixture-host",name:"Bridge Pai",summary:"Design & UI",persona:"Accessibility"},403);
   await invoke("cards.send",{to:"pai:B",title:"Test",description:"hello"},202);
   await invoke("cards.finish",{card_id:missing,status:"done",summary:"ok"},403);
   await invoke("schedules.list");

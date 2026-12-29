@@ -421,7 +421,7 @@ data class QuestionCard(val kind: String, val title: String, val name: String, v
                         val expires_at: String? = null, val operation: String? = null, val target: String? = null,
                         val version: Long? = null, val decision: String = "",
                         val target_kind: String = "", val target_id: String = "", val revision: Long? = null,
-                        val decision_id: String? = null) {
+                        val decision_id: String? = null, val device: String = "", val bot_id: String? = null) {
     val validAction: Boolean get() {
         val a = workspace_action ?: return false
         if (kind != "workspace-action" || !a.proposal_id.visible() || !a.target_id.visible()) return false
@@ -448,7 +448,8 @@ data class QuestionCard(val kind: String, val title: String, val name: String, v
                 row["version"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toLongOrNull(), row.str("decision"),
                 row.plain("target_kind"), row.plain("target_id"),
                 row["revision"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toLongOrNull(),
-                row["decision_id"]?.takeUnless { it.isJsonNull }?.let { row.plain("decision_id") })
+                row["decision_id"]?.takeUnless { it.isJsonNull }?.let { row.plain("decision_id") },
+                row.plain("device"), row.plain("bot_id").ifBlank { null })
         }
     }
 }
@@ -606,7 +607,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     val allowsRetry get() = canRetryDelivery || canRetryReply
     val isPendingCard get() = when (decisionKind) {
         "worker-decision", "workspace-action" -> card_status == null || card_status == "pending"
-        "agent-approval", "execution-route", "item-decision" -> card_status == null
+        "pai-create", "agent-approval", "execution-route", "item-decision" -> card_status == null
         else -> false
     }
     internal fun settleDecision(task: String, activity: String, status: String): Message {
@@ -1041,6 +1042,13 @@ class Repository(
     suspend fun deleteSchedule(id: String) {
         request("/schedules/${enc(id)}", "DELETE")
     }
+    suspend fun paiDecision(sessionId: String, message: Message, decision: String): String {
+        require(sessionId.isNotBlank() && message.question_card?.revision == 1L && message.execution_route == null)
+        val result = objectAt("/sessions/${enc(sessionId)}/pai-create", "POST",
+            message.decisionFields("pai-create", json("expected_revision" to 1, "decision" to decision)))
+        return result.str("persona")
+    }
+
     suspend fun answerApproval(sessionId: String, message: Message, decision: String): String {
         require(sessionId.isNotBlank() && decision in setOf("allow", "deny"))
         require(message.approvalState(true, false) == ApprovalState.Pending)

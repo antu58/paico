@@ -146,6 +146,9 @@ func hostLoop(t *testing.T, drop bool) {
 			return "", ctx.Err()
 		}
 		if strings.Contains(string(d.Input), "create on E2") {
+			if v, e := tool(protocol.ToolCallPayload{Tool: "remember_fact", Args: json.RawMessage(`{"fact":"中文周报"}`)}); e != nil || !v.OK {
+				return "", errors.New("memory denied")
+			}
 			for _, name := range []string{"list_skills", "list_mcp_servers"} {
 				v, e := tool(protocol.ToolCallPayload{Tool: name, OperationID: digest(name + d.MessageID), Args: json.RawMessage(`{}`)})
 				if e != nil || !v.OK || !strings.Contains(string(v.Result), "items") {
@@ -156,6 +159,7 @@ func hostLoop(t *testing.T, drop bool) {
 			if e != nil || !v.OK {
 				return "", errors.New("creation denied")
 			}
+			return "", nil
 		}
 		if strings.Contains(string(d.Input), "dispatch") {
 			if page != "" || !strings.Contains(d.MemoryRules, "偏好") {
@@ -166,7 +170,7 @@ func hostLoop(t *testing.T, drop bool) {
 				return "", errors.New("prior preference unavailable")
 			}
 			host.ReportDiscovery(ctx, digest("find:"+d.MessageID))
-			list, e := tool(protocol.ToolCallPayload{Tool: "lookup_nodes", OperationID: digest("devices:" + d.MessageID), Args: json.RawMessage(`{}`), UserMessage: "我来查看设备。"})
+			list, e := tool(protocol.ToolCallPayload{Tool: "lookup_nodes", OperationID: digest("devices:" + d.MessageID), Args: json.RawMessage(`{}`)})
 			if e != nil || !list.OK {
 				return "", errors.New("devices unavailable")
 			}
@@ -369,14 +373,12 @@ func hostLoop(t *testing.T, drop bool) {
 	send := func(msg string, status int) map[string]any {
 		return api.call(a.plainChat, "POST", bot, string(mustJSON(map[string]string{"session_id": session, "client_message_id": msg, "message": msg})), "", status)
 	}
-	send("create on E2", 202)
+	send("create on E2 小乔 翻译 双语", 202)
 	queueEventually(t, func() bool {
-		return exists(ctx, a.db, `SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND payload_json#>>'{card,description}' LIKE '%E2'`, session)
+		return exists(ctx, a.db, `SELECT FROM decisions WHERE session_id=$1 AND status='pending' AND kind='pai-create' AND target_id='E2'`, session)
 	})
-	var approval, task, activity string
-	must(a.db.QueryRow("SELECT target_id,task_id,id FROM decisions WHERE session_id=$1 AND status='pending'", session).Scan(&approval, &task, &activity))
-	cf := collaborationFixture{a: a, ctx: ctx, p: p, origin: session}
-	cf.answerReview(approval, task, activity, "allow")
+	cf := collaborationFixture{a: a, ctx: ctx, p: p, origin: session, t: t, bots: []string{bot}}
+	cf.decidePai("confirm", 200)
 	queueEventually(t, func() bool {
 		return exists(ctx, a.db, `SELECT FROM bots WHERE host_node_id='E2' AND name='小乔' AND EXISTS (SELECT FROM bot_sessions WHERE id=$1 AND active_turn_id IS NULL)`, session)
 	})
@@ -392,15 +394,11 @@ func hostLoop(t *testing.T, drop bool) {
 	}
 	dispatched := <-started
 	queueEventually(t, func() bool {
-		return exists(ctx, a.db, `SELECT FROM session_messages prefix
-			JOIN session_messages steps USING(session_id) JOIN session_messages text USING(session_id)
-			JOIN session_messages card USING(session_id)
-			WHERE prefix.session_id=$1 AND prefix.queue_input->>'activity_turn_id'=$2 AND prefix.content='partial'
-			AND steps.queue_input->>'activity_turn_id'=$2 AND jsonb_array_length(steps.queue_input->'tool_steps')=3
-			AND steps.queue_input#>>'{tool_steps,-1,status}'='succeeded' AND steps.role='system'
-			AND text.queue_input->>'activity_turn_id'=$2 AND text.content='我来查看设备。'
-			AND card.queue_input->>'activity_turn_id'=$2 AND card.queue_input ? 'device_dispatch'
-			AND prefix.position<steps.position AND steps.position<text.position AND text.position<card.position`, session, dispatched.TurnID)
+		return exists(ctx, a.db, `SELECT FROM session_messages steps JOIN session_messages card USING(session_id)
+ WHERE steps.session_id=$1 AND steps.queue_input->>'activity_turn_id'=$2 AND jsonb_array_length(steps.queue_input->'tool_steps')=3
+ AND steps.queue_input#>>'{tool_steps,-1,status}'='succeeded' AND steps.role='system'
+ AND card.queue_input->>'activity_turn_id'=$2 AND card.queue_input ? 'device_dispatch' AND steps.position<card.position
+ AND NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'step_source')`, session, dispatched.TurnID)
 	})
 	if exists(ctx, a.db, "SELECT FROM pg_tables WHERE schemaname=current_schema() AND tablename IN ('memory_revisions','bot_memory_events','bot_memory_save_requests')") {
 		t.Fatal("memory copied")

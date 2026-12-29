@@ -12,6 +12,8 @@
 - [自动] `tests/workspace/e2e/verify.py` 在独立本机栈验证首次登录首派创建、单条预写欢迎语（零模型消耗）、27 张保护头像与短时 PNG 下载、禁止跨账号删除首派。
 - [自动] `TestPaiUpdateProfile`、`TestHostValidationRoutes`、`TestToolGrantCeiling`：仅主人工作台直发可更新当前派派人设或简介，未传字段保留，净变更只递增一次版本并产生 `bot.updated`；拒绝指定派派、空值、超长和明文凭据，参数错误返回 `INVALID_ARGUMENT` 和可纠正的原因，凭据命中 `unsafe_profile`，不回显正文。
 - [自动] `TestProfileHostGuard` 禁止将设备密钥和私有记忆写回资料，保留原有职责可增补。`TestHostManagedLoop`、`TestContextAnchors`、`TestToolPolicyHostProjection`、`Audit866HostToolParity`：本机与云端同一动作契约，提交后原轮完成、宿主 `SOUL.md` 原子刷新，续轮读取新人设；工作台增量可见新简介。
+- [自动] #1042 `TestCreatePai`、`TestHostPai`：本人直发才可提案，旧许可/回执/换参不得创建；同意图一次出卡即收轮，核对离线重试、过期、版本、并发确认取消、结果幂等与零回调。公开职责重合可交付，私有材料和转义密钥不得离机，可纠正拒绝只回安全枚举。
+- [实拍复核] #1042 `tests/workspace/ui/remote-surfaces.audit.js` 进入工作台，四端同一张创建卡，核对名称、简介、实际设备；未展开加载完整职责不可确认。跨端确认后就地打开新对话，取消、失效与设备错误不误建；纯卡无空答和思考秒数。
 - [自动] `TestPaisCreateHost`：主人直发建派缺省沿用当前宿主，精确 ID 优先，账号内唯一名称或别名忽略大小写和首尾空白；原卡和批准落库绑定同一真实 ID。重名只列匹配候选，未知、离线、不支持或引擎不可用分码且不出卡。
 - [自动] `tests/workspace/e2e/verify_events.py` 在隔离 Docker 栈验证 JetStream 业务事实事件初始化与幂等消费，重复运行无副作用。
 - [自动] `tests/workspace/api/verify_notifications.py` 与 `tests/workspace/api/verify_browser_presence.py` 验证独立 SSE 事件流、按 `notice_id` 去重及 Web/桌面 60 秒真人活跃看屏静默租约。

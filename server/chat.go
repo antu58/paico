@@ -80,7 +80,8 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			a.protectSecretSource(ctx, call, args.Value, "", secretTag{})
 		}
 		ctx, tool, i = a.authorizeAction(ctx, call, i)
-		if tool != "create_pai" && tool != "manage_topics" { // These actions consume their own approval under the user lock.
+		require(tool != "create_pai", 403, "host proposal required")
+		if tool != "manage_topics" {
 			approvedDestination = consumeApproval(ctx, a.db, call, envelope, r)
 			if tool != "trigger_update" && tool != "save_secret" && tool != "list_secrets" { // Require the exact device ID, never a matching alias.
 				resolveActionTarget(ctx, a.db, call, i)
@@ -106,7 +107,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "wait_once", "manage_topics", "send_topic", "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "create_pai", "reference_files", "publish_artifact", "publish_canvas", "propose_transfer", "trigger_update":
+	case "wait_once", "manage_topics", "send_topic", "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "reference_files", "publish_artifact", "publish_canvas", "propose_transfer", "trigger_update":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -118,7 +119,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	if !modelAction {
 		ctx = a.authorizeTool(ctx, call, tool)
 	}
-	require(!protocol.IsMemoryTool(tool), 403, "local memory only")
+	require(!protocol.IsMemoryTool(tool) && tool != "create_pai", 403, "host tool required")
 
 	// A lost response must not replay an attempted side effect.
 	if pass.mode != "wait_once" && (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {
@@ -139,10 +140,6 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		// Sync before replying; invalidating a live Pi process would abort this turn.
 		a.syncHosts(p)
 		taskResult(200, map[string]string{"id": bot})
-		return
-	case "create_pai":
-		require(modelAction, 403, "use_action required")
-		taskResult(201, a.createPaiTool(ctx, call, envelope, i, token, r))
 		return
 	case "list_skills", "list_recommended_skills", "install_recommended_skill", "create_skill", "update_skill", "mount_skill", "unmount_skill":
 		status, result := a.skillAction(ctx, call, tool, i)

@@ -266,23 +266,18 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 		var v struct {
 			protocol.ToolCallPayload
 			host.RuntimeFailure
-			Usage      protocol.TokenUsage
 			Type, Text string
 		}
 		if json.Unmarshal(frame, &v) != nil {
 			break
 		}
-		if usage != nil && v.Usage.Valid() {
-			*usage = v.Usage
+		if usage != nil && v.Usage != nil && v.Usage.Valid() {
+			*usage = *v.Usage
 		}
 		switch v.Type {
 		case "stream":
 			if v.OperationID == "" {
 				stream(v.Text)
-			} else if send := host.StepStream(ctx); send != nil {
-				if err := send(v.OperationID, v.Text); err != nil {
-					return "", err
-				}
 			}
 		case "discovery":
 			host.ReportDiscovery(ctx, v.OperationID)

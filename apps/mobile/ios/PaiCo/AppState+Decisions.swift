@@ -32,6 +32,35 @@ extension AppState {
         settleDecision(sessionID: sessionID, task: task, activity: message.id, status: status)
     }
 
+    func paiDecision(sessionID: String, message: ChatMessage, decision: String) async -> String? {
+        guard !preview, approvalsOnline, let account = session, !approvalRequests.contains(message.id),
+              let row = chatConversation(sessionID)?.message(message.id), row.question_card == message.question_card,
+              row.pendingCard, row.execution_route == nil, let card = row.question_card, card.kind == "pai-create",
+              card.revision == 1, (card.deadline ?? .distantPast) > Date() else { return nil }
+        approvalRequests.insert(row.id)
+        defer { if session == account { approvalRequests.remove(row.id) } }
+        do {
+            struct Receipt: Decodable { let persona: String? }
+            let receipt: Receipt = try await repository.write(sessionPath(sessionID, suffix: "/pai-create"), "POST",
+                row.decisionFields(["expected_revision": 1, "decision": decision]))
+            guard account == session else { return nil }
+            if decision == "preview", let text = receipt.persona, !text.isEmpty { return text }
+        } catch SkiffError.expired {
+            await expireSession(account)
+        } catch {
+            guard account == session else { return nil }
+            let device: Bool
+            if case SkiffError.http(_, let code) = error {
+                device = ["PAI_HOST_OFFLINE", "HOST_AGENT_UNAVAILABLE", "HOST_STORAGE_UNAVAILABLE", "HOST_TIMEOUT", "DEVICE_PAUSED"].contains(code)
+            } else { device = false }
+            showLocalToast(zh: device ? "设备暂不可用，请检查连接和智能体后重试。" : "未能处理创建申请，请核对原卡后重试。",
+                           en: device ? "Device unavailable. Check the connection and agent, then retry." : "Could not process the request. Check the card and try again.",
+                           resourceType: "message", resourceID: row.id, error: true)
+        }
+        if session == account { requestSync(workspace: true, transfers: false, refreshTasks: true, sessionIDs: [sessionID]) }
+        return nil
+    }
+
     func answerApproval(sessionID: String, message: ChatMessage, decision: String) async {
         guard !sessionID.isEmpty, ["allow", "deny"].contains(decision),
               let current = chatConversation(sessionID)?.message(message.id),

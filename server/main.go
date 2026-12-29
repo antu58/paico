@@ -599,6 +599,7 @@ func (a *app) routes() []route {
 		add("DELETE", path+"/{id}", "delete_"+t, func(w http.ResponseWriter, r *http.Request) { a.remove(w, r, t) })
 	}
 	add("POST", base+"/tasks", "createTask", a.createOwnerTask)
+	add("POST", base+"/sessions/{id}/pai-create", "decidePai", a.decidePai)
 	add("POST", base+"/sessions/{id}/approvals/{approval}", "answerApproval", a.answerApproval)
 	add("GET", base+"/tasks", "listTasks", a.listTasks)
 	add("POST", base+"/tasks/{id}/start", "startTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "start") })

@@ -22,7 +22,9 @@ func messageLimit(r *http.Request) int {
 	return n
 }
 
-var projectedMessages = "SELECT " + publicSessionMessageColumns + "," + messageAttachments + " FROM session_messages m" + messageDecision + topicAttachmentSource
+const visibleMessages = `(SELECT * FROM session_messages WHERE NOT queue_input ? 'step_source')`
+
+var projectedMessages = "SELECT " + publicSessionMessageColumns + "," + messageAttachments + " FROM " + visibleMessages + " m" + messageDecision + topicAttachmentSource
 
 // Keep pending decisions, the current input and queued messages actionable
 // beyond the initial page. Earlier pages only contain the requested range.
@@ -30,7 +32,7 @@ func historyPage(ctx context.Context, q querier, user, session string, limit int
 	var items []byte
 	var next string
 	must(q.QueryRowContext(ctx, `WITH recent AS MATERIALIZED (
-        SELECT position FROM session_messages WHERE session_id=$2 ORDER BY position DESC LIMIT $3+1
+        SELECT position FROM `+visibleMessages+` v WHERE session_id=$2 ORDER BY position DESC LIMIT $3+1
     ), page AS (
         SELECT position FROM recent ORDER BY position DESC LIMIT $3
     )
@@ -92,16 +94,16 @@ func readMessageWindow(ctx context.Context, q querier, p actor, session string, 
         AND EXISTS(SELECT FROM bots b WHERE (b.user_id,b.id)=($1,s.bot_id) AND b.deleted_at IS NULL AND b.deleting_at IS NULL)
         AND ($4='' OR anchor.id IS NOT NULL AND anchor.engine_switch IS NULL AND NOT (anchor.queue_input ? 'canceling'))
     ), page AS MATERIALIZED (
-        (SELECT position FROM session_messages WHERE session_id=$3 AND position<(SELECT pos FROM pivot)
+        (SELECT position FROM `+visibleMessages+` v WHERE session_id=$3 AND position<(SELECT pos FROM pivot)
             ORDER BY position DESC LIMIT $8)
         UNION ALL
-        (SELECT position FROM session_messages WHERE session_id=$3 AND position>=(SELECT pos FROM pivot)
+        (SELECT position FROM `+visibleMessages+` v WHERE session_id=$3 AND position>=(SELECT pos FROM pivot)
             AND ($4<>'' OR position>$5) ORDER BY position LIMIT $9)
     ), edges AS (SELECT min(position) lo,max(position) hi FROM page)
     SELECT (SELECT coalesce(json_agg(item ORDER BY item.position),'[]') FROM (
         `+projectedMessages+` WHERE m.session_id=$3 AND m.position IN (SELECT position FROM page)) item),
-        CASE WHEN EXISTS(SELECT FROM session_messages WHERE session_id=$3 AND position<lo) THEN 'p'||lo ELSE '' END,
-        CASE WHEN EXISTS(SELECT FROM session_messages WHERE session_id=$3 AND position>hi) THEN 'p'||hi ELSE '' END
+        CASE WHEN EXISTS(SELECT FROM `+visibleMessages+` v WHERE session_id=$3 AND position<lo) THEN 'p'||lo ELSE '' END,
+        CASE WHEN EXISTS(SELECT FROM `+visibleMessages+` v WHERE session_id=$3 AND position>hi) THEN 'p'||hi ELSE '' END
     FROM pivot,edges`, p.UserID, p.Subject, session, anchor, boundary, legacyTime, legacyID, left, right).Scan(&page.Items, &page.Before, &page.After))
 	page.More = page.Before != ""
 	return page

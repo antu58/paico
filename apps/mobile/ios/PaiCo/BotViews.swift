@@ -970,7 +970,7 @@ struct BotChat: View {
                         } else if let reply = local?.reply {
                             quoteLine(reply.quote(in: session), session: session)
                         }
-                        if let ms = message.thinking_ms, let duration = ChatThinking.elapsed(.milliseconds(ms), chinese: p.chinese, complete: true) {
+                        if message.activity_turn_id == nil, message.question_card == nil, message.task_card == nil, let ms = message.thinking_ms, let duration = ChatThinking.elapsed(.milliseconds(ms), chinese: p.chinese, complete: true) {
                             Text(duration).font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.muted)
                         }
                         if message.id == waiting?.id {
@@ -1022,6 +1022,8 @@ struct BotChat: View {
                             }
                         } else if let embedded = message.question_card?.collaboration {
                             CollaborationCard(collaboration: state.workspace.collaborations.first { $0.id == embedded.id } ?? embedded, openTask: { runningTask = $0 })
+                        } else if let card = message.question_card, card.kind == "pai-create" {
+                            PaiProposalCard(sessionID: session.id, message: message, card: card).id(message.id)
                         } else if message.isApproval, let card = message.question_card {
                             ApprovalCard(sessionID: session.id, message: message, card: card)
                         } else if let action = message.workspaceAction, let card = message.question_card {
@@ -2285,6 +2287,54 @@ private struct MessageActionStyle: ButtonStyle {
     }
 }
 
+private struct PaiProposalCard: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let sessionID: String
+    let message: ChatMessage
+    let card: QuestionCard
+    @State private var persona: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(p.text("创建派派", "Create Pai") + " · " + card.title).font(.callout.weight(.semibold))
+            Text(card.description).font(.subheadline)
+            Text(p.text("所属设备", "Device") + " · " + (card.device ?? "—")).font(.caption).foregroundStyle(SkiffTheme.muted)
+            if let status = message.settledCardStatus {
+                if status == "confirmed", let id = card.bot_id, state.workspace.bots.contains(where: { $0.id == id }) {
+                    Button(p.text("已创建 · 打开对话", "Created · Open chat")) { state.navigationRequest = Destination(id: id) }
+                        .buttonStyle(MessageActionStyle(.ghost))
+                } else {
+                    Text(status == "confirmed" ? p.text("已创建 · 暂不可用", "Created · Unavailable") :
+                            status == "canceled" ? p.text("已取消", "Canceled") : p.text("已失效", "Expired")).font(.caption)
+                }
+            } else {
+                Group {
+                    Button(persona == nil ? p.text("查看完整人设", "View full profile") : p.text("收起人设", "Hide profile")) {
+                        if persona == nil { submit("preview") } else { persona = nil }
+                    }.buttonStyle(MessageActionStyle(.ghost))
+                    if let persona { Text(verbatim: persona).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
+                    MessageActions {
+                        Button(p.text("确认创建", "Confirm creation")) { submit("confirm") }
+                            .buttonStyle(MessageActionStyle(.primary)).disabled(persona == nil)
+                        Button(p.text("取消", "Cancel")) { submit("cancel") }.buttonStyle(MessageActionStyle(.ghost))
+                    }
+                }.disabled(!state.approvalsOnline || state.approvalRequests.contains(message.id) || card.activity_id != message.id ||
+                    card.task_id == nil || card.device == nil || card.revision != 1 || (card.deadline ?? .distantPast) <= Date())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12).linearPanel(SkiffTheme.card, radius: 12)
+    }
+
+    private func submit(_ decision: String) {
+        Task {
+            let text = await state.paiDecision(sessionID: sessionID, message: message, decision: decision)
+            if decision == "preview" { persona = text }
+        }
+    }
+}
+
 struct ApprovalCard: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -3168,7 +3218,7 @@ extension ChatMessage {
             return [content, question_card?.description, workerDecision?.summary, question_card?.title]
                 .compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         }
-        guard task_card == nil, question_card?.collaboration == nil, !isApproval,
+        guard task_card == nil, question_card?.collaboration == nil, !isApproval, question_card?.kind != "pai-create",
               content != workerDecision?.summary, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return content
     }

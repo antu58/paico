@@ -90,7 +90,10 @@ func (a *app) retryChatSession(w http.ResponseWriter, r *http.Request) {
 		j.expectedAttachments = expectedAttachments
 		j.options = input{"local_files": localFiles, "canvas_states": canvasStates}
 		a.activateHost(ctx, t, j)
-		exec(ctx, t, `DELETE FROM session_messages WHERE session_id=$1 AND queue_input->>'failed_source'=$2 AND role='assistant' AND status='failed'`, key, messageID)
+		exec(ctx, t, `DELETE FROM session_messages WHERE session_id=$1 AND (
+  (role='assistant' AND status='failed' AND queue_input->>'failed_source'=$2)
+  OR (queue_input->>'activity_turn_id'=$3 AND
+    ((role='assistant' AND queue_input->>'step_source'=$2) OR (role='system' AND queue_input ? 'tool_steps'))))`, key, messageID, oldTurn)
 		changed(ctx, t, `UPDATE session_messages SET status='sent',turn_id=$2,error='',queue_input=queue_input||jsonb_build_object('host_connection_id',$4::text,'host_epoch',$5::bigint,'retried_anchor',$6::text) WHERE id=$1 AND session_id=$3 AND status IN ('sent','failed')`, messageID, turn, key, j.host.frame.ConnectionID, j.host.frame.HostEpoch, requested)
 	})
 	if replyID == "" {

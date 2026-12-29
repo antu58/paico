@@ -258,13 +258,17 @@ type memoryReceipt struct {
 // A silent card can relinquish its turn as soon as it delegates. Bind the
 // one-shot notification to Core's actual commit, not a guessed message pair.
 func (n *nodeConn) commitTurn(m protocol.Message, result protocol.TurnCommittedPayload) {
+	n.registerMemory(m, result)
+	_ = n.sendControl(hostEnvelope(protocol.TurnCommitted, m, result))
+}
+
+func (n *nodeConn) registerMemory(m protocol.Message, result protocol.TurnCommittedPayload) {
 	if result.MemoryWrite {
 		l := n.host
 		receipt := memoryReceipt{m.BotID, m.SessionID, m.TurnID, result.MessageID, m.HostEpoch}
 		l.memoryCommits.Store(receipt, struct{}{})
 		time.AfterFunc(time.Minute, func() { l.memoryCommits.Delete(receipt) })
 	}
-	_ = n.sendControl(hostEnvelope(protocol.TurnCommitted, m, result))
 }
 
 // JSON null satisfies the system-row constraint without projecting an engine switch.

@@ -265,6 +265,7 @@ export function reduceWorkspace(s: Workspace, a: Action, lang: "zh" | "en" = "zh
         ? reduceWorkspace(next,{type:a.cancel?"task.cancel":"task.complete",task_id:a.task_id,expected_version:a.expected_version},lang)
         : next;
     }
+    case "pai.decide": throw new RemoteRequestError("Owner session required",409);
     case "approval.answer": {
       const chat=s.sessions.find(x=>x.session_id===a.session_id);
       const card=chat?.messages.find(m=>matchesDecision(m,a)&&m.question_card?.kind==="agent-approval"&&m.question_card.approval_id===a.approval_id&&m.question_card.task_id===a.task_id);

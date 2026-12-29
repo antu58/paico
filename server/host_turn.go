@@ -21,7 +21,7 @@ import (
 )
 
 const historyMessage = `m.status='sent' AND NOT m.interrupted AND m.history_audience='' AND NOT m.webhook_origin
- AND NOT (m.queue_input ?| array['source','sensitive','secret_export_card','resource_card','failed_source'])
+ AND NOT (m.queue_input ?| array['source','sensitive','secret_export_card','resource_card','failed_source','step_source','tool_steps'])
  AND NOT EXISTS(SELECT FROM decisions d WHERE d.session_id=m.session_id AND d.id=m.id)`
 const ownerHistorySource = ownerInput + ` AND origin.status='sent' AND origin.history_audience='' AND NOT (origin.queue_input ? 'sensitive') AND NOT origin.interrupted`
 const ownerHistory = `(` + ownerHistorySource + ` AND (m.role='assistant' AND origin.turn_id=m.turn_id OR m.role='user' AND ` + ownerExchangeComplete + `))`
@@ -789,7 +789,7 @@ func (a *app) runHostTool(ctx context.Context, x *hostTurn, v protocol.ToolCallP
 				protocol.CodeHostTimeout:            "The host device did not respond in time.",
 			}[e.code]
 			if message != "" {
-				out.Result = mustJSON(map[string]string{"message": message})
+				out.Result = mustJSON(map[string]string{"reason": e.code, "message": message})
 			}
 		case versionConflict:
 			out.Code = protocol.CodeVersionConflict
@@ -844,11 +844,24 @@ func (a *app) runHostTool(ctx context.Context, x *hostTurn, v protocol.ToolCallP
 		x.cancelTool()
 		x.cancelTool = nil
 		live := l.turns[x.frame.TurnID] == x
+		if live && out.Committed != nil {
+			delete(l.turns, x.frame.TurnID)
+		}
 		l.mu.Unlock()
 		if !live {
 			return
 		}
 		frame := hostEnvelope(protocol.HostToolResult, x.frame, out)
+		if out.Committed != nil {
+			x.n.registerMemory(x.frame, *out.Committed)
+			_ = x.n.sendControl(frame)
+			a.foregroundDispatcher().signal()
+			a.collaborationDispatcher().signal()
+			if !x.n.TrustedCloud && a.deviceUsage != nil && v.Usage != nil && v.Usage.Valid() {
+				a.deviceUsage(context.WithoutCancel(ctx), deviceUsage{x.call.Actor.UserID, "chat", "chat:" + x.frame.TurnID, firstConfigured(x.offer.Model, x.offer.Engine), *v.Usage})
+			}
+			return
+		}
 		if len(mustJSON(frame)) > protocol.MaxHostFrameBytes {
 			frame = hostEnvelope(protocol.HostToolResult, x.frame, protocol.ToolResultPayload{Code: "TOOL_RESULT_TOO_LARGE"})
 		}
@@ -895,28 +908,8 @@ func (a *app) runHostTool(ctx context.Context, x *hostTurn, v protocol.ToolCallP
 		args, tool = input{"action": jsonString(action), "input": v.Args}, "use_action"
 	}
 	if v.Tool == "create_pai" {
-		envelope := input{"action": jsonString("pais.create"), "input": v.Args}
-		a.authorizeAction(ctx, x.call, envelope)
-		// Bind the preview, approval digest and eventual insert to the same ID.
-		node := l.node
-		if args["host_node_id"] != nil {
-			node = resolveDeviceTarget(ctx, a.db, x.call.Actor, required(args.str("host_node_id")), true)
-		}
-		args["host_node_id"] = jsonString(node)
-		envelope["input"] = mustJSON(args)
-		var normalized any
-		must(json.Unmarshal(envelope["input"], &normalized))
-		hash := digest(string(mustJSON(map[string]any{"action": "pais.create", "input": normalized})))
-		review := &toolResponse{headers: http.Header{}}
-		a.approveTool(review, ctx, x.call, token, input{"operation": jsonString("tool"), "target": jsonString("skiff"), "action": envelope["action"], "args_digest": jsonString(hash), "item_digest": jsonString(v.OperationID), "name": args["name"], "summary": args["summary"], "host_node_id": args["host_node_id"]})
-		var answer input
-		if json.Unmarshal(review.Bytes(), &answer) != nil || answer.str("status") != "allowed" {
-			out.Code = "approval_denied"
-			return
-		}
-		r.Header.Set("X-Skiff-Approval", answer.str("approval_id"))
-		r.Header.Set("X-Skiff-Item", v.OperationID)
-		args, tool = envelope, "use_action"
+		out = a.proposePai(ctx, x, v)
+		return
 	}
 	a.handleTool(w, r, x.call, token, args, tool)
 	if w.status >= 200 && w.status < 300 && json.Valid(w.Bytes()) {

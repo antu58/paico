@@ -77,21 +77,12 @@ func (a *app) publicFrame(ctx context.Context, x *hostTurn, raw json.RawMessage)
 			strings.TrimSpace(*v.Text) == "" || strings.ContainsRune(*v.Text, 0) || privateEnvelope(*v.Text) || privateStep.MatchString(*v.Text) || x.card != nil || len(x.receipts) > 0 {
 			return
 		}
-		tx(ctx, a.db, func(t *sql.Tx) {
-			userLock(ctx, t, c.Actor.UserID)
-			if !x.publicSource(ctx, t) || exists(ctx, t, deviceHandoff, c.Session, c.Turn) || exists(ctx, t, proposedInTurn, c.Session, c.Turn) {
-				return
-			}
-			body := a.searchRedact(redactContextPaths(a.receiptSafeText(a.sourceMask(ctx, t, c.Actor.UserID).text(*v.Text))))
-			mid := digest("step:" + c.Session + ":" + c.Turn + ":" + v.StepID)[:32]
-			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at)
-                VALUES($1,$2,'assistant',$3,jsonb_build_object('activity_turn_id',$4::text,'step_source',$5::text,'thinking_ms',$6::bigint),clock_timestamp())
-                ON CONFLICT(id) DO UPDATE SET content=excluded.content
-                WHERE session_messages.session_id=$2 AND session_messages.queue_input->>'step_source'=$5
-                  AND session_messages.queue_input->>'activity_turn_id'=$4 AND session_messages.content<>excluded.content`,
-				mid, c.Session, body, c.Turn, c.SourceMessageID, stream.markBody())
-			onTransactionCommit(t, func() { x.seq = v.Seq; x.gap = false })
-		})
+		// Legacy step text is not a snapshot of the reply. Consume its
+		// sequence without repairing a prior gap or publishing its body.
+		if x.publicSource(ctx, a.db) {
+			x.gap = x.gap || v.Seq != x.seq+1
+			x.seq = v.Seq
+		}
 		return
 	}
 	if !x.publicSource(ctx, a.db) {
@@ -120,23 +111,11 @@ func (a *app) publicFrame(ctx context.Context, x *hostTurn, raw json.RawMessage)
 	x.seq, x.gap = v.Seq, safe != body
 }
 
-// A dispatch keeps the text preceding its card. A proposal replaces the
-// unfinished confirmation draft and is itself the only actionable message.
-func (a *app) sealCardStream(ctx context.Context, t *sql.Tx, user, session, turn string, keepPrefix bool) {
-	stream := a.chatStreams.get(user, session, turn)
-	if stream == nil {
-		return
+// The card takes over the live slot. Never promote a draft to a message.
+func (a *app) sealCardStream(t *sql.Tx, user, session, turn string) {
+	if stream := a.chatStreams.get(user, session, turn); stream != nil {
+		stream.freeze()
+		onTransactionRollback(t, stream.unfreeze)
+		onTransactionCommit(t, func() { a.chatStreams.finish(user, session, turn, "completed", "") })
 	}
-	body := stream.freeze()
-	onTransactionRollback(t, stream.unfreeze)
-	onTransactionCommit(t, func() { a.chatStreams.finish(user, session, turn, "completed", "") })
-	if !keepPrefix || strings.TrimSpace(body) == "" {
-		return
-	}
-	body = a.searchRedact(a.sourceMask(ctx, t, user).text(body))
-	exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at)
-        SELECT $3,$1,'assistant',$4,jsonb_build_object('activity_turn_id',$2::text,'step_source',origin.id,'thinking_ms',$5::bigint),clock_timestamp()
-        FROM session_messages origin WHERE origin.session_id=$1 AND origin.turn_id=$2 AND `+ownerHistorySource+`
-        AND NOT EXISTS(SELECT FROM session_messages m WHERE m.session_id=$1 AND m.queue_input->>'activity_turn_id'=$2
-            AND m.queue_input ? 'step_source' AND m.content=$4)`, session, turn, id(), body, stream.markBody())
 }

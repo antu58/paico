@@ -106,7 +106,7 @@ func (a *app) manageTopics(ctx context.Context, c callContext, r *http.Request, 
 		must(json.Unmarshal(envelope["input"], &args))
 		hash := digest(string(mustJSON(map[string]any{"action": "topics.manage", "input": args})))
 		w := &toolResponse{headers: http.Header{}}
-		a.approveTool(w, ctx, c, "", input{"operation": jsonString("tool"), "target": jsonString("skiff"), "action": envelope["action"], "args_digest": jsonString(hash), "item_digest": jsonString(receipt.key)}, zh+suffix, en+suffix)
+		a.approveTool(w, ctx, c, input{"operation": jsonString("tool"), "target": jsonString("skiff"), "action": envelope["action"], "args_digest": jsonString(hash), "item_digest": jsonString(receipt.key)}, zh+suffix, en+suffix)
 		var answer input
 		must(json.Unmarshal(w.Bytes(), &answer))
 		require(answer.str("status") == "allowed", 403, "approval denied or expired")

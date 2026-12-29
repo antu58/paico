@@ -33,6 +33,8 @@ const publicQuestion = `CASE WHEN d.kind='item-decision' THEN
  (SELECT d.payload_json->'card' || jsonb_build_object('title',i.title,'description',concat_ws(E'\n',nullif(i.description,''),nullif(i.question_card->>'title',i.title),i.question_card->>'description'),
  'fields',i.question_card->'fields','version',i.version,'decision',CASE WHEN d.status='accepted' THEN i.decision END)
  FROM items i WHERE (i.user_id,i.id)=(d.user_id,d.task_id))
+ WHEN d.kind='pai-create' THEN d.payload_json->'card' || jsonb_build_object('revision',d.revision,'bot_id',
+   (SELECT b.id FROM bots b WHERE (b.user_id,b.id)=(d.user_id,d.result_ref) AND d.status='accepted' AND b.deleted_at IS NULL AND b.deleting_at IS NULL))
  WHEN d.answer_json IS NULL THEN d.payload_json->'card'
  WHEN d.kind='task-question' AND d.payload_json#>'{card,worker_decision,options,0}' IS NOT NULL
  THEN jsonb_set(d.payload_json->'card','{worker_decision,answer}',d.answer_json||jsonb_build_object('option_id',` + taskOptionID + `))

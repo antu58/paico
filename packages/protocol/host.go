@@ -149,7 +149,7 @@ type TurnCancelPayload struct {
 }
 
 type TurnStreamPayload struct {
-	StepID string  `json:"step_id,omitempty"` // Public snapshot or tool activity, never arguments.
+	StepID string  `json:"step_id,omitempty"` // Tool activity; legacy step text is consumed but never published.
 	Tool   string  `json:"tool,omitempty"`
 	Status string  `json:"status,omitempty"`
 	Seq    int64   `json:"seq"`
@@ -188,7 +188,7 @@ func (v *TurnFinishPayload) SanitizeFailure() {
 	case CodeHostStorageUnavailable, CodeHostTimeout, CodeHostAgentUnavailable, CodeHostModelUnavailable,
 		"CLI_ACTION_DENIED", "CLI_INCOMPLETE", "CLI_AUTH_REQUIRED", "CLI_NOT_FOUND", "CLI_MODEL_UNAVAILABLE",
 		"CLI_QUOTA_EXHAUSTED", "CLI_INPUT_TOO_LARGE", "MODEL_IMAGE_UNSUPPORTED", "MODEL_TIMEOUT", "MODEL_NETWORK",
-		"MODEL_RATE_LIMITED", "EMPTY_REPLY", "CLI_EXIT", "CLI_INVALID_TOOL":
+		"MODEL_RATE_LIMITED", "CREDENTIAL_DENIED", "EMPTY_REPLY", "CLI_EXIT", "CLI_INVALID_TOOL":
 	default:
 		v.Code = "RUNTIME_FAILED"
 	}
@@ -212,16 +212,17 @@ type TurnCommittedPayload struct {
 }
 
 type ToolCallPayload struct {
-	UserMessage string          `json:"user_message,omitempty"` // Local only, never part of tool arguments.
+	Usage       *TokenUsage     `json:"usage,omitempty"`
 	OperationID string          `json:"operation_id"`
 	Tool        string          `json:"tool"`
 	Args        json.RawMessage `json:"args"`
 }
 
 type ToolResultPayload struct {
-	OK     bool            `json:"ok"`
-	Result json.RawMessage `json:"result,omitempty"`
-	Code   string          `json:"code,omitempty"`
+	Committed *TurnCommittedPayload `json:"committed,omitempty"`
+	OK        bool                  `json:"ok"`
+	Result    json.RawMessage       `json:"result,omitempty"`
+	Code      string                `json:"code,omitempty"`
 }
 
 const MaxMemoryChanges = 16

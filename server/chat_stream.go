@@ -149,8 +149,8 @@ func (s *liveChatStream) append(text string, replace bool) {
 		n--
 	}
 	s.current = append(s.current, text[:n]...)
-	if s.firstBody.IsZero() && strings.TrimSpace(text[:n]) != "" {
-		s.firstBody = time.Now()
+	if strings.TrimSpace(text[:n]) != "" {
+		s.markProgress()
 	}
 	s.wake()
 }
@@ -164,10 +164,14 @@ func (s *liveChatStream) wake() {
 	}
 }
 
-// A tool step or a non-streaming final answer can be the first public text.
+// Freeze the single turn clock on first public progress, including a tool label.
 func (s *liveChatStream) markBody() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.markProgress()
+}
+
+func (s *liveChatStream) markProgress() int64 {
 	if s.firstBody.IsZero() {
 		s.firstBody = time.Now()
 	}
