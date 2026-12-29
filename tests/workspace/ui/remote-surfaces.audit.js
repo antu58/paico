@@ -5,7 +5,7 @@ const { selectMatrix } = require("../../shared/browser.cjs");
 const cases = selectMatrix(
   ["1440x900", "1280x800", "1024x700", "820x1180", "390x844"],
   ["dark", "light"],
-  ["login-close", "login-backdrop", "login-Escape", "member", "connector", "default",
+  ["login-close", "login-backdrop", "login-Escape", "member", "connector", "default", "proposal",
     "model-close", "model-backdrop", "model-Escape", "model-save", "search", "settings"],
 );
 
@@ -27,7 +27,11 @@ module.exports = async (page) => {
   const results = [], errors = [], url = page.url();
   let fixture, writes;
   page.setDefaultTimeout(5000);
-  page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text()); });
+  page.on("console", msg => {
+    if (msg.type() !== "error") return;
+    if (msg.location().url.endsWith("/pai-create") && msg.text().includes("status of 409")) return;
+    errors.push(msg.text());
+  });
   page.on("pageerror", e => errors.push(e.message));
   await page.addInitScript(() => {
     window.authorizations = 0;
@@ -57,6 +61,20 @@ module.exports = async (page) => {
     if (/\/workspace(\/delta)?$/.test(path)) return reply(fixture);
     if (path.endsWith("/topics")) return reply({ main_session: fixture.sessions[0], items: [], has_more: false });
     if (path.endsWith("/secrets")) return reply({ node_id: n.node_id, online: true, secrets: [] });
+    if (path.endsWith("/pai-create")) {
+      const input = req.postDataJSON(), card = fixture.sessions[0].messages[0];
+      assert.deepEqual(input, {activity_id:card.id,task_id:"t",expected_revision:1,decision:input.decision});
+      writes.push(input.decision);
+      if (input.decision === "preview") return reply({persona:"负责 Android 客户端开发与验证。"});
+      assert.equal(input.decision, "confirm");
+      if (writes.length === 2) return route.fulfill({status:409,json:{code:"PAI_HOST_OFFLINE",error:"untrusted detail"}});
+      const id = "c".repeat(32);
+      fixture.bots.push({...fixture.bots[0],id,name:"Android 开发工程师",kind:"member"});
+      n.host_bot_ids.push(id);
+      card.card_status = "confirmed";
+      Object.assign(card.question_card,{bot_id:id,revision:2});
+      return reply({id});
+    }
     if (req.method() === "PATCH") {
       const body = req.postDataJSON();
       writes.push([path, body]);
@@ -84,6 +102,12 @@ module.exports = async (page) => {
     const [scene, method] = action.split("-");
     fixture = workspace();
     writes = [];
+    if (scene === "proposal") {
+      const session = fixture.sessions[0];
+      session.messages = [{id:"a",session_id:session.id,role:"assistant",content:"",status:"sent",created_at:session.updated_at,
+        question_card:{kind:"pai-create",title:"Android 开发工程师",description:"负责 Android 客户端开发。",device:"书房电脑",
+          task_id:"t",activity_id:"a",revision:1,expires_at:"2099-01-01T00:00:00Z"}}];
+    }
     await page.setViewportSize({ width, height });
     await page.evaluate(({ theme, scene }) => {
       localStorage.setItem("skiff.theme", theme);
@@ -103,6 +127,22 @@ module.exports = async (page) => {
       await page.locator("input[type=tel]").fill("12345");
       await page.getByRole("button", { name: /^选择国家或地区/ }).click();
       await top.locator(":focus").waitFor();
+    } else if (scene === "proposal") {
+      await page.locator(".sidebar-pai-main").first().click();
+      const confirm = btn("确认创建");
+      await confirm.waitFor();
+      assert(await confirm.isDisabled());
+      await btn("查看完整人设").click();
+      await confirm.click();
+      const alert = page.locator(".toast [role=alert]").filter({hasText:"设备暂不可用"});
+      await alert.waitFor();
+      await alert.evaluate(el => Promise.all(el.closest(".toast").getAnimations().map(a => a.finished)));
+      assert(!(await page.locator("body").innerText()).includes("untrusted detail"));
+      await capture();
+      await confirm.click();
+      await btn("打开对话").waitFor();
+      assert.equal(await alert.count(), 0);
+      assert.deepEqual(writes, ["preview","confirm","confirm"]);
     } else if (scene === "member" || scene === "connector") {
       await page.locator(".sidebar-pai-main").first().click();
       if (await btn("展开 派派详情").isVisible()) await btn("展开 派派详情").click();

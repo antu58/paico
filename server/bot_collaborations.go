@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 const cardActive = "('pending','running')"
@@ -23,9 +25,9 @@ const collaborationSelect = `SELECT c.id,c.purpose AS kind,c.from_bot_id,f.name 
 	LEFT JOIN task_cards d ON (d.user_id,d.id)=(c.user_id,c.depends_on_id)
 	WHERE c.user_id=$1 AND c.kind='request' AND c.from_kind='pai' AND c.to_kind='pai'`
 
-var collabSecretPattern = regexp.MustCompile(`(?i)whsec_[a-f0-9]{32}|\b(?:sk-[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9_]{16,}|eyJ[a-zA-Z0-9_-]+\.eyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+)\b`)
+var collabSecretPattern = regexp.MustCompile(protocol.CredentialTokenPattern)
 
-var collabCredentialField = regexp.MustCompile(`(?i)(["']?\b(?:access[_-]?token|refresh[_-]?token|client[_-]?secret|api[_-]?key|token|password|passwd|secret|authorization|cookie)\b["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&}]+)`)
+var collabCredentialField = regexp.MustCompile(protocol.CredentialFieldPattern)
 
 func (a *app) receiptSafeText(s string) string {
 	s = collabSecretPattern.ReplaceAllString(redactWebhookText(s, a.sourceSecret), "[redacted]")

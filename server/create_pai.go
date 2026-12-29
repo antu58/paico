@@ -16,7 +16,7 @@ import (
 func (a *app) checkPaiText(ctx context.Context, t *sql.Tx, user, token string, texts ...string) {
 	mask := a.sourceMask(ctx, t, user)
 	for _, s := range texts {
-		argument(protocol.SafeEvidence(s) && a.safeMemoryContent(s) && a.connectorText(s, token) == s && mask.text(s) == s && !strings.Contains(s, "<!-- skiff:"),
+		argument(a.safeMemoryContent(s) && a.connectorText(s, token) == s && mask.text(s) == s && !strings.Contains(s, "<!-- skiff:"),
 			400, "unsafe_profile", "Remove credentials, private paths and platform markers from the profile.")
 	}
 }
@@ -44,16 +44,17 @@ func (a *app) proposePai(ctx context.Context, x *hostTurn, v protocol.ToolCallPa
 				i[k] = jsonString(s)
 			}
 		}
+		name := i.str("name")
+		argument(protocol.ValidPaiProfile(body, name, i.str("summary"), i.str("persona")), 400, argInvalidField, "Provide a name and duties or a role within the current request.")
 		receipt := toolIntent(withToolIntent(ctx, c, "create_pai", digest("pai-create:"+source), i))
 		require(receipt.lookup(ctx, t) == "", 409, "proposal already delivered")
 		if _, code := a.prepareTarget(ctx, t, p, node); code != "" {
 			panic(hostError{code, node, false})
 		}
 		lang := userLanguage(ctx, t, p.UserID)
-		name := i.str("name")
 		if i.str("summary") == name && i.str("persona") == name {
-			i["summary"] = jsonString(localized(lang, "负责"+name+"相关工作。", "Responsible for "+name+"."))
-			i["persona"] = jsonString(localized(lang, "我是"+name+"。我负责分析需求、完成职责范围内的工作并核对结果，说明不确定之处和需要主人决定的问题。", "I am "+name+". I analyze requirements, carry out work within my role, verify results and flag uncertainties and decisions for the owner."))
+			i["summary"] = jsonString(localized(lang, "担任「"+name+"」，负责需求分析、执行与结果核对。", "Responsible for "+name+"."))
+			i["persona"] = jsonString(localized(lang, "我的岗位是「"+name+"」。我会分析需求、完成职责范围内的工作并核对结果，说明不确定之处和需要主人决定的问题。", "I am "+name+". I analyze requirements, carry out work within my role, verify results and flag uncertainties and decisions for the owner."))
 		}
 		argument(len(i.raw("persona")) <= protocol.MaxPersonaBytes, 400, argInvalidLength, "Persona exceeds its byte limit.")
 		i["role_type"] = jsonString(i.def("role_type", inferRole(name+" "+i.str("persona"))))

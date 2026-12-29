@@ -105,17 +105,13 @@ type searchResult struct {
 // BEFORE matching or extracting snippets. Also cover truncated PEM/token
 // text (particularly persisted last-message previews) and credentialed URLs.
 var searchPrivateKey = regexp.MustCompile(`(?s)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$)`)
-var searchToken = regexp.MustCompile(`(?i)\b(?:(?:sk-|github_pat_|gh[pousr]_|AIza|ya29\.|xox[baprs]-)[a-z0-9_.-]+|eyJ[a-z0-9_.-]{8,})`)
 var searchCredentials = regexp.MustCompile(`(?i)((?:authorization\s*[:=]\s*(?:basic|oauth)\s+|(?:access|refresh|oauth)[ _-]?token\s*[:=]\s*|(?:密码|密钥|令牌)\s*[:=：]\s*))(?:"[^"]*"|'[^']*'|[^\s"',;，；。]+)`)
 var searchCredentialURL = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://)[^/\s"<>?#]+@`)
 
 func (a *app) searchRedact(s string) string {
 	s = searchPrivateKey.ReplaceAllString(s, "[redacted]")
 	s = searchCredentials.ReplaceAllString(s, "${1}[redacted]")
-	s = collabSecretPattern.ReplaceAllString(redactWebhookText(s, a.sourceSecret), "[redacted]")
-	s = collabCredentialField.ReplaceAllString(s, "${1}[redacted]")
-	s = searchCredentialURL.ReplaceAllString(s, "${1}[redacted]@")
-	return searchToken.ReplaceAllString(s, "[redacted]")
+	return searchCredentialURL.ReplaceAllString(a.receiptSafeText(s), "${1}[redacted]@")
 }
 
 // Redaction markers are presentation text, never searchable data. Preserve

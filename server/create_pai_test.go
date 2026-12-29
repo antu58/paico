@@ -58,7 +58,7 @@ func (f *collaborationFixture) decidePai(choice string, status int) map[string]a
 
 func (f *collaborationFixture) proposePai(args map[string]any) protocol.ToolResultPayload {
 	f.t.Helper()
-	var source string
+	source := "建派 "
 	for _, v := range args {
 		source += v.(string) + "\n"
 	}
@@ -81,7 +81,7 @@ func (f *collaborationFixture) createPai(args map[string]any, code int) map[stri
 	if !out.OK || !strings.Contains(string(out.Result), "pending_confirmation") {
 		f.t.Fatal("no proposal", out.Code)
 	}
-	return f.decidePai("confirm", 200)
+	return f.decidePai("confirm", code)
 }
 
 func TestPaisCreateHost(t *testing.T) {
@@ -216,6 +216,58 @@ func TestCreatePaiApprovalBindsTurnAndProfile(t *testing.T) {
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND NOT needs_you AND active_turn_id IS NULL", f.origin)
 }
 
+func TestCreatePaiBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		label, body, name string
+		valid             bool
+	}{
+		{"single", "好", "好", false}, {"reply", "可以。", "可以", false}, {"repeated", "好的，好的！", "好的", false}, {"punctuation", "建一个！", "！", false},
+		{"short", "建一个 QA", "QA", true}, {"role", "帮我建开发", "开发", true},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			f := newEllaFixture(t)
+			m, next := f.startOwnerTurn(tc.body)
+			args := map[string]string{"name": tc.name, "summary": tc.name, "persona": tc.name}
+			must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{OperationID: digest(id()), Tool: "create_pai", Args: mustJSON(args)})))
+			var out protocol.ToolResultPayload
+			must(json.Unmarshal(next(protocol.HostToolResult).Payload, &out))
+			if out.OK != tc.valid || (out.Committed != nil) != tc.valid {
+				t.Fatal("proposal validity", out.Code)
+			}
+			if tc.valid {
+				f.decidePai("cancel", 200)
+				return
+			}
+			if out.Code != "invalid_arguments" || !bytes.Contains(out.Result, []byte("reason")) {
+				t.Fatal("missing correction")
+			}
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE session_id=$1) AND NOT EXISTS(SELECT FROM task_cards WHERE target_session_id=$1)", f.origin)
+			f.fact("SELECT FROM bots WHERE user_id=$1 HAVING count(*)=$2", f.p.UserID, len(f.bots))
+		})
+	}
+	for label, value := range map[string]string{"billing": "sk_" + "live_" + strings.Repeat("z", 20), "access-id": "AK" + "IA" + strings.Repeat("Q", 16)} {
+		t.Run(label, func(t *testing.T) {
+			f := newEllaFixture(t)
+			next := f.observeHost()
+			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", f.origin)
+			api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+			api.send("帮我建 QA "+value, "queue", nil, 202)
+			m := next(protocol.TurnStart)
+			if bytes.Contains(m.Payload, []byte(value)) {
+				t.Error("credential in turn")
+			}
+			args := map[string]string{"name": "QA", "summary": "QA", "persona": value}
+			must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{OperationID: digest(id()), Tool: "create_pai", Args: mustJSON(args)})))
+			var out protocol.ToolResultPayload
+			must(json.Unmarshal(next(protocol.HostToolResult).Payload, &out))
+			if out.OK || out.Code != "invalid_arguments" || bytes.Contains(out.Result, []byte(value)) {
+				t.Fatal("unsafe Core handling", out.Code)
+			}
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE session_id=$1)", f.origin)
+		})
+	}
+}
+
 func TestCreatePaiTemplateAndInvalidation(t *testing.T) {
 	f := newEllaFixture(t)
 	const role = "Android 开发工程师"
@@ -311,7 +363,7 @@ func TestEllaCreatePaiInOwnerTurn(t *testing.T) {
 		t.Fatal(stream.Status)
 	}
 
-	created := f.createPai(args, 201)
+	created := f.createPai(args, 200)
 	if f.decidePai("confirm", 200)["id"] != created["id"] {
 		t.Fatal("lost idempotent result")
 	}
@@ -467,7 +519,7 @@ func TestOrdinaryPaiCreatesAfterApproval(t *testing.T) {
 	}
 	args := createPaiArgs()
 	args["avatar"], args["role_type"] = "mascot:cat", "product"
-	got := f.createPai(args, 201)
+	got := f.createPai(args, 200)
 	f.fact("SELECT FROM bots WHERE id=$1 AND avatar='mascot:cat' AND role_type='product'", got["id"])
 	f.fact("SELECT FROM bots WHERE id=$1 AND host_node_id='fixture-host'", got["id"])
 }
@@ -506,7 +558,7 @@ func TestCreatePaiRejectsSensitiveProfile(t *testing.T) {
 	}
 	args := createPaiArgs()
 	args["summary"] = "说明 whsec_ 前缀的用途"
-	f.createPai(args, 201)
+	f.createPai(args, 200)
 }
 
 func TestMemberSummaryPreservesExplicitContent(t *testing.T) {

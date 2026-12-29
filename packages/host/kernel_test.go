@@ -543,6 +543,58 @@ func TestHostMemoryCommitFence(t *testing.T) {
 	}
 }
 
+func TestHostPaiBoundary(t *testing.T) {
+	const role = "Android 开发工程师"
+	for _, tc := range []struct{ label, name, value, code string }{
+		{"billing", role, "sk_" + "live_" + strings.Repeat("z", 20), "CREDENTIAL_DENIED"},
+		{"escaped-billing", role, "rk_" + "live_" + strings.Repeat("z", 20), "CREDENTIAL_DENIED"},
+		{"access-id", role, "AK" + "IA" + strings.Repeat("Q", 16), "CREDENTIAL_DENIED"},
+		{"temporary-id", role, "AS" + "IA" + strings.Repeat("Q", 16), "CREDENTIAL_DENIED"},
+		{"webhook", role, "whsec_" + strings.Repeat("ab12", 8), "CREDENTIAL_DENIED"},
+		{"short-field", role, "api_key=" + strings.Repeat("z", 13), "CREDENTIAL_DENIED"},
+		{"password", role, "passwd=" + strings.Repeat("z", 7), "CREDENTIAL_DENIED"},
+		{"localized", role, "令牌：" + nonce()[:8], "CREDENTIAL_DENIED"},
+		{"oauth", role, "ya29." + nonce(), "CREDENTIAL_DENIED"},
+		{"custom-url", role, "amqp://fixture:" + nonce() + "@qa.invalid", "CREDENTIAL_DENIED"},
+		{"url", role, "postgres://fixture:" + nonce() + "@qa.invalid/db", "CREDENTIAL_DENIED"},
+		{"single", "好", "好", "PROFILE_SOURCE_DENIED"},
+		{"reply", "可以", "可以", "PROFILE_SOURCE_DENIED"},
+		{"short-role", "QA", "QA", ""},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			turn := &localTurn{frame: protocol.Message{TurnID: nonce()}, tool: make(chan protocol.ToolResultPayload, 1)}
+			k := Kernel{turns: map[string]*localTurn{turn.frame.TurnID: turn}}
+			body := tc.name
+			if tc.name == role || tc.code == "" {
+				body = "帮我建 " + tc.name + " " + tc.value
+			}
+			calls := 0
+			k.send = func(m protocol.Message) error {
+				if tc.code != "" && strings.Contains(string(m.Payload), tc.value) {
+					t.Fatal("rejected value left host")
+				}
+				if m.Type == protocol.HostToolCall {
+					calls++
+					turn.tool <- protocol.ToolResultPayload{OK: true}
+				}
+				return nil
+			}
+			k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+				args := marshal(map[string]string{"name": tc.name, "summary": tc.name, "persona": tc.value})
+				if tc.label == "escaped-billing" {
+					args = json.RawMessage(strings.ReplaceAll(string(args), "_", `\u005f`))
+				}
+				r, e := tool(protocol.ToolCallPayload{Tool: "create_pai", Args: args})
+				if e != nil || r.Code != tc.code || r.OK != (tc.code == "") || !r.OK && (calls != 0 || strings.Contains(string(r.Result), tc.value) || !strings.Contains(string(r.Result), "reason")) || r.OK && calls != 1 {
+					t.Fatal("unexpected result", r.Code, calls)
+				}
+				return "done", nil
+			}
+			k.run(t.Context(), turn, protocol.TurnStartPayload{Origin: "owner_workbench", Input: marshal(map[string]string{"message": body}), AllowedTools: []string{"create_pai"}})
+		})
+	}
+}
+
 func TestHostPaiSources(t *testing.T) {
 	turn := &localTurn{frame: protocol.Message{TurnID: "turn"}, memory: &memoryTurn{private: []string{"开发", "name", "旧派秘密"}}, tool: make(chan protocol.ToolResultPayload, 1)}
 	k := Kernel{turns: map[string]*localTurn{"turn": turn}}

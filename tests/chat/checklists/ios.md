@@ -12,7 +12,7 @@
 - [自动] #1020 `PaiCoTests/PaiCoTests/testMarkdownReplyLayout` 检查列表缩进、分节间距、数字列与隔离剪贴板原文。`testMarkdownReplyCursorWidth` 检查默认字号和 XXXL 的满行、窄行正文与行内代码，流式光标不得改变排版。`PaiCoTests/HostSetupTests/testMarkdownReplyStream` 在真实会话连续追加[长回复](../../fixtures/chat/markdown/reply.md)，核对贴底、回看锚点、气泡更新次数、结束高度变化不超过 2pt 和正式消息替换后的位置。对比冷启动时最慢一片的序号和间隔，检查警示段和收尾时有无停顿。
 - [实拍复核] #1020 `PaiCoUITests/PaiCoUITests/testMarkdownReplyLight`、`testMarkdownReplyDark` 与 `testMarkdownReplyLarge` 检查浅深色和 XXXL，用户短消息保留原样。滑动核对标题、路径、列表、引用、多行代码和渐隐，点按复制代码、复制整表、全屏横滑、关闭、展开及收起。`testMarkdownReplyLongHeader` 核对首个二级标题免线、超长表头不折行。复核行内代码圆角、长按选中文字、流式正文与横滑到代码末尾时的光标。
 
-- [实拍复核] `PaiCoTests/testPublicStepScreenshots` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。
+- [实拍复核] `PaiCoTests/testPublicStepScreenshots` 逐图检查第一、第二步共用一行摘要，展开只见可信标签与状态，无过渡正文、重复计时、参数或遮挡。终答仅一条。
 - [自动] `WorkspaceDeltaStreamTests/testDeviceWork` 主人轮出现工具摘要后停止等待动画，仍可打断，正式终答单独显示。
 
 - [人工必核] iPhone、iPad 的设备运行胶囊显隐、键盘升降及流式追加后，跟随最新或滑到最底时末条正文与时间行完整露在胶囊上方；浏览历史不抢滚动，展开面板不挤压视口。

@@ -877,6 +877,10 @@ func (a *app) runHostTool(ctx context.Context, x *hostTurn, v protocol.ToolCallP
 	if _, err := hex.DecodeString(v.OperationID); err != nil || len(v.OperationID) != 64 || json.Unmarshal(v.Args, &args) != nil || args == nil || protocol.IsMemoryTool(v.Tool) || !slices.Contains(x.grant, v.Tool) || !x.live(ctx, a.db) {
 		return
 	}
+	if v.Tool == "create_pai" {
+		out = a.proposePai(ctx, x, v)
+		return
+	}
 	r, _ := http.NewRequestWithContext(ctx, "POST", "/", nil)
 	r.Header.Set("X-Skiff-Tool-Operation", v.OperationID)
 	w := &toolResponse{headers: http.Header{}}
@@ -906,10 +910,6 @@ func (a *app) runHostTool(ctx context.Context, x *hostTurn, v protocol.ToolCallP
 			cardTarget = kind
 		}
 		args, tool = input{"action": jsonString(action), "input": v.Args}, "use_action"
-	}
-	if v.Tool == "create_pai" {
-		out = a.proposePai(ctx, x, v)
-		return
 	}
 	a.handleTool(w, r, x.call, token, args, tool)
 	if w.status >= 200 && w.status < 300 && json.Valid(w.Bytes()) {

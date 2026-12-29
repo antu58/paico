@@ -531,7 +531,7 @@ func rejectedTool(code, message string) protocol.ToolResultPayload {
 func paiFields(raw, input json.RawMessage, devices []string) json.RawMessage {
 	var source struct{ Message string }
 	var fields map[string]string
-	if json.Unmarshal(input, &source) != nil || json.Unmarshal(raw, &fields) != nil || fields == nil {
+	if json.Unmarshal(input, &source) != nil || json.Unmarshal(raw, &fields) != nil || !protocol.ValidPaiProfile(source.Message, fields["name"], fields["summary"], fields["persona"]) {
 		return nil
 	}
 	for key, value := range fields {
@@ -544,11 +544,9 @@ func paiFields(raw, input json.RawMessage, devices []string) json.RawMessage {
 		default:
 			return nil
 		}
-		start := strings.Index(source.Message, value)
-		if start < 0 {
+		if !strings.Contains(source.Message, value) {
 			return nil
 		}
-		fields[key] = source.Message[start : start+len(value)]
 	}
 	return marshal(fields)
 }
@@ -571,13 +569,13 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	var devices []string
 	var committed *protocol.TurnCommittedPayload
 	var usage protocol.TokenUsage
-	unsafe := func(text string) bool {
-		return !protocol.SafeEvidence(text) || k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text)
+	unsafe := func(text string, saving bool) bool {
+		return !saving && !protocol.SafeEvidence(text) || k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text)
 	}
 	stream := func(text string) {
 		// After a secret save even two innocent-looking fragments could
 		// combine to reveal the value. Wait for the filtered final answer.
-		if isolatedQuestion(d.Origin) || len(saved) != 0 || ctx.Err() != nil || text == previous || unsafe(text) {
+		if isolatedQuestion(d.Origin) || len(saved) != 0 || ctx.Err() != nil || text == previous || unsafe(text, false) {
 			return
 		}
 		seq++
@@ -657,7 +655,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 				}
 			}
 			text := values.String()
-			if filter != nil && filter.Redact(text) != text || v.Tool != "save_secret" && unsafe(text) || v.Tool == "save_secret" && k.runtime.ContainsSecret != nil && k.runtime.ContainsSecret(text) {
+			if filter != nil && filter.Redact(text) != text || unsafe(text, v.Tool == "save_secret") {
 				if profile {
 					return rejectedTool("PROFILE_DENIED", "Remove credentials and private memory from the profile."), nil
 				}
@@ -666,7 +664,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			if v.Tool == "create_pai" {
 				v.Args = paiFields(v.Args, d.Input, devices)
 				if v.Args == nil || d.Origin != "owner_workbench" || filter != nil {
-					return rejectedTool("PROFILE_SOURCE_DENIED", "Use exact profile excerpts from the current owner message or the standard role template."), nil
+					return rejectedTool("PROFILE_SOURCE_DENIED", "Provide a name and duties or a role within the current owner request. Use exact excerpts."), nil
 				}
 				if usage.Valid() {
 					v.Usage = &usage
@@ -734,7 +732,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		t.memory = nil
 		text = filter.Redact(text)
 	}
-	if text != "" && unsafe(text) {
+	if text != "" && unsafe(text, false) {
 		text = ""
 		err = RuntimeFailure{Code: "CREDENTIAL_DENIED", Stage: "inference"}
 	}
