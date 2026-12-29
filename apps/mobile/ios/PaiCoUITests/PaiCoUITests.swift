@@ -1173,7 +1173,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(remove.waitForNonExistence(timeout: 4))
             XCTAssertTrue(send.waitForExistence(timeout: 5))
             send.tap()
-            let image = history.images["Batch-\(batch)-3.png"].firstMatch
+            let image = history.buttons["Batch-\(batch)-3.png"].firstMatch
             XCTAssertTrue(image.waitForExistence(timeout: 6))
             screenshot("Sent images \(batch)")
             history.swipeUp()
@@ -3471,7 +3471,7 @@ final class PaiCoUITests: XCTestCase {
         let session = app.buttons["skiff-sidebar-session-preview-recent"]
         if !session.waitForExistence(timeout: 5) { app.buttons["skiff-toggle-sidebar"].tap() }
         session.tap()
-        let thumbnail = app.images["photo-1.png"].firstMatch
+        let thumbnail = app.buttons["photo-1.png"].firstMatch
         let close = app.buttons["Exit full screen"].firstMatch
         // Measure the teal fixture along the screen centerline, independent of display scale.
         func height() throws -> CGFloat {
@@ -3520,13 +3520,13 @@ final class PaiCoUITests: XCTestCase {
             let screen = app.coordinate(withNormalizedOffset: .zero)
             for (index, number) in [1, 2, 3, 4, 1].enumerated() {
                 let name = "photo-\(number).png"
-                let thumbnail = app.images[name].firstMatch
+                let thumbnail = app.buttons[name].firstMatch
                 XCTAssertTrue(thumbnail.waitForExistence(timeout: 5))
                 XCTAssertEqual(thumbnail.frame.width, thumbnail.frame.height, accuracy: 1)
                 let position = thumbnail.frame.midY
                 XCTAssertEqual(thumbnail.frame.width, 96, accuracy: 1)
                 if number == 2 {
-                    let right = app.images["photo-3.png"].firstMatch.frame
+                    let right = app.buttons["photo-3.png"].firstMatch.frame
                     XCTAssertEqual(right.minX - thumbnail.frame.maxX, 6, accuracy: 1)
                     for x in [right.minX - 3, right.maxX + 17] {
                         screen.withOffset(CGVector(dx: x, dy: position)).tap()
@@ -4311,7 +4311,7 @@ final class PaiCoUITests: XCTestCase {
         }
 
         if images {
-            XCTAssertTrue(history.images["review-3-2.png"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertTrue(history.buttons["review-3-2.png"].firstMatch.waitForExistence(timeout: 5))
         }
         screenshot("Long history")
         composer.tap(); composer.typeText("Check the release")
