@@ -42,33 +42,43 @@ func contextArgs(c callContext) []any {
 }
 
 func contextBase(ctx context.Context, q querier, c callContext) contextPoint {
-	rows, err := q.QueryContext(ctx, `SELECT coalesce(m.queue_input->>'context_cursor',''),coalesce(h.position,0),m.queue_input->'context_snapshot',src.position
+	rows, err := q.QueryContext(ctx, `SELECT coalesce(m.queue_input->>'context_cursor',''),coalesce(h.position,0),m.queue_input->'context_snapshot',src.position,m.position
  FROM session_messages m JOIN session_messages src ON (src.session_id,src.id)=(m.session_id,$2)
  LEFT JOIN session_messages h ON h.session_id=m.session_id AND h.id=m.queue_input->>'context_cursor'
  WHERE m.session_id=$1 AND m.role='system' AND m.queue_input ? 'context_compaction'
  ORDER BY m.position DESC`, c.Session, c.SourceMessageID)
 	must(err)
 	defer rows.Close()
-	gap := false
+	var lost contextPoint
 	for rows.Next() {
 		var raw []byte
 		var id string
-		var pos, upper int64
-		must(rows.Scan(&id, &pos, &raw, &upper))
+		var pos, upper, recorded int64
+		must(rows.Scan(&id, &pos, &raw, &upper, &recorded))
 		var snap contextSnapshot
-		if validID.MatchString(id) && snap.decode(raw) {
-			if pos == 0 {
-				pos, gap = snap.Through, true
+		if validID.MatchString(id) {
+			valid := snap.decode(raw)
+			if pos == 0 && valid {
+				pos, snap.Gap = snap.Through, true
 			}
-			if pos > 0 && pos < upper && (snap.Through == 0 || snap.Through == pos) {
-				snap.Gap = snap.Gap || gap
-				return contextPoint{through: id, position: pos, snapshot: snap}
+			if pos > 0 && pos < min(upper, recorded) && (snap.Through == 0 || snap.Through == pos) {
+				// The cursor still fences raw history. A missing newer set of
+				// corrections makes every earlier claim unverified.
+				if !valid || lost.snapshot.Gap {
+					snap = contextSnapshot{Gap: true}
+				}
+				return contextPoint{through: id, position: max(pos, lost.position), snapshot: snap}
 			}
 		}
-		gap = true
+		// Even without a readable boundary, never replay possibly superseded
+		// text from before the latest compaction as fresh dialogue.
+		if !lost.snapshot.Gap {
+			lost.position = min(recorded, upper-1)
+			lost.snapshot.Gap = true
+		}
 	}
 	must(rows.Err())
-	return contextPoint{snapshot: contextSnapshot{Gap: gap}}
+	return lost
 }
 
 type contextRow struct {
@@ -129,6 +139,11 @@ func historyView(summary json.RawMessage, rows []contextRow) []json.RawMessage {
 func (a *app) ownerContext(ctx context.Context, t *sql.Tx, x *hostTurn, mask sourceMask, budget, wire int) []json.RawMessage {
 	c := x.call
 	prior := contextBase(ctx, t, c)
+	if prior.snapshot.Gap && len(x.pendingInputs) > 0 {
+		// An input queued before a damaged checkpoint was recorded is still owed a reply.
+		must(t.QueryRowContext(ctx, "SELECT least($1::bigint,position-1) FROM session_messages WHERE session_id=$2 AND id=$3",
+			prior.position, c.Session, x.pendingInputs[len(x.pendingInputs)-1]).Scan(&prior.position))
+	}
 	quotes, gap := a.resolveQuotes(ctx, t, c, mask, prior)
 	var summary json.RawMessage
 	if prior.through != "" || gap {

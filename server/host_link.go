@@ -13,11 +13,28 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+// Receipt order is fixed by the reader, not by which goroutine acquires
+// the delivery lock after an outstanding socket write.
+type hostDelivery struct {
+	sync.Mutex
+	sentAt time.Time
+}
+
+func (d *hostDelivery) send(n *nodeConn, m protocol.Message, last bool, valid func() bool) bool {
+	if !n.sendHost(m, valid) {
+		return false
+	}
+	if last {
+		d.sentAt = time.Now()
+	}
+	return true
+}
+
 type hostWait struct {
 	frame    protocol.Message
 	reply    string
 	ch       chan protocol.Message
-	delivery sync.Mutex
+	delivery hostDelivery
 	pending  bool
 }
 type hostLink struct {
@@ -31,7 +48,6 @@ type hostLink struct {
 	pending       map[string]*hostWait
 	turns         map[string]*hostTurn
 	memoryCommits sync.Map
-	windows       sync.Map // largest normal budget per session on this connection
 }
 
 func hostEnvelope(kind string, m protocol.Message, body any) protocol.Message {
@@ -40,8 +56,8 @@ func hostEnvelope(kind string, m protocol.Message, body any) protocol.Message {
 func matchesHost(x, y protocol.Message) bool {
 	return x.ConnectionID == y.ConnectionID && x.RequestID == y.RequestID && x.BotID == y.BotID && x.HostEpoch == y.HostEpoch && x.SessionID == y.SessionID && x.TurnID == y.TurnID
 }
-func (n *nodeConn) sendHost(m protocol.Message) bool {
-	return len(mustJSON(m))+1 <= protocol.MaxHostFrameBytes && n.send(m) == nil
+func (n *nodeConn) sendHost(m protocol.Message, valid ...func() bool) bool {
+	return len(mustJSON(m))+1 <= protocol.MaxHostFrameBytes && n.send(m, valid...) == nil
 }
 func (n *nodeConn) askHost(ctx context.Context, m protocol.Message, reply string, d time.Duration, out any) string {
 	return n.askHostBody(ctx, m, reply, d, out, nil, nil)
@@ -67,14 +83,12 @@ func (n *nodeConn) askHostBody(ctx context.Context, m protocol.Message, reply st
 		} else if m.Type == protocol.TurnStart {
 			// A one-shot turn never commits. Order cancellation after the start
 			// even when the client disconnects during the socket write.
+			live := func() bool { return ctx.Err() == nil && valid() && ctx.Err() == nil }
 			for part := range protocol.ContextParts(body) {
 				last := part.Offset+len(part.Text) == part.Total
-				if (part.Offset == 0 || last) && !valid() {
-					close(failed)
-					break
-				}
+				frame := hostEnvelope(protocol.TurnContext, m, part)
 				w.delivery.Lock()
-				ok := ctx.Err() == nil && n.sendHost(hostEnvelope(protocol.TurnContext, m, part))
+				ok := w.delivery.send(n, frame, last, live)
 				w.pending = !ok || !last
 				w.delivery.Unlock()
 				if !ok {
@@ -126,9 +140,6 @@ func (a *app) invalidateHost(p actor, node, bot, session string) {
 			if !assigned {
 				continue
 			}
-		}
-		if session != "" {
-			n.host.windows.Delete(session)
 		}
 		if n.sendControl(protocol.Message{Type: protocol.HostInvalidate, RequestID: id(), ConnectionID: n.generation, BotID: bot, SessionID: session}) != nil {
 			n.ws.Close()
@@ -188,7 +199,7 @@ func (a *app) syncHost(ctx context.Context, n *nodeConn) {
 		n.ws.Close()
 	}
 }
-func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bool {
+func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message, received time.Time) bool {
 	switch m.Type {
 	case protocol.HostState, protocol.ModelResolved, protocol.PaiSetupResult, protocol.PaiPrepared, protocol.TurnReady, protocol.MemoryChanged, protocol.UpkeepContext, protocol.TurnStream, protocol.TurnFinish, protocol.HostToolCall:
 	default:
@@ -246,13 +257,15 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 		w := l.pending[m.RequestID]
 		l.mu.Unlock()
 		if w == nil && m.Type == protocol.TurnFinish {
-			a.hostTurnFrame(ctx, n, m)
+			a.hostTurnFrame(ctx, n, m, received)
 		} else if w != nil && w.reply == m.Type && matchesHost(w.frame, m) {
-			w.delivery.Lock()
-			pending := w.pending
-			w.delivery.Unlock()
-			if pending && !earlyFailure(m) {
-				return true
+			if !earlyFailure(m) {
+				w.delivery.Lock()
+				pending := w.pending || received.Before(w.delivery.sentAt)
+				w.delivery.Unlock()
+				if pending {
+					return true
+				}
 			}
 			select {
 			case w.ch <- m:
@@ -276,7 +289,7 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			a.hostUpkeep(ctx, n, m)
 		}
 	default:
-		a.hostTurnFrame(ctx, n, m)
+		a.hostTurnFrame(ctx, n, m, received)
 	}
 	return true
 }

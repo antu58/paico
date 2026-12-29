@@ -13,14 +13,19 @@ import (
 
 // Only the final frame authorizes work. Never hold the connection
 // writer or an account lock while reading the next batch of history.
-func (x *hostTurn) sendPiece(m protocol.Message, final bool) bool {
+func (x *hostTurn) sendPiece(m protocol.Message, final bool, valid ...func() bool) bool {
 	x.delivery.Lock()
 	defer x.delivery.Unlock()
 	l := x.n.host
-	l.mu.Lock()
-	live := l.turns[x.frame.TurnID] == x
-	l.mu.Unlock()
-	if x.abort != nil || !live || !x.n.sendHost(m) {
+	live := func() bool {
+		if len(valid) != 0 && !valid[0]() {
+			return false
+		}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.turns[x.frame.TurnID] == x
+	}
+	if x.abort != nil || !x.delivery.send(x.n, m, final, live) {
 		return false
 	}
 	x.pendingDelivery = !final
@@ -161,12 +166,12 @@ func (a *app) projectContext(ctx context.Context, j *foregroundJob, data *protoc
 		budget = min(budget, x.retryBudget)
 	}
 	// A probe can temporarily narrow a model without changing its name.
-	// Keep the high-water mark in the connection, never in the transcript.
+	// The watermark belongs to the session, independent of host cache and reconnects.
 	changed := x.previous.Engine != "" && x.previous.EngineGeneration != x.offer.EngineGeneration
 	normal := contextBudget(x.contextWindow, 0)
-	prior, _ := l.windows.Load(j.session)
+	prior, _ := a.contextWindows.Load(j.session)
 	if prior == nil || changed || prior.(int) < normal {
-		l.windows.Store(j.session, normal)
+		a.contextWindows.Store(j.session, normal)
 	}
 	x.temporary = x.retryBudget > 0 || len(x.pendingInputs) > 0 || changed || prior != nil && prior.(int) > normal
 	x.transientBudget = contextBudget(x.contextWindow, fixed-len(data.Input))
@@ -194,14 +199,15 @@ func (a *app) projectContext(ctx context.Context, j *foregroundJob, data *protoc
 func (a *app) deliverContext(ctx context.Context, j *foregroundJob, data protocol.TurnStartPayload, stamp, revision string) error {
 	x := j.host
 	valid := func() bool {
-		return ctx.Err() == nil && x.call.workspaceLive(ctx, a.db) && contextSources(ctx, a.db, j.p.UserID) == stamp && contextRevision(ctx, a.db, x.call, 0) == revision
-	}
-	if !valid() {
-		return context.Canceled
+		return ctx.Err() == nil && contextSources(ctx, a.db, j.p.UserID) == stamp && contextRevision(ctx, a.db, x.call, 0) == revision && x.call.workspaceLive(ctx, a.db)
 	}
 	if x.maxContextBytes == 0 {
-		if !x.sendPiece(hostEnvelope(protocol.TurnStart, x.frame, data), true) {
+		frame := hostEnvelope(protocol.TurnStart, x.frame, data)
+		if len(mustJSON(frame))+1 > protocol.MaxHostFrameBytes {
 			return hostInputTooLarge
+		}
+		if !x.sendPiece(frame, true, valid) {
+			return context.Canceled
 		}
 		return nil
 	}
@@ -212,7 +218,7 @@ func (a *app) deliverContext(ctx context.Context, j *foregroundJob, data protoco
 	defer contextBytes.Add(-int64(len(raw)))
 	for part := range protocol.ContextParts(raw) {
 		last := part.Offset+len(part.Text) == part.Total
-		if last && part.Offset > 0 && !valid() || !x.sendPiece(hostEnvelope(protocol.TurnContext, x.frame, part), last) {
+		if !x.sendPiece(hostEnvelope(protocol.TurnContext, x.frame, part), last, valid) {
 			return context.Canceled
 		}
 	}

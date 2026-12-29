@@ -297,6 +297,7 @@ func (a *app) deleteCheckedSession(ctx context.Context, p actor, key string, op 
 	})
 	a.cancelPreparation(key)
 	a.contextPlans.Delete(key)
+	a.contextWindows.Delete(key)
 	a.invalidateHost(p, "", bot, key)
 	if endedTurn.Valid {
 		a.chatStreams.finish(p.UserID, key, endedTurn.String, "canceled", "")

@@ -73,8 +73,23 @@ type nodeConn struct {
 	missingWorkers  []string
 }
 
-func (n *nodeConn) send(m any) error {
-	n.mu.Lock()
+func (n *nodeConn) send(m any, valid ...func() bool) error {
+	if len(valid) == 0 {
+		n.mu.Lock()
+	} else {
+		// Waiting for another writer invalidates the earlier authorization.
+		// Recheck outside the socket lock and only write without another wait.
+		for {
+			if !valid[0]() {
+				return context.Canceled
+			}
+			if n.mu.TryLock() {
+				break
+			}
+			n.mu.Lock()
+			n.mu.Unlock()
+		}
+	}
 	defer n.mu.Unlock()
 	return n.writeWorkLocked(m)
 }
@@ -443,9 +458,10 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		if ws.ReadJSON(&wire) != nil {
 			return
 		}
+		received := time.Now()
 		m = wire.Message
 		m.DecisionID = wire.DecisionID
-		if !deadline.After(time.Now()) {
+		if !deadline.After(received) {
 			return
 		}
 		a.nodesMu.Lock()
@@ -454,7 +470,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		if !current {
 			return
 		}
-		if n.host != nil && a.hostFrame(ctx, n, m) {
+		if n.host != nil && a.hostFrame(ctx, n, m, received) {
 			continue
 		}
 		switch m.Type {

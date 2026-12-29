@@ -86,7 +86,7 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 	done := make(chan struct{})
 	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(done)
-		a.nodeSocket(w, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
+		a.nodeSocket(fixtureUpgrade{w}, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
 	})))
 	t.Cleanup(srv.Close)
 	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1)+"/ws/node", nil)

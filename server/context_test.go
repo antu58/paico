@@ -701,10 +701,7 @@ func selectionJourney(t *testing.T, window int, interrupt bool) {
 	next(protocol.TurnCommitted)
 	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_compaction' HAVING count(*)=2`, f.origin)
 	// No hot process or in-memory candidate survives the new device.
-	f.a.gatewayIP = "127.0.0.1"
-	url := "/api/v1/sessions/" + f.origin + "/cache"
-	version := platformObject(t, callPlatformAs(t, f.a, f.p.Subject, "GET", url, "getSessionCache", "", false, 200))["version"].(string)
-	callPlatformAs(t, f.a, f.p.Subject, "DELETE", url+"?version="+version, "clearSessionCache", "", false, 200)
+	f.clearContextCache()
 	f.a.contextPlans.Delete(f.origin)
 	previous := m
 	f.a.connectTestHostID(t, f.p, "second-host")
@@ -737,15 +734,8 @@ func TestContextPreparationExpiry(t *testing.T) {
 			f := topicTest{newCollaborationFixture(t)}
 			f.contextModel("original", 32000)
 			mid := f.contextMessage(f.origin, "请勿发布。")
-			_, finish := f.contextTurn("probe")
-			f.a.callsMu.Lock()
-			c := f.a.calls[f.sender]
-			f.a.callsMu.Unlock()
-			finish()
+			c, p := f.contextProbe(mid)
 			next := f.contextPeer(protocol.MaxContextBytes)
-			x := c.host
-			p := &contextPreparation{point: contextPoint{through: mid, count: 1}, engine: x.offer.TurnEngine, user: c.Actor.UserID, bot: c.Bot, connection: x.frame.ConnectionID, epoch: x.frame.HostEpoch, budget: 16 << 10, capacity: protocol.MaxContextBytes}
-			must(f.a.db.QueryRowContext(f.ctx, "SELECT position FROM session_messages WHERE id=$1", mid).Scan(&p.point.position))
 			timeout := 4 * time.Second
 			if mode == "deadline" {
 				timeout = 700 * time.Millisecond
@@ -895,15 +885,21 @@ func TestContextCheckpoint(t *testing.T) {
 		recordContext(f.ctx, t, bad, p) // the missing session violates the FK inside the savepoint
 		recordContext(f.ctx, t, c, p)
 		recordContext(f.ctx, t, c, p)
-		recordContext(f.ctx, t, c, &contextPoint{through: second, count: 1, snapshot: contextSnapshot{Version: 99}})
 		base := contextBase(f.ctx, t, c)
-		if base.through != first || !base.snapshot.Gap {
-			panic("did not recover the last valid checkpoint")
-		}
 		base.snapshot.Refs[0].Start += 2
 		if q, gap := f.a.resolveQuotes(f.ctx, t, c, nil, base); len(q) != 0 || !gap {
 			panic("accepted a range dropping the negation")
 		}
+		recordContext(f.ctx, t, c, &contextPoint{through: second, count: 1, snapshot: contextSnapshot{Version: 99}})
+		check := func(boundary string) {
+			base := contextBase(f.ctx, t, c)
+			if base.through != boundary || !base.snapshot.Gap || len(base.snapshot.Refs) != 0 {
+				panic("did not preserve the last usable boundary without restoring unverified claims")
+			}
+		}
+		check(second)
+		exec(f.ctx, t, "DELETE FROM session_messages WHERE id=$1", second)
+		check(first)
 	})
 	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_compaction' HAVING count(*)=2`, f.origin)
 }

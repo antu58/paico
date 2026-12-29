@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -40,7 +39,7 @@ type hostTurn struct {
 	imageIDs        []string
 	pendingInputs   []string
 	inputOverflow   modelFailure
-	delivery        sync.Mutex
+	delivery        hostDelivery
 	card            *collaborationJob
 	n               *nodeConn
 	frame           protocol.Message
@@ -564,7 +563,7 @@ func (x *hostTurn) live(ctx context.Context, q querier) bool {
 	return x.connected() && exists(ctx, q, liveHostTurn, x.leaseArgs()...)
 }
 
-func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message) {
+func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message, received ...time.Time) {
 	l := n.host
 	l.mu.Lock()
 	x := l.turns[m.TurnID]
@@ -572,19 +571,27 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 	if x == nil || x.n != n || !matchesHost(m, x.frame) {
 		return
 	}
+	// A refusal must interrupt a queued write, not wait for its completion.
+	failed := earlyFailure(m)
+	if failed && x.cancelBuild != nil {
+		x.cancelBuild()
+	}
 	x.delivery.Lock()
 	if x.pendingDelivery {
-		if earlyFailure(m) {
+		if failed {
 			var v protocol.TurnFinishPayload
 			must(json.Unmarshal(m.Payload, &v))
 			v.SanitizeFailure()
 			x.abort = turnFailure{modelFailure(strings.ToLower(v.Code)), n.TrustedCloud}
-			x.cancelBuild()
 		}
 		x.delivery.Unlock()
 		return
 	}
+	premature := len(received) != 0 && received[0].Before(x.delivery.sentAt)
 	x.delivery.Unlock()
+	if premature && !failed {
+		return
+	}
 	p := x.call.Actor
 	switch m.Type {
 	case protocol.TurnStream:
