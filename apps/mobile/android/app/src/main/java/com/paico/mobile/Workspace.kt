@@ -803,7 +803,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
         messages.isNotEmpty() || preview.isNotEmpty() || draft_attachments.isNotEmpty()
     val hasAttachments get() = draft_attachments.isNotEmpty() || messages.any { it.attachments.isNotEmpty() || it.attachment_count > 0 }
     fun pendingConfirmation(message: Message): Boolean = message.isPendingCard &&
-        (message.isApproval || message.execution_route != null || message.question_card?.kind == "item-decision")
+        (message.isApproval || message.execution_route != null || message.question_card?.kind == "item-decision" || message.question_card?.kind == "pai-create")
     val priority get() = when { needsYou -> 1; unread -> 2; status == "running" -> 3; else -> 4 }
     @Transient val latest = if (lastMessageAt.isBlank()) Instant.MIN else runCatching { Instant.parse(lastMessageAt) }.getOrDefault(Instant.MIN)
     fun wire() = json("id" to id, "bot_id" to botId, "title" to title, "status" to status,

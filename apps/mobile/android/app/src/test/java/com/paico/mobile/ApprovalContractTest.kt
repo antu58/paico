@@ -22,6 +22,8 @@ class ApprovalContractTest {
         val row = Message("assistant", "", "a", question_card = card)
         assertTrue(row.isPendingCard && !row.isApproval)
         assertEquals("Desk", card.device)
+        val conversation = Conversation(botId = "bot", messages = listOf(row, row.copy(id = "b", card_status = "confirmed")))
+        assertEquals(listOf(row), conversation.attentionMessages(Workspace()))
         assertEquals("full profile", repo.paiDecision("s", row, "preview"))
         assertTrue(runCatching { repo.paiDecision("s", row.copy(id = "b"), "confirm") }.isFailure)
     }
