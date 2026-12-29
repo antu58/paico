@@ -141,7 +141,7 @@ func (a *App) issueInvite(r *http.Request, tx *sql.Tx, actor User, kind string, 
 
 func (a *App) handleCreateInviteCode(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	admin, ok := a.requireAdminUser(w, r)
+	admin, ok := a.requireSalesOrAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -152,7 +152,7 @@ func (a *App) handleCreateInviteCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Note = strings.TrimSpace(input.Note)
-	tx := a.beginRegistrationChange(w, r, admin.ID)
+	tx := a.beginRegistrationChange(w, r, admin)
 	if tx == nil {
 		return
 	}
@@ -177,11 +177,11 @@ func (a *App) handleCreateInviteCode(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleRevokeInviteCode(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	admin, ok := a.requireAdminUser(w, r)
+	admin, ok := a.requireSalesOrAdmin(w, r)
 	if !ok {
 		return
 	}
-	tx := a.beginRegistrationChange(w, r, admin.ID)
+	tx := a.beginRegistrationChange(w, r, admin)
 	if tx == nil {
 		return
 	}
@@ -210,7 +210,7 @@ func (a *App) handleRevokeInviteCode(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleListInviteCodes(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	admin, ok := a.requireAdminUser(w, r)
+	admin, ok := a.requireSalesOrAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -288,7 +288,7 @@ func readInviteUses(tx *sql.Tx, id string, limit, offset int) (inviteUsePage, er
 
 func (a *App) handleInviteCodeUses(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !a.requireAdmin(w, r) {
+	if _, ok := a.requireSalesOrAdmin(w, r); !ok {
 		return
 	}
 	limit, offset, ok := parseAdminUsersPage(w, r)

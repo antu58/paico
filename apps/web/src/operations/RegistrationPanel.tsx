@@ -41,7 +41,7 @@ function Usage({client, onError, invite, close}: Pick<PanelProps,"client" | "onE
   </Modal>;
 }
 
-export function RegistrationPanel({client, notify, onError}: PanelProps) {
+export function RegistrationPanel({client, notify, onError, invitesOnly}: PanelProps & {invitesOnly?: boolean}) {
   const [policy, setPolicy] = useState<Policy>();
   const [draft, setDraft] = useState<{mode: RegistrationMode; quota: string}>();
   const [page, setPage] = useState<Page & {invite_codes: InviteCode[]}>();
@@ -60,7 +60,7 @@ export function RegistrationPanel({client, notify, onError}: PanelProps) {
   usePanelRead<Policy>(client, policyPath, data => {
     setPolicy(data);
     if (!changed) setDraft(undefined);
-  }, onError, busy, changed);
+  }, onError, busy || !!invitesOnly, changed);
   usePanelRead<Page & {invite_codes: InviteCode[]}>(client, codesPath + "?" + query, data => {
     if (offset && offset >= data.total) setOffset(Math.max(0, Math.ceil(data.total / limit) - 1) * limit);
     else setPage(data);
@@ -105,9 +105,9 @@ export function RegistrationPanel({client, notify, onError}: PanelProps) {
   const headers = [t("邀请码","Invite code"),t("创建者","Creator"),t("已用 / 上限","Used / limit"),t("剩余","Left"),
     t("到期时间","Expires"),t("状态","Status"),t("操作","Actions")];
   return <>
-    <PageHeader title={t("注册策略与邀请码","Registration & invites")} loading={!policy || !page || busy}
+    <PageHeader title={invitesOnly ? t("邀请码发放","Invite codes") : t("注册策略与邀请码","Registration & invites")} loading={!invitesOnly && !policy || !page || busy}
       actions={<Button icon={<Plus aria-hidden/>} appearance={changed ? "secondary" : "primary"} disabled={busy && !dialog} onClick={() => setDialog({kind:"create"})}>{add}</Button>} />
-    {policy && <form className="ops-policy" onSubmit={save}>
+    {!invitesOnly && policy && <form className="ops-policy" onSubmit={save}>
       <fieldset disabled={busy}>
         <legend>{t("注册方式","Registration mode")}</legend>
         <div className="ops-modes">{(Object.keys(modes) as RegistrationMode[]).map(value =>

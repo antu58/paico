@@ -47,7 +47,7 @@ async function audit(browser, dir, width, lang, theme, extended, desktop=false) 
   const users = ["Ari","Robin","Dana","Lee"].map((name,i)=>({id:String(i),name,sub:"id-"+i,
     is_admin:i===0||i===2,disabled:i===3,email:name.toLowerCase()+"@example.test"}));
   const writes = [], errors = [];
-  let deny = false;
+  let deny = false, roles = [];
   page.on("pageerror", e=>errors.push(e.message));
   await page.addInitScript(({lang,extended,desktop})=>{
     if(desktop) window.skiffDesktop={};
@@ -62,6 +62,10 @@ async function audit(browser, dir, width, lang, theme, extended, desktop=false) 
     if(path==="/oauth2/token") return json({access_token:"fixture"});
     if(path==="/identity-api/api/me") return json(users[0]);
     if(path==="/admin/users") return deny ? json({},403) : json({users,total:users.length,offset:0});
+    if(path==="/admin/users/1/roles") {
+      if(req.method()==="PUT") roles=req.postDataJSON().roles;
+      return json({roles});
+    }
     if(path==="/admin/users/2" && req.method()==="PATCH") {
       writes.push(req.postDataJSON());
       if(writes.length===1) return json({},409);
@@ -87,7 +91,7 @@ async function audit(browser, dir, width, lang, theme, extended, desktop=false) 
   const shot = async name=>{
     assert.ok(await page.evaluate(()=>[...document.querySelectorAll("main,nav,.ops-table,dialog,.popover")].every(el=>
       el.scrollWidth<=el.clientWidth+1 && el.getBoundingClientRect().right<=innerWidth+1)));
-    if(name==="menu" || (name==="confirm" ? theme==="light" : extended && process.env.SKIFF_QA_CASE==="all")) {
+    if(name==="roles" || name==="menu" || (name==="confirm" ? theme==="light" : extended && process.env.SKIFF_QA_CASE==="all")) {
       await page.mouse.move(0,0);
       await page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
     }
@@ -176,6 +180,23 @@ async function audit(browser, dir, width, lang, theme, extended, desktop=false) 
     if(width<500 && !zh) await shot("grant");
     await modal.locator(".modal-footer .secondary").click();
     assert.equal(writes.length,2);
+    const openRoles = async () => {
+      await loc("tbody tr").nth(1).locator("[aria-haspopup=menu]").click();
+      await menu.getByRole("menuitem",{name:zh?"运维权限":"Operations roles"}).click();
+      await modal.locator("[name=role]").first().waitFor();
+    };
+    await openRoles();
+    for (const box of await modal.locator("[name=role]").all()) await box.check();
+    await shot("roles");
+    await modal.locator(".primary").click();
+    await modal.waitFor({state:"detached"});
+    assert.deepEqual(roles,["release","model","sales"]);
+    await openRoles();
+    assert.equal(await modal.locator("[name=role]:checked").count(),3);
+    for (const box of await modal.locator("[name=role]").all()) await box.uncheck();
+    await modal.locator(".primary").click();
+    await modal.waitFor({state:"detached"});
+    assert.deepEqual(roles,[]);
     await panel("skiff-skills-panel");
     await loc("tbody tr").first().waitFor();
     if(theme==="light") await shot("skills");
