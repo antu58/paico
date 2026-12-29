@@ -17,7 +17,8 @@ func TestHostTurnFailure(t *testing.T) {
 	renewed.Expires = time.Now().Add(2 * time.Hour)
 	f.a.extendConnection(httptest.NewRecorder(), f.ctx, renewed, "fixture-host", m.ConnectionID, false)
 	finish := func(frame protocol.Message, code string) {
-		must(m.send(hostEnvelope(protocol.TurnFinish, frame, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: code, Stage: "inference", ElapsedMS: 120, ExitCode: new(1)})))
+		must(m.send(hostEnvelope(protocol.TurnFinish, frame, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: code, Stage: "inference", ElapsedMS: 120, ExitCode: new(1),
+			Diagnostics: &protocol.CLIDiagnostics{Reason: "rpc_error", Terminal: "never-return", Frames: 3, StreamBytes: 640, ToolBytes: []uint32{48}}})))
 	}
 	stale := m.Message
 	stale.ConnectionID = id()

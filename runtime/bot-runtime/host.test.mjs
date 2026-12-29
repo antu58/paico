@@ -295,6 +295,72 @@ console.log(JSON.stringify({type:'turn.completed'}));
   }
 });
 
+function replayCodex(t, rows, exit='exit 0', tool=false) {
+  const cwd=mkdtempSync(join(tmpdir(),'paico-codex-rpc-'));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  const executable=join(cwd,'codex');
+  writeFileSync(executable, `#!/bin/sh
+[ "$1" = app-server ] || exit 9
+read -r init
+echo '{"id":1,"result":{}}'
+read -r ready
+read -r start
+echo '{"id":2,"result":{"thread":{"id":"thread"}}}'
+read -r turn
+echo '{"id":3,"result":{"turn":{"id":"turn"}}}'
+echo never-return >&2
+if [ -f tool ]; then /bin/cat tool; /bin/rm tool; else /bin/cat rows; ${exit}; fi
+`,{mode:0o700});
+  writeFileSync(join(cwd,'rows'),rows);
+  if(tool)writeFileSync(join(cwd,'tool'),answer(JSON.stringify({tool:'devices.list',args:{}}))+terminal());
+  const turn={engine:'codex',origin:'owner_workbench',input:{message:'never-return'},allowed_tools:['lookup_nodes']};
+  const result=JSON.stringify({ok:true,result:'回包 never-return'});
+  const r=spawnSync(process.execPath,[adapter],{cwd,env:{CODEX_HOME:cwd},encoding:'utf8',timeout:10000,
+    input:JSON.stringify({executable,turn})+'\n'+(tool?result+'\n':'')});
+  assert.ifError(r.error);
+  assert.doesNotMatch(r.stdout+r.stderr,/never-return/);
+  return JSON.parse(r.stdout.trim().split('\n').at(-1));
+}
+const rpc=(method,params)=>JSON.stringify({method,params:{threadId:'thread',turnId:'turn',...params}})+'\n';
+const answer=(text='短答')=>rpc('item/completed',{item:{type:'agentMessage',id:'a',text}});
+const terminal=(status='completed')=>rpc('turn/completed',{turn:{id:'turn',status}});
+
+test('Codex app-server: over 2 MiB of small frames still delivers the short answer',{skip},t=>{
+  const delta=rpc('item/reasoning/textDelta',{itemId:'r'.repeat(64),contentIndex:0,delta:'思'});
+  const rows=delta.repeat(12000)+answer()+terminal();
+  assert.ok(Buffer.byteLength(rows)>2<<20);
+  assert.deepEqual(replayCodex(t,rows),{type:'finish',text:'短答'});
+  const denied=rpc('item/started',{item:{type:'commandExecution',command:'never-return'}});
+  assert.equal(replayCodex(t,denied+answer()+terminal()).code,'CLI_ACTION_DENIED');
+});
+
+test('Codex app-server: incomplete stream diagnostics are bounded and content-free',{skip},t=>{
+  const start=rpc('item/started',{item:{type:'agentMessage',id:'b'}});
+  for(const [rows,reason,exit,code=0] of [
+    [terminal(),'missing_answer'], [terminal('failed'),'turn_failed'], [terminal('never-return'),'turn_failed'],
+    ['{"error":{"message":"never-return"}}\n','rpc_error'],
+    [answer()+answer(),'duplicate_item'], [start+answer(),'item_mismatch'],
+    [answer(),'early_eof'], ['','nonzero_exit','exit 17',17], ['','signal','kill -TERM $$'],
+    ['{','invalid_frame'], [answer('x'.repeat(128<<10))+terminal(),'answer_too_large'],
+    ['x'.repeat((2<<20)+1),'frame_too_large']
+  ]){
+    const f=replayCodex(t,rows,exit,reason==='missing_answer');
+    assert.equal(f.code,'CLI_INCOMPLETE',reason);
+    assert.equal(f.diagnostics?.reason,reason);
+    if(reason==='signal'){
+      assert.equal(f.diagnostics.signal,'SIGTERM');
+      assert.equal(f.exit_code,undefined);
+    }else assert.equal(f.exit_code,code,reason);
+    if(reason==='missing_answer'){
+      assert.equal(f.diagnostics.terminal,'completed');
+      assert.equal(f.diagnostics.frames,4);
+      assert.equal(f.diagnostics.stderr_bytes,Buffer.byteLength('never-return\n'));
+      assert.equal(f.diagnostics.stream_bytes,Buffer.byteLength('{"id":1,"result":{}}\n{"id":2,"result":{"thread":{"id":"thread"}}}\n{"id":3,"result":{"turn":{"id":"turn"}}}\n'+rows));
+      assert.deepEqual(f.diagnostics.tool_bytes,[Buffer.byteLength(JSON.stringify({ok:true,result:'回包 never-return'}))]);
+    }
+  }
+});
+
 test('Codex 0.180 exec JSONL: diagnostics, terminal errors and native actions are distinct', {skip}, t => {
   const cwd=mkdtempSync(join(tmpdir(),'paico-codex-'));
   t.after(()=>rmSync(cwd,{recursive:true,force:true}));

@@ -23,10 +23,11 @@ import (
 )
 
 type RuntimeFailure struct {
-	Code     string `json:"code"`
-	Stage    string `json:"stage"`
-	ExitCode *int   `json:"exit_code"`
-	ToolKind string `json:"tool_kind"`
+	Code        string                   `json:"code"`
+	Stage       string                   `json:"stage"`
+	ExitCode    *int                     `json:"exit_code"`
+	ToolKind    string                   `json:"tool_kind"`
+	Diagnostics *protocol.CLIDiagnostics `json:"diagnostics"`
 }
 
 func (f RuntimeFailure) Error() string { return f.Code }
@@ -723,7 +724,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
 			end.Code = "MODEL_TIMEOUT"
 		case errors.As(err, &f):
-			end.Code, end.Stage, end.ExitCode = f.Code, f.Stage, f.ExitCode
+			end.Code, end.Stage, end.ExitCode, end.Diagnostics = f.Code, f.Stage, f.ExitCode, f.Diagnostics
 		case err == nil && ctx.Err() == nil:
 			end.Code = "CLI_INCOMPLETE"
 			if strings.TrimSpace(text) == "" {

@@ -74,9 +74,10 @@ const cardFields = `SELECT c.id,c.id AS activity_id,c.task_id,i.code AS task_cod
     coalesce(nullif(n.alias,''),n.name) AS node_name,
     CASE WHEN c.from_kind='device' THEN coalesce(nullif(n.alias,''),n.name) ELSE f.name END AS from_name,
     CASE WHEN c.to_kind='device' THEN coalesce(nullif(n.alias,''),n.name) ELSE b.name END AS to_name,
-    c.status,original.status AS outcome,CASE WHEN c.kind='receipt' THEN coalesce(w.message_id,original.origin_message_id) END AS reply_to_message_id,
+    c.status,CASE WHEN c.kind='receipt' AND c.status='failed' THEN c.status ELSE original.status END AS outcome,
+    CASE WHEN c.kind='receipt' THEN coalesce(w.message_id,original.origin_message_id) END AS reply_to_message_id,
     coalesce(w.session_id,CASE WHEN c.kind='receipt' THEN c.delivery_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END) AS session_id,
-    CASE WHEN c.to_kind='device' THEN coalesce(w.message_id,c.origin_message_id) ELSE c.origin_message_id END AS message_id,coalesce(owner.payload_json#>>'{card,title}',c.title) AS title,c.attachments,CASE WHEN c.kind='request' THEN w.status END AS phase,w.model,w.thinking,`
+    CASE WHEN c.to_kind='device' THEN coalesce(w.message_id,c.origin_message_id) ELSE c.origin_message_id END AS message_id,coalesce(owner.payload_json#>>'{card,title}',c.title) AS title,c.attachments,w.status AS phase,w.model,w.thinking,`
 const cardTables = ` FROM ` + deliveryCards + ` c LEFT JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id)
     LEFT JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)
     LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)

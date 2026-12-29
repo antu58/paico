@@ -3,6 +3,7 @@
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
 - [实拍复核] #1029 `tests/chat/ui/reply.audit.cjs` 的 `reader`、`PaiCoUITests/PaiCoUITests/testMessageReaderLight`、`ChatReplyUiTest#messageReaderDark` 对照[同一正文](../fixtures/chat/markdown/reply.md)。本人直发气泡扣除附件、引用、时间和状态后，8 行完整显示，9 行或窄屏换行超限时只留约 6 行，渐隐到实际气泡底色。「查看全文（X 字）」无边框，字数按原文 Unicode 码点含空格、换行和标记计算。转发、协作来信、派派回复与流式内容不折叠。附件、失败重试、时间行与复制原文可用。独立阅读保留纯文本的换行和空行，沿用派派回复排版，能选字、滚至末尾、复制全文并看到提示。表格可独立展开、全屏。退出回到原气泡，列表高度不变。
+- [自动] #1070 `node --test --test-name-pattern='Codex app-server' runtime/bot-runtime/host.test.mjs`：真实子进程回放超过 2 MiB 的短帧与短终答，拒绝超长单行、超限终答、错误 RPC、缺答、错配、重复、早退及信号。`TestHostDeniedToolKind`、`TestTurnFinishUsage` 核对固定子因、字节和帧计数、终态及工具回包长度，禁止泄露正文与 stderr。
 - [自动] #1032 `TestToolActivityReplay`、`TestPublicStepBeforeTool` 核对开始与结束、三次工具共用一条系统消息，过渡正文先于回执，原卡独立，按序号去重。旧轮、未授权、伪装为过渡正文的工具 JSON 和带参数的帧不落库，步骤不冒充正文、推送或会话历史。
 - [自动] `TestTopicSplitDevice` 覆盖在跑任务移入新话题时清理缓存的竞争。执行期间原会话和新话题均拒绝清理，结束后原会话可清理，任务回执只到新话题。
 - [自动] `apps/web/src/App.test.tsx` 核对派派行仅有一个主入口和独立的会话操作，删除前先确认缓存影响。前一条历史消息移除时，当前工具行不重挂，追加正文不重读千条旧步骤。

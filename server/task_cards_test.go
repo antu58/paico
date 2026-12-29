@@ -108,7 +108,7 @@ func TestHistoricalDecisionDisplay(t *testing.T) {
 }
 
 func TestReferenceReceiptProjection(t *testing.T) {
-	for _, source := range []string{"device", "pai", "failed"} {
+	for _, source := range []string{"device", "pai", "failed", "replyFailed"} {
 		t.Run(source, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			d := f.a.collaborationDispatcher()
@@ -165,6 +165,19 @@ func TestReferenceReceiptProjection(t *testing.T) {
 			must(json.Unmarshal(res.Body.Bytes(), &detail))
 			if len(detail.Cards) != 1 || detail.Cards[0].ID != wake.ID || detail.Cards[0].Description != body {
 				t.Fatal("wrong activity detail")
+			}
+			if source == "replyFailed" {
+				tx(f.ctx, f.a.db, func(q *sql.Tx) { settleCard(f.ctx, q, f.p.UserID, wake.ID, "failed", "CLI_INCOMPLETE", false) })
+				f.fact(`SELECT FROM (SELECT `+publicSessionMessageColumns+` FROM session_messages m`+messageDecision+`
+					WHERE m.id=(SELECT origin_message_id FROM task_cards WHERE id=$2)) msg
+					WHERE task_card->>'status'='failed' AND task_card->>'outcome'='failed' AND task_card->>'phase'='succeeded'`, f.p.UserID, wake.ID)
+				return
+			}
+			if source == "device" {
+				f.fact(`SELECT FROM task_events run JOIN task_events pending USING (task_id)
+					WHERE run.activity_id=$1 AND run.event_type='device_run.succeeded'
+					AND pending.activity_id=$2 AND pending.event_type='receipt.pending'
+					AND run.seq<pending.seq AND run.created_at<=pending.created_at`, wake.WorkerID, wake.ID)
 			}
 			d.saveOutcome(wake, chatModelReply{Text: "My conclusion."}, nil)
 			d.releaseOutputs(f.ctx, time.Now().Add(time.Second))

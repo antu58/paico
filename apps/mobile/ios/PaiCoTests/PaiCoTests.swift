@@ -325,6 +325,12 @@ final class ChatCardSummaryTests: XCTestCase {
                                  reply_to_message_id: "source", description: raw, result_summary: raw, need_callback: false)
         XCTAssertTrue(device.isReference)
         XCTAssertEqual(device.referenceHint(chinese: true), "资料已交给派派整理")
+        var failed = device
+        failed.status = "failed"
+        XCTAssertEqual(failed.displayStatus, "failed")
+        failed.outcome = "failed"
+        failed.phase = "succeeded"
+        XCTAssertTrue(failed.referenceHint(chinese: true).contains("重新整理"))
         var peer = device
         peer.from_kind = "pai"
         peer.from_name = "橙子"
@@ -361,6 +367,7 @@ final class ChatCardSummaryTests: XCTestCase {
                 let content = VStack(spacing: 16) {
                     HandoffRow(card: device, jump: { _ in })
                     HandoffRow(card: peer, jump: { _ in })
+                    HandoffRow(card: failed, jump: { _ in })
                 }.padding(.leading, 48).padding(.trailing, 20).frame(maxWidth: 740)
                     .environmentObject(prefs).environmentObject(app)
                 window.rootViewController = UIHostingController(rootView: content)

@@ -1590,7 +1590,10 @@ struct HandoffCard: Codable, Identifiable, Equatable {
     }
     var referenceBody: String { receipt ? description : result_summary ?? "" }
 
+    var replyFailed: Bool { receipt && from_kind == "device" && status == "failed" && (phase == "succeeded" || outcome == "done") }
+
     func referenceHint(chinese: Bool) -> String {
+        if replyFailed { return chinese ? "请让派派根据设备结果重新整理回复。" : "Ask Pai to try again using the device results." }
         guard ["failed", "canceled", "cancelled"].contains(displayStatus) else {
             if !receipt { return chinese ? "结果已返回" : "Results available" }
             return chinese ? "资料已交给派派整理" : "Results sent to Pai for review"
@@ -1605,6 +1608,7 @@ struct HandoffCard: Codable, Identifiable, Equatable {
     }
     var active: Bool { !receipt && ["pending", "running"].contains(status) }
     var displayStatus: String {
+        if receipt && status == "failed" { return status }
         let value = outcome ?? phase ?? status
         return value == "done" ? "completed" : value == "pending" ? "queued" : value
     }

@@ -1814,6 +1814,7 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
         val name = peer?.let(model::memberName) ?: raw ?: if (device) model.t("设备", "Device") else model.t("派派", "Pai")
         val title = remember(card.title) { markdownSummary(card.title.orEmpty()) }
         val action = when {
+            card.replyFailed -> model.t("设备已完成，但派派整理回复失败", "Device finished, but Pai couldn’t prepare a reply")
             card.receipt -> model.t("收到 $name 回执", "Update from $name")
             incoming -> model.t("收到 $name 的协作", "Received from $name")
             device -> model.t("调用 $name", "Using $name")

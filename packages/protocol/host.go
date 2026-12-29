@@ -169,15 +169,26 @@ func (u TokenUsage) Valid() bool {
 	return u.Input >= 0 && u.Input < 1<<53 && u.Output >= 0 && u.Output < 1<<53 && u.Cached >= 0 && u.Cached <= u.Input && u.Input+u.Output > 0 && u.Input+u.Output < 1<<53
 }
 
+type CLIDiagnostics struct {
+	Reason      string   `json:"reason,omitempty"`
+	Signal      string   `json:"signal,omitempty"`
+	Terminal    string   `json:"terminal,omitempty"`
+	StreamBytes uint64   `json:"stream_bytes"`
+	Frames      uint64   `json:"frames"`
+	StderrBytes uint64   `json:"stderr_bytes"`
+	ToolBytes   []uint32 `json:"tool_bytes,omitempty"`
+}
+
 type TurnFinishPayload struct {
-	Usage     *TokenUsage `json:"usage,omitempty"`
-	Seq       int64       `json:"seq"`
-	Status    string      `json:"status"` // succeeded, failed, canceled
-	Text      *string     `json:"text,omitempty"`
-	Code      string      `json:"code,omitempty"`
-	Stage     string      `json:"stage,omitempty"`
-	ElapsedMS int64       `json:"elapsed_ms,omitempty"`
-	ExitCode  *int        `json:"exit_code,omitempty"`
+	Usage       *TokenUsage     `json:"usage,omitempty"`
+	Seq         int64           `json:"seq"`
+	Status      string          `json:"status"` // succeeded, failed, canceled
+	Text        *string         `json:"text,omitempty"`
+	Code        string          `json:"code,omitempty"`
+	Stage       string          `json:"stage,omitempty"`
+	ElapsedMS   int64           `json:"elapsed_ms,omitempty"`
+	ExitCode    *int            `json:"exit_code,omitempty"`
+	Diagnostics *CLIDiagnostics `json:"diagnostics,omitempty"`
 }
 
 // Hosts and Core both receive untrusted frames. No diagnostic text crosses
@@ -200,8 +211,29 @@ func (v *TurnFinishPayload) SanitizeFailure() {
 	if v.ElapsedMS < 0 || v.ElapsedMS > 86400000 {
 		v.ElapsedMS = 0
 	}
-	if v.ExitCode != nil && (*v.ExitCode < -1 || *v.ExitCode > 255) {
+	if v.ExitCode != nil && (*v.ExitCode < 0 || *v.ExitCode > 255) {
 		v.ExitCode = nil
+	}
+	if d := v.Diagnostics; d != nil {
+		switch d.Reason {
+		case "frame_too_large", "invalid_frame", "rpc_error", "turn_failed", "missing_answer", "answer_too_large",
+			"duplicate_item", "item_mismatch", "early_eof", "nonzero_exit", "signal":
+		default:
+			d.Reason = ""
+		}
+		switch d.Terminal {
+		case "none", "completed", "failed", "interrupted", "unknown":
+		default:
+			d.Terminal = ""
+		}
+		switch d.Signal {
+		case "SIGTERM", "SIGKILL", "SIGINT", "SIGHUP", "SIGQUIT", "SIGABRT", "SIGPIPE", "SIGSEGV", "SIGILL", "SIGBUS", "SIGTRAP", "SIGFPE", "SIGXCPU", "SIGXFSZ", "SIGSYS", "SIGUSR1", "SIGUSR2":
+		default:
+			d.Signal = ""
+		}
+		if len(d.ToolBytes) > 12 {
+			d.ToolBytes = nil
+		}
 	}
 }
 

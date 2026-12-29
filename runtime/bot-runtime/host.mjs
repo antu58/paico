@@ -16,6 +16,7 @@ async function receive(optional=false) {
   const {done,value} = await lines.next();
   if(done&&optional)return;
   if(done || Buffer.byteLength(value)>512*1024) throw new Error('invalid frame');
+  if(diagnostics)diagnostics.tool_bytes.push(Buffer.byteLength(value));
   return JSON.parse(value);
 }
 
@@ -242,35 +243,68 @@ function piSession(executable,{args,...options}){
   };
 }
 
+// Bound the unfinished line before decoding; a turn may contain any number of frames.
+async function* rpcLines(stdout,stats){
+  let parts=[],size=0;
+  for await(const chunk of stdout){
+    stats.stream_bytes+=chunk.length;
+    let start=0;
+    while(start<chunk.length){
+      const end=chunk.indexOf(10,start);
+      const part=chunk.subarray(start,end<0?chunk.length:end);
+      if((size+=part.length)>2<<20)throw incomplete('frame_too_large');
+      parts.push(part);
+      if(end<0)break;
+      yield parts.length===1?part:Buffer.concat(parts,size);
+      parts=[];
+      size=0;
+      start=end+1;
+    }
+  }
+  if(size)yield Buffer.concat(parts,size);
+}
+
+function incomplete(reason,error){
+  diagnostics.reason=reason;
+  return new Failure(classify(error)??'CLI_INCOMPLETE');
+}
+
 // exec JSONL only reports completed items. A private, ephemeral app-server
 // thread gives us typed deltas without reading a CLI transcript.
 async function codexStream(executable,{args,env},model,prompt,images){
-  const child=spawn(executable,args,{env,stdio:['pipe','pipe','ignore'],windowsHide:true});
-  const closed=new Promise(resolve=>child.once('error',()=>resolve(-1)).once('close',resolve));
+  diagnostics={stream_bytes:0,frames:0,terminal:'none',tool_bytes:diagnostics?.tool_bytes??[],stderr_bytes:0};
+  const child=spawn(executable,args,{env,stdio:['pipe','pipe','pipe'],windowsHide:true});
+  const closed=new Promise(resolve=>child.once('error',()=>resolve()).once('close',resolve));
+  child.stderr.on('data',chunk=>{diagnostics.stderr_bytes+=chunk.length});
   child.stdin.on('error',()=>child.kill());
   const send=(id,method,params)=>child.stdin.write(JSON.stringify({id,method,params})+'\n');
-  let threadId,turnId,itemId,answer,bytes=0;
+  let threadId,turnId,itemId,answer;
   try{
     send(1,'initialize',{clientInfo:{name:'paico',title:'PaiCo',version:'1'}});
-    for await(const line of createInterface({input:child.stdout})){
-      if((bytes+=Buffer.byteLength(line))>2<<20)throw new Failure('CLI_INCOMPLETE');
-      const {id,method,params:p,result,error}=JSON.parse(line);
-      if(error)throw new Failure(classify(error)??'CLI_INCOMPLETE');
+    for await(const line of rpcLines(child.stdout,diagnostics)){
+      diagnostics.frames++;
+      let row;
+      try{row=JSON.parse(line)}catch{throw incomplete('invalid_frame')}
+      if(!row||typeof row!=='object'||Array.isArray(row))throw incomplete('invalid_frame');
+      const {id,method,params:p,result,error}=row;
+      if(error)throw incomplete('rpc_error',error);
       if(id!=null){
         if(method)throw new Failure('CLI_ACTION_DENIED');
         if(id===1){
           send(undefined,'initialized',{});
           send(2,'thread/start',{model:model||undefined,cwd:process.cwd(),ephemeral:true,approvalPolicy:'never',sandbox:'read-only'});
-        }else if(id===2&&result.thread?.id){
+        }else if(id===2&&result?.thread?.id){
           threadId=result.thread.id;
           send(3,'turn/start',{threadId,input:[{type:'text',text:prompt},...images.map(i=>({type:'localImage',path:join(process.cwd(),i.file)}))]});
-        }else if(id===3)turnId=result.turn?.id;
+        }else if(id===3)turnId=result?.turn?.id;
         continue;
       }
       if(!threadId||p?.threadId!==threadId||!turnId)continue;
       if(method==='turn/completed'&&p.turn?.id===turnId){
-        if(p.turn.status!=='completed'||!answer?.trim())throw new Failure(classify(p.turn.error)??'CLI_INCOMPLETE');
-        return answer;
+        diagnostics.terminal=['completed','failed','interrupted'].includes(p.turn.status)?p.turn.status:'unknown';
+        if(p.turn.status!=='completed')throw incomplete('turn_failed',p.turn.error);
+        if(!answer?.trim())throw incomplete('missing_answer');
+        break;
       }
       if(p.turnId!==turnId)continue;
       if(method==='thread/tokenUsage/updated'){
@@ -281,21 +315,30 @@ async function codexStream(executable,{args,env},model,prompt,images){
         if(['userMessage','reasoning'].includes(item?.type))continue;
         if(item?.type!=='agentMessage')throw new Failure('CLI_ACTION_DENIED');
         if(item.hidden||item.redacted||item.phase&&item.phase!=='final_answer'){itemId=undefined;continue}
+        if(answer!==undefined||itemId&&method==='item/started')throw incomplete('duplicate_item');
+        if(itemId&&item.id!==itemId)throw incomplete('item_mismatch');
         if(method==='item/started')itemId=item.id;
         else {
-          if(itemId&&item.id!==itemId||typeof item.text!=='string'||answer!==undefined)throw new Failure('CLI_INCOMPLETE');
+          if(typeof item.text!=='string')throw incomplete('missing_answer');
+          if(Buffer.byteLength(item.text)>=128*1024)throw incomplete('answer_too_large');
           answer=item.text;
           itemId=undefined;
         }
       }else if(method==='item/agentMessage/delta'&&itemId&&p.itemId===itemId)progress(p.delta);
     }
-    throw new Failure('CLI_INCOMPLETE');
   }finally{
     child.stdin.end();
     const kill=setTimeout(()=>child.kill('SIGKILL'),500);
-    await closed;
+    const code=await closed;
     clearTimeout(kill);
+    if(code!=null&&code>=0)exitCode=code;
+    if(child.signalCode)diagnostics.signal=child.signalCode;
   }
+  if(!child.pid)throw new Failure('CLI_NOT_FOUND');
+  if(exitCode)throw incomplete('nonzero_exit');
+  if(diagnostics.signal&&!child.killed)throw incomplete('signal');
+  if(diagnostics.terminal!=='completed')throw incomplete('early_eof');
+  return answer;
 }
 
 const nativeItems=new Set(['command_execution','file_change','mcp_tool_call','collab_tool_call','web_search','tool_call','image_generation','dynamic_tool_call','local_shell_call','file_read']);
@@ -442,7 +485,7 @@ function showProgress(turn, step, tools) {
   });
 }
 
-let stage='setup',exitCode,session,published,final;
+let stage='setup',exitCode,session,published,final,diagnostics;
 function publish(text,structured=false){
   flushProgress();
   if(!structured&&streamed!==text)write({type:'stream',text});
@@ -602,6 +645,6 @@ async function run({executable,script,turn,memory,codex}){
   }
 }
 try { await main() } catch(err) {
-  if(!published)write({type:'failure',usage,code:err instanceof Failure?err.message:'RUNTIME_FAILED',stage,tool_kind:err.toolKind,exit_code:exitCode,elapsed_ms:Math.round(performance.now())});
+  if(!published)write({type:'failure',usage,code:err instanceof Failure?err.message:'RUNTIME_FAILED',stage,tool_kind:err.toolKind,exit_code:exitCode,diagnostics,elapsed_ms:Math.round(performance.now())});
   process.exitCode=1;
 } finally {clearTimeout(progressTimer);session?.close();process.stdin.destroy()}

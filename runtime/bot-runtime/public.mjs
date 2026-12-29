@@ -12,6 +12,7 @@ export function publicStream(send) {
   let raw='', last='', step;
   return (value,snapshot=false)=>{
     if(typeof value!=='string'||!value)return;
+    if(!snapshot&&raw.length>=512*1024)return;
     raw=snapshot?value:raw+value;
     if(raw.length>=512*1024)return;
     const start=raw.trimStart();

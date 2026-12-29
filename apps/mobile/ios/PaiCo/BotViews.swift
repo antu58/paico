@@ -2839,7 +2839,8 @@ struct HandoffRow: View {
             let peer = device ? nil : state.workspace.bots.first { bot in peerID.map { bot.id == $0 } ?? (bot.name == raw) }
             let name = peer?.displayName(chinese: p.chinese) ?? raw ?? (device ? p.text("设备", "Device") : p.text("派派", "Pai"))
             let title = NativeMarkdown.summary(card.title ?? "")
-            let action = card.receipt ? p.text("收到 " + name + " 回执", "Update from " + name) :
+            let action = card.replyFailed ? p.text("设备已完成，但派派整理回复失败", "Device finished, but Pai couldn’t prepare a reply") :
+                card.receipt ? p.text("收到 " + name + " 回执", "Update from " + name) :
                 incoming ? p.text("收到 " + name + " 的协作", "Received from " + name) :
                 (device ? p.text("调用 ", "Using ") : p.text("交办给 ", "Delegated to ")) + name
             let suffix = source ? card.task_code ?? "" : device && card.active && title.isEmpty ? card.progress_note ?? "" : title

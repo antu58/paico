@@ -1,5 +1,7 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
+- [自动] #1070 `TestReferenceReceiptProjection` 按序号和时间回读设备成功先于回执待处理，整理失败不改写设备成功事实；`Handoff.test.tsx`、`PaiCoTests`、`MarkdownSummaryTest` 同验失败态与重新整理提示。
+- [实拍复核] #1070 Web / Electron `node tests/chat/ui/first-person-cards.audit.cjs --reply-failed`、iOS `PaiCoTests/testReferenceReceipts`、Android `ReferenceReceiptUiTest#deviceAndPeerReferences` 深浅色收起及展开「设备已完成，但派派整理回复失败」，无绿色完成标记，原结果仍可读。
 - [自动] #1024 `TestHostReceiptTask` 在协作核对与主人选择后各读一次本任务的发起请求，不从回执、敏感轮次或旁支消息取授权。回执轮发选择卡后不另发正文。S16 在原话题等该轮收口，检查可选原卡、唯一回执和拍板后的一条结论。
 - [自动] #1032 `TestTaskPreviewBoundaries`、`TestDispatchReceiptState` 对照创建与派工回执中的同一任务编号、原卡、任务进度和完整原文。360、1600 字截断就近在段落、句末或词间加省略号，未超限不改，长单词与中文连续串有界。
 - [实拍复核] #1010 `tests/tasks/ui/task-layout.audit.cjs` 宽屏初进任务默认未选，左栏与设备同宽、标题右侧加号、列表长标题最多两行，右侧沿河空态。选中后详情固定，筛选、搜索、定时任务可达。手机保持单栏，详情返回保留列表位置。空列表与筛选无结果分别核图，列表为空时详情区仅提示「未选择任务」，有可选行时才提示选择。

@@ -109,10 +109,10 @@ func TestHostDeniedToolKind(t *testing.T) {
 		turn := &localTurn{frame: protocol.Message{TurnID: "turn"}}
 		k := Kernel{root: t.TempDir(), turns: map[string]*localTurn{"turn": turn}}
 		k.runtime.Run = func(context.Context, protocol.TurnStartPayload, string, *protocol.TokenUsage, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
-			return "", RuntimeFailure{Code: "CLI_ACTION_DENIED", Stage: "inference", ToolKind: kind}
+			return "", RuntimeFailure{Code: "CLI_ACTION_DENIED", Stage: "inference", ToolKind: kind, Diagnostics: &protocol.CLIDiagnostics{Reason: "rpc_error", Frames: 4}}
 		}
 		k.send = func(m protocol.Message) error {
-			if strings.Contains(string(m.Payload), "tool_kind") || !strings.Contains(string(m.Payload), "CLI_ACTION_DENIED") {
+			if strings.Contains(string(m.Payload), "tool_kind") || !strings.Contains(string(m.Payload), "CLI_ACTION_DENIED") || !strings.Contains(string(m.Payload), `"reason":"rpc_error"`) {
 				t.Fatal("unexpected failure frame")
 			}
 			return nil

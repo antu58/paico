@@ -527,7 +527,10 @@ data class HandoffCard(
             (status == "canceled" || (!need_callback && status in listOf("done", "failed")))
     val referenceBody get() = if (receipt) description else result_summary.orEmpty()
 
+    val replyFailed get() = receipt && from_kind == "device" && status == "failed" && (phase == "succeeded" || outcome == "done")
+
     fun referenceHint(english: Boolean): String {
+        if (replyFailed) return if (english) "Ask Pai to try again using the device results." else "请让派派根据设备结果重新整理回复。"
         if (displayStatus !in listOf("failed", "canceled", "cancelled")) {
             if (!receipt) return if (english) "Results available" else "结果已返回"
             return if (english) "Results sent to Pai for review" else "资料已交给派派整理"
@@ -539,7 +542,7 @@ data class HandoffCard(
         return if (english) "Work stopped" else "执行已停止"
     }
     val active get() = !receipt && status in listOf("running", "pending")
-    val displayStatus get() = when (val value = outcome ?: phase ?: status) {
+    val displayStatus get() = when (val value = if (receipt && status == "failed") status else outcome ?: phase ?: status) {
         "done" -> "succeeded"
         "pending" -> "queued"
         else -> value
