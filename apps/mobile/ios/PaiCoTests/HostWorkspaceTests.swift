@@ -1355,7 +1355,10 @@ extension HostWorkspaceTests {
         XCTAssertEqual(try summary(desktop), "Codex · gpt-6.3-sol · 飞天橙子 · 高 · 快速")
         XCTAssertEqual(try summary(XCTUnwrap(hosts.modelContext("desk", .worker))), "Pi · gpt-6.3-astra · 高")
         let same = try XCTUnwrap(desktop.options).filter { $0.providerName == "OpenAI" }
-        XCTAssertEqual(Set(same.map(\.source)).count, 2)
+        XCTAssertEqual(Set(same.map(\.value)), [
+            ModelSelection(provider: "openai", model: "gpt-6.3-astra", engine: "codex"),
+            ModelSelection(provider: "openai", model: "gpt-6.3-astra", engine: "pi-agent")
+        ])
         var writes: [ModelSelection] = []
         hosts.modelWriter = { _ in { writes.append(try XCTUnwrap($0)) } }
         var current = desktop
