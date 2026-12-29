@@ -10,7 +10,8 @@ import type {Message} from "../api/models";
 import {MessageAttachments} from "./ChatAttachments";
 import {MessageLocalFiles} from "./ChatLocalFiles";
 import {MessageResource} from "./MessageResource";
-import {SessionTitles,SessionMore} from "./SessionTitle";
+import {SessionTitles} from "./SessionTitle";
+import {BotPanel} from "./BotView";
 import {AllSessions} from "./SessionList";
 
 let root: Root;
@@ -53,19 +54,20 @@ it("keeps names but never fetches, downloads, reveals or starts a canvas for cle
   for(const action of [api.attachmentContent,client.current,client.files,reveal,onError])expect(action).not.toHaveBeenCalled();
 });
 
-it("offers main cache cleanup only, confirms the measured version and preserves an active topic on failure",async()=>{
+it("clears Main from Pai info while a topic is selected, using the measured version",async()=>{
   const state=previewSeed(), bot=state.bots[0].bot_id;
   const main={...emptySession("main",bot,"主会话"),is_main:true};
   const topic={...emptySession("topic",bot,"设计"),is_main:false,topic_status:"active" as const,last_message_preview:"原文"};
   const sessionCache={get:vi.fn(async()=>({size_bytes:2048,version:"one",estimated:false})),clear:vi.fn().mockRejectedValueOnce({code:"SESSION_CACHE_BUSY"}).mockResolvedValue({pending:true})};
   const api={sessionCache,generateChatSessionTitle:vi.fn(),updateChatSession:vi.fn()},cleared=vi.fn(),mutate=vi.fn();
   await act(async()=>root.render(<SessionTitles api={api} state={{...state,sessions:[main,topic]}} lang="zh" temporary={()=>false} saved={vi.fn()} cleared={cleared}>
-    <SessionMore session={main} lang="zh"/>
+    <BotPanel state={state} bot={state.bots[0]} sessions={[topic,main]} selectedSession={topic.session_id}
+      mutate={mutate} close={vi.fn()} requestDeleteMember={vi.fn()}/>
     <AllSessions sessions={[topic]} select={vi.fn()} mutate={mutate}/>
   </SessionTitles>));
-  await act(async()=>document.querySelector<HTMLButtonElement>(".session-more")!.click());
-  expect(document.querySelector(".agent-menu")?.textContent).toBe("清理会话缓存");
+  await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="派派更多操作"]')!.click());
   await click("清理会话缓存");
+  expect(sessionCache.get).toHaveBeenCalledWith(main);
   expect(document.querySelector("dialog")?.textContent).toContain("2.0 KB");
   await click("确认清理");
   expect(document.querySelector("dialog")?.textContent).toContain("完成后再清理");

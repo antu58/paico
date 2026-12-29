@@ -4,7 +4,6 @@
 .all-session-row .history-edit-title { position: relative; }
 .agent-menu .edit-title-action { gap: 7px; }
 @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
-  .sidebar-member-row:not(:hover,:focus-within) .session-more:not([aria-expanded=true]),
   .sidebar-session-entry:not(:hover,:focus-within) .session-more:not([aria-expanded=true]),
   .workspace-titlebar:not(:hover,:focus-within) .session-more:not([aria-expanded=true]),
   .all-session-row:not(:hover,:focus-within) .history-edit-title { opacity: 0; pointer-events: none; }

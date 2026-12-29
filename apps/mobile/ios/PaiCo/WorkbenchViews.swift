@@ -435,29 +435,26 @@ struct WorkspaceList: View {
         let name = bot.displayName(chinese: p.chinese)
         let status = main.map { SidebarSessionStatus.resolve($0, collaborations: w.collaborations) }
         return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 0) {
-                target(bot.id, conversation: main?.id) {
-                    HStack(spacing: SidebarGeometry.gap) {
-                        MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
-                        Text(name)
-                            .font(.callout.weight(selected || main?.unread == true ? .semibold : .medium))
-                            .foregroundStyle(SkiffTheme.ink)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        if let status { SidebarSessionStatusMark(status: status, unread: main?.unread == true).fixedSize() }
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 48)
-                    .background(selected ? selection : Color.clear, in: RoundedRectangle(cornerRadius: embeddedSidebar ? 7 : 10, style: .continuous))
-                    .contentShape(Rectangle())
+            target(bot.id, conversation: main?.id) {
+                HStack(spacing: SidebarGeometry.gap) {
+                    MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
+                    Text(name)
+                        .font(.callout.weight(selected || main?.unread == true ? .semibold : .medium))
+                        .foregroundStyle(SkiffTheme.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let status { SidebarSessionStatusMark(status: status, unread: main?.unread == true).fixedSize() }
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? [.isSelected, .isHeader] : .isHeader)
-                .accessibilityValue([state.paiStatusLabel(bot), status?.accessibilityLabel(p)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
-                .accessibilityIdentifier("skiff-member-row-" + bot.id)
-                .disabled(deleting)
-                if let main, !deleting { SessionCacheMenu(row: main) }
+                .padding(.horizontal, 8)
+                .frame(minHeight: 48)
+                .background(selected ? selection : Color.clear, in: RoundedRectangle(cornerRadius: embeddedSidebar ? 7 : 10, style: .continuous))
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? [.isSelected, .isHeader] : .isHeader)
+            .accessibilityValue([state.paiStatusLabel(bot), status?.accessibilityLabel(p)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityIdentifier("skiff-member-row-" + bot.id)
+            .disabled(deleting)
 
             ForEach(short) { c in
                 let isSelected = selectedSession == c.id

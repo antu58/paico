@@ -183,8 +183,15 @@ final class PaiCoUITests: XCTestCase {
         app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-sidebar-pattern-b", "--preview-session-cache", "--preview-zh", "--preview-" + theme]
         app.launch()
         let name = (pad ? "ipad-" : "ios-") + theme + "-"
-        let menu = app.buttons["session-cache-menu-preview-main-preview-bot"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 15))
+        let row = app.buttons["skiff-member-row-preview-bot"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["session-cache-menu-preview-main-preview-bot"].exists)
+        row.tap()
+        let details = app.buttons["skiff-chat-member-details"]
+        XCTAssertTrue(details.waitForExistence(timeout: 6))
+        let menu = app.buttons["skiff-member-more"]
+        if !menu.exists { details.tap() }
+        XCTAssertTrue(menu.waitForExistence(timeout: 6))
         menu.tap()
         let clear = app.buttons["清理会话缓存"].firstMatch
         XCTAssertTrue(clear.waitForExistence(timeout: 5))
@@ -197,7 +204,7 @@ final class PaiCoUITests: XCTestCase {
         screenshot(name + "confirm")
         confirm.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 4))
-        app.buttons["skiff-member-row-preview-bot"].tap()
+        if pad { details.tap() } else { app.navigationBars.buttons.firstMatch.tap() }
         let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'session-cleared-file'"))
         XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 6))
         XCTAssertGreaterThanOrEqual(cards.count, 4)

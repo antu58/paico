@@ -125,6 +125,9 @@ async function check(platform,width,theme,chrome) {
     };
     const mainRow=loc(".sidebar-member-row").first();
     await mainRow.waitFor();
+    if(!mobile)await mainRow.hover();
+    assert.equal(await mainRow.locator("button").count(),1);
+    if(mobile)await shot("list");
     await mainRow.locator(".sidebar-pai-main").click();
     await loc(".cleared-file").nth(3).waitFor();
     const checkCards=async count=>{
@@ -136,22 +139,26 @@ async function check(platform,width,theme,chrome) {
       assert.equal(await loc(".chat-scroll .attachment-image, .chat-scroll iframe").count(),0);
     };
     await checkCards(4);
-    if(mobile)await loc(".mobile-list-button").click();
-    else await mainRow.hover();
-    await mainRow.locator(".session-more").click();
+    const details=loc(mobile?".phone-pai":".bot-panel:visible");
+    const openDetails=async()=>{
+      if(!await details.isVisible())await button(page,mobile?"展开 派派详情":"展开派派详情").click();
+    };
+    await openDetails();
+    await button(details,"派派更多操作").click();
     const menu=loc(".agent-menu");
     await menu.waitFor();
-    assert.equal(await menu.locator("button").count(),1);
+    assert.deepEqual((await menu.locator("button").allTextContents()).map(s=>s.trim()),["修改名称","更换头像","编辑简介","清理会话缓存","删除"]);
     await shot("menu");
     await button(menu,"清理会话缓存").click();
     const dialog=loc("dialog.session-cache-dialog[open]");
     await dialog.getByText("2.5 MB").waitFor();
-    assert.match(await dialog.innerText(),/保留聊天记录和记忆/);
+    assert.match(await dialog.innerText(),/仅清理「主会话」.*保留聊天记录和记忆/);
+    assert.equal(calls,0);
     await shot("confirm");
     await button(dialog,"确认清理").click();
     await dialog.waitFor({state:"hidden"});
     assert.equal(calls,1);
-    if(mobile && await mainRow.isVisible())await mainRow.locator(".sidebar-pai-main").click();
+    if(mobile)await button(details,"返回").click();
     await loc(".chat-scroll .cleared-file").nth(4).waitFor();
     await checkCards(5);
     await page.mouse.move(2,2);
@@ -160,8 +167,7 @@ async function check(platform,width,theme,chrome) {
     await loc(".cleared-file").first().scrollIntoViewIfNeeded();
     assert(await loc(".cleared-file").first().evaluate(el=>el.getBoundingClientRect().top>=el.closest(".chat-scroll").getBoundingClientRect().top-1));
     await shot("cleared");
-    const details=loc(mobile?".phone-pai":".bot-panel:visible");
-    if(!await details.count())await button(page,mobile?"展开 派派详情":"展开派派详情").click();
+    await openDetails();
     await button(details,"话题").click();
     await details.locator(".topic-more").first().click();
     await button(menu,"清理会话缓存").waitFor();

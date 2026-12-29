@@ -429,7 +429,7 @@ struct SessionCacheMenu: View {
     let row: Conversation
     var body: some View {
         Menu {
-            if row.is_main == false { SessionTitleAction(id: row.id) }
+            SessionTitleAction(id: row.id)
             SessionCacheActions(row: row)
         } label: {
             Image(systemName: "ellipsis").foregroundStyle(SkiffTheme.muted)

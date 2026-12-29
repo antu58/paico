@@ -1199,8 +1199,7 @@ describe("member sidebar navigation", () => {
     await render();
     const count=storedSessions().length;
     for(const row of host.querySelectorAll("button.sidebar-pai-main")){
-      expect(row.parentElement?.querySelectorAll(":scope > button:not(.session-more)")).toHaveLength(1);
-      expect(row.parentElement?.querySelectorAll(":scope > button.session-more[aria-label]")).toHaveLength(1);
+      expect(row.parentElement?.querySelectorAll("button")).toHaveLength(1);
       expect(row.getAttribute("aria-description")).toBe("主会话");
     }
     expect(host.querySelector(".context-sidebar .sidebar-member-details-button,.sidebar-compose,.session-tab-close")).toBeNull();
