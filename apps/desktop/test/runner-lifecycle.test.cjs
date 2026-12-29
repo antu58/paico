@@ -112,6 +112,23 @@ test("detached instance verifies directory, account and control, reuses equal bi
       await wait(()=>gone(orphan)&&gone(grandchild),"runner tree survived launcher exit");
       assert.equal(fs.existsSync(state),false);
     }
+    if(process.platform!=="win32"){
+      // No IPC socket or UI handle remains to keep Node alive while waiting.
+      const config=join(runnerProfile(data,server,user).root,"runner-config.json");
+      const result=execFileSync(process.execPath,["-e",`
+        const [lifecycle,root,binary,config]=process.argv.slice(1);
+        const {openRunner,quitRunner}=require(lifecycle);
+        openRunner(root,binary,config,{HOME:root,PATH:"",SKIFF_TOKEN:"fixture"}).then(async r=>{
+          r.socket.destroy();
+          process.kill(r.instance.pid,"SIGSTOP");
+          await quitRunner(root);
+          require("node:fs").writeSync(1,"reaped");
+        });
+      `,require.resolve("../dist/runner-lifecycle"),data,first,config],{timeout:12000});
+      assert.equal(result.toString(),"reaped");
+      r=await open(data);
+      await quitRunner(data);
+    }
     assert.equal(s.socket.writable,true);
   } finally {
     await Promise.all([stopInstance(data,r),stopInstance(b.userData,s)]);

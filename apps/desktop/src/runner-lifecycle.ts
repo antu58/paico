@@ -149,7 +149,6 @@ export async function openRunner(data:string, binary:string, configPath:string, 
     detached:process.platform!=="win32", stdio:["pipe","ignore","ignore"], windowsHide:true, cwd:data, env,
   });
   await once(child,"spawn");
-  child.unref();
   owned.set(data,child);
   child.once("exit",()=>{ if (owned.get(data)===child) owned.delete(data); });
   try {
