@@ -10,6 +10,19 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func TestHostEncodedAnswer(t *testing.T) {
+	f := newCollaborationFixture(t)
+	m, next := f.startOwnerTurn("synthetic")
+	text := strings.Repeat("<br>", 20000)
+	end := hostEnvelope(protocol.TurnFinish, m.Message, nil)
+	payload, err := protocol.MarshalHost(protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &text})
+	must(err)
+	end.Payload = payload
+	must(m.send(end))
+	next(protocol.TurnCommitted)
+	f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' AND content=$2", m.TurnID, text)
+}
+
 func TestHostTurnFailure(t *testing.T) {
 	f := newCollaborationFixture(t)
 	m, next := f.startOwnerTurn("synthetic")

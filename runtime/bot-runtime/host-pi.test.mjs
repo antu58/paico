@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
-import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
@@ -59,7 +59,7 @@ test('Pi fails closed on partial calls, native tools, diagnostics and non-stop',
   ]){
     const r=spawnSync(process.execPath,[adapter],fixture(t,body));
     assert.equal(r.status,1,body);
-    assert.doesNotMatch(r.stdout,/private|Unauthorized|stream|finish/);
+    assert.doesNotMatch(r.stdout,/private|Unauthorized/);
     assert.equal(JSON.parse(r.stdout).type,'failure');
   }
 });
@@ -84,6 +84,35 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     assert.equal(r.status,1,mode);
     assert.doesNotMatch(r.stdout,/private/);
     assert.deepEqual(r.stdout.trim().split('\n').map(s=>JSON.parse(s).type),mode==='delayed'?['stream','finish','failure']:mode==='reset'?['tool','failure']:['failure']);
+  }
+});
+
+test('Pi RPC accepts a new prompt after clean shutdown and never replays a sent prompt',t=>{
+  for(const mode of ['clean','halfClosed','early','crash']){
+    const normal=mode==='clean'||mode==='halfClosed';
+    const opts=fixture(t,'');
+    const {executable}=JSON.parse(opts.input);
+    writeFileSync(executable,`#!${process.execPath}
+const emit=row=>console.log(JSON.stringify(row));
+require('node:readline').createInterface({input:process.stdin}).once('line',line=>{
+  const {id,type}=JSON.parse(line);
+  require('node:fs').appendFileSync('sent',type+'\\n');
+  emit({type:'response',id,command:type,success:true,data:{disposition:'started'}});
+  emit({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'ok'}]}});
+  if('${mode}'!=='early')emit({type:'agent_settled',aborted:false});
+  if('${mode}'==='crash')process.exitCode=17;
+  if('${mode}'==='halfClosed')process.stdout.end();
+  else process.stdin.destroy();
+});`);
+    const r=spawnSync(process.execPath,[adapter,'--pi-rpc'],{...opts,input:opts.input.repeat(2)});
+    assert.ifError(r.error);
+    const rows=r.stdout.trim().split('\n').map(JSON.parse);
+    assert.equal(readFileSync(join(opts.cwd,'sent'),'utf8'),'prompt\n'.repeat(normal?2:1));
+    if(normal)assert.deepEqual(rows.map(r=>r.type),['stream','finish','stream','finish']);
+    else {
+      assert.equal(rows.at(-1).diagnostics?.reason,mode==='crash'?'nonzero_exit':'early_eof');
+      assert.equal(rows.filter(r=>r.type==='finish').length,mode==='crash'?1:0);
+    }
   }
 });
 
@@ -250,7 +279,8 @@ test('receipt answers require offered receipts and cannot contain tool data',t=>
     if(offered)frame.turn.input.untrusted_receipts=[{id:'r',body:'result'}];
     const r=spawnSync(process.execPath,[adapter],{...opts,input:JSON.stringify(frame)+'\n'});
     assert.equal(r.status,offered&&!extra.args?0:1);
-    assert.doesNotMatch(r.stdout,/private|stream/);
+    assert.doesNotMatch(r.stdout,/private/);
+    assert.equal(JSON.parse(r.stdout).type,offered&&!extra.args?'finish':'failure');
   }
 });
 
@@ -345,6 +375,35 @@ test('a burst preserves first and final text without emitting every prefix', t =
   assert.deepEqual(rows.at(-2), {type:'stream',text:'字'.repeat(128)});
   assert.equal(rows.at(-1).type, 'finish');
   assert.ok(rows.length < 12, 'every growing prefix was serialized');
+});
+
+test('a blocked reader gets the latest progress before the finish without queuing every snapshot',async t=>{
+  const opts=fixture(t,`
+    emit({type:'message_start',message:{role:'assistant'}});
+    const update=(type,delta)=>emit({type:'message_update',assistantMessageEvent:{type,contentIndex:0,delta}});
+    update('text_start');
+    let text='a'.repeat(117000);
+    update('text_delta',text);
+    (async()=>{
+      for(let i=0;i<24;i++){
+        await new Promise(resolve=>setTimeout(resolve,40));
+        update('text_delta','x');
+        text+='x';
+      }
+      end(text);
+      fs.writeFileSync('ready','');
+    })();`);
+  const p=spawn(process.execPath,[adapter],opts);
+  p.stdin.end(opts.input);
+  while(!existsSync(join(opts.cwd,'ready'))&&p.exitCode===null&&!p.signalCode)await new Promise(r=>setTimeout(r,10));
+  let output='';
+  for await(const chunk of p.stdout)output+=chunk;
+  const rows=output.trim().split('\n').map(JSON.parse);
+  assert.ok(rows.length<12);
+  assert.equal(rows.at(-2).type,'stream');
+  assert.equal(rows.at(-1).type,'finish');
+  assert.equal(rows.at(-2).text,rows.at(-1).text);
+  assert.equal(rows.at(-1).text.length,117024);
 });
 
 test('Pi web contracts are direct only when granted, with no native file or clone tools', t=>{

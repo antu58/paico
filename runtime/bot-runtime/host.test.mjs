@@ -295,7 +295,7 @@ console.log(JSON.stringify({type:'turn.completed'}));
   }
 });
 
-function replayCodex(t, rows, exit='exit 0', tool=false) {
+function replayCodex(t, rows, exit='exit 0', tool=false, send='/bin/cat rows') {
   const cwd=mkdtempSync(join(tmpdir(),'paico-codex-rpc-'));
   t.after(()=>rmSync(cwd,{recursive:true,force:true}));
   const executable=join(cwd,'codex');
@@ -309,7 +309,7 @@ echo '{"id":2,"result":{"thread":{"id":"thread"}}}'
 read -r turn
 echo '{"id":3,"result":{"turn":{"id":"turn"}}}'
 echo never-return >&2
-if [ -f tool ]; then /bin/cat tool; /bin/rm tool; else /bin/cat rows; ${exit}; fi
+if [ -f tool ]; then /bin/cat tool; /bin/rm tool; else ${send}; ${exit}; fi
 `,{mode:0o700});
   writeFileSync(join(cwd,'rows'),rows);
   if(tool)writeFileSync(join(cwd,'tool'),answer(JSON.stringify({tool:'devices.list',args:{}}))+terminal());
@@ -324,6 +324,48 @@ if [ -f tool ]; then /bin/cat tool; /bin/rm tool; else /bin/cat rows; ${exit}; f
 const rpc=(method,params)=>JSON.stringify({method,params:{threadId:'thread',turnId:'turn',...params}})+'\n';
 const answer=(text='短答')=>rpc('item/completed',{item:{type:'agentMessage',id:'a',text}});
 const terminal=(status='completed')=>rpc('turn/completed',{turn:{id:'turn',status}});
+
+test('Codex app-server: drain same-chunk and delayed notifications, preserve real exits',{skip},t=>{
+  const ok=answer()+terminal();
+  const tail=rpc('thread/status/changed',{status:{type:'idle'}})+answer('never-return');
+  const finish={type:'finish',text:'短答'};
+  assert.deepEqual(replayCodex(t,ok+tail),finish);
+  for(const delay of [0,0.06]){
+    assert.deepEqual(replayCodex(t,ok,`/bin/sleep ${delay}; printf '%s' '${tail}'`),finish);
+  }
+  const failed=replayCodex(t,ok,'exit 17');
+  assert.equal(failed.exit_code,17);
+  assert.equal(failed.diagnostics.reason,'nonzero_exit');
+  for(const rows of [ok,'{"partial":']){
+    const f=replayCodex(t,rows,'kill -ALRM $$');
+    assert.equal(f.diagnostics.signal,'SIGALRM');
+    assert.equal(f.diagnostics.reason,rows===ok?'signal':'invalid_frame');
+  }
+});
+
+test('Codex app-server: bound a fragmented UTF-8 line, excluding LF or CRLF',{skip},t=>{
+  const line=size=>rpc('item/reasoning/textDelta',{delta:''}).trimEnd().padEnd(size);
+  const end=answer('好🧭')+terminal().trimEnd();
+  const finish={type:'finish',text:'好🧭'};
+  assert.deepEqual(replayCodex(t,line(1536<<10)+'\n'+end,'exit 0',false,'/bin/dd if=rows bs=8 2>/dev/null'),finish);
+  assert.deepEqual(replayCodex(t,line(2<<20)+'\r\n'+end),finish);
+  assert.equal(replayCodex(t,line((2<<20)+1)+'\n'+end).diagnostics.reason,'frame_too_large');
+  const invalid=Buffer.concat([Buffer.from(answer().split('短')[0]),Buffer.from([0xf0,0x80]),Buffer.from(answer().split('短')[1]+terminal())]);
+  assert.equal(replayCodex(t,invalid).diagnostics.reason,'invalid_frame');
+});
+
+test('Codex app-server: started visibility and identity survive interleaved items',{skip},t=>{
+  const start=(id,extra)=>rpc('item/started',{item:{type:'agentMessage',id,...extra}});
+  const done=extra=>rpc('item/completed',{item:{type:'agentMessage',text:'never-return',...extra}});
+  for(const flags of [{hidden:true},{redacted:true},{phase:'commentary'}]){
+    assert.equal(replayCodex(t,start('a',flags)+answer('never-return')+terminal()).diagnostics.reason,'missing_answer');
+    const other=done({id:'h',...flags});
+    assert.equal(replayCodex(t,start('b')+other+answer()+terminal()).diagnostics.reason,'item_mismatch');
+    const delta=rpc('item/agentMessage/delta',{itemId:'a',delta:'never-return',...flags});
+    assert.equal(replayCodex(t,start('a')+other+delta+answer()+terminal()).text,'短答');
+  }
+  assert.equal(replayCodex(t,done({})+terminal()).diagnostics.reason,'invalid_frame');
+});
 
 test('Codex app-server: over 2 MiB of small frames still delivers the short answer',{skip},t=>{
   const delta=rpc('item/reasoning/textDelta',{itemId:'r'.repeat(64),contentIndex:0,delta:'思'});
@@ -358,6 +400,44 @@ test('Codex app-server: incomplete stream diagnostics are bounded and content-fr
       assert.equal(f.diagnostics.stream_bytes,Buffer.byteLength('{"id":1,"result":{}}\n{"id":2,"result":{"thread":{"id":"thread"}}}\n{"id":3,"result":{"turn":{"id":"turn"}}}\n'+rows));
       assert.deepEqual(f.diagnostics.tool_bytes,[Buffer.byteLength(JSON.stringify({ok:true,result:'回包 never-return'}))]);
     }
+  }
+});
+
+for(const engine of ['codex','claude','gemini','pi-agent','pi-rpc'])test(engine+' CLI frames: long stream, oversized line, EOF and signal',{skip},t=>{
+  const root=mkdtempSync(join(tmpdir(),'paico-frames-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const executable=join(root,'fixture'), rpc=engine==='pi-rpc';
+  const turn={engine:rpc?'pi-agent':engine,origin:'schedule',input:{},allowed_tools:[]};
+  const run=(rows,exit='exit 0')=>{
+    const cwd=mkdtempSync(join(root,'turn-'));
+    writeFileSync(executable+'.rows',rows);
+    writeFileSync(executable,`#!/bin/sh
+${rpc?`read -r request
+echo '{"type":"response","command":"prompt","id":"1","success":true,"data":{"disposition":"started"}}'`:'/bin/cat >/dev/null'}
+echo never-return >&2
+/bin/cat "$0.rows"
+${exit}`,{mode:0o700});
+    const r=spawnSync(process.execPath,rpc?[adapter,'--pi-rpc']:[adapter],{cwd,env:{HOME:root,PI_CODING_AGENT_DIR:root},encoding:'utf8',timeout:5000,
+      input:JSON.stringify({executable,script:executable,turn})+'\n'});
+    assert.ifError(r.error);
+    assert.doesNotMatch(r.stdout+r.stderr,/never-return/);
+    return JSON.parse(r.stdout.trim().split('\n').at(-1));
+  };
+  const tail=engine==='codex'?[{type:'item.completed',item:{type:'agent_message',text:'ok'}},{type:'turn.completed'}]:
+    engine==='gemini'?[{type:'message',role:'assistant',delta:true,content:'ok'},{type:'result',status:'success'}]:
+    engine==='claude'?[{type:'result',result:'ok'}]:
+    [{type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'ok'}]}},...rpc?[{type:'agent_settled',aborted:false}]:[]];
+  const prefix=(JSON.stringify({type:'message_update',thinking:'never-return'.repeat(12)})+'\n').repeat(12800);
+  assert.deepEqual(run((rpc?'':'\n \r\n')+prefix+tail.map(row=>JSON.stringify(row)).join('\n')+'\n'),{type:'finish',text:'ok'});
+  if(engine==='gemini'){
+    const delta=JSON.stringify({...tail[0],content:'字'.repeat(8192)})+'\n';
+    assert.equal(run(delta.repeat(6)).diagnostics.reason,'answer_too_large');
+  }
+  for(const [rows,exit,reason] of [['','kill -TERM $$','signal'],['',undefined,'early_eof'],['x'.repeat((2<<20)+1),undefined,'frame_too_large']]){
+    const f=run(rows,exit);
+    assert.equal(f.diagnostics?.reason,reason);
+    assert.equal(f.diagnostics.stderr_bytes,13);
+    if(reason==='signal')assert.equal(f.diagnostics.signal,'SIGTERM');
   }
 });
 

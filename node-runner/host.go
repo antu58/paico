@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -214,6 +215,10 @@ func (c config) modelReady(e protocol.TurnEngine, chat bool) bool {
 	return false
 }
 
+func chatFailure(reason string) host.RuntimeFailure {
+	return host.RuntimeFailure{Code: "CLI_INCOMPLETE", Stage: "runtime", Diagnostics: &protocol.CLIDiagnostics{Reason: reason}}
+}
+
 func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page string, usage *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 	if d.Engine == "" || !c.chatReady(d.TurnEngine) {
 		return "", host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}
@@ -257,7 +262,7 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 		frame["codex"] = ch
 	}
 	if err = enc.Encode(frame); err != nil {
-		return "", err
+		return "", chatFailure("write_error")
 	}
 	for frame := range proc.frames {
 		if ctx.Err() != nil {
@@ -270,7 +275,7 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 			Type, Text string
 		}
 		if json.Unmarshal(frame, &v) != nil {
-			break
+			return "", chatFailure("invalid_frame")
 		}
 		if usage != nil && v.Usage.Valid() {
 			*usage = v.Usage
@@ -296,18 +301,25 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 				r = c.sessionStore().ChatTextPage(d, r.Result)
 			}
 			if err = enc.Encode(r); err != nil {
-				return "", err
+				return "", chatFailure("write_error")
 			}
 		case "failure":
 			return "", v.RuntimeFailure
 		case "finish":
-			success = !private && strings.TrimSpace(v.Text) != "" && len(v.Text) < 128<<10
+			success = !private && strings.TrimSpace(v.Text) != "" && len(v.Text) < protocol.MaxAnswerBytes
 			return v.Text, nil
 		default:
-			return "", os.ErrInvalid
+			return "", chatFailure("invalid_frame")
 		}
 	}
-	return "", host.RuntimeFailure{Code: "RUNTIME_FAILED", Stage: "runtime"}
+	switch proc.readErr {
+	case nil:
+		return "", chatFailure("early_eof")
+	case bufio.ErrTooLong:
+		return "", chatFailure("frame_too_large")
+	default:
+		return "", chatFailure("read_error")
+	}
 }
 
 // Runs on the local controlling terminal only. Never forward login I/O over WS.

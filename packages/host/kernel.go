@@ -139,10 +139,17 @@ func (k *Kernel) Close() {
 	}
 }
 func marshal(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
+
+var errHostFrameTooLarge = errors.New("host frame too large")
+
 func (k *Kernel) reply(m protocol.Message, kind string, v any) error {
-	frame := protocol.Message{Type: kind, RequestID: m.RequestID, ConnectionID: k.generation, BotID: m.BotID, HostEpoch: m.HostEpoch, SessionID: m.SessionID, TurnID: m.TurnID, Payload: marshal(v)}
-	if len(marshal(frame)) > protocol.MaxHostFrameBytes {
-		return os.ErrInvalid
+	payload, err := protocol.MarshalHost(v)
+	if err != nil {
+		return err
+	}
+	frame := protocol.Message{Type: kind, RequestID: m.RequestID, ConnectionID: k.generation, BotID: m.BotID, HostEpoch: m.HostEpoch, SessionID: m.SessionID, TurnID: m.TurnID, Payload: payload}
+	if !frame.FitsHostFrame() {
+		return errHostFrameTooLarge
 	}
 	return k.send(frame)
 }
@@ -243,7 +250,7 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 	default:
 		return false
 	}
-	if m.ConnectionID != k.generation || !workerID.MatchString(m.RequestID) || len(marshal(m)) > protocol.MaxHostFrameBytes {
+	if m.ConnectionID != k.generation || !workerID.MatchString(m.RequestID) || !m.FitsHostFrame() {
 		return true
 	}
 	k.mu.Lock()
@@ -432,6 +439,9 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 }
 
 func (k *Kernel) finish(m protocol.Message, end protocol.TurnFinishPayload, toolKind string) error {
+	if end.Status == "succeeded" && len(*end.Text) >= protocol.MaxAnswerBytes {
+		return errHostFrameTooLarge
+	}
 	if end.Status == "failed" {
 		end.SanitizeFailure()
 		if end.Code != "CLI_ACTION_DENIED" {
@@ -568,7 +578,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			}
 		}
 		if strings.TrimSpace(body) != "" && d.Origin == "owner_workbench" && ctx.Err() == nil &&
-			filter == nil && len(body) < 128<<10 && (k.runtime.ContainsSecret == nil || !k.runtime.ContainsSecret(body)) {
+			filter == nil && len(body) < protocol.MaxAnswerBytes && (k.runtime.ContainsSecret == nil || !k.runtime.ContainsSecret(body)) {
 			if _, err := hex.DecodeString(op); err != nil || len(op) != 64 {
 				return os.ErrInvalid
 			}
@@ -576,7 +586,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 				stream("")
 			}
 			seq++
-			if err := k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, StepID: op, Text: &body}); err != nil {
+			if err := k.reply(m, protocol.TurnStream, protocol.TurnStreamPayload{Seq: seq, StepID: op, Text: &body}); err != nil && err != errHostFrameTooLarge {
 				return err
 			}
 		}
@@ -686,7 +696,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			}
 			filter = devicesecrets.NewMatcher(saved)
 		}
-		if err := k.reply(m, protocol.HostToolCall, v); err == os.ErrInvalid {
+		if err := k.reply(m, protocol.HostToolCall, v); err == errHostFrameTooLarge {
 			return protocol.ToolResultPayload{Code: "TOOL_INPUT_TOO_LARGE"}, nil
 		} else if err != nil {
 			return out, err
@@ -716,7 +726,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 	t.finished = true
 	end := protocol.TurnFinishPayload{Seq: seq + 1, Status: "failed", Code: "RUNTIME_FAILED"}
 	var f RuntimeFailure
-	if err == nil && ctx.Err() == nil && strings.TrimSpace(text) != "" && len(text) < 128<<10 {
+	if err == nil && ctx.Err() == nil && strings.TrimSpace(text) != "" {
 		end = protocol.TurnFinishPayload{Seq: seq + 1, Status: "succeeded", Text: &text}
 	} else {
 		t.memory = nil
@@ -726,17 +736,22 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		case errors.As(err, &f):
 			end.Code, end.Stage, end.ExitCode, end.Diagnostics = f.Code, f.Stage, f.ExitCode, f.Diagnostics
 		case err == nil && ctx.Err() == nil:
-			end.Code = "CLI_INCOMPLETE"
-			if strings.TrimSpace(text) == "" {
-				end.Code = "EMPTY_REPLY"
-			}
+			end.Code = "EMPTY_REPLY"
 		}
 		end.ElapsedMS = time.Since(started).Milliseconds()
 	}
 	if usage.Valid() {
 		end.Usage = &usage
 	}
-	if k.finish(m, end, f.ToolKind) != nil {
+	err = k.finish(m, end, f.ToolKind)
+	if err == errHostFrameTooLarge && end.Status == "succeeded" {
+		t.memory = nil
+		end.Status, end.Code, end.Text = "failed", "CLI_INCOMPLETE", nil
+		end.Diagnostics = &protocol.CLIDiagnostics{Reason: "answer_too_large"}
+		end.ElapsedMS = time.Since(started).Milliseconds()
+		err = k.finish(m, end, "")
+	}
+	if err != nil {
 		t.cancel()
 		delete(k.turns, m.TurnID)
 	}

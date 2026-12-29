@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/antu58/paico/packages/devicesecrets"
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/gorilla/websocket"
 )
@@ -103,7 +104,11 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 	}
 	must(ws.SetReadDeadline(time.Time{}))
 	var sendMu sync.Mutex
-	send := func(m protocol.Message) error { sendMu.Lock(); defer sendMu.Unlock(); return ws.WriteJSON(m) }
+	send := func(m protocol.Message) error {
+		sendMu.Lock()
+		defer sendMu.Unlock()
+		return (host.Socket{Conn: ws}).WriteJSON(m)
+	}
 	go func() {
 		tick := time.NewTicker(15 * time.Second)
 		defer tick.Stop()

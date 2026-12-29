@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/json"
 	"time"
 )
@@ -13,6 +14,7 @@ const (
 	SessionTitleOrigin = "session_title"
 
 	MaxHostFrameBytes = 256 << 10
+	MaxAnswerBytes    = 128 << 10 // Exclusive, before JSON encoding.
 	TurnOfferTimeout  = 3 * time.Second
 
 	HostInvalidate = "host.invalidate"
@@ -60,6 +62,23 @@ const (
 	CodeIntentCanceled         = "INTENT_CANCELED"
 	CodeSessionIDConflict      = "SESSION_ID_CONFLICT"
 )
+
+// Host frames travel as JSON over a socket, never inside HTML. Use the
+// same encoding for the payload, the size check and the actual write.
+func MarshalHost(v any) (json.RawMessage, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return buf.Bytes()[:buf.Len()-1], nil // Drop Encoder's newline.
+}
+
+func (m Message) FitsHostFrame() bool {
+	b, err := MarshalHost(m)
+	return err == nil && len(b) <= MaxHostFrameBytes
+}
 
 type PaiSetupOutput struct {
 	Soul          string   `json:"soul"`
@@ -217,7 +236,7 @@ func (v *TurnFinishPayload) SanitizeFailure() {
 	if d := v.Diagnostics; d != nil {
 		switch d.Reason {
 		case "frame_too_large", "invalid_frame", "rpc_error", "turn_failed", "missing_answer", "answer_too_large",
-			"duplicate_item", "item_mismatch", "early_eof", "nonzero_exit", "signal":
+			"duplicate_item", "item_mismatch", "early_eof", "nonzero_exit", "signal", "read_error", "write_error":
 		default:
 			d.Reason = ""
 		}
@@ -227,7 +246,9 @@ func (v *TurnFinishPayload) SanitizeFailure() {
 			d.Terminal = ""
 		}
 		switch d.Signal {
-		case "SIGTERM", "SIGKILL", "SIGINT", "SIGHUP", "SIGQUIT", "SIGABRT", "SIGPIPE", "SIGSEGV", "SIGILL", "SIGBUS", "SIGTRAP", "SIGFPE", "SIGXCPU", "SIGXFSZ", "SIGSYS", "SIGUSR1", "SIGUSR2":
+		case "SIGTERM", "SIGKILL", "SIGINT", "SIGHUP", "SIGQUIT", "SIGABRT", "SIGPIPE", "SIGSEGV", "SIGILL",
+			"SIGBUS", "SIGTRAP", "SIGFPE", "SIGXCPU", "SIGXFSZ", "SIGSYS", "SIGUSR1", "SIGUSR2", "SIGALRM",
+			"SIGVTALRM", "SIGPROF", "SIGIO", "SIGPOLL", "SIGPWR", "SIGSTKFLT", "SIGEMT", "SIGBREAK":
 		default:
 			d.Signal = ""
 		}

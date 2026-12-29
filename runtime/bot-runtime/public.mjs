@@ -8,6 +8,8 @@ export function piDelta(event) {
      typeof block.text==='string'&&block.text.endsWith(event.delta))return event.delta;
 }
 
+export const maxAnswer=128<<10;
+
 export function publicStream(send) {
   let raw='', last='', step;
   return (value,snapshot=false)=>{
@@ -36,7 +38,7 @@ export function publicStream(send) {
       body=call.user_message;
     }
     if(!body.trim()||body===last||!body.startsWith(last)||step!==undefined&&step!==action||
-       /[\uD800-\uDBFF]$/.test(body)||Buffer.byteLength(body)>=128*1024)return;
+       /[\uD800-\uDBFF]$/.test(body)||Buffer.byteLength(body)>=maxAnswer)return;
     last=body;
     step=action;
     send(body,action,tool);

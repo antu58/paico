@@ -74,8 +74,10 @@ console.log(JSON.stringify({result:'ok'}));`,{mode:0o700});
 });
 
 test('Pi uses typed RPC images only for this prompt, including unpooled fallback',t=>{
-  for(const mode of ['single','pooled','text']){
+  for(const mode of ['single','pooled','text','oversized']){
     const cwd=fixture(t), executable=join(cwd,'pi');
+    const data=mode==='pooled'||mode==='oversized'?Buffer.alloc(1600000).toString('base64'):red;
+    writeFileSync(join(cwd,'image-0.png'),data,'base64');
     writeFileSync(executable,`#!${process.execPath}
 const emit=r=>console.log(JSON.stringify(r));
 const fs=require('node:fs');
@@ -86,17 +88,28 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   emit({type:'response',id,command:type,success:true,data:{model,disposition:'started',cancelled:false}});
   if(type!=='prompt')return;
   fs.appendFileSync('requests',JSON.stringify(images??[])+'\\n');
+  if(images){
+    const message={role:'user',content:images};
+    emit({type:'message_start',message});
+    emit({type:'message_end',message});
+    emit({type:'agent_end',messages:[message]});
+    if(${mode==='oversized'})emit({type:'thinking',text:'x'.repeat(2<<20)});
+  }
   emit({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'ok'}]}});
   emit({type:'agent_settled',aborted:false});
 });`,{mode:0o700});
     const pooled=mode==='pooled';
     const input=frame(executable,'pi-agent')+(pooled?frame(executable,'pi-agent',{resources:[]}):'');
     const r=spawnSync(process.execPath,pooled?[adapter,'--pi-rpc']:[adapter],{cwd,input,encoding:'utf8',env:{PI_CODING_AGENT_DIR:cwd},timeout:5000});
+    if(mode==='oversized'){
+      assert.equal(JSON.parse(r.stdout).diagnostics.reason,'frame_too_large');
+      continue;
+    }
     assert.equal(r.status,0,r.stdout);
     if(mode==='text')assert.match(r.stdout,/当前引擎无法查看图片像素/);
     else {
       const rows=readFileSync(join(cwd,'requests'),'utf8').trim().split('\n').map(JSON.parse);
-      assert.deepEqual(rows,[[{type:'image',mimeType:'image/png',data:red}],...(pooled?[[]]:[])]);
+      assert.deepEqual(rows,[[{type:'image',mimeType:'image/png',data}],...(pooled?[[]]:[])]);
     }
   }
 });

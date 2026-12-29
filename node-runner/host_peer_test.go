@@ -113,7 +113,7 @@ case "$1" in
     : > issued
     text='`+string(command)+`'
   fi
-  printf '{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"type":"agentMessage","text":%s}}}\n' "$text"
+  printf '{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"type":"agentMessage","id":"a","text":%s}}}\n' "$text"
   echo '{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"r","status":"completed"}}}' ;;
  *) exit 42;;
 esac
