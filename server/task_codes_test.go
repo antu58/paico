@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/lib/pq"
 )
 
 func TestPlannedTaskOwnerAndSearch(t *testing.T) {
@@ -59,18 +63,63 @@ func TestPlannedTaskOwnerAndSearch(t *testing.T) {
 	if !exists(ctx, a.db, `SELECT 1 FROM event_outbox WHERE user_id=$1 AND type='task.updated' AND resource_id=$2 AND payload->>'code'='T-001'`, p.UserID, plan["id"]) {
 		t.Fatal("missing task event code")
 	}
-	other := a.initUser(ctx, "other-owner")
-	exec(ctx, a.db, `INSERT INTO items(user_id,id,title,status) VALUES($1,$2,'Other','planned')`, other, id())
-	request("POST", "/tasks/t-001/reopen", "reopenTask", "", 200)
-	if !exists(ctx, a.db, `SELECT 1 FROM items WHERE user_id=$1 AND status='planned' AND code='T-002'`, other) {
-		t.Fatal("cross-account update")
+	other := platformObject(t, callPlatformAs(t, a, "other-owner", "POST", "/api/v1/tasks", "createTask", `{"title":"Other"}`, false, 201))
+	if other["code"] != "T-001" {
+		t.Fatalf("second account first code = %v", other["code"])
+	}
+	if reopened := request("POST", "/tasks/t-001/reopen", "reopenTask", "", 200); reopened["id"] != plan["id"] {
+		t.Fatal("cross-account reopen")
+	}
+	check := func(subject string, want any, status string) {
+		t.Helper()
+		rows := platformObject(t, callPlatformAs(t, a, subject, "GET", "/api/v1/tasks?task_code=T-001", "listTasks", "", false, 200))["tasks"].([]any)
+		if len(rows) != 1 || rows[0].(map[string]any)["id"] != want || rows[0].(map[string]any)["status"] != status {
+			t.Fatal(subject, rows)
+		}
+	}
+	check("platform-owner", plan["id"], "doing")
+	check("other-owner", other["id"], "planned")
+	_, err := a.db.ExecContext(ctx, `UPDATE items SET code='T-999' WHERE user_id=$1 AND id=$2`, p.UserID, plan["id"])
+	if e, ok := err.(*pq.Error); !ok || e.Code != "23514" || e.Message != "task code is immutable" {
+		t.Fatalf("changing task code: %v", err)
 	}
 	item := request("POST", path, "createTask", `{"title":"Legacy"}`, 201)
-	if item["code"] != "T-003" {
+	if item["code"] != "T-002" {
 		t.Fatal(item)
 	}
 	if todo := request("POST", path, "createTask", `{"title":"Follow up","status":"todo"}`, 201); todo["status"] != "todo" {
 		t.Fatal(todo)
+	}
+}
+
+func TestConcurrentTaskCodes(t *testing.T) {
+	a := platformTestApp(t)
+	ctx := t.Context()
+	user := a.initUser(ctx, "concurrent-owner")
+	// Exercise the database allocator without the API's per-user advisory lock.
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Go(func() {
+			<-start
+			if _, err := a.db.ExecContext(ctx, `INSERT INTO items(user_id,id,title,status) VALUES($1,$2,'Concurrent','planned')`, user, id()); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	var codes pq.StringArray
+	if err := a.db.QueryRowContext(ctx, `SELECT array_agg(code ORDER BY code) FROM items WHERE user_id=$1`, user).Scan(&codes); err != nil {
+		t.Fatal(err)
+	}
+	if len(codes) != 20 {
+		t.Fatal(codes)
+	}
+	for i, code := range codes {
+		if code != fmt.Sprintf("T-%03d", i+1) {
+			t.Fatal(codes)
+		}
 	}
 }
 

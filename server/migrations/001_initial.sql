@@ -23,6 +23,7 @@ CREATE TABLE users (
     preferred_locale text,
     preferred_timezone text,
     onboarding_complete boolean NOT NULL DEFAULT false,
+    task_seq bigint NOT NULL DEFAULT 0,
     CONSTRAINT users_avatar_complete CHECK (num_nonnulls(avatar_file_id,avatar_sha256,avatar_mime,avatar_updated_at,avatar_batch_id,avatar_upload_id) IN (0,6)),
     CONSTRAINT users_avatar_sha256_check CHECK (avatar_sha256 ~ '^[0-9a-f]{64}$'),
     CONSTRAINT users_avatar_mime_check CHECK (avatar_mime IN ('image/png','image/jpeg','image/webp')),
@@ -532,7 +533,7 @@ CREATE TABLE items (
     completion_note text NOT NULL DEFAULT '',
     cancel_reason text NOT NULL DEFAULT '',
     last_activity_at timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT items_code_key UNIQUE (code),
+    CONSTRAINT items_code_key UNIQUE (user_id,code),
     CONSTRAINT items_status_check CHECK (status IN ('planned','todo','doing','needs-you','done','canceled','blocked')),
     CONSTRAINT items_pkey PRIMARY KEY (user_id, id)
 );
@@ -1540,7 +1541,6 @@ CREATE TRIGGER advance_bot_profile_seq BEFORE UPDATE OF name,summary ON bots
     FOR EACH ROW EXECUTE FUNCTION advance_bot_profile_seq();
 
 -- Durable tasks and their live activities.
-CREATE SEQUENCE task_number AS bigint;
 CREATE INDEX items_session_status ON items(user_id,session_id,status);
 CREATE INDEX items_bot_status ON items(user_id,bot_id,status);
 
@@ -1567,7 +1567,7 @@ CREATE FUNCTION skiff_task_timestamps() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE n text;
 BEGIN
     IF TG_OP='INSERT' THEN
-        n := nextval('task_number')::text;
+        UPDATE users SET task_seq=task_seq+1 WHERE id=NEW.user_id RETURNING task_seq::text INTO n;
         NEW.code := 'T-'||lpad(n,greatest(3,length(n)),'0');
     ELSIF NEW.code IS DISTINCT FROM OLD.code THEN
         RAISE EXCEPTION 'task code is immutable' USING ERRCODE='23514';
