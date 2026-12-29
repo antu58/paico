@@ -566,6 +566,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" &&
             question_card?.kind != "workspace-action" && activityTurnId == null &&
             (turnId == turn || (owner != null && replyToMessageId == owner) || id == messageId)
+    val isPaiProposal get() = question_card?.kind == "pai-create" || question_card?.kind == "pai-delete"
     val isApproval get() = question_card?.kind == "agent-approval"
     val decisionTaskId get() = question_card?.task_id ?: execution_route?.task_id
     val activityId get() = question_card?.activity_id ?: execution_route?.activity_id
@@ -607,13 +608,13 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     val allowsRetry get() = canRetryDelivery || canRetryReply
     val isPendingCard get() = when (decisionKind) {
         "worker-decision", "workspace-action" -> card_status == null || card_status == "pending"
-        "pai-create", "agent-approval", "execution-route", "item-decision" -> card_status == null
+        "pai-create", "pai-delete", "agent-approval", "execution-route", "item-decision" -> card_status == null
         else -> false
     }
     internal fun settleDecision(task: String, activity: String, status: String): Message {
         if (!bound || !isPendingCard || task != decisionTaskId || activity != activityId) return this
         val terminal = if (isApproval) setOf("allowed", "denied", "expired") else setOf("confirmed", "canceled", "expired")
-        return if (status in terminal) copy(card_status = status) else this
+        return if (status in terminal || decisionKind == "pai-delete" && status == "missing") copy(card_status = status) else this
     }
     val pendingWorkspaceAction get() = isPendingCard && bound && role == "assistant" && execution_route == null &&
         question_card?.validAction == true
@@ -803,7 +804,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
         messages.isNotEmpty() || preview.isNotEmpty() || draft_attachments.isNotEmpty()
     val hasAttachments get() = draft_attachments.isNotEmpty() || messages.any { it.attachments.isNotEmpty() || it.attachment_count > 0 }
     fun pendingConfirmation(message: Message): Boolean = message.isPendingCard &&
-        (message.isApproval || message.execution_route != null || message.question_card?.kind == "item-decision" || message.question_card?.kind == "pai-create")
+        (message.isApproval || message.execution_route != null || message.question_card?.kind == "item-decision" || message.isPaiProposal)
     val priority get() = when { needsYou -> 1; unread -> 2; status == "running" -> 3; else -> 4 }
     @Transient val latest = if (lastMessageAt.isBlank()) Instant.MIN else runCatching { Instant.parse(lastMessageAt) }.getOrDefault(Instant.MIN)
     fun wire() = json("id" to id, "bot_id" to botId, "title" to title, "status" to status,
@@ -1044,8 +1045,10 @@ class Repository(
     }
     suspend fun paiDecision(sessionId: String, message: Message, decision: String): String {
         require(sessionId.isNotBlank() && message.question_card?.revision == 1L && message.execution_route == null)
-        val result = objectAt("/sessions/${enc(sessionId)}/pai-create", "POST",
-            message.decisionFields("pai-create", json("expected_revision" to 1, "decision" to decision)))
+        val kind = requireNotNull(message.question_card).kind
+        require(message.isPaiProposal && (decision in setOf("confirm", "cancel") || kind == "pai-create" && decision == "preview"))
+        val result = objectAt("/sessions/${enc(sessionId)}/$kind", "POST",
+            message.decisionFields(kind, json("expected_revision" to 1, "decision" to decision)))
         return result.str("persona")
     }
 

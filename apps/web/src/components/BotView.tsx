@@ -1023,7 +1023,7 @@ export function BotView({
               const decisionWorker = attached.get(m.message_id);
               const topic = topicCard(m,session);
               const workspace = isWorkspaceCard(m.question_card);
-              const proposal = !workspace && m.question_card?.kind==="pai-create";
+              const proposal = !workspace && (m.question_card?.kind==="pai-create" || m.question_card?.kind==="pai-delete");
               const approval = !workspace && m.question_card?.kind === "agent-approval";
               const collaboration = m.question_card?.kind === "bot-collaboration" && m.question_card.collaboration;
               const question=isQuestion(m);
@@ -1104,7 +1104,7 @@ export function BotView({
                         client:!readOnly && !state.offline && !approval && !collaboration && settled ? attachmentApi.canvas?.(state.account?.user_id ?? "",session.session_id) : undefined}}
                       card={m.resource_card} body={canvasTitle ? "" : trimmed} client={resources} update={updateResource} zh={zh}
                       nodes={state.nodes} localNodeId={localNode?.node_id} offline={disconnected || state.offline}/>}
-                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&!workspace&&!approval&&!proposal&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
+                    {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&m.card_status!=="missing"&&!workspace&&!approval&&!proposal&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {workspace&&m.question_card&&<WorkspaceActionQuestion key={JSON.stringify([state.account?.user_id,session.session_id,m.question_card.workspace_action?.proposal_id,m.question_card.revision])}
                       card={m.question_card} status={m.card_status} state={state} lang={lang} disabled={readOnly || !ref || !session.needs_you || state.offline ||
                         disabled || Boolean(running)}

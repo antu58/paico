@@ -2840,6 +2840,11 @@ final class PaiCoTests: XCTestCase {
         let card = try JSONDecoder().decode(QuestionCard.self, from: Data(raw.utf8))
         XCTAssertEqual(card.device, "Desk")
         XCTAssertEqual(card.bot_id, "new")
+        let deletion = #"{"id":"a","role":"assistant","content":"","question_card":{"kind":"pai-delete","title":"QA","device":"Desk","task_id":"t","activity_id":"a","revision":1,"target_id":"b"}}"#
+        let row = try JSONDecoder().decode(ChatMessage.self, from: Data(deletion.utf8))
+        XCTAssertTrue(row.pendingCard)
+        XCTAssertFalse(row.isApproval)
+        XCTAssertEqual(row.question_card?.target_id, "b")
         XCTAssertNil(card.approval_id)
         XCTAssertNil(card.worker_decision)
     }

@@ -477,7 +477,7 @@ async function run({executable,script,turn,memory,codex}){
   const contracts={};
   const routes=Object.values(catalog['cards.send'].targets).filter(r=>turn.allowed_tools.includes(r.backend));
   for(const [name,op] of Object.entries(catalog)){
-    if(!(op.bridge||op.host||op.direct||['devices.list','tasks.list','tasks.read_report','pais.list','pais.create'].includes(name)))continue;
+    if(!(op.bridge||op.host||op.direct||['devices.list','tasks.list','tasks.read_report','pais.list','pais.create','pais.delete'].includes(name)))continue;
     if(!(op.targets?routes.length:turn.allowed_tools.includes(op.backend)))continue;
     const {required,anyOf,oneOf}=op;
     let description=op.description;
@@ -503,7 +503,7 @@ async function run({executable,script,turn,memory,codex}){
   const periodic=turn.origin==='schedule'&&turn.input?.schedule_contract;
   const core={};
   if(pi){
-    for(const name of ['web_search','fetch_content','memory','memory.remember','memory.forget','skills.read','pais.create','suggest_topic_split'])
+    for(const name of ['web_search','fetch_content','memory','memory.remember','memory.forget','skills.read','pais.create','pais.delete','suggest_topic_split'])
       if(contracts[name])core[name]=contracts[name];
     if(contracts['resources.canvas']){
       const {description,required}=contracts['resources.canvas'];
@@ -591,9 +591,10 @@ async function run({executable,script,turn,memory,codex}){
     }
     flushProgress();
     const operation_id=createHash('sha256').update(JSON.stringify([turn.message_id,i,call.tool,args])).digest('hex');
-    write({type:'tool',operation_id,tool:call.tool,usage:call.tool==='create_pai'?usage:undefined,args:call.args});
+    const proposal=call.tool==='create_pai'||call.tool==='delete_pai';
+    write({type:'tool',operation_id,tool:call.tool,usage:proposal?usage:undefined,args:call.args});
     const result=await receive();
-    if(call.tool==='create_pai'&&result.ok&&result.committed?.message_id){
+    if(proposal&&result.ok&&result.committed?.message_id){
       write({type:'finish',usage});
       return;
     }

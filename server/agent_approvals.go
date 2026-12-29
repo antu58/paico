@@ -36,7 +36,7 @@ func (a *app) approveTool(w http.ResponseWriter, ctx context.Context, call callC
 		require(target == "skiff" && len(preview) == 2, 403, "topic preview required")
 		spec.Label, spec.LabelEN = preview[0], preview[1]
 	}
-	require(action != "pais.create", 403, "proposal required")
+	require(action != "pais.create" && action != "pais.delete", 403, "proposal required")
 	if target == "skiff" {
 		if strings.HasPrefix(action, "mcp.") {
 			spec.Backend, known = "call_mcp_tool", true

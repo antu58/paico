@@ -1001,7 +1001,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       case "task.answer":
         await write("/tasks/"+encodeURIComponent(a.task_id),"PATCH",{...decisionFields(a),expected_version:a.expected_version,status:a.cancel?"canceled":"done",decision:a.decision});break;
       case "pai.decide":
-        await write("/sessions/"+encodeURIComponent(a.session_id)+"/pai-create","POST",
+        await write("/sessions/"+encodeURIComponent(a.session_id)+(a.kind==="pai-delete"?"/pai-delete":"/pai-create"),"POST",
           {...decisionFields(a),expected_revision:a.expected_revision,decision:a.decision});break;
       case "approval.answer":
         await write("/sessions/"+encodeURIComponent(a.session_id)+"/approvals/"+encodeURIComponent(a.approval_id),"POST",{...decisionFields(a),decision:a.decision});break;

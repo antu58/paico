@@ -148,6 +148,9 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 				if json.Unmarshal(m.Payload, &sync) != nil {
 					return
 				}
+				if v, ok := hostObservers.Load(a); ok && len(sync.Cleanup) > 0 {
+					v.(chan hostPacket) <- hostPacket{m, send}
+				}
 				s := protocol.HostStatePayload{RuntimeReady: true, Bots: []protocol.HostBotState{}}
 				for _, b := range sync.Bots {
 					s.Bots = append(s.Bots, protocol.HostBotState{ID: b.ID, HostEpoch: b.HostEpoch, State: "ready"})

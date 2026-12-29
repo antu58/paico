@@ -595,6 +595,38 @@ func TestHostPaiBoundary(t *testing.T) {
 	}
 }
 
+func TestHostPaiDeleteCommitted(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	turn := &localTurn{frame: protocol.Message{TurnID: "turn"}, tool: make(chan protocol.ToolResultPayload, 1), cancel: cancel}
+	k := Kernel{turns: map[string]*localTurn{"turn": turn}}
+	calls := 0
+	k.send = func(m protocol.Message) error {
+		switch m.Type {
+		case protocol.HostToolCall:
+			calls++
+			turn.tool <- protocol.ToolResultPayload{OK: true, Committed: &protocol.TurnCommittedPayload{Status: "succeeded", MessageID: strings.Repeat("a", 32)}}
+		case protocol.TurnFinish:
+			t.Fatal("second finish after committed card")
+		}
+		return nil
+	}
+	k.runtime.Run = func(_ context.Context, _ protocol.TurnStartPayload, _ string, _ *protocol.TokenUsage, _ func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+		req := protocol.ToolCallPayload{Tool: "delete_pai", Args: marshal(map[string]string{"bot_id": strings.Repeat("b", 32)})}
+		if out, err := tool(req); err != nil || out.Committed == nil {
+			t.Fatal("card not committed", err)
+		}
+		if _, err := tool(req); err != os.ErrPermission {
+			t.Fatal("not sealed")
+		}
+		return "", nil
+	}
+	k.run(ctx, turn, protocol.TurnStartPayload{Origin: "owner_workbench", AllowedTools: []string{"delete_pai"}})
+	if calls != 1 || ctx.Err() == nil {
+		t.Fatal("unexpected calls or active turn", calls)
+	}
+}
+
 func TestHostPaiSources(t *testing.T) {
 	turn := &localTurn{frame: protocol.Message{TurnID: "turn"}, memory: &memoryTurn{private: []string{"开发", "name", "旧派秘密"}}, tool: make(chan protocol.ToolResultPayload, 1)}
 	k := Kernel{turns: map[string]*localTurn{"turn": turn}}

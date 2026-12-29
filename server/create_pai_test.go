@@ -462,12 +462,13 @@ func TestCreatePaiAuthorizationAndValidation(t *testing.T) {
 			if tc.label != "stale turn" && tc.label != "nonowner" {
 				payload := map[string]any{}
 				c.issueTools(payload)
-				if slices.Contains(payload["allowed_tools"].([]string), "create_pai") {
-					t.Fatal("creation discoverable")
+				if slices.Contains(payload["allowed_tools"].([]string), "create_pai") || slices.Contains(payload["allowed_tools"].([]string), "delete_pai") {
+					t.Fatal("proposal discoverable")
 				}
 			}
 			f.tool(f.sender, "use_action", paiAction(createPaiArgs()), 403)
 			f.tool(f.sender, "use_action", paiAction(map[string]any{"name": "missing fields"}), 403)
+			f.tool(f.sender, "use_action", map[string]any{"action": "pais.delete", "input": map[string]string{"bot_id": f.bots[1]}}, 403)
 		})
 	}
 	a.calls[f.sender] = original

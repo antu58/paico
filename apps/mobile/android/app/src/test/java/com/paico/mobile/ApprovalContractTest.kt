@@ -28,6 +28,26 @@ class ApprovalContractTest {
         assertTrue(runCatching { repo.paiDecision("s", row.copy(id = "b"), "confirm") }.isFailure)
     }
 
+    @Test fun deletionSubmitsOnlyTheOriginalDecision() = runBlocking {
+        val repo = Repository(object : Endpoint by PreviewEndpoint(true) {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                assertEquals("/api/v1/sessions/s/pai-delete", path)
+                assertEquals(setOf("activity_id", "task_id", "decision", "expected_revision"), body!!.keySet())
+                assertEquals("confirm", body["decision"].asString)
+                return json("deleted" to true)
+            }
+        }, "preview")
+        val card = QuestionCard.from(json("kind" to "pai-delete", "activity_id" to "a", "task_id" to "t",
+            "target_id" to "b", "revision" to 1, "device" to "Desk"))
+        val row = Message("assistant", "", "a", question_card = card)
+        val chat = Conversation(botId = "bot", messages = listOf(row, row.copy(id = "b", card_status = "confirmed")))
+        assertTrue(row.isPendingCard && !row.isApproval)
+        assertEquals(listOf(row), chat.attentionMessages(Workspace()))
+        assertTrue(runCatching { repo.paiDecision("s", row, "preview") }.isFailure)
+        repo.paiDecision("s", row, "confirm")
+        Unit
+    }
+
     @Test fun unassignedTaskPreservesGlobalNumber() = runBlocking {
         val fixture = PreviewEndpoint(true)
         var sent: JsonObject? = null

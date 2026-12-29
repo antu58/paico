@@ -80,7 +80,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			a.protectSecretSource(ctx, call, args.Value, "", secretTag{})
 		}
 		ctx, tool, i = a.authorizeAction(ctx, call, i)
-		require(tool != "create_pai", 403, "host proposal required")
+		require(tool != "create_pai" && tool != "delete_pai", 403, "host proposal required")
 		if tool != "manage_topics" {
 			approvedDestination = consumeApproval(ctx, a.db, call, envelope, r)
 			if tool != "trigger_update" && tool != "save_secret" && tool != "list_secrets" { // Require the exact device ID, never a matching alias.
@@ -119,7 +119,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	if !modelAction {
 		ctx = a.authorizeTool(ctx, call, tool)
 	}
-	require(!protocol.IsMemoryTool(tool) && tool != "create_pai", 403, "host tool required")
+	require(!protocol.IsMemoryTool(tool) && tool != "create_pai" && tool != "delete_pai", 403, "host tool required")
 
 	// A lost response must not replay an attempted side effect.
 	if pass.mode != "wait_once" && (call.Collaboration || call.Scheduled || call.IngressID != "") && !readOnlyCollaborationTool(tool) {

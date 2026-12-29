@@ -983,7 +983,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       }
       if (action.type !== "session.read") {
         const raw = cleanClientError(e,lang);
-        const paiError = action.type!=="pai.decide" ? undefined : e instanceof RemoteRequestError &&
+        const paiError = action.type!=="pai.decide" ? undefined : action.kind==="pai-delete"
+          ? e instanceof RemoteRequestError && e.code==="PAI_NOT_FOUND"
+            ? (lang==="zh"?"该派派已不存在。":"This Pai no longer exists.")
+            : e instanceof RemoteRequestError && e.status===403
+            ? (lang==="zh"?"无权删除该派派。":"You no longer have permission to delete this Pai.")
+            : (lang==="zh"?"删除申请未更新，请核对原卡及进行中的任务。":"Deletion not updated. Check the card and active tasks.")
+          : e instanceof RemoteRequestError &&
           ["PAI_HOST_OFFLINE","HOST_AGENT_UNAVAILABLE","HOST_STORAGE_UNAVAILABLE","HOST_TIMEOUT","device_paused","DEVICE_PAUSED"].includes(e.code??"")
           ? (lang==="zh"?"设备暂不可用，请检查连接、智能体和存储后重试。":"Device unavailable. Check the connection, agent and storage, then retry.")
           : (lang==="zh"?"创建申请未更新，请核对原卡后重试。":"Could not update the request. Check the card and try again.");

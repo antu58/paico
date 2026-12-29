@@ -661,13 +661,18 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 				}
 				return rejectedTool("CREDENTIAL_DENIED", "Remove credentials from tool arguments."), nil
 			}
-			if v.Tool == "create_pai" {
+			if v.Tool == "delete_pai" {
+				if d.Origin != "owner_workbench" || filter != nil {
+					return out, os.ErrPermission
+				}
+				var args map[string]string
+				if json.Unmarshal(v.Args, &args) != nil || len(args) != 1 || !workerID.MatchString(args["bot_id"]) {
+					return rejectedTool("INVALID_ARGUMENT", "Use the bot_id of another Pai."), nil
+				}
+			} else if v.Tool == "create_pai" {
 				v.Args = paiFields(v.Args, d.Input, devices)
 				if v.Args == nil || d.Origin != "owner_workbench" || filter != nil {
 					return rejectedTool("PROFILE_SOURCE_DENIED", "Provide a name and duties or a role within the current owner request. Use exact excerpts."), nil
-				}
-				if usage.Valid() {
-					v.Usage = &usage
 				}
 			} else if t.memory != nil {
 				for _, body := range t.memory.private {
@@ -679,6 +684,9 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 					}
 				}
 			}
+		}
+		if (v.Tool == "create_pai" || v.Tool == "delete_pai") && usage.Valid() {
+			v.Usage = &usage
 		}
 		if web {
 			if v.Tool == "web_search" && k.runtime.Search != nil {
@@ -706,7 +714,7 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 		case out = <-t.tool:
 			sent = true
 			if out.Committed != nil {
-				if v.Tool != "create_pai" || !out.OK || out.Committed.Status != "succeeded" || !workerID.MatchString(out.Committed.MessageID) {
+				if v.Tool != "create_pai" && v.Tool != "delete_pai" || !out.OK || out.Committed.Status != "succeeded" || !workerID.MatchString(out.Committed.MessageID) {
 					return protocol.ToolResultPayload{}, os.ErrInvalid
 				}
 				committed = out.Committed

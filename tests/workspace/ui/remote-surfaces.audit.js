@@ -5,7 +5,7 @@ const { selectMatrix } = require("../../shared/browser.cjs");
 const cases = selectMatrix(
   ["1440x900", "1280x800", "1024x700", "820x1180", "390x844"],
   ["dark", "light"],
-  ["login-close", "login-backdrop", "login-Escape", "member", "connector", "default", "proposal",
+  ["login-close", "login-backdrop", "login-Escape", "member", "connector", "default", "proposal", "delete",
     "model-close", "model-backdrop", "model-Escape", "model-save", "search", "settings"],
 );
 
@@ -61,6 +61,16 @@ module.exports = async (page) => {
     if (/\/workspace(\/delta)?$/.test(path)) return reply(fixture);
     if (path.endsWith("/topics")) return reply({ main_session: fixture.sessions[0], items: [], has_more: false });
     if (path.endsWith("/secrets")) return reply({ node_id: n.node_id, online: true, secrets: [] });
+    if (path.endsWith("/pai-delete")) {
+      const input = req.postDataJSON(), card = fixture.sessions[0].messages[0];
+      assert.deepEqual(input, {activity_id:card.id,task_id:"t",expected_revision:1,decision:"confirm"});
+      writes.push(input.decision);
+      card.card_status = "confirmed";
+      card.question_card.revision = 2;
+      fixture.bots = fixture.bots.filter(b => b.id !== card.question_card.target_id);
+      n.host_bot_ids = n.host_bot_ids.filter(id => id !== card.question_card.target_id);
+      return reply({deleted:true});
+    }
     if (path.endsWith("/pai-create")) {
       const input = req.postDataJSON(), card = fixture.sessions[0].messages[0];
       assert.deepEqual(input, {activity_id:card.id,task_id:"t",expected_revision:1,decision:input.decision});
@@ -102,11 +112,17 @@ module.exports = async (page) => {
     const [scene, method] = action.split("-");
     fixture = workspace();
     writes = [];
-    if (scene === "proposal") {
+    if (scene === "proposal" || scene === "delete") {
       const session = fixture.sessions[0];
       session.messages = [{id:"a",session_id:session.id,role:"assistant",content:"",status:"sent",created_at:session.updated_at,
         question_card:{kind:"pai-create",title:"Android 开发工程师",description:"负责 Android 客户端开发。",device:"书房电脑",
           task_id:"t",activity_id:"a",revision:1,expires_at:"2099-01-01T00:00:00Z"}}];
+      if (scene === "delete") {
+        const id = "c".repeat(32);
+        fixture.bots.push({...fixture.bots[0],id,name:"Android 开发工程师",kind:"member"});
+        fixture.nodes[0].host_bot_ids.push(id);
+        Object.assign(session.messages[0].question_card,{kind:"pai-delete",target_id:id});
+      }
     }
     await page.setViewportSize({ width, height });
     await page.evaluate(({ theme, scene }) => {
@@ -127,6 +143,20 @@ module.exports = async (page) => {
       await page.locator("input[type=tel]").fill("12345");
       await page.getByRole("button", { name: /^选择国家或地区/ }).click();
       await top.locator(":focus").waitFor();
+    } else if (scene === "delete") {
+      await page.locator(".sidebar-pai-main").first().click();
+      const confirm = btn("确认删除");
+      await check(confirm);
+      await check(btn("取消"));
+      const card = page.locator(".question-card");
+      assert.match(await card.innerText(), /删除派派.*Android 开发工程师[\s\S]*书房电脑[\s\S]*不可撤销/);
+      assert(await confirm.evaluate(el => el.classList.contains("danger")));
+      await capture();
+      await confirm.click();
+      await card.getByText("已删除", {exact:true}).waitFor();
+      assert.equal(await card.locator("button").count(), 0);
+      assert.deepEqual(writes, ["confirm"]);
+      if (process.env.SKIFF_QA_DIR) await page.screenshot({path:process.env.SKIFF_QA_DIR+"/"+[size,theme,"deleted"].join("-")+".png"});
     } else if (scene === "proposal") {
       await page.locator(".sidebar-pai-main").first().click();
       const confirm = btn("确认创建");

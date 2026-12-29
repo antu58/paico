@@ -2406,7 +2406,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             catch (e: SessionExpired) { if (repository === repo) resetWorkspace() }
             catch (e: Exception) {
                 if (repository !== repo) return@launch
-                if (e is ApiFailure && e.body.str("code") in setOf("PAI_HOST_OFFLINE", "HOST_AGENT_UNAVAILABLE", "HOST_STORAGE_UNAVAILABLE", "HOST_TIMEOUT", "DEVICE_PAUSED"))
+                if (row.question_card?.kind == "pai-delete") {
+                    if (e is ApiFailure && e.body.str("code") == "PAI_NOT_FOUND")
+                        showOperationToast("该派派已不存在。", "This Pai no longer exists.", true)
+                    else if (e is ApiFailure && e.status == 403)
+                        showOperationToast("无权删除该派派。", "You no longer have permission to delete this Pai.", true)
+                    else showOperationToast("删除申请未更新，请核对原卡及进行中的任务。", "Deletion not updated. Check the card and active tasks.", true)
+                } else if (e is ApiFailure && e.body.str("code") in setOf("PAI_HOST_OFFLINE", "HOST_AGENT_UNAVAILABLE", "HOST_STORAGE_UNAVAILABLE", "HOST_TIMEOUT", "DEVICE_PAUSED"))
                     showOperationToast("设备暂不可用，请检查连接和智能体后重试。", "Device unavailable. Check the connection and agent, then retry.", true)
                 else showOperationToast("未能处理创建申请，请核对原卡后重试。", "Could not process the request. Check the card and try again.", true)
             } finally { if (repository === repo) approvalRequests -= row.id }

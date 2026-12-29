@@ -81,6 +81,7 @@ async function invoke(action,input={},expected=200){
   assert.equal(wait.status,"registered");
   await invoke("pais.list");
   await invoke("pais.update_profile",{},400);
+  await invoke("pais.delete",{bot_id:missing},403);
   await invoke("pais.create",{host_node_id:"fixture-host",name:"Bridge Pai",summary:"Design & UI",persona:"Accessibility"},403);
   await invoke("cards.send",{to:"pai:B",title:"Test",description:"hello"},202);
   await invoke("cards.finish",{card_id:missing,status:"done",summary:"ok"},403);

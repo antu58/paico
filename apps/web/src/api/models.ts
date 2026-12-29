@@ -201,7 +201,7 @@ export type Message = {
   thinking?: string;
   status?: string;
   error?: string;
-  card_status?:"confirmed"|"canceled"|"expired"|"allowed"|"denied"|null;
+  card_status?:"confirmed"|"canceled"|"expired"|"missing"|"allowed"|"denied"|null;
   secret_export_card?: boolean; // Legacy mixed cards must still block canvas execution.
   question_card?: QuestionCard;
   execution_route?: ExecutionRoute;
@@ -424,7 +424,7 @@ export type Action =
   | { type: "session.delete"; session_id: string }
   | { type: "session.state"; session_id: string; patch: SessionPatch }
   | Required<DecisionRef> & {type:"task.answer";expected_version:number;decision:string;cancel:boolean}
-  | { type:"pai.decide"; session_id:string; task_id:string; activity_id:string; expected_revision:number; decision:"confirm"|"cancel" }
+  | { type:"pai.decide"; kind?:"pai-delete"; session_id:string; task_id:string; activity_id:string; expected_revision:number; decision:"confirm"|"cancel" }
   | { type:"approval.answer"; session_id:string; task_id:string; activity_id:string; approval_id:string; decision:"allow"|"deny" }
   | Required<DecisionRef> & { type:"workspace.action.answer"; session_id:string; proposal_id:string; choice:"confirm"|"cancel" }
   | { type:"task.create"; client_request_id?:string; status?:"todo"|"planned"|"doing"; title:string; description:string }

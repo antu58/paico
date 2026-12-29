@@ -152,9 +152,10 @@ test('legacy transition text and reasoning stay private',async t=>{
   p.stdin.end();
 });
 
-test('a committed proposal ends Pi without a second inference',async t=>{
-  const opts=fixture(t,`if(!prompt.contracts['pais.create']||prompt.results.length)process.exit(1);
-    end(JSON.stringify({tool:'pais.create',args:{name:'QA',summary:'QA',persona:'QA'}}));`,['create_pai']);
+for (const [action,backend,args] of [['pais.create','create_pai',{name:'QA',summary:'QA',persona:'QA'}],['pais.delete','delete_pai',{bot_id:'b'.repeat(32)}]])
+test(`a committed ${action} proposal ends Pi without a second inference`,async t=>{
+  const opts=fixture(t,`if(!prompt.contracts['${action}']||prompt.results.length)process.exit(1);
+    end(JSON.stringify({tool:'${action}',args:${JSON.stringify(args)}}));`,[backend]);
   const frame=JSON.parse(opts.input);
   frame.turn.origin='owner_workbench';
   const p=spawn(process.execPath,[adapter],opts);
@@ -162,7 +163,7 @@ test('a committed proposal ends Pi without a second inference',async t=>{
   const {createInterface}=await import('node:readline');
   const rows=createInterface({input:p.stdout})[Symbol.asyncIterator]();
   p.stdin.write(JSON.stringify(frame)+'\n');
-  assert.equal(JSON.parse((await rows.next()).value).tool,'create_pai');
+  assert.equal(JSON.parse((await rows.next()).value).tool,backend);
   p.stdin.write(JSON.stringify({ok:true,committed:{status:'succeeded',message_id:'a'.repeat(32)}})+'\n');
   const end=JSON.parse((await rows.next()).value);
   assert.equal(end.type,'finish');

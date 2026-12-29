@@ -31,7 +31,7 @@ func TestToolPolicyHostProjection(t *testing.T) {
 		}
 		switch backend {
 		case "web_search", "fetch_content", "read_memory_index", "remember_fact", "forget_fact", "list_mcp_actions", "call_mcp_tool",
-			"lookup_nodes", "lookup_bots", "list_tasks", "create_pai":
+			"lookup_nodes", "lookup_bots", "list_tasks", "create_pai", "delete_pai":
 			// Native routes do not use the generic action envelope.
 		default:
 			if hostActions[backend] != name && bridgeActions[backend] != name {
@@ -66,13 +66,13 @@ func TestToolGrantCeiling(t *testing.T) {
 		allow, deny []string
 	}{
 		{"direct", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct", Session: id(), Turn: id()},
-			[]string{"list_topics", "read_topic", "send_topic", "manage_topics", "suggest_topic_split", "remember_fact", "forget_fact", "create_task", "search_workspace", "propose_transfer", "create_pai", "update_self_profile", "trigger_update", "mount_skill", "create_mcp_server", "list_workers", "inspect_worker_progress", "steer_worker", "cancel_worker"}, []string{"update_item", "forward_to_session", "update_collaboration_progress", "rename_device"}},
+			[]string{"list_topics", "read_topic", "send_topic", "manage_topics", "suggest_topic_split", "remember_fact", "forget_fact", "create_task", "search_workspace", "propose_transfer", "create_pai", "delete_pai", "update_self_profile", "trigger_update", "mount_skill", "create_mcp_server", "list_workers", "inspect_worker_progress", "steer_worker", "cancel_worker"}, []string{"update_item", "forward_to_session", "update_collaboration_progress", "rename_device"}},
 		{"owner continuation", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "continuation", Collaboration: true, Session: id(), Turn: id()}, []string{"list_mcp_actions"}, nil},
 		{"trusted IM", callContext{Permission: "plain_chat", RootOrigin: originIM, WorkspaceWriteMode: "ingress", IngressID: id(), TrustMode: fullTrust, Session: id(), Turn: id()}, nil, nil},
 		{"stateless", callContext{Permission: "plain_chat", RootOrigin: originOwner, WorkspaceWriteMode: "direct"},
 			nil, []string{"dispatch_worker", "rename_device", "mount_skill", "remember_fact", "forget_fact", "create_schedule", "trigger_update"}},
 		{"forwarded", callContext{Permission: "plain_chat", RootOrigin: originIM, Collaboration: true, Session: id(), Turn: id()},
-			nil, []string{"list_tasks", "lookup_bots", "create_pai", "remember_fact", "forget_fact", "update_task", "search_workspace", "mount_skill"}},
+			nil, []string{"list_tasks", "lookup_bots", "create_pai", "delete_pai", "remember_fact", "forget_fact", "update_task", "search_workspace", "mount_skill"}},
 		{"unadmitted owner root", callContext{Permission: "plain_chat", RootOrigin: originOwner, Session: id(), Turn: id()},
 			nil, []string{"search_workspace", "remember_fact", "forget_fact", "read_memory_index", "dispatch_worker", "save_secret", "export_secret_card"}},
 		{"unknown scope", callContext{Permission: "full", RootOrigin: originOwner, WorkspaceWriteMode: "restricted"},

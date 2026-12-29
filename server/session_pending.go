@@ -22,7 +22,7 @@ func (a *app) decisionTask(ctx context.Context, t *sql.Tx, call callContext, tit
 
 const publicCardStatus = `CASE d.status
  WHEN 'accepted' THEN CASE WHEN d.payload_json#>>'{card,kind}'='agent-approval' THEN 'allowed' ELSE 'confirmed' END
- WHEN 'declined' THEN coalesce(d.revocation_reason,'denied') WHEN 'expired' THEN 'expired'
+ WHEN 'declined' THEN coalesce(d.revocation_reason,'denied') WHEN 'expired' THEN CASE WHEN d.kind='pai-delete' AND d.result_ref='missing' THEN 'missing' ELSE 'expired' END
  WHEN 'revoked' THEN CASE WHEN d.revocation_reason='canceled' THEN 'canceled' ELSE 'expired' END END`
 
 // answer_json stores only the label and free text. Task option labels are
@@ -33,6 +33,7 @@ const publicQuestion = `CASE WHEN d.kind='item-decision' THEN
  (SELECT d.payload_json->'card' || jsonb_build_object('title',i.title,'description',concat_ws(E'\n',nullif(i.description,''),nullif(i.question_card->>'title',i.title),i.question_card->>'description'),
  'fields',i.question_card->'fields','version',i.version,'decision',CASE WHEN d.status='accepted' THEN i.decision END)
  FROM items i WHERE (i.user_id,i.id)=(d.user_id,d.task_id))
+ WHEN d.kind='pai-delete' THEN d.payload_json->'card' || jsonb_build_object('revision',d.revision)
  WHEN d.kind='pai-create' THEN d.payload_json->'card' || jsonb_build_object('revision',d.revision,'bot_id',
    (SELECT b.id FROM bots b WHERE (b.user_id,b.id)=(d.user_id,d.result_ref) AND d.status='accepted' AND b.deleted_at IS NULL AND b.deleting_at IS NULL))
  WHEN d.answer_json IS NULL THEN d.payload_json->'card'
@@ -99,7 +100,8 @@ func settleDecision(ctx context.Context, t *sql.Tx, user, session, activity, sta
 	outcome := map[string]string{"allowed": "accepted", "confirmed": "accepted", "denied": "declined", "expired": "expired", "canceled": "revoked", "revoked": "revoked"}[status]
 	require(outcome != "", 400, "invalid decision outcome")
 	res, err := t.ExecContext(ctx, `UPDATE decisions d SET status=$4,answer_json=$6,revocation_reason=CASE WHEN $4='revoked' THEN $5 END,
-       result_ref=CASE WHEN d.kind='task-question' AND $4='accepted' THEN replace(gen_random_uuid()::text,'-','') ELSE result_ref END,
+       result_ref=CASE WHEN d.kind='task-question' AND $4='accepted' THEN replace(gen_random_uuid()::text,'-','')
+        WHEN d.kind='pai-delete' AND $4='expired' AND NOT EXISTS(SELECT FROM bots target WHERE target.user_id=d.user_id AND target.id=d.target_id AND target.deleted_at IS NULL) THEN 'missing' ELSE result_ref END,
        revision=revision+1,decided_by=CASE WHEN $4 IN ('expired','revoked') THEN 'system' ELSE 'owner:'||$1 END,
        updated_at=clock_timestamp(),decided_at=clock_timestamp()
        FROM items i WHERE (d.user_id,d.session_id,d.id)=($1,$2,$3) AND d.status='pending' AND (i.user_id,i.id)=(d.user_id,d.task_id)

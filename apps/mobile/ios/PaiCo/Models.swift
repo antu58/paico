@@ -1781,6 +1781,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var allowsQueuedActions: Bool { userManaged && status == "queued" && awaiting_claim != true }
     var replyFailed: Bool { role == "assistant" && status == "failed" }
     var allowsRetry: Bool { (replyFailed || userManaged && status == "failed") && retryable != false && source?.kind != "collaboration" }
+    var isPaiProposal: Bool { question_card?.kind == "pai-create" || question_card?.kind == "pai-delete" }
     var isApproval: Bool { question_card?.kind == "agent-approval" }
     var decisionTaskID: String? { question_card?.task_id ?? execution_route?.task_id }
     var activityID: String? { question_card?.activity_id ?? execution_route?.activity_id }
@@ -1813,7 +1814,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
         if question_card?.workspaceRequest == true {
             return workspaceAction != nil && settledCardStatus == nil
         }
-        return settledCardStatus == nil && (execution_route != nil || isApproval || question_card?.kind == "pai-create" || question_card?.kind == "item-decision" ||
+        return settledCardStatus == nil && (execution_route != nil || isApproval || isPaiProposal || question_card?.kind == "item-decision" ||
                                      workerDecision != nil)
     }
     var workspaceAction: WorkspaceAction? {

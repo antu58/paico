@@ -1022,7 +1022,7 @@ struct BotChat: View {
                             }
                         } else if let embedded = message.question_card?.collaboration {
                             CollaborationCard(collaboration: state.workspace.collaborations.first { $0.id == embedded.id } ?? embedded, openTask: { runningTask = $0 })
-                        } else if let card = message.question_card, card.kind == "pai-create" {
+                        } else if let card = message.question_card, message.isPaiProposal {
                             PaiProposalCard(sessionID: session.id, message: message, card: card).id(message.id)
                         } else if message.isApproval, let card = message.question_card {
                             ApprovalCard(sessionID: session.id, message: message, card: card)
@@ -2295,28 +2295,47 @@ private struct PaiProposalCard: View {
     let card: QuestionCard
     @State private var persona: String?
 
+    private var deleting: Bool { card.kind == "pai-delete" }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(p.text("创建派派", "Create Pai") + " · " + card.title).font(.callout.weight(.semibold))
+            Text((deleting ? p.text("删除派派", "Delete Pai") : p.text("创建派派", "Create Pai")) + " · " + card.title).font(.callout.weight(.semibold))
             Text(card.description).font(.subheadline)
             Text(p.text("所属设备", "Device") + " · " + (card.device ?? "—")).font(.caption).foregroundStyle(SkiffTheme.muted)
             if let status = message.settledCardStatus {
-                if status == "confirmed", let id = card.bot_id, state.workspace.bots.contains(where: { $0.id == id }) {
+                if deleting && status == "confirmed" {
+                    Text(p.text("已删除", "Deleted")).font(.caption)
+                } else if status == "missing" {
+                    Text(p.text("该派派已不存在", "This Pai no longer exists")).font(.caption)
+                } else if status == "confirmed", let id = card.bot_id, state.workspace.bots.contains(where: { $0.id == id }) {
                     Button(p.text("已创建 · 打开对话", "Created · Open chat")) { state.navigationRequest = Destination(id: id) }
                         .buttonStyle(MessageActionStyle(.ghost))
                 } else {
                     Text(status == "confirmed" ? p.text("已创建 · 暂不可用", "Created · Unavailable") :
                             status == "canceled" ? p.text("已取消", "Canceled") : p.text("已失效", "Expired")).font(.caption)
                 }
+            } else if (card.deadline ?? .distantPast) <= Date() {
+                Text(p.text("已失效", "Expired")).font(.caption)
             } else {
                 Group {
-                    Button(persona == nil ? p.text("查看完整人设", "View full profile") : p.text("收起人设", "Hide profile")) {
-                        if persona == nil { submit("preview") } else { persona = nil }
-                    }.buttonStyle(MessageActionStyle(.ghost))
-                    if let persona { Text(verbatim: persona).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
+                    if deleting {
+                        Text(p.text("将清理该派派及相关会话、任务数据，不可撤销。", "This removes the Pai and related chat and task data. This cannot be undone."))
+                            .font(.subheadline).foregroundStyle(SkiffTheme.danger).fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Button(persona == nil ? p.text("查看完整人设", "View full profile") : p.text("收起人设", "Hide profile")) {
+                            if persona == nil { submit("preview") } else { persona = nil }
+                        }.buttonStyle(MessageActionStyle(.ghost))
+                        if let persona { Text(verbatim: persona).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
+                    }
                     MessageActions {
-                        Button(p.text("确认创建", "Confirm creation")) { submit("confirm") }
-                            .buttonStyle(MessageActionStyle(.primary)).disabled(persona == nil)
+                        if deleting {
+                            Button(p.text("确认删除", "Confirm deletion"), role: .destructive) { submit("confirm") }
+                                .buttonStyle(MessageActionStyle(.destructive))
+                                .disabled(card.target_id?.isEmpty != false || card.title.isEmpty || card.description.isEmpty || card.device?.isEmpty != false)
+                        } else {
+                            Button(p.text("确认创建", "Confirm creation")) { submit("confirm") }
+                                .buttonStyle(MessageActionStyle(.primary)).disabled(persona == nil)
+                        }
                         Button(p.text("取消", "Cancel")) { submit("cancel") }.buttonStyle(MessageActionStyle(.ghost))
                     }
                 }.disabled(!state.approvalsOnline || state.approvalRequests.contains(message.id) || card.activity_id != message.id ||
@@ -3218,7 +3237,7 @@ extension ChatMessage {
             return [content, question_card?.description, workerDecision?.summary, question_card?.title]
                 .compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         }
-        guard task_card == nil, question_card?.collaboration == nil, !isApproval, question_card?.kind != "pai-create",
+        guard task_card == nil, question_card?.collaboration == nil, !isApproval, !isPaiProposal,
               content != workerDecision?.summary, !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return content
     }

@@ -600,6 +600,7 @@ func (a *app) routes() []route {
 	}
 	add("POST", base+"/tasks", "createTask", a.createOwnerTask)
 	add("POST", base+"/sessions/{id}/pai-create", "decidePai", a.decidePai)
+	add("POST", base+"/sessions/{id}/pai-delete", "decidePaiDelete", a.decidePaiDelete)
 	add("POST", base+"/sessions/{id}/approvals/{approval}", "answerApproval", a.answerApproval)
 	add("GET", base+"/tasks", "listTasks", a.listTasks)
 	add("POST", base+"/tasks/{id}/start", "startTask", func(w http.ResponseWriter, r *http.Request) { a.taskHTTP(w, r, "start") })

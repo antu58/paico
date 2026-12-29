@@ -819,6 +819,9 @@ func (a *app) runHostTool(ctx context.Context, x *hostTurn, v protocol.ToolCallP
 			case e.status == 409:
 				out.Code = "conflict"
 				code, message := errorCopy(region.English, "", e.message, e.status)
+				if v.Tool == "delete_pai" && (e.message == activeTaskError || e.message == activeWorkersError) {
+					code, message = "pai_busy", "Finish or cancel active tasks before proposing deletion."
+				}
 				reason := strings.ToLower(code)
 				out.Result = mustJSON(map[string]string{"reason": reason, "message": message})
 				conflictLog = " reason=" + reason
@@ -877,7 +880,7 @@ func (a *app) runHostTool(ctx context.Context, x *hostTurn, v protocol.ToolCallP
 	if _, err := hex.DecodeString(v.OperationID); err != nil || len(v.OperationID) != 64 || json.Unmarshal(v.Args, &args) != nil || args == nil || protocol.IsMemoryTool(v.Tool) || !slices.Contains(x.grant, v.Tool) || !x.live(ctx, a.db) {
 		return
 	}
-	if v.Tool == "create_pai" {
+	if v.Tool == "create_pai" || v.Tool == "delete_pai" {
 		out = a.proposePai(ctx, x, v)
 		return
 	}
