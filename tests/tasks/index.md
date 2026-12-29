@@ -10,7 +10,7 @@
 
 设备回执系统结项与普通进度对照使用隔离 PostgreSQL 执行 `go test -race -count=1 ./server -run '^TestDispatchTask$'`，核对 `success`、`explicit` 和 `covered` 分支。
 
-覆盖权威任务表 `items`、全局永久编号（`T-001`）与重开保号、同会话多任务并行、跨派派定向协作（`target_task_id`）、设备派工回执与逐卡决策、主动停止进程清零、定时调度及任务交接 AI 轨迹评测。显式父任务不随单次执行或协作自动关闭；聊天派工自动建单仅在同代活动清空后收口。主人结项不得隐式停止设备进程。
+覆盖权威任务表 `items`、账号内永久编号（`T-001`）与重开保号、同会话多任务并行、跨派派定向协作（`target_task_id`）、设备派工回执与逐卡决策、主动停止进程清零、定时调度及任务交接 AI 轨迹评测。显式父任务不随单次执行或协作自动关闭；聊天派工自动建单仅在同代活动清空后收口。主人结项不得隐式停止设备进程。
 
 在一次性 PostgreSQL 上运行 `go test -count=1 ./server -run '^TestPaiBootstrapAndCleanup$'`，核对临时派派的任务回收和普通派派的历史保护。
 
@@ -37,7 +37,7 @@
 | 任务与协作本机栈 UI | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/tasks/ui/verify_tasks_browser.py` | 真实本机栈验证任务创建、重开、协作与设备派工闭环 |
 | 任务界面与卡片实拍 | `tests/tasks/ui/task-layout.audit.cjs`、`tests/tasks/ui/task-lifecycle.audit.cjs`、`tests/tasks/ui/task-reopen-browser.audit.cjs`、`tests/tasks/ui/task-tabs-browser.audit.cjs`、`tests/tasks/ui/task-codes-browser.audit.cjs`、`tests/tasks/ui/task-return-browser.audit.cjs`、`tests/tasks/ui/running-bookmark-browser.audit.cjs`、`tests/tasks/ui/bot-collaboration-browser.audit.cjs`、`tests/tasks/ui/worker-decision-browser.audit.cjs`、`tests/tasks/ui/worker-cancel-browser.audit.cjs` | 覆盖任务分栏、重开保号、运行书签、跨派协作卡、逐卡审批与取消停止 |
 | 周期汇报 | `go test -race -count=1 ./server -run '^Test(PeriodicDelivery\|SchedulesPostgres)$'` | 实际调度、完整正文、静默、原卡提醒与下次运行 |
-| 服务端任务与协作单测 | `go test -race -count=1 ./server ./node-runner -run '^Test(DurableTaskLifecycle.*\|PlannedTaskOwnerAndSearch\|TaskReopenSSE\|TargetedCollaboration.*\|WorkerDecisionConversationLifecycle\|WorkerControl\|WorkerSteer\|DurableWorkerCommandAckAndQueuedReplay\|DurableWorkerCancelBeforeStartAndRunning\|DeviceHandoffReceiptHistory\|DeviceHandoffPendingDecision\|OwnerDeviceBranches\|671FailureReceipt\|CardScheduleThousandOccurrences)$'` | 覆盖永久编号、重开 SSE、设备查/停/引导隔离、定向改稿与超时的分支取消边界、并发回执与千次调度去重 |
+| 服务端任务与协作单测 | `go test -race -count=1 ./server ./node-runner -run '^Test(DurableTaskLifecycle.*\|PlannedTaskOwnerAndSearch\|ConcurrentTaskCodes\|TaskReopenSSE\|TargetedCollaboration.*\|WorkerDecisionConversationLifecycle\|WorkerControl\|WorkerSteer\|DurableWorkerCommandAckAndQueuedReplay\|DurableWorkerCancelBeforeStartAndRunning\|DeviceHandoffReceiptHistory\|DeviceHandoffPendingDecision\|OwnerDeviceBranches\|671FailureReceipt\|CardScheduleThousandOccurrences)$'` | 覆盖永久编号、重开 SSE、设备查/停/引导隔离、定向改稿与超时的分支取消边界、并发回执与千次调度去重 |
 | 运行时与移动端原生入口 | `node --test runtime/bot-runtime/host-pi.test.mjs`、Apple `testTaskTabs` / `testTaskActivityLoop`、Android `WorkerTasksUiTest` / `WorkerTasksTest.directedSourcesAndQueueOwnership` | 覆盖设备执行动作契约、任务标签与运行态浅深橙色标记（`#FFA000` / `#FFBF37`） |
 | 运行控制与工作区 | `go test -race -count=1 -v ./server ./node-runner -run '^Test(WorkerControlOwnerTurn\|WorkerSteerPublicSession\|Native917.*\|671ExecutionFailure)$'` | 独占 PostgreSQL 和隔离 CLI，查停、引导、原地写与取消；权限错误不降级 |
 | 全局概览 | `go test -race -count=1 -v ./server -run ^TestAudit866Overview` | 临时 PostgreSQL 验权限、分页与帧预算。 |

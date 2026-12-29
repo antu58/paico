@@ -46,7 +46,7 @@ Core 按 `policyMatrix` 签发 `allowed_tools`，Host 仅投影获准的[动作�
 
 `tasks.create` 默认 `doing`，可显式创建 `planned` 或 `todo`。排队任务需先开始。`cards.send` 需要 `to` 与 `description`，目标为 `owner`、`pai:名称`、`device` 或 `device:名称`。主人目标仅能提交本轮允许的提问或准入提案。`cards.send` 提供完整参数，`cards.finish` 仅结算当前持有的请求；自然返回和显式结算共用终态检查。
 
-`items` 为任务权威表，主人决策、派派协作与设备执行均以 `task_id + activity_id` 绑定。任务重开保留全局编号。闲聊不建任务。协作只转交目标或当前任务的明确输入，不附带派派私密记忆或其他在途工作。
+`items` 为任务权威表，主人决策、派派协作与设备执行均以 `task_id + activity_id` 绑定。任务重开保留账号内编号。闲聊不建任务。协作只转交目标或当前任务的明确输入，不附带派派私密记忆或其他在途工作。
 
 ## 交互审批
 
