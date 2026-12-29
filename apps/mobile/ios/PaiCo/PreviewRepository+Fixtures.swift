@@ -613,6 +613,7 @@ extension PreviewRepository {
         history.append(historyTask)
         state.workspace.tasks = tasks
         if ProcessInfo.processInfo.arguments.contains("--preview-task-tabs") {
+            state.workspace.tasks[0].title = t("复核 Android 端新建派派流程，检查手机和平板上的登录、模型选择、权限提示、失败重试与深浅色布局，并整理验收结果。", "Review Android onboarding, model selection, permissions, retries and themes on phones and tablets.")
             state.workspace.tasks.insert(WorkspaceTask(id: "personal", title: "确认本周会议安排", status: "needs-you", code: "T-008"), at: 0)
         }
 

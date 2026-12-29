@@ -1020,7 +1020,7 @@ struct Workbench: View {
             }
         }
         .onChange(of: area) { previous, _ in
-            if previous == .tasks { tasks.selection = nil }
+            if previous == .tasks { tasks.selection = nil; tasks.scheduleID = nil }
             state.hosts?.cancelAcquisition()
             state.hosts?.pendingPai = nil
         }
@@ -1126,7 +1126,7 @@ struct Workbench: View {
                     MCPServersView(sidebarWidth: sidebarWidth).id(state.workspace.account?.user_id)
                 case .schedules:
                     NavigationStack {
-                        SchedulesView(showsBackButton: false)
+                        SchedulesView(sidebarWidth: sidebarWidth)
                     }
                     .id(area)
                 case .notifications:
@@ -1451,7 +1451,7 @@ struct Workbench: View {
                         case .tasks: taskList
                         case .skills: WorkspaceList(area: .skills, isRoot: false)
                         case .mcp: MCPServersView().id(state.workspace.account?.user_id)
-                        case .schedules: SchedulesView(showsBackButton: true)
+                        case .schedules: SchedulesView()
                         default: EmptyView()
                         }
                     }

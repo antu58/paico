@@ -524,8 +524,27 @@ struct WorkspaceList: View {
 
 }
 
+// Native menus need an image, so render the same two concentric arcs at each display size.
+private func runningTaskImage(_ size: CGFloat, scheme: ColorScheme) -> Image {
+    let format = UIGraphicsImageRendererFormat()
+    let color = UIColor(SkiffTheme.statusRunning).resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light))
+    let image = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format).image { renderer in
+        let context = renderer.cgContext
+        context.scaleBy(x: size / 24, y: size / 24)
+        context.setStrokeColor(color.cgColor)
+        context.setLineWidth(1.75)
+        context.strokeEllipse(in: CGRect(x: 2, y: 2, width: 20, height: 20))
+        context.setFillColor(color.cgColor)
+        context.addArc(center: CGPoint(x: 12, y: 12), radius: 7.35, startAngle: -.pi / 2, endAngle: .pi / 2, clockwise: false)
+        context.fillPath()
+    }
+    return Image(uiImage: image.withRenderingMode(.alwaysOriginal))
+}
+
 struct TaskStatusIcon: View {
+    @Environment(\.colorScheme) private var scheme
     let status: String
+    var size: CGFloat = 16
     var body: some View {
         Group {
             switch status {
@@ -534,7 +553,7 @@ struct TaskStatusIcon: View {
                     .strokeBorder(SkiffTheme.muted, style: StrokeStyle(lineWidth: 1.2, dash: [2, 2]))
                     .frame(width: 12, height: 12)
             case "doing":
-                Image(systemName: "circle.lefthalf.filled").font(.system(size: 13)).foregroundStyle(SkiffTheme.statusRunning)
+                runningTaskImage(size, scheme: scheme)
             case "needs-you":
                 Image(systemName: "exclamationmark.circle.fill").font(.system(size: 13)).foregroundStyle(SkiffTheme.danger)
             case "blocked":
@@ -555,7 +574,7 @@ struct TaskStatusIcon: View {
                     .frame(width: 12, height: 12)
             }
         }
-        .frame(width: 14, height: 14)
+        .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 }
@@ -573,12 +592,12 @@ struct TaskEditSheet: View {
     @State private var saving = false
     @State private var errorText = ""
 
-    init(task: WorkspaceTask) {
+    init(task: WorkspaceTask, status: String?) {
         _task = State(initialValue: task)
         _title = State(initialValue: task.title)
         _summary = State(initialValue: task.summary)
         _description = State(initialValue: task.description)
-        _status = State(initialValue: task.status)
+        _status = State(initialValue: status ?? task.status)
     }
 
     private var canSave: Bool {
@@ -591,7 +610,7 @@ struct TaskEditSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     VStack(alignment: .leading, spacing: 6) {
-                        TaskStatusMenu(status: $status, choices: TaskFilter.active)
+                        TaskStatusMenu(status: status, choices: TaskFilter.active) { status = $0 }
                         SkiffFieldLabel(p.text("标题", "Title"))
                         SkiffTextField(placeholder: p.text("任务标题", "Task title"), text: $title)
                             .accessibilityIdentifier("skiff-task-edit-title")
@@ -666,8 +685,8 @@ struct TaskDetail: View {
     }
     var body: some View {
         ScrollView {
-            TaskCardView(task: task, source: source)
-                .padding(10).frame(maxWidth: 740)
+            TaskCardView(task: task, source: source, close: close)
+                .padding(.horizontal, 20).padding(.bottom, 20).frame(maxWidth: 740)
         }
         .background(SkiffTheme.canvas)
         .navigationTitle(task.code)
@@ -861,6 +880,41 @@ private struct TaskProgress: View {
     }
 }
 
+struct TaskLine<Icon: View, Metadata: View>: View {
+    let title: String
+    @ViewBuilder let icon: () -> Icon
+    @ViewBuilder let metadata: () -> Metadata
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            icon().frame(width: 16, height: 16).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).font(.subheadline.weight(.medium)).lineSpacing(4).lineLimit(2)
+                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                metadata()
+            }
+        }
+        .padding(.vertical, 13)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+    }
+}
+
+extension View {
+    func taskRow(selected: Bool, divider: Bool) -> some View {
+        padding(.leading, 10)
+            .background(selected ? SkiffTheme.tabletListSelection : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .overlay(alignment: .bottom) {
+                if divider && !selected { Divider().padding(.leading, 36).padding(.trailing, 10) }
+            }
+    }
+
+    func taskDetailTitle() -> some View {
+        foregroundStyle(SkiffTheme.ink).font(.title3.weight(.semibold)).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct TaskCardView: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -870,7 +924,8 @@ struct TaskCardView: View {
     private var detail: Bool { open == nil }
     var source: String? = nil
 
-    @State private var editing = false
+    var close: (() -> Void)?
+    @State private var draftStatus: String?
     @State private var cancelVersion: Int?
     @State private var confirmingCancel = false
     @State private var errorText = ""
@@ -897,7 +952,7 @@ struct TaskCardView: View {
 
     private var meta: some View {
         HStack(spacing: 6) {
-            if !detail { code(task.code) }
+            if !detail { code(task.code).padding(.trailing, 3) }
             if !compact || (task.reviews.isEmpty && task.status != "blocked") {
                 if let bot = state.workspace.bots.first(where: { $0.id == task.bot_id }) {
                     MemberAvatar(bot: bot, size: 14)
@@ -911,96 +966,100 @@ struct TaskCardView: View {
                 Text(p.taskStatus(task.status)).foregroundStyle(SkiffTheme.statusAttention).fixedSize()
             }
             Spacer(minLength: 0)
-            if !compact { Text(shortTaskTime(task.updated_at, p)).fixedSize() }
+            if !compact && !detail { Text(shortTaskTime(task.updated_at, p)).fixedSize() }
         }.font(.caption).foregroundStyle(SkiffTheme.muted)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 4) {
-                if detail {
-                    Button { editing = true } label: {
-                        HStack(spacing: 6) {
-                            TaskStatusIcon(status: task.status)
-                            Text(p.taskStatus(task.status))
-                            if task.isActive { Image(systemName: "chevron.down").font(.caption2) }
-                        }.font(.subheadline).frame(minHeight: 44)
-                    }.disabled(!task.isActive)
-                    Spacer()
-                    if task.isPlanned {
-                        Button(p.text("开始执行", "Start task")) {
-                            Task { errorText = await state.startTask(task.id, version: task.version) ?? "" }
-                        }.frame(minHeight: 44).disabled(inFlight)
-                        .accessibilityIdentifier("skiff-task-start-" + task.id)
-                    }
-                } else {
-                    Button { open?() } label: {
-                        HStack(alignment: .top, spacing: 8) {
-                            TaskStatusIcon(status: task.status).padding(.top, 2)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(task.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-                                meta
-                            }
-                        }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityLabel([task.title, task.code, p.taskStatus(task.status), memberName].joined(separator: " · "))
-                    .accessibilityIdentifier("skiff-task-" + task.id)
+    private var actions: some View {
+        Menu {
+            if canOpenSource {
+                Button(p.text("查看对话", "Open chat"), systemImage: "bubble.left") {
+                    Task { await state.openTask(task) }
                 }
-                Menu {
-                    if canOpenSource {
-                        Button(p.text("查看对话", "Open chat"), systemImage: "bubble.left") {
-                            Task { await state.openTask(task) }
-                        }
-                    }
-                    if task.isActive {
-                        Button {
-                            errorText = ""
-                            Task {
-                                if let err = await state.completeTask(task.id, version: task.version) { errorText = err }
-                            }
-                        } label: {
-                            Label(p.text("标记完成", "Mark complete"), systemImage: "checkmark.circle")
-                        }
-                        Button {
-                            errorText = ""
-                            editing = true
-                        } label: {
-                            Label(p.text("编辑标题/摘要", "Edit title / summary"), systemImage: "pencil")
-                        }
-                        Button(role: .destructive) {
-                            errorText = ""
-                            cancelVersion = task.version
-                            confirmingCancel = true
-                        } label: {
-                            Label(p.text("取消任务", "Cancel task"), systemImage: "xmark.circle")
-                        }
-                    } else {
-                        Button {
-                            errorText = ""
-                            Task {
-                                if let err = await state.reopenTask(task.id, version: task.version) { errorText = err }
-                            }
-                        } label: {
-                            Label(p.text("重新打开", "Reopen"), systemImage: "arrow.counterclockwise")
-                        }
-                        .accessibilityIdentifier("skiff-task-reopen-" + task.id)
+            }
+            if task.isActive {
+                Button {
+                    errorText = ""
+                    Task {
+                        if let err = await state.completeTask(task.id, version: task.version) { errorText = err }
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                    Label(p.text("标记完成", "Mark complete"), systemImage: "checkmark.circle")
                 }
-                .buttonStyle(.plain)
-                .disabled(inFlight)
-                .accessibilityLabel(p.text("任务操作", "Task actions") + " · " + task.title)
-                .accessibilityIdentifier("skiff-task-menu-" + task.id)
+                Button {
+                    errorText = ""
+                    draftStatus = task.status
+                } label: {
+                    Label(p.text("编辑标题/摘要", "Edit title / summary"), systemImage: "pencil")
+                }
+                Button(role: .destructive) {
+                    errorText = ""
+                    cancelVersion = task.version
+                    confirmingCancel = true
+                } label: {
+                    Label(p.text("取消任务", "Cancel task"), systemImage: "xmark.circle")
+                }
+            } else {
+                Button {
+                    errorText = ""
+                    Task {
+                        if let err = await state.reopenTask(task.id, version: task.version) { errorText = err }
+                    }
+                } label: {
+                    Label(p.text("重新打开", "Reopen"), systemImage: "arrow.counterclockwise")
+                }
+                .accessibilityIdentifier("skiff-task-reopen-" + task.id)
             }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(SkiffTheme.muted)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(inFlight)
+        .accessibilityLabel(p.text("任务操作", "Task actions") + " · " + task.title)
+        .accessibilityIdentifier("skiff-task-menu-" + task.id)
+    }
 
-            if detail {
-                Text(task.title).font(.title2.bold()).padding(.top, 8)
-                meta
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let open {
+                HStack(spacing: 0) {
+                    Button(action: open) {
+                        TaskLine(title: task.title) {
+                            TaskStatusIcon(status: task.status)
+                        } metadata: { meta }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel([task.title, task.code, p.taskStatus(task.status), memberName].joined(separator: " · "))
+                    .accessibilityIdentifier("skiff-task-" + task.id)
+                    actions
+                }
+            } else {
+                if let close {
+                    HStack(spacing: 0) {
+                        Text(task.code).font(.subheadline.monospaced()).foregroundStyle(SkiffTheme.muted)
+                        Spacer()
+                        actions
+                        TabletBarButton(symbol: "xmark", label: p.text("关闭", "Close"), action: close)
+                            .accessibilityIdentifier("skiff-task-close")
+                    }
+                }
+                Text(task.title).taskDetailTitle()
+                HStack(spacing: 12) {
+                    TaskStatusMenu(status: task.status, choices: TaskFilter.active, select: { draftStatus = $0 })
+                        .disabled(!task.isActive)
+                        .accessibilityIdentifier("skiff-task-status")
+                    meta
+                }
+                if task.isPlanned {
+                    Button(p.text("开始执行", "Start task")) {
+                        Task { errorText = await state.startTask(task.id, version: task.version) ?? "" }
+                    }.frame(minHeight: 44).disabled(inFlight)
+                    .accessibilityIdentifier("skiff-task-start-" + task.id)
+                }
                 TaskProgress(task: task, source: source)
                 if !task.description.isEmpty { Text(task.description).font(.body).lineSpacing(4) }
                 if let done = task.done_means?.trimmingCharacters(in: .whitespacesAndNewlines), !done.isEmpty { Text(p.text("完成标准：", "Done when: ") + done) }
@@ -1021,11 +1080,15 @@ struct TaskCardView: View {
                     .padding(.leading, 22)
             }
         }
-        .padding(.horizontal, detail ? 10 : 0)
-        .padding(.vertical, detail ? 10 : 9)
+        .toolbar {
+            if detail && close == nil {
+                ToolbarItem(placement: .topBarTrailing) { actions }
+            }
+        }
+        .padding(.vertical, detail ? 4 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: $editing) {
-            TaskEditSheet(task: task)
+        .sheet(isPresented: Binding(get: { draftStatus != nil }, set: { if !$0 { draftStatus = nil } })) {
+            TaskEditSheet(task: task, status: draftStatus)
         }
         .alert(p.text("取消任务？", "Cancel task?"), isPresented: $confirmingCancel) {
             Button(p.text("返回", "Go back"), role: .cancel) {}
@@ -1043,38 +1106,46 @@ struct TaskCardView: View {
 }
 
 private struct TaskStatusMenu: View {
+    @Environment(\.isEnabled) private var enabled
     @EnvironmentObject private var p: Preferences
-    @Binding var status: String
+    let status: String
     let choices: [TaskFilter]
+    let select: (String) -> Void
     var body: some View {
         Menu {
             ForEach(choices) { choice in
-                Button { status = choice.rawValue } label: {
-                    choice.menuLabel(p)
+                Button { select(choice.rawValue) } label: {
+                    TaskChoice(filter: choice)
                 }
             }
         } label: {
             HStack {
-                TaskStatusIcon(status: status)
+                TaskStatusIcon(status: status, size: 15)
                 Text(p.taskStatus(status))
-                Image(systemName: "chevron.down").font(.caption)
-            }.foregroundStyle(SkiffTheme.ink).frame(minHeight: 44)
+                if enabled { Image(systemName: "chevron.down").font(.caption2) }
+            }.font(.subheadline).foregroundStyle(SkiffTheme.muted).frame(minHeight: 44)
+        }
+    }
+}
+
+private struct TaskChoice: View {
+    @Environment(\.colorScheme) private var scheme
+    @EnvironmentObject private var p: Preferences
+    let filter: TaskFilter
+
+    var body: some View {
+        Label { Text(filter.label(p)) } icon: {
+            filter == .doing ? runningTaskImage(14, scheme: scheme) : Image(systemName: filter.symbol)
         }
     }
 }
 
 extension TaskFilter {
-    @MainActor func menuLabel(_ p: Preferences) -> some View {
-        Label { Text(label(p)) } icon: {
-            Image(systemName: symbol).foregroundColor(self == .doing ? SkiffTheme.statusRunning : nil)
-        }
-    }
-
     var symbol: String {
         switch self {
         case .open: "line.3.horizontal.decrease"
         case .needsYou: "exclamationmark.circle.fill"
-        case .doing: "circle.lefthalf.filled"
+        case .doing: "circle.righthalf.filled"
         case .todo: "circle"
         case .planned: "circle.dashed"
         case .done: "checkmark.circle.fill"
@@ -1104,7 +1175,7 @@ struct NewTaskView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        TaskStatusMenu(status: $status, choices: [.planned, .todo, .doing])
+                        TaskStatusMenu(status: status, choices: [.planned, .todo, .doing]) { status = $0 }
                         Spacer()
                     }
                     SkiffTextField(placeholder: p.text("任务标题", "Task title"), text: $title)
@@ -1166,6 +1237,10 @@ struct TaskListState {
     var filter: TaskFilter = .open
     var query = ""
     var selection: WorkspaceTask?
+    var scheduled = false
+    var scheduleID: String?
+    var scheduleQuery = ""
+    var scheduleFilter = ScheduleFilter.all
 }
 
 struct TaskListView: View {
@@ -1196,8 +1271,6 @@ struct TaskListView: View {
 
     private func taskList(_ rows: [WorkspaceTask], fetched: [WorkspaceTask]?, request: Fetch?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            WorkspaceSearchField(placeholder: p.text("搜索编号或标题", "Search code or title"),
-                                 query: $list.query, focused: $focused, identifier: "skiff-task-query")
             if unavailable {
                 WorkspaceUnavailable()
             } else if request != nil && fetched == nil {
@@ -1222,28 +1295,24 @@ struct TaskListView: View {
                         ForEach(filter == .open ? TaskFilter.active : [filter]) { group in
                             let items = rows.filter(group.includes)
                             if !items.isEmpty {
-                                HStack(spacing: 7) {
-                                    Text(group.label(p)).font(.footnote.weight(.semibold)).foregroundStyle(SkiffTheme.inkMuted)
-                                    Text(items.count.formatted()).font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.muted)
-                                }.padding(.top, 14).padding(.bottom, 2)
+                                if rows.count > 1 && filter == .open {
+                                    HStack(spacing: 7) {
+                                        Text(group.label(p)).font(.footnote.weight(.semibold)).foregroundStyle(SkiffTheme.inkMuted)
+                                        Text(items.count.formatted()).font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.muted)
+                                    }.padding(.leading, 10).padding(.top, 10).padding(.bottom, 2)
+                                }
                                 // Each section owns its lazy rows so moved tasks cannot reuse a stale status.
                                 LazyVStack(spacing: 0) {
                                     ForEach(items) { task in
                                         let selected = sidebarWidth != nil && list.selection?.id == task.id
                                         TaskCardView(task: task, open: { focused = false; list.selection = task }, compact: sidebarWidth != nil)
-                                            .padding(.leading, sidebarWidth == nil ? 0 : 8)
-                                            .background(selected ? SkiffTheme.tabletListSelection : Color.clear,
-                                                        in: RoundedRectangle(cornerRadius: 7))
-                                            .accessibilityAddTraits(selected ? .isSelected : [])
-                                            .overlay(alignment: .bottom) {
-                                                if sidebarWidth == nil && task.id != items.last?.id { Divider().padding(.leading, 24) }
-                                            }
+                                            .taskRow(selected: selected, divider: task.id != items.last?.id)
                                     }
                                 }
                             }
                         }
                     }
-                    .padding(.horizontal, sidebarWidth == nil ? 14 : 8)
+                    .padding(.horizontal, 6)
                     .padding(.bottom, 14)
                 }
                 .scrollDismissesKeyboard(.interactively)
@@ -1260,78 +1329,139 @@ struct TaskListView: View {
     }
 
     private var filterMenu: some View {
-        Menu {
-            ForEach(TaskFilter.allCases) { selection in
-                Button {
-                    list.filter = selection
-                } label: {
-                    selection.menuLabel(p)
+        let scheduled = list.scheduled
+        let label = scheduled ? list.scheduleFilter.label(p) : filter.label(p)
+        let active = scheduled ? list.scheduleFilter != .all : filter != .open
+        return Menu {
+            if scheduled {
+                ForEach(ScheduleFilter.allCases, id: \.self) { choice in
+                    Button(choice.label(p)) { list.scheduleFilter = choice }
+                }
+            } else {
+                ForEach(TaskFilter.allCases) { choice in
+                    Button { list.filter = choice } label: { TaskChoice(filter: choice) }
                 }
             }
-            Divider()
-            NavigationLink { SchedulesView() } label: {
-                Label(p.text("定时任务", "Schedules"), systemImage: "clock.arrow.circlepath")
-            }
-            .accessibilityIdentifier("skiff-task-schedules")
         } label: {
-            filter.menuLabel(p)
+            HStack(spacing: 4) {
+                if active { Text(label).font(.caption.weight(.medium)).lineLimit(1) }
+                Image(systemName: "slider.horizontal.3").font(.system(size: 15))
+            }
+            .foregroundStyle(active ? SkiffTheme.ink : SkiffTheme.muted)
+            .padding(.horizontal, active ? 8 : 0)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .accessibilityIdentifier("skiff-task-filter")
+        .layoutPriority(1)
+        .accessibilityLabel(p.text("筛选", "Filter") + " · " + label)
+        .accessibilityIdentifier(scheduled ? "skiff-schedule-filter" : "skiff-task-filter")
     }
+
+    private var tabs: some View {
+        HStack(spacing: 7) {
+            ForEach([false, true], id: \.self) { scheduled in
+                let current = scheduled == list.scheduled
+                Button {
+                    focused = false
+                    list.scheduled = scheduled
+                } label: {
+                    Text(scheduled ? p.text("定时", "Schedules") : Area.tasks.label(p))
+                        .font(.system(size: sidebarWidth == nil ? 17 : 15, weight: current ? .semibold : .regular))
+                        .foregroundStyle(current ? SkiffTheme.ink : SkiffTheme.muted)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(scheduled ? "skiff-task-schedules" : "skiff-task-ordinary")
+                .accessibilityAddTraits(current ? .isSelected : [])
+            }
+        }
+    }
+
+    @ViewBuilder private var trailing: some View {
+        if list.scheduled {
+            let count = "\(state.workspace.activeScheduleCount) / \(state.workspace.scheduleLimits.max_active)"
+            Text(count).font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.muted)
+                .fixedSize().padding(.trailing, 8)
+                .accessibilityLabel(p.text("活跃定时任务", "Active scheduled tasks"))
+                .accessibilityValue(count)
+                .accessibilityIdentifier("skiff-schedule-count")
+        } else {
+            Button(p.text("新建任务", "New task"), systemImage: "plus") { creating = true }
+                .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                .accessibilityIdentifier("skiff-new-task")
+        }
+    }
+
+    private var schedule: ScheduledTask? {
+        state.workspace.schedules.first { $0.id == list.scheduleID }
+    }
+
+    @ViewBuilder private var detail: some View {
+        if list.scheduled, let schedule {
+            ScheduleDetail(task: schedule, close: sidebarWidth == nil ? nil : { list.scheduleID = nil })
+                .id(schedule.id)
+        } else if !list.scheduled, let selection = list.selection {
+            TaskDetail(initial: selection, close: sidebarWidth == nil ? nil : { list.selection = nil })
+                .id(selection.id)
+        }
+    }
+
+    private var selected: Bool { list.scheduled ? schedule != nil : list.selection != nil }
 
     var body: some View {
         let request = fetch
         let fetched = request != nil && completed?.owner == request?.owner && completed?.filter == request?.filter ? remote : nil
         let rows = filter.rows(active: state.workspace.tasks, fetched: fetched ?? [], query: list.query)
-        let taskRows = taskList(rows, fetched: fetched, request: request)
+        let content = VStack(spacing: 0) {
+            WorkspaceSearchField(placeholder: list.scheduled ? p.text("搜索定时任务", "Search schedules") : p.text("搜索编号或标题", "Search code or title"),
+                                 query: list.scheduled ? $list.scheduleQuery : $list.query, focused: $focused,
+                                 identifier: list.scheduled ? "skiff-schedule-query" : "skiff-task-query") { filterMenu }
+            ZStack(alignment: .top) {
+                taskList(rows, fetched: fetched, request: request)
+                    .opacity(list.scheduled ? 0 : 1)
+                    .allowsHitTesting(!list.scheduled).accessibilityHidden(list.scheduled)
+                ScheduleRows(list: $list, focused: $focused, split: sidebarWidth != nil)
+                    .opacity(list.scheduled ? 1 : 0)
+                    .allowsHitTesting(list.scheduled).accessibilityHidden(!list.scheduled)
+            }
+        }
         Group {
             if let sidebarWidth {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
-                        TabletSidebarHeader {
-                            Text(Area.tasks.label(p)).font(.headline)
-                        } trailing: {
-                            TabletBarButton(symbol: "plus", label: p.text("新建任务", "New task")) { creating = true }
-                                .accessibilityIdentifier("skiff-new-task")
-                        }
-                        filterMenu.font(.subheadline).foregroundStyle(SkiffTheme.ink)
-                            .frame(minHeight: 44).padding(.horizontal, 16)
-                        taskRows
+                        TabletSidebarHeader { tabs } trailing: { trailing }
+                        content
                     }
                     .modifier(TabletListPanel(width: sidebarWidth))
-                    VStack(spacing: 0) {
-                        if let selection = list.selection {
-                            HStack {
-                                Text(selection.code).font(.subheadline.monospaced()).foregroundStyle(SkiffTheme.muted)
-                                Spacer()
-                                TabletBarButton(symbol: "xmark", label: p.text("关闭", "Close")) { list.selection = nil }
-                                    .accessibilityIdentifier("skiff-task-close")
-                            }.padding(.horizontal, 16).padding(.top, 12)
-                            TaskDetail(initial: selection, close: { list.selection = nil }).id(selection.id)
+                    Group {
+                        if selected {
+                            detail
                         } else {
-                            RiverEmptyState(scene: .lookout, title: rows.isEmpty
+                            let empty = list.scheduled ? state.workspace.schedules.isEmpty : rows.isEmpty
+                            RiverEmptyState(scene: .lookout, title: empty
                                             ? p.text("未选择任务", "No task selected") : p.text("选择一个任务", "Select a task"))
                         }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .toolbar(.hidden, for: .navigationBar)
             } else {
-                taskRows
-                    .navigationTitle(p.text("任务", "Tasks"))
+                content
+                    .navigationTitle(Area.tasks.label(p))
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button(p.text("新建任务", "New task"), systemImage: "plus") { creating = true }
-                                .accessibilityIdentifier("skiff-new-task")
+                        ToolbarItem(placement: .principal) { tabs }
+                        ToolbarItem(placement: .topBarTrailing) { trailing }
+                    }
+                    .navigationDestination(isPresented: Binding(get: { selected }, set: { presented in
+                        if !presented {
+                            if list.scheduled { list.scheduleID = nil }
+                            else { list.selection = nil }
                         }
-                        ToolbarItem(placement: .topBarLeading) { filterMenu }
-                    }
-                    .navigationDestination(isPresented: Binding(get: { list.selection != nil }, set: { if !$0 { list.selection = nil } })) {
-                        if let selection = list.selection { TaskDetail(initial: selection) }
-                    }
+                    })) { detail }
             }
         }
+        .onChange(of: schedule?.id) { _, id in if id == nil { list.scheduleID = nil } }
         .sheet(isPresented: $creating) { NewTaskView() }
     }
 }

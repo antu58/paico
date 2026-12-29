@@ -804,12 +804,22 @@ struct SkiffSearchField: View {
     }
 }
 
-struct WorkspaceSearchField: View {
+struct WorkspaceSearchField<Trailing: View>: View {
     @EnvironmentObject private var p: Preferences
     let placeholder: String
     @Binding var query: String
     @FocusState.Binding var focused: Bool
-    var identifier = "skiff-search-input"
+    let identifier: String
+    let trailing: Trailing
+
+    init(placeholder: String, query: Binding<String>, focused: FocusState<Bool>.Binding,
+         identifier: String = "skiff-search-input", @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
+        self.placeholder = placeholder
+        _query = query
+        _focused = focused
+        self.identifier = identifier
+        self.trailing = trailing()
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -835,9 +845,10 @@ struct WorkspaceSearchField: View {
                 .accessibilityLabel(p.text("清除搜索", "Clear search"))
                 .accessibilityIdentifier("skiff-search-clear")
             }
+            trailing
         }
         .padding(.leading, 12)
-        .padding(.trailing, query.isEmpty ? 12 : 0)
+        .padding(.trailing, query.isEmpty && Trailing.self == EmptyView.self ? 12 : 0)
         .frame(height: 44)
         .background(SkiffTheme.input, in: RoundedRectangle(cornerRadius: 12))
         .overlay {
