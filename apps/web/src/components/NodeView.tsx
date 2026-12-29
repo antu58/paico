@@ -9,7 +9,7 @@ import { ManagedCLI, useAgentLogin } from "./ManagedCLI";
 import { useToast } from "./Toast";
 import { aliasValidationError, nodeDisplayName } from "../api/nodeNames";
 import { DialogActions, Popover } from "./overlays";
-import { createContext, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, Ellipsis } from "lucide-react";
 import {
   type Agent,
@@ -25,7 +25,7 @@ import { api } from "../api";
 import { authGeneration } from "../api/auth";
 import type { Mutate } from "./BotView";
 import { Field, Modal, Section, Toggle } from "./ui";
-import { deviceType, NodeActions } from "./NodeActions";
+import { DeviceActionsTarget, deviceType, NodeActions } from "./NodeActions";
 import { hostExtensions } from "#host-mode";
 import { DeviceSecretsSection } from "./DeviceSecretsSection";
 import { DeviceToolsSection } from "./DeviceToolsSection";
@@ -36,8 +36,6 @@ import { useClientUpdate } from "./ClientUpdate";
 import { ResetCardsDialog } from "./ResetCardsDialog";
 import { DeviceNotice, useDeviceConnection, AgentSummary, canManageDevice, DeviceExtension, DeviceSummary, deviceAvailability, hostDeviceName,
   useDeviceDisplay, useHostBaseline, useHostValue, useWorkspaceNode, type Device } from "./HostDevices";
-
-export const DeviceActionsTarget = createContext<HTMLDivElement | null>(null);
 
 export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"device"|"pending"|"interrupted">) {
   const {state,lang,mobile,openList,notificationEntry} = props;

@@ -82,12 +82,14 @@ export function createPageServer({ webRoot, packaged, gateway, proxyFor }: PageS
           },
           (response) => {
             res.writeHead(response.statusCode || 502, response.headers);
+            // A truncated gateway stream has no end event for pipe to relay.
+            response.on("error", () => res.destroy());
             response.pipe(res);
           },
         );
         upstream.on("error", () => {
-          if (!res.headersSent) res.writeHead(502);
-          res.end();
+          if (res.headersSent) res.destroy();
+          else res.writeHead(502).end();
         });
         // Closing a renderer SSE request must close its upstream connection.
         res.on("close", () => upstream.destroy());

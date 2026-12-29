@@ -2,14 +2,19 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/gorilla/websocket"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -273,6 +278,41 @@ func TestSeatTransfer(t *testing.T) {
 	a.transferMu.Unlock()
 	if _, v = seatCall(a, "new", "/api/v1/seats", ""); v.Status != "active" {
 		t.Fatal(v)
+	}
+}
+
+func TestStreamProxyAbort(t *testing.T) {
+	const ready = "event: ready\ndata: {}\n\n"
+	abort := make(chan struct{})
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, ready)
+		http.NewResponseController(w).Flush()
+		select {
+		case <-abort:
+			panic(http.ErrAbortHandler)
+		case <-r.Context().Done():
+		}
+	}))
+	defer up.Close()
+	target, err := url.Parse(up.URL)
+	must(err)
+	// Same proxy and recovery boundary as /notifications/stream with seats enabled.
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var logs bytes.Buffer
+	core := httptest.NewUnstartedServer(recoverHTTP(proxy))
+	core.Config.ErrorLog = log.New(&logs, "", 0)
+	core.Start()
+	defer core.Close()
+	core.Client().Timeout = 3 * time.Second
+	res, err := core.Client().Get(core.URL + "/notifications/stream")
+	must(err)
+	close(abort)
+	body, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	core.Close()
+	if res.StatusCode != 200 || string(body) != ready || err == nil || strings.Contains(logs.String(), "superfluous") {
+		t.Fatalf("aborted stream: status=%d body=%q err=%v log=%q", res.StatusCode, body, err, logs.String())
 	}
 }
 

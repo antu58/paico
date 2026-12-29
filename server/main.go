@@ -196,6 +196,11 @@ func recoverHTTP(next http.Handler) http.Handler {
 		w.Header().Set("Content-Language", region.Negotiate(r.Header.Values("Accept-Language"), ""))
 		defer func() {
 			if v := recover(); v != nil {
+				// ReverseProxy already sent the headers. Let net/http abort
+				// the partial stream without appending a second response.
+				if v == http.ErrAbortHandler {
+					panic(v)
+				}
 				switch e := v.(type) {
 				case devicePaused:
 					message := e.message(w.Header().Get("Content-Language"))

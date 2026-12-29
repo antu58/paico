@@ -270,6 +270,8 @@ func (s Service) stream(w http.ResponseWriter, r *http.Request) {
 	controller := http.NewResponseController(w)
 	send := func(frame string) bool {
 		_ = controller.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		// Bound a stalled write, not the idle interval between heartbeats.
+		defer controller.SetWriteDeadline(time.Time{})
 		if _, err := fmt.Fprint(w, frame); err != nil {
 			return false
 		}

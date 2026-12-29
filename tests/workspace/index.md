@@ -30,6 +30,8 @@
 | 事件契约离线校验 | `python3 tests/run.py tests/workspace/e2e/verify.py --event-contract`（内部调用 `tests/workspace/api/check_contract.py`） | 离线检查事件主题、消费契约与字段定义 |
 | 工作台全链路 E2E | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/workspace/e2e/verify.py`（批量套件见 `tests/workspace/e2e/verify_all.py`） | 首派欢迎、27 头像、永久编号任务、隔离设备派工与删除保护 |
 | 业务事实事件平台 | `python3 tests/workspace/e2e/verify_events.py --race`（编排见 `tests/workspace/e2e/test-compose.yml`） | 独立 Docker 栈验证 JetStream 幂等投递与重连 |
+| 桌面通知转发 | `npm --prefix apps/desktop run build && node --test apps/desktop/test/page-server.test.cjs` | ready 后网关断流立即通知页面 |
+| 通知流与代理 | `go test -race -count=1 ./server ./server/notification -run '^Test(StreamProxyAbort\|SSEIdleWriteDeadline\|SSEIsolationHeartbeatAndDisconnect\|ChatStreamOptInAndSlowClients)$'` | 空闲期、异常结束、账号隔离与慢订阅者。聚焦与恢复跑 `npm --prefix apps/web test -- App.test.tsx -t "foreground workspace recovery"` |
 | 实时通知与推送 API | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/workspace/api/verify_notifications.py`、`tests/workspace/api/verify_browser_presence.py`、`tests/workspace/api/verify_push.py` | 校验 SSE 推送、60 秒真人活跃静默租约与设备注册 |
 | 通知浏览器实测 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/workspace/ui/verify_notifications_browser.py` | 真实浏览器验证多标签在屏状态与通知到达 |
 | 品牌与图标资源 | `node packages/flat-avatars/verify-assets.mjs`、`python3 tests/run.py tests/workspace/ui/verify-icon-pack.py "$ICON_PACK"`、`tests/workspace/ui/brand-browser.audit.cjs`、`tests/workspace/ui/desktop-app-icon-browser.audit.cjs` | 核对 27 款立体水母头像和 5 款历史成片、三只水母彩稿、单色轮廓及桌面 Dock/菜单栏 |

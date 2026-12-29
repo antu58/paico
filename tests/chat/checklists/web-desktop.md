@@ -4,6 +4,8 @@
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
+- [自动] #1040 `BotView.test.tsx`、`chatStreams.test.ts` 与 `reply.audit.cjs` 的 `long-stream` 定点追加大表格和连续列表。增量不反复解析长块，贴底时显示最新内容，上翻后不夺回滚动。结束后恢复完整 Markdown，检查表格展开和列表末行。构建不得混用同一模块的静态与动态导入，复验 `message-resource.audit.cjs chrome light files/batch` 的 ZIP 内容与失败项。
+- [实拍复核] #1040 Chrome 浅色和 Electron 深色各看一次 `long-stream` 的生成中与结束画面，检查光标、换行、表格操作和输入框边界。
 - [实拍复核] 合流后用 `SKIFF_QA_CASE=chrome-1210-light-zh python3 tests/run.py tests/chat/ui/topics.audit.cjs` 和 `chrome-393-dark-zh`，在同一会话放入超长本人消息、方案 C 回复、单行工具步骤、设备卡、待拆任务和截图。展开全文并返回、收放步骤、确认拆题，核对上缘渐隐、三态头像、附件与唯一回执。另用隔离身份并排检查邀请码墙和已授权的运营台，商业版核订单台账。任何串号、越界、页面异常或控制台错误均失败。
 - [自动] #1029 `BotView.test.tsx -t 'user message lines'` 校验共用 Markdown 缓存时本人消息保留空行和缩进，派派的段落与流式标记独立。
 - [实拍复核] #1029 [长消息入口](../index.md) 的 `reader` 在 Chrome 与 Electron 深浅色各点测一个窗口，另选 `chrome dark 320 en reader` 核大字。改变气泡可用宽度后重新判断，检查渐隐与热区。选取阅读文字，核隔离剪贴板与成功提示。Esc、关闭和遮罩均恢复入口焦点与阅读位置，嵌套表格先关最上层。

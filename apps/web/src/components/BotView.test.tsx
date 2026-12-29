@@ -60,6 +60,38 @@ it("reuses completed reply Markdown before a list without splitting open blocks 
   } finally { act(()=>root.unmount()); }
 });
 
+it.each(["table","list"])("bounds parsing as a long %s grows and restores all Markdown on close",async kind=>{
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
+  vi.stubGlobal("ResizeObserver",class {observe(){} disconnect(){}});
+  const host=document.createElement("div"),root=createRoot(host),parsed:number[]=[];
+  const cache:Plugin=()=> (_tree,file)=>{parsed.push(String(file).length);};
+  const draw=(content:string,streaming=true)=>act(async()=>root.render(<Markdown reply {...{content,streaming,cache}}/>));
+  const row=(i:number)=>kind==="table" ? "| **Review** <5% | Q"+i+" |" : "1. **Review** Q"+i;
+  const content="- [Source](https://example.org/)\n\n## Checks\n"+(kind==="table"?"| Task | ID |\n| --- | --- |\n":"")+
+    Array.from({length:240},(_,i)=>row(i)).join("\n");
+  try {
+    await draw(content);
+    parsed.length=0;
+    const tail=content+"\n"+row(240);
+    await draw(tail.slice(0,-2));
+    await draw(tail);
+    expect(parsed.reduce((a,b)=>a+b,0)).toBeLessThan(content.length/2);
+    expect(host.textContent).toContain("Q240");
+    expect(host.querySelectorAll(".stream-cursor")).toHaveLength(1);
+    expect(host.querySelector("a")?.href).toBe("https://example.org/");
+    if(kind==="list") {
+      const last=host.querySelectorAll("ol");
+      expect(last[last.length-1].start+last[last.length-1].children.length-1).toBe(241);
+    }
+    expect(host.querySelector(".table-tools")).toBeNull();
+    await draw(tail,false);
+    if(kind==="table") await act(async()=>host.querySelector<HTMLButtonElement>(".table-expand")!.click());
+    expect(host.querySelectorAll(kind==="table"?"tbody tr":"ol li")).toHaveLength(241);
+    expect(host.querySelectorAll("strong")).toHaveLength(241);
+    expect(host.querySelector(".stream-cursor")).toBeNull();
+  } finally { act(()=>root.unmount()); }
+});
+
 it("keeps reply Markdown code and cursor in place while copying only the literal source",async()=>{
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   const writeText=vi.fn(async()=>{});

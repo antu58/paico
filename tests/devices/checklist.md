@@ -1,5 +1,7 @@
 # 设备节点、托管智能体、原生执行与本机密钥 · 共通清单
 
+- [自动] #1040 macOS `TestMacWritableVolumes` 回放只读系统快照和可写数据卷、普通可写外置盘、只读安装镜像与可写磁盘镜像。只报一块系统盘，真实外置盘即使同名或空间耗尽也保留，不上传设备路径。
+- [自动] #1040 `NodeView.test.tsx` 和 `HostDevices.test.tsx` 核对设备操作入口。商业组合复核详情操作可见、主包不提前引入整个设备页。
 - [自动] `managed-web.test.mjs` 读 GitHub Issue 只取原帖。作者名与公开主页一致才返回，缺失或不一致仍返回正文和发布日期，评论不参与。首次断连可恢复，连续断连只试两次。代理隧道拒绝归为网络失败，和 HTTP 拒绝、跳转、元数据错误一样不重试。
 - [自动] `apps/desktop/test/mac-signing.test.cjs` 拒绝非法架构和缺失签名或公证配置。分别传入 arm64、x64 的 `PAICO_TEST_MAC_APP` 与 `PAICO_TEST_MAC_ZIP`，核对应用签名、架构和压缩包内无 AppleDouble 文件。
 - [人工必核] 正式分发前按[桌面说明](../../apps/desktop/README.md)核对两架构公证票据、DMG 拖拽安装和目标机器启动。交叉编译不能替代真机启动。
