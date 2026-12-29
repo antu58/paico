@@ -482,7 +482,13 @@ func (a *App) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (a *App) requireAdminUser(w http.ResponseWriter, r *http.Request) (User, bool) {
-	user, token, ok := a.requireAdminUserBase(w, r)
+	return a.requireOperator(w, r, false)
+}
+func (a *App) requireSalesOrAdmin(w http.ResponseWriter, r *http.Request) (User, bool) {
+	return a.requireOperator(w, r, true)
+}
+func (a *App) requireOperator(w http.ResponseWriter, r *http.Request, sales bool) (User, bool) {
+	user, token, ok := a.requireOperatorBase(w, r, sales)
 	if !ok {
 		return User{}, false
 	}
@@ -493,15 +499,36 @@ func (a *App) requireAdminUser(w http.ResponseWriter, r *http.Request) (User, bo
 }
 
 func (a *App) requireAdminUserBase(w http.ResponseWriter, r *http.Request) (User, AccessToken, bool) {
+	return a.requireOperatorBase(w, r, false)
+}
+func (a *App) requireOperatorBase(w http.ResponseWriter, r *http.Request, sales bool) (User, AccessToken, bool) {
 	if !a.allowRateLimit(w, "admin:ip:"+rateLimitPart(a.requestIP(r)), a.config.AdminRateLimit) {
 		return User{}, AccessToken{}, false
 	}
 	user, token, err := a.authenticatedUser(r)
-	if err != nil || !user.IsAdmin {
+	scope := adminScopeForRequest(r)
+	if err == nil && !user.IsAdmin {
+		roles, lookupErr := a.operationsRoles(user, token)
+		if lookupErr != nil {
+			w.WriteHeader(503)
+			return User{}, AccessToken{}, false
+		}
+		if len(roles) == 0 {
+			err = errInactiveAdmin
+		} else if !sales || !slices.Contains(roles, "sales") {
+			w.WriteHeader(403)
+			return User{}, AccessToken{}, false
+		}
+		scope = scopeAccountRead
+		if r.Method != http.MethodGet {
+			scope = scopeAccountWrite
+		}
+	}
+	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "admin authorization required"})
 		return User{}, AccessToken{}, false
 	}
-	if err := a.accountFrontendAccessAllowed(token, adminScopeForRequest(r)); err != nil {
+	if err := a.accountFrontendAccessAllowed(token, scope); err != nil {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return User{}, AccessToken{}, false
 	}

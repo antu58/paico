@@ -15,6 +15,7 @@ const (
 )
 
 type userResponse struct {
+	Roles         []string  `json:"paico_roles,omitempty"`
 	ID            string    `json:"id"`
 	Subject       string    `json:"sub"`
 	Name          string    `json:"name"`
@@ -49,11 +50,18 @@ type externalIdentityResponse struct {
 }
 
 func (a *App) handleGetMe(w http.ResponseWriter, r *http.Request) {
-	user, _, ok := a.requireUserAccess(w, r, scopeAccountRead)
+	user, token, ok := a.requireUserAccess(w, r, scopeAccountRead)
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, userToResponse(user))
+	out := userToResponse(user)
+	var err error
+	out.Roles, err = a.operationsRoles(user, token)
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (a *App) handleUpdateMe(w http.ResponseWriter, r *http.Request) {

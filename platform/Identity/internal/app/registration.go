@@ -79,7 +79,7 @@ func (a *App) handleUpdateRegistrationPolicy(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_registration_policy"})
 		return
 	}
-	tx := a.beginRegistrationChange(w, r, admin.ID)
+	tx := a.beginRegistrationChange(w, r, admin)
 	if tx == nil {
 		return
 	}
@@ -102,10 +102,19 @@ func (a *App) handleUpdateRegistrationPolicy(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, after)
 }
 
-func (a *App) beginRegistrationChange(w http.ResponseWriter, r *http.Request, actorID string) *sql.Tx {
+func (a *App) beginRegistrationChange(w http.ResponseWriter, r *http.Request, actor User) *sql.Tx {
 	tx, err := a.store.db.BeginTx(r.Context(), nil)
 	if err == nil {
-		err = guardAdminChange(tx, actorID, User{}, false)
+		if actor.IsAdmin {
+			err = guardAdminChange(tx, actor.ID, User{}, false)
+		} else {
+			// Hold the grant and active account through invite creation/revocation.
+			var role string
+			err = tx.QueryRow(`SELECT role FROM user_app_roles JOIN users ON id=user_id WHERE id=$1 AND NOT disabled AND app='paico' AND role='sales' FOR SHARE`, actor.ID).Scan(&role)
+			if errors.Is(err, sql.ErrNoRows) {
+				err = errInactiveAdmin
+			}
+		}
 		if err == nil {
 			return tx
 		}

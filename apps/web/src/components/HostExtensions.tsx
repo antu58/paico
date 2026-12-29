@@ -31,6 +31,7 @@ type Context = {lang: Lang} & (
 type Entry="host.acquire"|"node.list.banner";
 type EntryProps={slot:Entry;lang:Lang;onHostAcquired:(nodeId:string)=>void};
 export type OperationsPanel = {
+  role?: "model" | "sales";
   id: string;
   label: Record<Lang, string>;
   icon: LucideIcon;
@@ -55,10 +56,10 @@ export type HostExtensions = {
 };
 
 const idle = () => () => {};
-export function useOperationsExtensions(extensions: HostExtensions | undefined, administrator: boolean) {
+export function useOperationsExtensions(extensions: HostExtensions | undefined, authorized: boolean) {
   const sync = extensions?.sync;
   const state = useSyncExternalStore(sync?.observe ?? idle, () => sync?.confirmed);
-  if (administrator && !desktop && state?.onboarding.extensions.operations_panels === true) return extensions?.registered;
+  if (authorized && !desktop && state?.onboarding.extensions.operations_panels === true) return extensions?.registered;
 }
 
 // The build entry supplies component references. The network can only grant

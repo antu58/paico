@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -13,6 +14,7 @@ func (a *App) InternalRoutes() http.Handler {
 	mux := http.NewServeMux()
 	// Go's GET pattern also accepts HEAD.
 	mux.HandleFunc("GET /internal/admin-session", a.handleAdminSession)
+	mux.HandleFunc("GET /internal/app-session/paico/{purpose}", a.handleAdminSession)
 	mux.HandleFunc("POST /internal/sessions/revoke", a.handleTrustedSessionRevocation)
 	return mux
 }
@@ -38,12 +40,24 @@ func (a *App) handleAdminSession(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		user, err = a.store.lookupUser(session.UserID)
 	}
+	allowed := user.IsAdmin
+	if purpose := r.PathValue("purpose"); purpose != "" {
+		if purpose != "operations" && purpose != "releases" {
+			w.WriteHeader(404)
+			return
+		}
+		if err == nil && !allowed && !user.Disabled {
+			var roles []string
+			roles, err = appRoles(a.store.db, user.ID)
+			allowed = purpose == "operations" && len(roles) > 0 || slices.Contains(roles, "release")
+		}
+	}
 	switch {
 	case errors.Is(err, ErrNotFound), errors.Is(err, ErrExpired), errors.Is(err, sql.ErrNoRows):
 		w.WriteHeader(http.StatusUnauthorized)
 	case err != nil:
 		w.WriteHeader(http.StatusServiceUnavailable)
-	case !user.IsAdmin || user.Disabled:
+	case !allowed || user.Disabled:
 		w.WriteHeader(http.StatusForbidden)
 	default:
 		w.WriteHeader(http.StatusNoContent)

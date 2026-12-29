@@ -525,6 +525,14 @@ func (a *App) handleUserInfo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	claims := userInfoClaims(user, accessToken.Scope, accessToken.Claims.UserInfo)
+	roles, err := a.operationsRoles(user, accessToken)
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	if len(roles) > 0 {
+		claims["paico_roles"] = roles
+	}
 	if err := validateOIDCClaimSetAgainstValues("userinfo", accessToken.Claims.UserInfo, claims); err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_request", err.Error())
 		return

@@ -95,6 +95,21 @@ it("offers no action for disabled users and no admin access for members", async 
   expect(JSON.parse(request.body)).toEqual({name: "CLI", expires_in_days: 90, admin_enabled: false});
 });
 
+it("reads, combines and clears application roles without granting administrator", async () => {
+  for (const roles of [["release","model","sales"],[]]) {
+    fetcher.mockResolvedValueOnce(Response.json({roles:roles.length ? [] : ["release","model","sales"]}));
+    await more(2);
+    await act(async () => items().find(b=>/运维权限|Operations roles/.test(b.textContent!))!.click());
+    const boxes = document.querySelectorAll<HTMLInputElement>('dialog input[type="checkbox"]');
+    expect(boxes).toHaveLength(3);
+    for (const box of boxes) act(() => box.click());
+    fetcher.mockResolvedValueOnce(Response.json({roles}));
+    await submit();
+    const [target,init] = fetcher.mock.calls.at(-1)!;
+    expect([target.pathname,init.method,JSON.parse(init.body)]).toEqual(["/admin/users/member/roles","PUT",{roles}]);
+  }
+});
+
 it("lists masked metadata and removes a token only after confirmation", async () => {
   await tokens(1);
   const row = document.querySelector("article")!.textContent;

@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-28",
-  "commit": "d8ecab0439ac",
+  "date": "2026-12-29",
+  "commit": "f089af28013c",
   "modules": [
     "Identity",
     "gateway",
@@ -9,9 +9,9 @@
     "push-platform"
   ],
   "exporter": 2,
-  "file_count": 261,
-  "sha256": "9425d0204d68a6e77df8181ae16bb9009a1769ae7f677d373da88b62ecf6109f",
-  "source_sha256": "b34b4cc3e66916e8b9e6563fcd511b17cc458466f3011ebf512fcf3eddce8336",
+  "file_count": 265,
+  "sha256": "f4d011e8d5aae3390ae881fbf3daa19cf95ac14c2dbac895685918e68dfec746",
+  "source_sha256": "04f8d246689c288f2d9c14742b2b461951ed8253ae08eeba087219833029d7f5",
   "adjustments": {
     "file-platform/cmd/file-service/main.go": [
       "100644",

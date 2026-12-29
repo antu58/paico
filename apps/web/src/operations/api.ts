@@ -10,7 +10,9 @@ const pendingKey = "paico.operations.pending";
 export type VerificationReceipt = {identifier?: string};
 type Reauthenticate = (receipt: VerificationReceipt) => Promise<void>;
 
+export type OperationsRole = "sales" | "model" | "release";
 export interface Profile {
+  paico_roles?: OperationsRole[];
   id: string; sub?: string; name: string; email?: string; phone?: string; is_admin: boolean; disabled: boolean;
 }
 export interface PanelProps {
@@ -55,7 +57,7 @@ export async function authorizeOperations(reauthenticate: Reauthenticate, deny?:
   if (!token) throw new AccountError(t("无法完成登录，请重试", "Sign-in failed. Please retry."));
   const client = new AccountClient(token, reauthenticate, deny);
   const profile = await client.request<Profile>("/identity-api/api/me");
-  if (profile.is_admin !== true || profile.disabled) throw new AccountError("Not found", 403);
+  if (profile.disabled || (profile.is_admin !== true && !profile.paico_roles?.some(role => ["release","model","sales"].includes(role)))) throw new AccountError("Not found", 403);
   return {client, profile};
 }
 

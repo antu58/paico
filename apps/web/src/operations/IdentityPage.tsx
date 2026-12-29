@@ -1,6 +1,6 @@
 import {useOperationsExtensions, type HostExtensions, type OperationsPanel} from "../components/HostExtensions";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bell, Puzzle, Ticket, Users, Sun, Moon } from "lucide-react";
+import { Bell, Puzzle, Ticket, Users, Sun, Moon, Package } from "lucide-react";
 import { AppIcon } from "../components/AppIcon";
 import { ToastProvider, useToast } from "../components/Toast";
 import { Modal } from "../components/overlays";
@@ -99,17 +99,23 @@ function IdentityContent({extensions, authorize, languagePreference}: IdentityPr
   const [, setTheme, theme] = useThemePreference();
   const [hash, setHash] = useState(location.hash);
   const [session, setSession] = useState<Awaited<ReturnType<typeof authorizeOperations>>>();
-  const slots = useOperationsExtensions(extensions, session?.profile.is_admin === true);
+  const admin = session?.profile.is_admin === true;
+  const roles = session?.profile.paico_roles ?? [];
+  const slots = useOperationsExtensions(extensions, admin || roles.length > 0);
+  const pages = admin ? builtins : slots && roles.includes("sales")
+    ? [{...builtins[1], label:t("邀请码发放","Invite codes")}] : [];
   const extra: OperationsPanel[] = [];
   const ids = new Set(builtins.map(p => p.id));
   for (const page of slots?.["operations.panels"] ?? []) {
+    if (!admin && (!page.role || !roles.includes(page.role))) continue;
     if (!/^[a-z][a-z0-9-]*$/.test(page.id) || ids.has(page.id)) continue;
     ids.add(page.id);
     extra.push(page);
   }
-  const extension = extra.find(p => hash === `#${p.id}`);
-  const builtin = builtins.find(p => hash === `#${p.id}`) ?? builtins[0];
-  const panel = extension ?? builtin;
+  const navigation = admin ? [...pages,...extra] : [...extra,...pages];
+  const panel = navigation.find(p => hash === `#${p.id}`) ?? navigation[0];
+  const extension = extra.find(p => p === panel);
+  const builtin = pages.find(p => p === panel);
   const [notFound, setNotFound] = useState(false);
   const [pending, setPending] = useState<Verification>();
   const started = useRef(false);
@@ -140,18 +146,19 @@ function IdentityContent({extensions, authorize, languagePreference}: IdentityPr
     return () => window.removeEventListener("hashchange", change);
   }, []);
   useEffect(() => {
-    if (session && hash && hash !== `#${panel.id}`) {
+    if (session && panel && hash && hash !== `#${panel.id}`) {
       history.replaceState(null, "", `#${panel.id}`);
       setHash(location.hash);
     }
     if (session) document.querySelector(".ops-shell nav [aria-current]")?.scrollIntoView({block: "nearest", inline: "nearest"});
   }, [hash, panel, session]);
-  if (notFound) return <main className="ops-center">404 · {t("页面不存在", "Page not found")}</main>;
+  if (notFound || (session && !panel)) return <main className="ops-center">404 · {t("页面不存在", "Page not found")}</main>;
   if (!session) return null;
   const themeLabel = theme === "dark" ? t("切换到浅色模式", "Switch to light mode") : t("切换到深色模式", "Switch to dark mode");
   return <div className="ops-shell">
     <aside><div className="ops-brand"><AppIcon theme={theme} />{t("派派协作", "PaiCo")}<span>{t("运维台", "Operations")}</span></div>
-      <nav>{[...builtins, ...extra].map(({id, label, icon: Icon}) => <a key={id} href={`#${id}`} aria-current={panel.id === id ? "page" : undefined}><Icon />{typeof label === "string" ? label : label[lang]}</a>)}
+      <nav>{navigation.map(({id, label, icon: Icon}) => <a key={id} href={`#${id}`} aria-current={panel.id === id ? "page" : undefined}><Icon />{typeof label === "string" ? label : label[lang]}</a>)}
+        {!admin && roles.includes("release") && <a href="/operations/releases"><Package />{t("应用发布","Releases")}</a>}
       </nav>
       <button className="icon-button ops-theme" title={themeLabel} aria-label={themeLabel} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
         {theme === "dark" ? <Sun /> : <Moon />}
@@ -159,7 +166,7 @@ function IdentityContent({extensions, authorize, languagePreference}: IdentityPr
     </aside>
     <main key={panel.id} id={panel.id} className={extension && "ops-extension"}>
       {extension ? <extension.Panel lang={lang} />
-        : <builtin.Panel {...session} notify={notify} onError={onError}
+        : builtin && <builtin.Panel {...session} invitesOnly={!admin} notify={notify} onError={onError}
             rowActions={slots?.["operations.userRowActions"]} />}
     </main>
     {pending && <Verify client={session.client} pending={pending} close={() => setPending(undefined)} />}

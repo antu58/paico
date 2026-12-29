@@ -41,6 +41,31 @@ it.each(["login_required", "access_denied", "ordinary", "disabled", "403"])("sho
   }
 });
 
+it.each(["model","sales"])("restricts %s navigation, hash and requests", async role => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({matches:false,addEventListener:vi.fn(),removeEventListener:vi.fn()}));
+  vi.stubGlobal("ResizeObserver", class { observe(){} disconnect(){} });
+  const fetcher=vi.fn().mockResolvedValueOnce(Response.json({access_token:"fixture"}))
+    .mockResolvedValueOnce(Response.json({is_admin:false,paico_roles:[role]}))
+    .mockResolvedValueOnce(Response.json({invite_codes:[],total:0}));
+  vi.stubGlobal("fetch",fetcher);
+  history.replaceState(null,"","/operations/?code=fixture&state=state");
+  sessionStorage.setItem("paico.operations.pending",JSON.stringify({state:"state",verifier:"fixture",created:Date.now(),panel:"#users-panel"}));
+  const sample=(await import("../../../../packages/protocol/testdata/host-v1/http.json")).default.managed.body;
+  const sync=new HostSync();
+  sync.connection(true);
+  const batch=sync.begin();
+  batch.publish(batch.decode({...sample,onboarding:{...sample.onboarding,extensions:{operations_panels:true}}},false));
+  const page={id:"health",label:{zh:"健康",en:"Health"},icon:Box,Panel:()=>null};
+  const container=document.createElement("div"), root=createRoot(container);
+  try {
+    await act(async()=>root.render(<IdentityPage extensions={{sync,registered:{"operations.panels":[page,{...page,id:"providers",role:"model"}]}}}/>));
+    expect([...container.querySelectorAll("nav a")].map(a=>a.getAttribute("href"))).toEqual([role==="model"?"#providers":"#registration-panel"]);
+    expect(container.querySelector(".ops-policy")).toBeNull();
+    expect(fetcher.mock.calls.slice(2).map(([u])=>u.pathname)).toEqual(role==="model"?[]:["/admin/invite-codes"]);
+  } finally { await act(async()=>root.unmount()); }
+});
+
 it("keeps the public menu and gates only row extensions by grant and Identity subject", async () => {
   vi.stubGlobal("ResizeObserver",class { observe() {} disconnect() {} });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

@@ -19,9 +19,9 @@ const changeTitle = (kind: Change["kind"]) => ({
   disable: t("禁用账号", "Disable account"),
 })[kind];
 
-function More({user, busy, lock, actions, select, change, tokens, enable}: {
+function More({user, busy, lock, actions, select, change, tokens, enable, roles}: {
   user: Profile; busy: boolean; lock?: string; actions?: readonly UserRowAction[];
-  select: (selection: Selection) => void; change: (target: Change) => void; tokens: () => void; enable: () => void;
+  select: (selection: Selection) => void; change: (target: Change) => void; roles: () => void; tokens: () => void; enable: () => void;
 }) {
   const anchor = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -57,6 +57,7 @@ function More({user, busy, lock, actions, select, change, tokens, enable}: {
         {actions?.map(a => <button role="menuitem" key={a.id} onClick={() => choose(() => select({action:a.id, user, opener:anchor.current!, scroll:anchor.current!.closest('main')?.scrollTop ?? 0}))}>{a.label[lang]}</button>)}
         <hr />
         {!user.disabled && <button role="menuitem" onClick={() => choose(tokens)}>{t("访问令牌", "Tokens")}</button>}
+        {!user.disabled && !user.is_admin && <button role="menuitem" onClick={() => choose(roles)}>{t("运维权限","Operations roles")}</button>}
         <button role="menuitem" disabled={!!lock} title={lock} className={user.disabled ? undefined : "danger"}
           onClick={() => choose(user.disabled ? enable : () => change({user, kind:"disable"}))}>
           {user.disabled ? t("启用账号", "Enable account") : changeTitle("disable")}
@@ -93,11 +94,12 @@ export function UsersPanel({client, profile, onError, notify, rowActions}: Panel
     }
   }, [selection, action, closeAction]);
   const [target, setTarget] = useState<Change>();
+  const [roleUser, setRoleUser] = useState<Profile>();
   const [tokenUser, setTokenUser] = useState<Profile>();
   const [offset, setOffset] = useState(0);
   usePanelRead<typeof page>(client, `${path}?limit=${limit}&offset=${offset}`, data => {
     setPage(data); setLoading(false);
-  }, error => { setLoading(false); onError(error); }, writing, Boolean(create || selection || target || tokenUser));
+  }, error => { setLoading(false); onError(error); }, writing, Boolean(create || selection || target || tokenUser || roleUser));
   async function save(id: string, data: object) {
     if (busy) return;
     setWriting(true);
@@ -137,7 +139,7 @@ export function UsersPanel({client, profile, onError, notify, rowActions}: Panel
         <td data-label={headers[3]}><Status active={!user.disabled}>{user.disabled ? t("已禁用", "Disabled") : t("正常", "Active")}</Status></td>
         <td data-label={headers[4]} className="action-cell">
           <More key={user.sub} user={user} busy={busy && !target} lock={lock} actions={user.sub?.trim() ? rowActions : undefined}
-            select={select} change={setTarget} tokens={() => setTokenUser(user)} enable={() => void save(user.id, {disabled:false})} />
+            select={select} change={setTarget} roles={() => setRoleUser(user)} tokens={() => setTokenUser(user)} enable={() => void save(user.id, {disabled:false})} />
         </td>
       </tr>;
     })}</ResponsiveTable> : <EmptyList loading={busy} text={term ? t("本页没有匹配的用户", "No matches on this page") : t("暂无用户", "No users")} />}
@@ -159,6 +161,7 @@ export function UsersPanel({client, profile, onError, notify, rowActions}: Panel
       <Field label={t("姓名", "Name")}><input required name="name" autoFocus pattern=".*\S.*" /></Field>
       <Field label={t("邮箱", "Email")}><input required type="email" name="email" /></Field>
     </Modal>}
+    {roleUser && <UserRoles user={roleUser} client={client} notify={notify} onError={onError} close={() => setRoleUser(undefined)} />}
     {tokenUser && <UserTokens user={tokenUser} client={client} notify={notify} onError={onError} close={() => setTokenUser(undefined)} />}
     {target && <ConfirmDialog open busy={busy} title={changeTitle(target.kind)} confirmLabel={changeTitle(target.kind)}
       danger={target.kind !== "grant"}
@@ -168,6 +171,31 @@ export function UsersPanel({client, profile, onError, notify, rowActions}: Panel
       onCancel={() => setTarget(undefined)}
       onConfirm={() => void save(target.user.id, target.kind === "disable" ? {disabled:true} : {is_admin:target.kind === "grant"})} />}
   </>;
+}
+
+function UserRoles({user,client,notify,onError,close}: PanelProps & {user:Profile; close:()=>void}) {
+  const url = `${resourcePath(path,user.id)}/roles`;
+  const [roles,setRoles] = useState<string[]>();
+  const [saving,setSaving] = useState(false);
+  useEffect(() => recoverRead(signal => client.request<{roles:string[]}>(url,{signal}),
+    data => setRoles(data.roles), onError), [client,url,onError]);
+  async function save(data: FormData) {
+    if (!roles || saving) return;
+    setSaving(true);
+    try {
+      await client.request(url,{method:"PUT",body:JSON.stringify({roles:data.getAll("role")})});
+      notify(t("运维权限已更新","Operations roles updated"));
+      close();
+    } catch (error) { onError(error); setSaving(false); }
+  }
+  return <Modal className="ops-modal" closeLabel={t("关闭","Close")} close={close} dismissible={!saving}
+    title={t("运维权限","Operations roles") + " · " + user.name}
+    onSubmit={event => {event.preventDefault(); void save(new FormData(event.currentTarget));}}
+    footer={<Button type="submit" appearance="primary" disabled={!roles || saving}>{saving ? t("保存中…","Saving…") : t("保存","Save")}</Button>}>
+    {roles ? [["release",t("发布权限","Releases")],["model",t("模型管理","Model management")],["sales",t("销售管理","Sales management")]].map(([role,label]) =>
+      <label key={role} className="check-row"><input type="checkbox" name="role" value={role} defaultChecked={roles.includes(role)} disabled={saving} />{label}</label>)
+      : <p role="status">{t("加载中…","Loading…")}</p>}
+  </Modal>;
 }
 
 function UserTokens({user, client, notify, onError, close}: PanelProps & {user: Profile; close: () => void}) {
