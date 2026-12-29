@@ -109,9 +109,9 @@ export function AllSessions({
   function preview(session: Session) {
     const text = draftPreviews?.get(session.session_id);
     if (text) return <small><DraftPreview text={text} lang={lang}/></small>;
-    if (session.source_bot_id) return <SessionSource sourceId={session.source_bot_id} bots={bots} lang={lang}/>;
+    if (session.source_bot_id) return <SessionSource sourceId={session.source_bot_id} bots={bots} lang={lang} showTitle/>;
     const summary = session.last_message_preview?.trim();
-    return summary && summary !== sessionDisplayTitle(session,lang).trim() ? <small>{summary}</small> : null;
+    return summary && summary !== sessionDisplayTitle(session,lang).trim() ? <small title={summary}>{summary}</small> : null;
   }
   async function remove(session: Session, confirmed = false) {
     const hasLocalDraft = draftPreviews?.has(session.session_id) || draftSessionIds.includes(session.session_id);
@@ -132,8 +132,9 @@ export function AllSessions({
   return (
     <>
       <div className="all-sessions">
-        {sessions.map((s) => (
-          <div className="all-session-entry" key={s.session_id}>
+        {sessions.map((s) => {
+          const title = sessionDisplayTitle(s,lang);
+          return <div className="all-session-entry" key={s.session_id}>
             <div className={"all-session-row" + (s.session_id === selected ? " selected" : "")}>
               <button
                 type="button"
@@ -143,22 +144,25 @@ export function AllSessions({
                 onClick={() => select(s.session_id)}
                 ref={s.session_id === selected ? current : undefined}
                 aria-current={s.session_id === selected || undefined}
-                aria-label={`${lang === "zh" ? "打开话题" : "Open topic"} ${sessionDisplayTitle(s,lang)}`}
+                aria-label={`${zh ? "打开话题" : "Open topic"} ${title}`}
+                aria-describedby={`history-meta-${s.session_id}`}
               >
                 <SessionStatusRing session={s} lang={lang} />
                 <span className="all-session-text">
                   <span className="history-title">
-                    <strong>{sessionDisplayTitle(s,lang)}</strong>
+                    <strong title={title}>{title}</strong>
                     <SessionChannel session={s} lang={lang}/>
+                  </span>
+                  <span className="history-meta" id={`history-meta-${s.session_id}`}>
+                    {preview(s)}
                     <CompactTime value={s.last_message_at} lang={lang}/>
                   </span>
-                  {preview(s)}
                 </span>
               </button>
               <button
                 type="button"
                 className="icon-button topic-more"
-                aria-label={`${actions} ${sessionDisplayTitle(s,lang)}`}
+                aria-label={`${actions} ${title}`}
                 aria-expanded={menuId === s.session_id}
                 title={actions}
                 disabled={busy}
@@ -204,8 +208,8 @@ export function AllSessions({
 
               </div>
             )}
-          </div>
-        ))}
+          </div>;
+        })}
       </div>
       {menu && <Popover anchor={anchor} label={actions} close={()=>setMenuId(undefined)} className="agent-menu" placement="below">
         <EditTitleAction session={menu} lang={lang} beforeEdit={closeMenu}/>

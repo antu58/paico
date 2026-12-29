@@ -37,10 +37,11 @@ export function cardStatus(status: string): CollaborationStatus | "unknown" {
   }
 }
 
-export function SessionSource({sourceId, bots, lang}: {sourceId?: string | null; bots: readonly Bot[]; lang: Lang}) {
+export function SessionSource({sourceId, bots, lang, showTitle}: {sourceId?: string | null; bots: readonly Bot[]; lang: Lang; showTitle?: boolean}) {
   const source = sourceId && bots.find(b => b.bot_id === sourceId);
   if (!source) return null;
-  return <small className="session-source">{lang === "zh" ? "来自 " : "From "}{memberDisplayName(source, lang)}</small>;
+  const label = (lang === "zh" ? "来自 " : "From ") + memberDisplayName(source, lang);
+  return <small className="session-source" title={showTitle ? label : undefined}>{label}</small>;
 }
 
 export function ActivityDisclosure({icon, heading, status, lang, children, device, openTask, stopButton, className="", id}: {
