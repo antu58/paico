@@ -298,16 +298,40 @@ test('public prose streams before completion without exposing wrapped tools',asy
   }
 });
 
-test('Pi suppresses hidden or redacted events, messages and text blocks',async()=>{
+test('fragment boundaries, including split surrogate pairs, do not decide visibility',async()=>{
   const {PublicReply}=await import('./public.mjs');
-  for(const flag of ['hidden','redacted'])for(const level of ['event','partial','block']){
-    const block={type:'text',text:'PRIVATE'}, partial={role:'assistant',content:[block]};
-    const event={type:'text_delta',partial,contentIndex:0,delta:block.text};
-    ({event,partial,block})[level][flag]=true;
+  const body='隐藏🧭内容。 ',clean='已核对 2 项。';
+  for(let i=0;i<=body.length;i++)for(let j=i;j<=body.length;j++){
     const reply=new PublicReply(()=>assert.fail('private delta'));
-    reply.piDelta(event);
-    assert.equal(reply.allows(block.text),false);
+    reply.item('a',true,'start');
+    for(const part of [body.slice(0,i),body.slice(i,j),body.slice(j)])reply.delta(part,false);
+    assert.equal(reply.allows(body),false);
+    assert.equal(reply.allows('before '+body+' after'),false);
+    assert.equal(reply.complete(clean),clean);
   }
+});
+
+test('discarding one message clears its progress before the next message',async()=>{
+  const {PublicReply}=await import('./public.mjs');
+  const seen=[],reply=new PublicReply(text=>seen.push(text));
+  reply.item('a',true,'start');
+  reply.delta('first',true);
+  reply.item('a',false);
+  reply.item('b',true,'start');
+  reply.delta('second',true);
+  assert.deepEqual(seen,['first','second']);
+});
+
+test('long omissions preserve earlier private runs and the latest one',async()=>{
+  const {maxAnswer,PublicReply}=await import('./public.mjs');
+  const reply=new PublicReply();
+  reply.item('a',true,'start');
+  for(const passage of ['first','x'.repeat(4*maxAnswer),'last']){
+    reply.delta(passage,false);
+    reply.delta('visible',true);
+  }
+  for(const term of ['first','last'])assert.equal(reply.allows('wrapped '+term),false);
+  assert.equal(reply.complete('visible'), 'visible');
 });
 
 test('structured prefixes never substitute arguments, credentials or malformed blocks',async()=>{

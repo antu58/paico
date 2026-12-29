@@ -1,6 +1,6 @@
 // Private stdio adapter. The parent supplies a pinned managed executable;
 // neither the prompt nor a tool response can contribute process arguments.
-import {maxAnswer,PublicReply,visible} from './public.mjs';
+import {maxAnswer,PublicReply,TextBlocks,visible} from './public.mjs';
 import catalog from './actions/catalog.json' with {type:'json'};
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -162,40 +162,34 @@ function piText(row,reply){
      m?.content?.some?.(b=>b.type==='toolCall'||b.type==='tool_use'))throw new Failure('CLI_ACTION_DENIED');
   if(row.type==='error'||row.error||row.is_error||row.assistantMessageEvent?.type==='error'||row.type==='auto_retry_start')
     throw incomplete('turn_failed',row.error??row.message);
-  // Pi RPC omits message and partial on updates. Bind its compact delta
-  // to the open assistant message and the exact text block index.
-  const e=row.assistantMessageEvent;
-  if(row.type==='message_start')reply.pi=m?.role==='assistant'?{id:m.id??Symbol()}:undefined;
-  const id=reply.pi?.id??m?.id;
-  const show=m?.role==='assistant'?reply.item(id,m,row):!m&&reply.pi&&reply.item(id,row);
-  if(row.type==='message_update'&&e&&show){
-    const i=e.contentIndex;
-    if(m)reply.piDelta(e);
-    else if(!e.partial&&Number.isInteger(i)&&i>=0){
-      const block=reply.pi.block;
-      if(e.type==='text_start')reply.pi.block={index:i,show:visible(e)};
-      else if(i===block?.index){
-        if(e.type==='text_delta')reply.delta(e.delta,block.show&&visible(e));
-        else reply.pi.block=undefined;
-      }
-    }
+  const start=row.type==='message_start',end=row.type==='message_end';
+  if(!start&&!end&&row.type!=='message_update')return;
+  const e=row.assistantMessageEvent,p=e?.partial;
+  if(m?m.role!=='assistant':!p&&reply.owner===undefined)return;
+  if(m?.id!=null&&p?.id!=null&&m.id!==p.id)throw incomplete('item_mismatch');
+  const id=m?.id??p?.id;
+  // A standalone delta with neither start nor id has no stable block index.
+  if(id==null&&reply.owner===undefined&&e?.type==='text_delta'){
+    reply.delta(e.delta,visible(row)&&new TextBlocks().update(e,m));
+    return;
   }
-  if(row.type!=='message_end'||m?.role!=='assistant')return;
-  reply.pi=undefined;
+  const show=reply.item(id,visible(row,m,p),start?'start':end?'end':'update');
+  if(!end){
+    if(show)reply.progress(reply.blocks.update(e,m));
+    return;
+  }
+  if(!m)return;
   if(m.usage){
     const {input,output,cacheRead=0,cacheWrite=0}=m.usage;
     if(Number.isSafeInteger(cacheWrite)&&cacheWrite>=0)count(input,output,cacheRead,cacheRead+cacheWrite);
   }
   if(m.stopReason!=='stop'||m.errorMessage||m.error)throw incomplete('turn_failed',m.errorMessage);
   if(!show)return;
-  const text=m.content.filter(b=>b.type==='text'&&visible(b)&&typeof b.text==='string').map(b=>b.text).join('');
-  if(!text.trim()||!reply.allows(text)){
-    diagnostics.reason='missing_answer';
-    throw new Failure('EMPTY_REPLY');
-  }
+  const text=reply.blocks.text(m);
+  if(!text.trim()){reply.item(reply.active,false);return}
   if(Buffer.byteLength(text)>=maxAnswer)throw incomplete('answer_too_large');
   if(!final&&/["'](?:tool|args)["']\s*:/i.test(text)&&!text.trimStart().startsWith('{'))throw new Failure('CLI_INVALID_TOOL');
-  return text;
+  return reply.complete(text);
 }
 
 // Reuse the CLI, never its transcript. Each prompt has its own ephemeral
@@ -234,7 +228,7 @@ function piSession(executable,commandLine){
         cli.echoBytes=images.reduce((n,i)=>n+i.data.length,0);
       }
       await command('prompt',message,images.length?images:undefined);
-      let text,tail;
+      let tail;
       for(;;){
         const {value:row,done}=await cli.rows.next();
         if(done)throw incomplete('early_eof');
@@ -242,16 +236,13 @@ function piSession(executable,commandLine){
           clearTimeout(tail);
           diagnostics.terminal=row.aborted===false?'completed':'failed';
           if(row.aborted!==false)throw incomplete('turn_failed');
+          const text=reply.answer;
           if(!text)throw incomplete('missing_answer');
           if(!final&&!text.trimStart().startsWith('{'))publish(text);
           return text;
         }
         if(row.type==='response')throw incomplete('rpc_error');
-        const answer=piText(row,reply);
-        if(!answer)continue;
-        if(text)throw incomplete('duplicate_item');
-        text=answer;
-        tail=setTimeout(()=>cli.child.kill('SIGKILL'),5000).unref();
+        if(piText(row,reply))tail=setTimeout(()=>cli.child.kill('SIGKILL'),5000).unref();
       }
     },
     close:()=>cli?.close()
@@ -350,7 +341,7 @@ function incomplete(reason,error){
 async function codexStream(executable,command,model,prompt,images,reply){
   const {child,rows,close}=startCLI(executable,command);
   const send=(id,method,params)=>child.stdin.write(JSON.stringify({id,method,params})+'\n');
-  let threadId,turnId,active,answer;
+  let threadId,turnId;
   try{
     send(1,'initialize',{clientInfo:{name:'paico',title:'PaiCo',version:'1'}});
     for await(const row of rows){
@@ -371,7 +362,7 @@ async function codexStream(executable,command,model,prompt,images,reply){
       if(method==='turn/completed'&&p.turn?.id===turnId){
         diagnostics.terminal=['completed','failed','interrupted'].includes(p.turn.status)?p.turn.status:'unknown';
         if(p.turn.status!=='completed')throw incomplete('turn_failed',p.turn.error);
-        if(!answer?.trim())throw incomplete('missing_answer');
+        if(!reply.answer?.trim())throw incomplete('missing_answer');
         break;
       }
       if(p.turnId!==turnId)continue;
@@ -383,24 +374,14 @@ async function codexStream(executable,command,model,prompt,images,reply){
         if(['userMessage','reasoning'].includes(item?.type))continue;
         if(item?.type!=='agentMessage')throw new Failure('CLI_ACTION_DENIED');
         if(typeof item.id!=='string'||!item.id.trim())throw incomplete('invalid_frame');
-        if(!reply.item(item.id,item,p,row)){
-          if(active===item.id)active=undefined;
-          continue;
-        }
-        if(method==='item/started'){
-          if(active||answer!==undefined)throw incomplete('duplicate_item');
-          active=item.id;
-          continue;
-        }
-        if(active&&active!==item.id)throw incomplete('item_mismatch');
-        if(answer!==undefined)throw incomplete('duplicate_item');
+        const start=method==='item/started';
+        if(!reply.item(item.id,visible(item,p,row),start?'start':'end')||start)continue;
         if(typeof item.text!=='string')throw incomplete('missing_answer');
         if(Buffer.byteLength(item.text)>=maxAnswer)throw incomplete('answer_too_large');
-        if(reply.allows(item.text))answer=item.text;
-        active=undefined;
+        reply.complete(item.text);
       }else if(method==='item/agentMessage/delta'&&p.itemId){
-        if(active===p.itemId)reply.delta(p.delta,visible(p)&&visible(row));
-        else reply.item(p.itemId,p,row);
+        if(reply.active===p.itemId)reply.delta(p.delta,visible(p,row));
+        else if(!visible(p,row))reply.item(p.itemId,false);
       }
     }
   }finally{
@@ -408,7 +389,7 @@ async function codexStream(executable,command,model,prompt,images,reply){
   }
   if(diagnostics.reason)throw new Failure('CLI_INCOMPLETE');
   if(diagnostics.terminal!=='completed')throw incomplete('early_eof');
-  return answer;
+  return reply.answer;
 }
 
 const nativeItems=new Set(['command_execution','file_change','mcp_tool_call','collab_tool_call','web_search','tool_call','image_generation','dynamic_tool_call','local_shell_call','file_read']);
@@ -417,17 +398,16 @@ const nativeTools=new Set([...nativeItems,'exec','exec_command','shell','view_im
 async function infer(executable,command,engine,prompt,reply) {
   const {child,rows,close}=startCLI(executable,command,true);
   child.stdin.end(prompt);
-  let stderr,failure,diagnostic,result,block,gemini='',geminiBytes=0;
+  let stderr,failure,diagnostic,result,gemini='',geminiBytes=0;
   try {
     for await(const row of rows) {
       if(!row)continue;
       if(engine==='gemini'){
         if(row.type==='tool_use'||row.type==='tool_result')throw new Failure('CLI_ACTION_DENIED');
         if(row.type==='message'&&row.role==='assistant'&&row.delta===true&&typeof row.content==='string'){
-          if(!visible(row)){reply.omit(row.content);continue}
+          if(!visible(row)){reply.delta(row.content,false);continue}
           if((geminiBytes+=Buffer.byteLength(row.content))>=maxAnswer)throw incomplete('answer_too_large');
-          gemini+=row.content;
-          reply.progress(row.content);
+          gemini=reply.progress(row.content);
         }
         if(row.type==='result'){
           if(row.status!=='success'){
@@ -445,25 +425,24 @@ async function infer(executable,command,engine,prompt,reply) {
           if(row.stats?.tools?.totalCalls||Object.keys(row.stats?.tools?.byName??{}).length)throw new Failure('CLI_ACTION_DENIED');
           if(row.error)failure=classify(row.error)??'RUNTIME_FAILED';
           if(visible(row))result={result:row.response};
-          else reply.omit(row.response);
+          else reply.delta(row.response,false);
         }
         continue;
       }
       if(engine==='claude'&&row.type==='stream_event'){
-        const e=row.event,b=e?.content_block;
+        const e=row.event,b=e?.content_block,blocks=reply.blocks;
         if(e?.type==='content_block_start'){
-          block=Number.isInteger(e.index)&&e.index>=0&&b?.type==='text'?{index:e.index,show:visible(row)&&visible(e)&&visible(b)}:undefined;
-          if(block)reply.delta(b.text,block.show);
+          blocks.current=Number.isInteger(e.index)&&e.index>=0&&b?.type==='text'?e.index:undefined;
+          if(blocks.current!==undefined)reply.delta(b.text,blocks.show(e.index,row,e,b));
         }
-        if(e?.type==='content_block_stop'&&e.index===block?.index)block=undefined;
-        if(e?.type==='content_block_delta'&&block&&e.index===block.index&&e.delta?.type==='text_delta'){
-          reply.delta(e.delta.text,block.show&&visible(row)&&visible(e)&&visible(e.delta));
+        if(e?.type==='content_block_stop'&&e.index===blocks.current)blocks.current=undefined;
+        if(e?.type==='content_block_delta'&&blocks.current!==undefined&&e.index===blocks.current&&e.delta?.type==='text_delta'){
+          reply.delta(e.delta.text,blocks.show(e.index,row,e,e.delta));
         }
       }
       if(engine==='pi-agent'){
         const text=piText(row,reply);
         if(text){
-          if(result)throw incomplete('duplicate_item');
           result={result:text};
           if(!final&&!text.trimStart().startsWith('{'))publish(text);
         }
@@ -491,9 +470,11 @@ async function infer(executable,command,engine,prompt,reply) {
             throw err;
           }
           if(!['agent_message','reasoning','todo_list'].includes(item.type))throw incomplete('invalid_frame');
-          if(item.type==='agent_message'&&reply.item(item.id,item,row)){
+          if(item.type==='agent_message'){
+            const phase=row.type==='item.started'?'start':row.type==='item.completed'?'end':'update';
+            if(!reply.item(item.id,visible(item,row),phase))continue;
             if(row.type==='item.updated')reply.progress(item.text,true);
-            if(row.type==='item.completed')result={result:item.text};
+            if(row.type==='item.completed')result={result:reply.complete(item.text)};
           }
         }
       } else {
@@ -501,7 +482,7 @@ async function infer(executable,command,engine,prompt,reply) {
         if(row.is_error||row.error)failure=classify(row.error??row.result)??'RUNTIME_FAILED';
         if((row.type==='result'||!row.type)&&typeof row.result==='string'){
           if(visible(row))result=row;
-          else reply.omit(row.result);
+          else reply.delta(row.result,false);
         }
       }
     }
@@ -555,7 +536,7 @@ function publicReply(turn, step, tools) {
     if (streamed === undefined || delay <= 0) flushProgress();
     else progressTimer ??= setTimeout(flushProgress, delay);
     streamed = text;
-  });
+  },incomplete);
 }
 
 let stage='setup',exitCode,session,published,final,diagnostics;
