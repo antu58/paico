@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { Zip, ZipPassThrough } from "fflate";
 import { ArrowRightLeft, ChevronDown, CodeXml, Download, Eye, File, FileImage, FileText, FileVideo, Files, FolderOpen } from "lucide-react";
 import { formatStorage } from "../api/storage";
 import { canvasSpec, type CanvasClient } from "../api/canvasHost";
@@ -170,9 +171,8 @@ export function MessageResource({card, canvas, body, client, update, zh, nodes, 
   });
   const download = (entries: ResourceEntry[]) => run(t("下载中…","Downloading…"), async signal => {
     const batch = entries.length > 1;
-    const zip = batch ? await import("fflate") : null;
     const parts: Blob[] = [];
-    const archive = zip && new zip.Zip((error, bytes) => {
+    const archive = batch && new Zip((error, bytes) => {
       if (error) throw error;
       parts.push(new Blob([bytes]));
     });
@@ -183,8 +183,8 @@ export function MessageResource({card, canvas, body, client, update, zh, nodes, 
       try {
         const bytes = await client.bytes(card.id, file, signal);
         if (signal.aborted || !client.current()) return;
-        if (archive && zip) {
-          const entry = new zip.ZipPassThrough((index+1) + "-" + safeFilename(file.name));
+        if (archive) {
+          const entry = new ZipPassThrough((index+1) + "-" + safeFilename(file.name));
           archive.add(entry);
           entry.push(bytes,true);
         } else save(file.name, [bytes]);

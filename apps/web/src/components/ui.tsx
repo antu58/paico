@@ -220,13 +220,15 @@ function plainLines() {
   };
 }
 
-const MarkdownPart = memo(function MarkdownPart({content,reply,readOnly,preserveLines,lang="zh",streaming,cache}:MarkdownProps) {
+const MarkdownPart = memo(function MarkdownPart({content,reply,readOnly,preserveLines,lang="zh",streaming,cache,preview}:MarkdownProps & {preview?:boolean}) {
   const components = useMemo<Components>(()=>({
     a: ({children,href}) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
     pre: ({children}) => <CopyBlock reply={reply} lang={lang}>{children}</CopyBlock>,
-    table: ({children}) => <MarkdownTable reply={reply} lang={lang}>{children}</MarkdownTable>,
+    table: ({children}) => preview
+      ? <div className="markdown-table"><TableViewport label={lang==="zh"?"表格":"Table"}>{children}</TableViewport></div>
+      : <MarkdownTable reply={reply} lang={lang}>{children}</MarkdownTable>,
     ...(readOnly ? {input: ({checked}: {checked?: boolean}) => <span className="markdown-task-mark" role="img" aria-label={checked ? (lang==="zh"?"已完成":"Completed") : (lang==="zh"?"未完成":"Incomplete")}>{checked?"☑":"☐"}</span>} : {}),
-  }),[lang,readOnly,reply]);
+  }),[lang,readOnly,reply,preview]);
   return <ReactMarkdown rehypePlugins={[...(preserveLines ? [plainLines] : []), ...(reply ? [replyMarkup] : []), ...(streaming ? [streamCursor] : [])]}
     remarkPlugins={cache ? [remarkGfm, cache] : [remarkGfm]} components={components}>{content}</ReactMarkdown>;
 });
@@ -243,8 +245,44 @@ function streamParts(content:string) {
   return parts;
 }
 
+const foldedRows=10, listBatch=32;
+
+// Only the open block changes per token. Keep the first rows and the live
+// row of a folded table, and memoize finished batches of flat list items.
+// Closing the stream always parses the original, complete document.
+function liveParts(content:string) {
+  // Keep fenced code, HTML and reference definitions in their original context.
+  if(/<[a-z/!?]|^ {0,3}(?:`{3}|~{3}|\[.*?\]:)/im.test(content)) return {parts:streamParts(content),preview:false};
+  const blocks=content.trimEnd().split(/(?:\r?\n){2,}/);
+  let large=false,preview=false;
+  const parts=blocks.flatMap((block,index)=>{
+    const lines=block.split(/\r?\n/);
+    if(lines.length<=foldedRows+2) return block;
+    const body=1+lines.findIndex((line,i)=>i>0 && lines[i-1].includes("|") && /^\s*\|?\s*:?-+:?\s*\|[\s:|-]*$/.test(line));
+    if(body && lines.length-body>foldedRows && lines.slice(body,-1).every(line=>line.includes("|"))) {
+      large=true;
+      if(index!==blocks.length-1) return block;
+      preview=true;
+      return [...lines.slice(0,body+foldedRows-2),"| … |",lines.at(-1)].join("\n");
+    }
+    const item=(line:string)=>/^(?:[-+*]|\d{1,9}[.)])\s/.test(line);
+    const first=lines.findIndex(item);
+    if(first<0 || lines.length-first<=listBatch || !lines.slice(first,-1).every(item)) return block;
+    large=true;
+    const start=/^(\d+)[.)]/.exec(lines[first]);
+    const groups=[];
+    for(let i=first;i<lines.length;i+=listBatch) {
+      const group=lines.slice(i===first?0:i,i+listBatch);
+      if(start && i!==first) group[0]=group[0].replace(/^\d+(?=[.)])/,String(Number(start[1])+i-first));
+      groups.push(group.join("\n"));
+    }
+    return groups;
+  });
+  return {parts:large ? parts : streamParts(content),preview};
+}
+
 export const Markdown = memo(function Markdown({ content, reply, readOnly = false, preserveLines, lang = "zh", streaming = false, cache }: MarkdownProps) {
-  const parts=streaming ? streamParts(content) : [content];
+  const {parts,preview}=streaming ? liveParts(content) : {parts:[content],preview:false};
   const [paused, setPaused] = useState(false);
   useEffect(() => {
     if (!streaming) return;
@@ -255,7 +293,7 @@ export const Markdown = memo(function Markdown({ content, reply, readOnly = fals
   return (
     <div className={reply?"markdown reply-markdown":"markdown"}>
       {parts.map((part,i)=><MarkdownPart key={i} content={part} lang={lang} readOnly={readOnly} reply={reply} preserveLines={preserveLines}
-        streaming={streaming && !paused && i===parts.length-1} cache={cache}/>)}
+        preview={preview && i===parts.length-1} streaming={streaming && !paused && i===parts.length-1} cache={cache}/>)}
     </div>
   );
 });
@@ -304,8 +342,8 @@ function MarkdownTable({children,lang,reply}:{children:ReactNode;lang:"zh"|"en";
       {copyButton}
       <IconButton label={zh?"全屏查看表格":"View table full screen"} onClick={()=>setFull(true)}><Maximize2 size={15}/></IconButton>
     </div>
-    <TableViewport label={label}>{head}<tbody>{expanded ? rows : rows.slice(0,10)}</tbody></TableViewport>
-    {rows.length>10 && <button type="button" className="table-expand" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+    <TableViewport label={label}>{head}<tbody>{expanded ? rows : rows.slice(0,foldedRows)}</tbody></TableViewport>
+    {rows.length>foldedRows && <button type="button" className="table-expand" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
       {expanded ? (zh?"收起":"Collapse") : (zh?"展开全部 "+rows.length+" 行":"Show all "+rows.length+" rows")}
       <ChevronDown size={14}/>
     </button>}

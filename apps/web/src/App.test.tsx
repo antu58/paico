@@ -3657,6 +3657,28 @@ describe("active Worker cancellation from chat and activity bookmark", () => {
 
 
 describe("foreground workspace recovery",()=>{
+  it("keeps a healthy visible stream across focus and replaces it after suspension",async()=>{
+    const signals:AbortSignal[]=[];
+    const activeStreams=vi.fn(async()=>[]);
+    bridge.apiOverride={...api,activeStreams,subscribe:async(_user,signal,emit,_lost,ready)=>{
+      signals.push(signal);ready?.();emit();
+    }};
+    const hidden=vi.spyOn(document,"hidden","get").mockReturnValue(false);
+    await render();
+    const focus=()=>act(async()=>{window.dispatchEvent(new Event("focus"));await vi.advanceTimersByTimeAsync(1500);});
+    await focus();
+    await focus();
+    expect(signals).toHaveLength(1);
+    expect(activeStreams).toHaveBeenCalledOnce();
+    hidden.mockReturnValue(true);
+    await act(async()=>{document.dispatchEvent(new Event("visibilitychange"));});
+    hidden.mockReturnValue(false);
+    await focus();
+    expect(signals[0].aborted).toBe(true);
+    expect(signals).toHaveLength(2);
+    expect(activeStreams).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["visibilitychange","pageshow","focus","online"])("interrupts 15s backoff and replaces the dormant stream on %s",async event=>{
     const fixture=previewSeed();
     const load=vi.spyOn(api,"load").mockResolvedValueOnce(fixture).mockRejectedValue(Error("offline"));

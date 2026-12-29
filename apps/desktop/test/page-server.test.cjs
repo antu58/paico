@@ -97,3 +97,25 @@ test("invite activation and account routes preserve credentials, response and re
     assert.equal(await response.text(), "POST /" + path);
   }
 });
+
+test("the desktop notification relay propagates a truncated stream after ready", async t => {
+  let upstream;
+  const server = createServer((req, res) => {
+    upstream = res;
+    res.writeHead(200, {"Content-Type": "text/event-stream"});
+    res.write("event: ready\ndata: {}\n\n");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const page = createPageServer({ webRoot: join(__dirname, "../../web"), packaged: true,
+    gateway: () => "http://127.0.0.1:" + server.address().port, proxyFor: async () => undefined });
+  t.after(() => page.close());
+  const signal = AbortSignal.timeout(3000);
+  const response = await fetch(await page.pageURL() + "notifications/stream", {signal});
+  const reader = response.body.getReader();
+  assert.match(new TextDecoder().decode((await reader.read()).value), /event: ready/);
+  upstream.destroy();
+  await assert.rejects(reader.read(), TypeError);
+  assert.equal(signal.aborted, false);
+});

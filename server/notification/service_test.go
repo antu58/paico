@@ -32,6 +32,31 @@ func TestPushFailureLogsNoPrivatePayload(t *testing.T) {
 	}
 }
 
+func TestSSEIdleWriteDeadline(t *testing.T) {
+	hub := &Hub{}
+	hub.setReady(true)
+	// The per-frame write budget is 5s. Idle time must not spend it.
+	service := Service{Hub: hub, Heartbeat: 5500 * time.Millisecond,
+		Authenticate: func(*http.Request) (string, time.Time, bool) { return "owner", time.Now().Add(time.Minute), true }}
+	server := httptest.NewUnstartedServer(service.Handler())
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	client := server.Client()
+	client.Timeout = 9 * time.Second
+	res, err := client.Get(server.URL + "/notifications/stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	scan := bufio.NewScanner(res.Body)
+	for _, want := range []string{"event: ready", `data: {"protocol_version":1,"requires_snapshot":true}`, "", ": keepalive"} {
+		if !scan.Scan() || scan.Text() != want {
+			t.Fatalf("%s missing %q after idle: %v", res.Proto, want, scan.Err())
+		}
+	}
+}
+
 func TestSSEIsolationHeartbeatAndDisconnect(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

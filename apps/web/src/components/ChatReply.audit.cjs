@@ -61,7 +61,7 @@ const workspace = fixtures.complete.body;
 const workers = [];
 let avatar="mascot:A1";
 const chat = {id:"chat",bot_id:workspace.bots[0].id,is_main:true,topic_status:null,user_id:"one",title:"Main",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
-if (["device","thinking","steps","tool-steps","order","markdown"].includes(action)) {
+if (["device","thinking","steps","tool-steps","order","markdown","long-stream"].includes(action)) {
   mine.content=action==="markdown" ? "请核对 `reports/mobile` 中的交付记录。" : t("检查项目目录","Check project folder");
   mine.turn_id=chat.active_turn_id="dispatch";
   chat.status="running";
@@ -436,6 +436,86 @@ async function verify(page,shot) {
     assert.ok(clients.size);
     for (const res of clients) res.write("id: "+seq+"\nevent: "+type+"\ndata: "+JSON.stringify(data)+"\n\n");
   }
+  async function streamMetrics() {
+    const perf=await page.context().newCDPSession(page);
+    await perf.send("Performance.enable");
+    return async()=>Object.fromEntries((await perf.send("Performance.getMetrics")).metrics.map(({name,value})=>[name,value]));
+  }
+  if(action==="long-stream") {
+    const live=loc("[data-live-stream] .markdown");
+    await loc(".stream-thinking").waitFor();
+    const metrics=await streamMetrics();
+    const atTail=()=>page.waitForFunction(()=>{
+      const el=document.querySelector(".chat-scroll");
+      return el.scrollHeight-el.scrollTop-el.clientHeight<2;
+    });
+    emit("chat.stream.start",{seq:0});
+    let part=0,content="";
+    const deltas=24,rows=720,items=1400;
+    for(const kind of ["table","list"]) {
+      const table=kind==="table",n=table?rows:items;
+      const line=i=>table ? "| Q"+i+" | **Audit** | Web | Mac | 42 | 100% | 3 | Ready |" : "- Q"+i+" **Audit** Web · Mac · Ready";
+      content+=(table?"| ID | Task | App | OS | Items | Rate | Runs | State |\n|---|---|---|---|---|---|---|---|\n":"\n\n")+
+        Array.from({length:n},(_,i)=>line(i+1)).join("\n");
+      emit("chat.stream.snapshot",{seq:++part,text:content});
+      await live.getByText(table?"Q1":"Q"+items,{exact:table}).first().waitFor();
+      await atTail();
+      const track=await live.evaluateHandle(el=>{
+        let frames=0,queued=false,previous=performance.now(),maxGap=0;
+        const observer=new MutationObserver(()=>{
+          if(queued)return;
+          queued=true;
+          requestAnimationFrame(()=>{
+            queued=false;
+            const now=performance.now();
+            maxGap=Math.max(maxGap,now-previous);previous=now;frames++;
+          });
+        });
+        observer.observe(el,{subtree:true,characterData:true,childList:true});
+        return ()=>{observer.disconnect();return {frames,maxGap:Math.round(maxGap)};};
+      });
+      const before=await metrics(),start=performance.now();
+      for(let i=1;i<=deltas;i++) {
+        await new Promise(resolve=>setTimeout(resolve,60));
+        const delta="\n"+line(n+i);
+        content+=delta;
+        emit("chat.stream.delta",{seq:++part,delta});
+      }
+      await live.filter({hasText:table?String(n+deltas):"Q"+(n+deltas)}).waitFor();
+      await atTail();
+      const paint=await track.evaluate(stop=>new Promise(resolve=>requestAnimationFrame(()=>resolve(stop()))));
+      const after=await metrics(),ms=name=>Math.round((after[name]-before[name])*1000);
+      console.log(JSON.stringify({kind,deltas,...paint,elapsedMs:Math.round(performance.now()-start),
+        scriptMs:ms("ScriptDuration"),layoutMs:ms("LayoutDuration"),layouts:after.LayoutCount-before.LayoutCount}));
+      await shot(kind);
+    }
+    const view=loc(".chat-scroll");
+    await view.hover();
+    await page.mouse.wheel(0,-320);
+    await page.waitForFunction(()=>{
+      const el=document.querySelector(".chat-scroll");
+      return el.scrollHeight-el.scrollTop-el.clientHeight>200;
+    });
+    const top=await view.evaluate(el=>el.scrollTop);
+    const delta="\n- Final item";
+    content+=delta;
+    emit("chat.stream.delta",{seq:++part,delta});
+    await live.getByText("Final item").waitFor();
+    assert.ok(Math.abs(await view.evaluate(el=>el.scrollTop)-top)<2);
+    messages.push(row("final","assistant",content,{turn_id:"dispatch",reply_to_message_id:"mine"}));
+    chat.active_turn_id=null;
+    chat.status="idle";
+    emit("chat.stream.end",{turn_id:"dispatch",seq:part+1,status:"completed",message_id:"final"});
+    const md=msg("final").locator(".markdown");
+    await md.locator(".markdown-table").scrollIntoViewIfNeeded();
+    await shot("sealed");
+    await md.locator(".table-expand").click();
+    assert.equal(await md.locator("tbody tr").count(),rows+deltas);
+    assert.equal(await md.locator("li").count(),items+deltas+1);
+    assert.equal(await md.locator("li").last().innerText(),"Final item");
+    assert.equal(await loc(".stream-cursor").count(),0);
+    return;
+  }
   if(action==="markdown") {
     const content=readFileSync(resolve(__dirname,"../../../../tests/fixtures/chat/markdown/reply.md"),"utf8");
     const live=loc("[data-live-stream] .markdown"),view=loc(".chat-scroll");
@@ -453,9 +533,7 @@ async function verify(page,shot) {
         await new Promise(resolve=>setTimeout(resolve,8));
       }
     }
-    const perf=await page.context().newCDPSession(page);
-    await perf.send("Performance.enable");
-    const metrics=async()=>Object.fromEntries((await perf.send("Performance.getMetrics")).metrics.map(({name,value})=>[name,value]));
+    const metrics=await streamMetrics();
     const before=await metrics(),start=performance.now();
     await feed(content.slice(0,split));
     await live.locator("tbody tr").nth(8).waitFor();
@@ -1065,7 +1143,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["reader","markdown","order","media","steps","tool-steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["reader","markdown","long-stream","order","media","steps","tool-steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{

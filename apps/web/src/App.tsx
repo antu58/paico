@@ -706,7 +706,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       const internal=inFrame && event?.type==="focus";
       inFrame=false;
       if(internal)return;
-      if(document.hidden){lastForeground=-Infinity;pause();return;}
+      if(document.hidden){lastForeground=-Infinity;lost();return;}
       if(!isCurrent()||Date.now()-lastForeground<300)return;
       lastForeground=Date.now();
       retryDelay=100;
@@ -717,9 +717,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if(refreshing){immediatePending=true;snapshotController?.abort();}
       else if(api.sync)timer=setTimeout(refresh,100);
       else void refresh();
-      // A suspended tab can retain a half-open fetch without receiving EOF.
-      // Abort its watchdog/backoff and start a new subscription immediately.
-      restartStream();
+      // A visible window regaining focus still has its healthy stream.
+      // After suspension or disconnect, replace even a half-open fetch.
+      if(!connected || event?.type!=="focus") restartStream();
     };
     const onChange=(event?:import("./api/notifications").WorkspaceEvent)=>{
       if (!event) resync();

@@ -414,14 +414,8 @@ function nearTail(view:HTMLElement) {
   return view.scrollHeight - view.scrollTop - view.clientHeight < 96;
 }
 
-function StreamMarkdown({body,ended,scroll,pinned,lang}:{lang:"zh"|"en";body:ReturnType<LiveChatStore["body"]>;ended:boolean;
-  scroll:React.RefObject<HTMLDivElement|null>;pinned:React.RefObject<boolean>}) {
+function StreamMarkdown({body,ended,lang}:{lang:"zh"|"en";body:ReturnType<LiveChatStore["body"]>;ended:boolean}) {
   const content=useSyncExternalStore(body.subscribe,body.read);
-  useLayoutEffect(()=>{
-    const view=scroll.current;
-    // A jump to the tail can still have its scroll event queued.
-    if(view && (pinned.current || nearTail(view)))view.scrollTop=view.scrollHeight;
-  },[content,scroll,pinned]);
   return <Markdown reply lang={lang} content={content} streaming={!ended}/>;
 }
 
@@ -715,6 +709,8 @@ export function BotView({
       positions.set(id,{top:view.scrollTop,row:row?.id,offset:reading?.offset});
     };
     resize?.observe(view);
+    // Follow growth after layout, only when the transcript actually resizes.
+    resize?.observe(view.firstElementChild!);
     view.addEventListener("scroll", onScroll);
     return () => {
       resize?.disconnect();
@@ -923,7 +919,7 @@ export function BotView({
             <i/><i/><i/>
             {running.thinkingSince!==undefined && notificationsReady && !disconnected && !state.offline && !paiOffline && !chatPending.has(activeTurn) &&
               <ThinkingTime key={activeTurn} since={running.thinkingSince} zh={zh}/>}
-          </div> : liveBody ? <StreamMarkdown lang={lang} key={activeTurn} body={liveBody} ended={!!running.ended} scroll={scroll} pinned={pinned}/>
+          </div> : liveBody ? <StreamMarkdown lang={lang} key={activeTurn} body={liveBody} ended={!!running.ended}/>
             : <Markdown reply lang={lang} content={running.reply} streaming={!running.ended} />}
         </div>
       </div>
