@@ -2762,6 +2762,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   z-index: var(--layer-toast);
   pointer-events: none;
   width: auto;
+  height: auto; /* WebKit 26.0 stretches a grid with the default popover height (fit-content). */
   max-width: none;
   margin: 0;
   padding: 0;

@@ -30,6 +30,7 @@
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
 | 令牌刷新接口 | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/auth/api/verify_refresh.py` | 校验令牌刷新、失效拒绝与会话边界 |
+| 个人访问令牌复制 | `SKIFF_QA_CASE=webkit-light node apps/web/src/components/AccountCenter.audit.cjs` | 用 Playwright 1.57.0（WebKit 26.0 可复现）回环 `build:preview`，设 `SKIFF_QA_URL`、`SKIFF_QA_DIR`，选 `webkit` / `chrome` 与 `light` / `dark`，核对提示布局和消失 |
 | 退出与注销界面 | `SKIFF_QA_CASE=mobile-en-dark python3 tests/run.py tests/auth/ui/account-safety.audit.cjs` | 退出与注销分离、错短语零提交、切号清场 |
 | 桌面登录策略 | `python3 tests/run.py tests/auth/ui/desktop-login-policy-browser.audit.cjs` | 校验正式构建与开发态登录源站策略边界 |
 | 桌面手机认证 | `SKIFF_QA_CASE=chrome-dark-zh-1440 python3 tests/run.py tests/auth/ui/desktop-phone-auth-browser.audit.cjs` | 校验桌面端手机号登录、验证与回退流 |
