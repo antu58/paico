@@ -111,7 +111,7 @@ internal fun ScheduleScreen(model: AppModel, wide: Boolean) {
         selected?.let { task ->
             key(task.id) {
                 Column(Modifier.fillMaxSize().testTag("schedule-detail")) {
-                    if (wide) PageTopBar(model, title, back = close)
+                    if (wide) TaskDetailBar(model, "schedule", close, { Text(title, style = MaterialTheme.typography.titleSmall) })
                     ScheduleDetail(model, task) { pendingDeleteId = task.id }
                 }
             }

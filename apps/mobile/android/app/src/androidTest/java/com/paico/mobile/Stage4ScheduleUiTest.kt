@@ -69,6 +69,12 @@ class Stage4ScheduleUiTest {
             shot("single")
             row.performClick()
             tag("task-detail").assertIsDisplayed()
+            if (wide) {
+                val close = tag("task-detail-close").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                val more = compose.onNode(hasTestTag("task-more-task-preview-release") and hasAnyAncestor(hasTestTag("task-detail")))
+                    .fetchSemanticsNode().boundsInRoot
+                assertTrue(close.left >= more.right)
+            }
             shot("detail")
             tap("task-state")
             shot("status")
@@ -84,6 +90,7 @@ class Stage4ScheduleUiTest {
             for (id in 1..3) {
                 tap("schedule-row-schedule-$id")
                 tag("schedule-detail").assertIsDisplayed()
+                if (wide) tag("schedule-detail-close").assertIsDisplayed().assertHasClickAction()
                 if (id == 1) {
                     compose.onNodeWithText("运行记录").performClick()
                     compose.waitUntil(5_000) { compose.onAllNodesWithText("2026-12-22 · 1").fetchSemanticsNodes().isNotEmpty() }

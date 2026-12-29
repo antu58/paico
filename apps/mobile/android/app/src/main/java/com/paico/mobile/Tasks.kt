@@ -374,11 +374,7 @@ internal fun TaskCard(
     ) {
         Column(Modifier.fillMaxWidth()) {
             if (detail) {
-                if (close != null) LinearTopBar(
-                    title = { TaskCode(task.code) },
-                    navigationIcon = { LinearIconAction("‹", model.t("返回", "Back"), close) },
-                    actions = { MoreActions() }
-                )
+                if (close != null) TaskDetailBar(model, "task", close, { TaskCode(task.code) }) { MoreActions() }
                 val scroll = if (close == null) Modifier else Modifier.verticalScroll(rememberScrollState())
                 Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().align(Alignment.CenterHorizontally)
                     .then(scroll).padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -591,6 +587,23 @@ internal fun TaskDetail(model: AppModel, initial: Task, showHeader: Boolean, clo
     }
     Column(Modifier.fillMaxSize().navigationBarsPadding().testTag("task-detail")) {
         TaskCard(model, live ?: initial, linear.canvas, model::openSourceConversation, close = close)
+    }
+}
+
+@Composable
+internal fun ColumnScope.TaskDetailBar(model: AppModel, prefix: String, close: () -> Unit,
+    title: @Composable () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+    val wide = LocalWide.current
+    Box(Modifier.widthIn(max = 760.dp).fillMaxWidth().align(Alignment.CenterHorizontally)) {
+        LinearTopBar(
+            title = title,
+            navigationIcon = { if (!wide) LinearIconAction("‹", model.t("返回", "Back"), close) },
+            actions = {
+                actions()
+                if (wide) LinearIconAction("×", model.t("关闭", "Close"),
+                    modifier = Modifier.testTag("$prefix-detail-close"), onClick = close)
+            }
+        )
     }
 }
 
