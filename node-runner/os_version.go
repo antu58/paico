@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"os"
-	"os/exec"
 	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -23,8 +23,8 @@ func detectOSVersion() string {
 	switch runtime.GOOS {
 	case "darwin":
 		platform = "macOS"
-		name, nameErr := exec.CommandContext(ctx, "/usr/bin/sw_vers", "-productName").Output()
-		number, numberErr := exec.CommandContext(ctx, "/usr/bin/sw_vers", "-productVersion").Output()
+		name, nameErr := host.BackgroundCommand(ctx, "/usr/bin/sw_vers", "-productName").Output()
+		number, numberErr := host.BackgroundCommand(ctx, "/usr/bin/sw_vers", "-productVersion").Output()
 		if nameErr == nil && numberErr == nil {
 			n, v := protocol.CleanOSVersion(string(name)), protocol.CleanOSVersion(string(number))
 			if n != "" && v != "" {
@@ -38,7 +38,7 @@ func detectOSVersion() string {
 		}
 	case "windows":
 		platform = "Windows"
-		if data, err := exec.CommandContext(ctx, "cmd.exe", "/c", "ver").Output(); err == nil {
+		if data, err := host.BackgroundCommand(ctx, "cmd.exe", "/d", "/c", "ver").Output(); err == nil {
 			if number := windowsVersion.FindString(string(data)); number != "" {
 				version = platform + " " + number
 			}
@@ -81,7 +81,7 @@ func registrationName(ctx context.Context, c config) string {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	return macComputerName(func(key string) string {
-		out, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--get", key).Output()
+		out, err := host.BackgroundCommand(ctx, "/usr/sbin/scutil", "--get", key).Output()
 		if err != nil {
 			return ""
 		}

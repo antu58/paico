@@ -196,7 +196,12 @@ func (c config) startChat(e engine, d protocol.TurnStartPayload, pooled bool) (*
 			return nil, err
 		}
 		dir = filepath.Join(temp.Name(), name)
-		release = func() { temp.Remove(name); temp.Close() }
+		release = func() {
+			// Keep user-generated files, never the adapter's isolated login profile.
+			temp.RemoveAll(filepath.Join(name, "profile"))
+			temp.Remove(name)
+			temp.Close()
+		}
 	} else {
 		dir, err = os.MkdirTemp(c.StateDir, ".pai-")
 		if err != nil {

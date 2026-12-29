@@ -3,7 +3,6 @@ package host
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -67,7 +66,7 @@ func gpuPercent(ctx context.Context) float64 {
 		}
 	}
 	if runtime.GOOS == "darwin" {
-		if out, err := exec.CommandContext(ctx, "/usr/sbin/ioreg", "-r", "-c", "IOAccelerator", "-l", "-w0").Output(); err == nil {
+		if out, err := BackgroundCommand(ctx, "/usr/sbin/ioreg", "-r", "-c", "IOAccelerator", "-l", "-w0").Output(); err == nil {
 			for _, match := range utilization.FindAllSubmatch(out, -1) {
 				add(string(match[1]))
 			}
@@ -79,7 +78,7 @@ func gpuPercent(ctx context.Context) float64 {
 				add(string(b))
 			}
 		}
-		if out, e := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits").Output(); e == nil {
+		if out, e := BackgroundCommand(ctx, "nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits").Output(); e == nil {
 			for line := range strings.SplitSeq(string(out), "\n") {
 				add(line)
 			}

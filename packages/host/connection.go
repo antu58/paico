@@ -220,8 +220,8 @@ func (c *Connection) Run(ctx context.Context, l Loop) error {
 	enriched := make(chan struct{}, 1)
 	if l.Sample != nil {
 		wg.Go(func() {
-			ticker := time.NewTicker(15 * time.Second)
-			defer ticker.Stop()
+			// Give slow CLI probes a full interval off. A pending ticker tick
+			// would otherwise immediately repeat a timed-out scan.
 			for first := true; ctx.Err() == nil; first = false {
 				m := l.Sample(ctx)
 				latest.Store(&m)
@@ -231,7 +231,7 @@ func (c *Connection) Run(ctx context.Context, l Loop) error {
 				select {
 				case <-ctx.Done():
 					return
-				case <-ticker.C:
+				case <-time.After(15 * time.Second):
 				}
 			}
 		})

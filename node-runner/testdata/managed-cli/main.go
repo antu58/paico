@@ -20,6 +20,14 @@ func main() {
 		args = args[1:]
 	}
 	switch strings.Join(args, " ") {
+	case "login status":
+		if _, err := os.Stat(filepath.Join(os.Getenv("CODEX_HOME"), "auth.json")); err != nil {
+			fmt.Println("Not logged in")
+			os.Exit(1)
+		}
+		fmt.Print("Logged in using ChatGPT\r\n")
+	case "debug models --bundled":
+		fmt.Print(`{"models":[{"slug":"portable-model","supported_reasoning_levels":[{"effort":"high"}]}]}`)
 	case "--version":
 		fmt.Fprintln(os.Stderr, "warning: runtime 24.1.0 in private directory")
 		fmt.Print("\x1b[32mcodex-cli v0.180.0\x1b[0m\r\n")

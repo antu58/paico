@@ -303,6 +303,8 @@ func TestSessionCacheChatProcess(t *testing.T) {
 	c.HostModule = filepath.Join(c.StateDir, "simulate.mjs")
 	if err := os.WriteFile(c.HostModule, []byte(`import fs from "node:fs";
 import os from "node:os";
+fs.mkdirSync("profile");
+fs.writeFileSync("profile/auth.json","synthetic");
 fs.writeFileSync("page.html","page");
 fs.writeFileSync(os.tmpdir()+"/example.py","script");`), 0600); err != nil {
 		t.Fatal(err)
@@ -326,6 +328,9 @@ fs.writeFileSync(os.tmpdir()+"/example.py","script");`), 0600); err != nil {
 		defer folder.Close()
 		if proc.dir == previous || filepath.Dir(proc.dir) != folder.Name() {
 			t.Fatal("CLI snapshot directory shared with another process or outside the session")
+		}
+		if _, err := os.Stat(filepath.Join(proc.dir, "profile")); !os.IsNotExist(err) {
+			t.Fatal("private login profile retained in session cache")
 		}
 		previous = proc.dir
 		if data, err := folder.ReadFile("example.py"); err != nil || string(data) != "script" {

@@ -35,6 +35,7 @@ type cachedQuota struct {
 }
 
 type nodeTelemetry struct {
+	runtime         runtimeProbe
 	localHardware   telemetry.HardwareSampler
 	hardware        telemetry.HardwareSampler
 	quotas          map[string]cachedQuota

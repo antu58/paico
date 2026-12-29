@@ -16,6 +16,36 @@ test('memory write contracts describe the host limits', () => {
 });
 
 const adapter = fileURLToPath(new URL('host.mjs', import.meta.url));
+test('ordinary Windows Codex login works without symlink privileges in a private chat profile', t=>{
+  const cwd=mkdtempSync(join(tmpdir(),'PaiCo Windows 测试 '));
+  t.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  writeFileSync(join(cwd,'auth.json'),'synthetic login');
+  writeFileSync(join(cwd,'config.toml'),'untrusted settings');
+  const hook=join(cwd,'fixture.cjs');
+  writeFileSync(hook,`
+    const fs=require('node:fs'),cp=require('node:child_process');
+    fs.symlinkSync=()=>{throw Object.assign(Error(),{code:'EPERM'})};
+    const spawn=cp.spawn;
+    cp.spawn=(file,args,opts)=>{
+      if(!opts.windowsHide || args[0]!=='app-server')throw Error();
+      return spawn(file,['-e',${JSON.stringify(`
+        const dir=process.env.CODEX_HOME, fs=require('node:fs');
+        if(fs.readdirSync(dir).join()!=='auth.json'||fs.readFileSync(dir+'/auth.json','utf8')!=='synthetic login')process.exit(1);
+        const base={threadId:'t',turnId:'u'};
+        for(const msg of [{id:1},{id:2,result:{thread:{id:'t'}}},{id:3,result:{turn:{id:'u'}}},
+          {method:'item/completed',params:{...base,item:{type:'agentMessage',text:'ok'}}},
+          {method:'turn/completed',params:{...base,turn:{id:'u',status:'completed'}}}])console.log(JSON.stringify(msg));
+        process.stdin.resume();
+      `)}],opts);
+    };
+  `);
+  const input=JSON.stringify({executable:process.execPath,turn:{engine:'codex',origin:'owner_workbench',
+    provider:'openai',model:'sample',input:{message:'hello'},allowed_tools:[]}})+'\n';
+  const result=spawnSync(process.execPath,['--require',hook,adapter],{cwd,input,env:{CODEX_HOME:cwd},encoding:'utf8',timeout:5000,windowsHide:true});
+  assert.equal(result.status,0,result.stdout+result.stderr);
+  assert.equal(JSON.parse(result.stdout.trim().split('\n').at(-1)).text,'ok');
+});
+
 const skip = process.platform === 'win32' || !process.version.startsWith('v24.');
 
 test('host stdio: only granted tools, host-staged summaries, private context stays local', {skip}, t => {

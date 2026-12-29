@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// Electron creates the private runner group with detached:true.
+func ownDesktopTree() error { return nil }
+
 func configureProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {

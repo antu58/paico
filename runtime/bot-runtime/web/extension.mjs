@@ -42,7 +42,7 @@ export default async function web(pi,mode){
   const {HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY}=mode==="--local"?proxyEnv(process.env):process.env;
   const dir=fileURLToPath(new URL(".",import.meta.url));
   const child=fork(join(dir,"worker.mjs"),mode?[mode]:[],{
-    cwd:home,stdio:["ignore","ignore","ignore","ipc"],
+    cwd:home,windowsHide:true,stdio:["ignore","ignore","ignore","ipc"],
     env:{HOME:cache,TMPDIR:cache,PI_CODING_AGENT_DIR:home,PI_WEB_ACCESS_CACHE_ROOT:cache,
       PI_OFFLINE:"1",HTTP_PROXY,HTTPS_PROXY,ALL_PROXY,NO_PROXY},
     execArgv:["--permission",...(process.allowedNodeEnvironmentFlags.has("--allow-net")?["--allow-net"]:[]),

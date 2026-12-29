@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os/exec"
 	"path/filepath"
 	"time"
 
@@ -41,7 +40,7 @@ func (w *WebTools) Call(ctx context.Context, v protocol.ToolCallPayload) protoco
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, w.node, w.module)
+	cmd := BackgroundCommand(ctx, w.node, w.module)
 	cmd.Dir = filepath.Dir(w.module)
 	cmd.Env = w.env
 	if w.tenant {

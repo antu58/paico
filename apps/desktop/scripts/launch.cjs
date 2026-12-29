@@ -21,10 +21,11 @@ async function main() {
   if (dev) {
     const { loadServerSettings } = require("../dist/server-settings");
     const { baseUrl, clientId } = loadServerSettings(false);
-    const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+    const cli = process.env.npm_execpath;
     vite = spawn(
-      npm,
+      cli ? process.execPath : "npm",
       [
+        ...(cli ? [cli] : []),
         "--prefix",
         resolve(cwd, "../web"),
         "run",
@@ -34,7 +35,7 @@ async function main() {
         "5175",
         "--strictPort",
       ],
-      { stdio: "inherit", env: { ...process.env, VITE_GATEWAY_URL: baseUrl, VITE_OIDC_CLIENT_ID: clientId } },
+      { stdio: "inherit", windowsHide: true, env: { ...process.env, VITE_GATEWAY_URL: baseUrl, VITE_OIDC_CLIENT_ID: clientId } },
     );
     for (let i = 0; i < 100; i++) {
       try {
@@ -46,7 +47,7 @@ async function main() {
     }
   }
   child = spawn(electron, [cwd], {
-    stdio: "inherit",
+    stdio: "inherit", windowsHide: true,
     env: { ...process.env, ...(dev ? { SKIFF_WEB_URL: host } : {}) },
   });
   child.on("exit", (code) => {

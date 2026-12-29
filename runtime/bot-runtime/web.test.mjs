@@ -115,7 +115,8 @@ test("real web worker: no ambient credentials, commands, file paths, private URL
   await mkdir(join(dir,"cache"),{recursive:true});
   await writePrivate(join(dir,"web-search.json"),webConfig);
   await webExtension({registerTool(tool){tools.set(tool.name,tool)},on(event,fn){assert.equal(event,"session_shutdown");stop=fn}});
-  const [,,{env,execArgv}]=fork.mock.calls[0].arguments;
+  const [,,{env,execArgv,windowsHide}]=fork.mock.calls[0].arguments;
+  assert.equal(windowsHide,true);
   assert.deepEqual(Object.keys(env).sort(),["ALL_PROXY","HOME","HTTPS_PROXY","HTTP_PROXY","NO_PROXY","PI_CODING_AGENT_DIR","PI_OFFLINE","PI_WEB_ACCESS_CACHE_ROOT","TMPDIR"]);
   assert.ok(execArgv.includes("--permission")&&!execArgv.includes("--allow-child-process"));
   assert.deepEqual(execArgv.filter(x=>x.startsWith("--allow-fs-write")),["--allow-fs-write="+join(dir,"cache")]);

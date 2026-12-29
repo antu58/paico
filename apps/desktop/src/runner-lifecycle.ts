@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { copyFileSync, constants, existsSync, lstatSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
@@ -96,12 +96,25 @@ export async function stopInstance(data:string, runner?:Runner|null) {
 // Ownership survives control socket reconnects. Never signal a PID from disk.
 const owned = new Map<string,ChildProcess>();
 
-export async function quitRunner(data:string) {
+export async function quitRunner(data:string, runner?:Runner|null) {
   const child = owned.get(data);
-  if (!child) return;
-  const exited = once(child,"exit");
+  if (!child) {
+    // An authenticated legacy instance has no parent pipe. Never kill a PID from disk.
+    if (runner) await stopInstance(data, runner);
+    return;
+  }
+  const exited = once(child,"exit",{signal:AbortSignal.timeout(8000)});
   child.stdin!.end();
-  await exited;
+  const timeout = setTimeout(() => {
+    if (child.exitCode!==null || child.signalCode!==null || !child.pid) return;
+    try {
+      if (process.platform==="win32") {
+        execFile(join(process.env.SystemRoot!,"System32","taskkill.exe"),["/PID",String(child.pid),"/T","/F"],
+          {windowsHide:true,timeout:3000});
+      } else process.kill(-child.pid,"SIGKILL");
+    } catch { /* Exit can race escalation. The wait below remains authoritative. */ }
+  }, 3000);
+  try { await exited; } finally { clearTimeout(timeout); }
 }
 
 export async function openRunner(data:string, binary:string, configPath:string, env:NodeJS.ProcessEnv):Promise<Runner> {
@@ -131,18 +144,14 @@ export async function openRunner(data:string, binary:string, configPath:string, 
     if (!lstatSync(copy).isFile() || digest(readFileSync(copy))!==hash) throw invalid();
     binary=copy;
   }
-  const args = ["-config",configPath,"-desktop-control"];
-  const managed = process.platform==="darwin";
-  if (managed) args.push("-desktop-parent");
+  const args = ["-config",configPath,"-desktop-control","-desktop-parent"];
   const child = spawn(binary,args,{
-    detached:true, stdio:managed ? ["pipe","ignore","ignore"] : "ignore", windowsHide:true, cwd:data, env,
+    detached:process.platform!=="win32", stdio:["pipe","ignore","ignore"], windowsHide:true, cwd:data, env,
   });
   await once(child,"spawn");
   child.unref();
-  if (managed) {
-    owned.set(data,child);
-    child.once("exit",()=>{ if (owned.get(data)===child) owned.delete(data); });
-  }
+  owned.set(data,child);
+  child.once("exit",()=>{ if (owned.get(data)===child) owned.delete(data); });
   try {
     const deadline=Date.now()+6000;
     while (child.exitCode===null && child.signalCode===null && Date.now()<deadline) {
@@ -156,7 +165,7 @@ export async function openRunner(data:string, binary:string, configPath:string, 
     }
     throw Error("Could not start local runner");
   } catch (error) {
-    child.stdin?.end();
+    if (owned.get(data)===child) await quitRunner(data);
     throw error;
   }
 }

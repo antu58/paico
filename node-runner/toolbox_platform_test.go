@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func TestManagedCLIWindows(t *testing.T) {
@@ -57,6 +59,36 @@ func TestManagedCLIWindows(t *testing.T) {
 	if !e.supportsChat(t.Context(), "0.180.0") {
 		t.Fatal("ANSI/CRLF hid a required option")
 	}
+	t.Run("fresh login without model cache", func(t *testing.T) {
+		box := newToolbox(home)
+		box.checked["codex"] = time.Now()
+		slot := filepath.Join(box.root, "codex", "v-1")
+		writeAgentFixture(t, box.root, "codex/current", "v-1", 0600)
+		writeAgentFixture(t, slot, "bin/help", strings.ReplaceAll(help, "\n", "\r\n"), 0600)
+		writeAgentFixture(t, slot, "bin/features", codexFeaturesFixture(), 0600)
+		if err := os.Link(bin, managedEngine("codex", slot).Executable); err != nil {
+			t.Fatal(err)
+		}
+		writeAgentFixture(t, home, ".codex/auth.json", `{"fixture":true}`, 0600)
+		c := config{DeviceType: "desktop", HostModule: "host.mjs", toolbox: box, discovery: &agentDiscovery{box: box}}
+		reportAgentProbes(t.Context(), c, false)
+		choice := protocol.TurnEngine{Engine: "codex", Provider: "openai", Model: "portable-model", Thinking: "high"}
+		if !c.chatReady(choice) {
+			t.Fatal("missing post-login chat model")
+		}
+		choice.Provider = "other"
+		if c.chatReady(choice) {
+			t.Fatal("wrong provider admitted")
+		}
+		choice.Provider = "openai"
+		if err := os.Remove(filepath.Join(home, ".codex", "auth.json")); err != nil {
+			t.Fatal(err)
+		}
+		reportAgentProbes(t.Context(), c, false)
+		if c.chatReady(choice) {
+			t.Fatal("stale model admitted after logout")
+		}
+	})
 	writeAgentFixture(t, dir, "bin/help", strings.ReplaceAll(help, "--json", "--json-other"), 0600)
 	if e.supportsChat(t.Context(), "0.180.0") {
 		t.Fatal("accepted an undeclared option")

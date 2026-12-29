@@ -247,7 +247,7 @@ async function probeCommand(engine,executable,location,args,clean,env) {
   return new Promise(resolve=>{
     let child;
     try{
-      child=spawn(executable,args,{cwd:location.home,env:agentEnv(engine,location.home,location.paths.join(delimiter),env),detached:true,stdio:["ignore","pipe","pipe"]});
+      child=spawn(executable,args,{cwd:location.home,env:agentEnv(engine,location.home,location.paths.join(delimiter),env),windowsHide:true,detached:process.platform!=="win32",stdio:["ignore","pipe","pipe"]});
     }catch{
       resolve({ok:false,output:"",login:false});return;
     }

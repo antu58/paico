@@ -13,7 +13,7 @@ function releasePath(env) {
 
 function python(args, cwd) {
   return execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", ...args], {
-    cwd, encoding: "utf8",
+    cwd, encoding: "utf8", windowsHide: true,
   });
 }
 
@@ -96,7 +96,7 @@ async function main() {
     npm(["ci", "--omit=dev", "--ignore-scripts"], appRoot);
     cpSync(join(web, "dist"), join(resources, "web"), { recursive: true });
     execFileSync("go", ["build", "-trimpath", "-o", join(resources, "node-runner.exe"), "./node-runner"], {
-      cwd: root, stdio: "inherit", env: { ...process.env, GOOS: "windows", GOARCH: "amd64", CGO_ENABLED: "0" },
+      cwd: root, stdio: "inherit", windowsHide: true, env: { ...process.env, GOOS: "windows", GOARCH: "amd64", CGO_ENABLED: "0" },
     });
     bundleHost(resources, true);
     renameSync(archive(stage), destination);

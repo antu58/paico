@@ -44,6 +44,7 @@
 - [自动] `tests/devices/api/verify_nodes.py` 在独立本机栈验证节点上线、能力发现与跨账号隔离。
 - [自动] `TestCodexChatProbeCache` 计数同一安装的版本、帮助、功能进程，冷启动 3 次，热态 0 次。登录与权限仍实时查询，槽切换、文件替换、失权及版本回退拒用旧证明。
 - [自动] `TestAgyProbeNetworkFailureKeepsLocalReadiness` 区分目录读取超时、一般失败和明确要求重新登录。前两者保留本地就绪，要求登录时立即停用，均不影响其他引擎。
+- [自动] `TestRuntimeReconnect`、`TestManagedCLIWindows`、`TestHiddenCommand`（Windows）、`runtime/bot-runtime/host.test.mjs`：含空格路径、重连不重复自检、失败不假报对话能力、后台进程无控制台；无符号链接特权的隔离登录可发起对话。
 - [自动] `TestPiChatProbeCache`、`TestPiHostPool`：托管 Pi 同槽并发与连续聊天只探测一次版本及能力；换槽、替换、失去权限与不合格版本均不得借用旧就绪结果；账号切换销毁热进程。
 - [自动] `TestManagedCLIPiChatCapabilities` 与 `TestHostRunner`：托管 Pi 切换后不沿用旧槽对话授权，返回 `HOST_AGENT_UNAVAILABLE`；桌面撤销时推理进程退出，服务节点整理仅用宿主记忆工具。
 - [自动] `go test -race -count=1 ./node-runner ./packages/host -run 'TestDesktop(Drain|Control)'`：仅通过已鉴权的本机控制通道查询版本与活跃工作；排空拒接新派工和新会话，既有执行、待决、在跑轮次及传输保留至终态；失去控制连接不取消任务，显式停止和设备撤权立即清场。
@@ -53,7 +54,7 @@
 - [自动] `TestManagedCLICodexFirstLogin` 与 `TestHostRestrictedChat` 验证独立隔离目录登录、无日常配置探测及仅受支持 CLI 允许受限对话。
 - [自动] `TestDeviceSecrets`、`TestSecretInjectionAndBurn` 与 `TestSecretEncodedVariants` 验证设备端加密隔离、环境变量单次注入及编码变体输出脱敏。
 - [自动] `TestNodeTelemetryHeartbeatAndWorkspace` 与 `TestNodeUpdateConfirmationAndDrain` 验证本地多盘遥测去重与远程手动更新确认门禁；心跳不再传目录表。
-- [自动] `TestNodeUpdateOrdering` 验证安装与排空双向乱序、空闲回执、升级及回滚。桌面 `apps/desktop/test/app-updater.test.cjs` 覆盖同版和异版排空、非目标版本或构建、未注册、重连及健康窗口超时保留回退能力。`apps/desktop/test/skill-cache.test.cjs` 在默认并行测试中等到首帧再退出 Electron，重连有在途会话的同版实例，macOS 直属实例保持排空，独立实例继续接单。
+- [自动] `TestNodeUpdateOrdering` 验证安装与排空双向乱序、空闲回执、升级及回滚。桌面 `apps/desktop/test/app-updater.test.cjs` 覆盖同版和异版排空、非目标版本或构建、未注册、重连及健康窗口超时保留回退能力。`apps/desktop/test/skill-cache.test.cjs` 在默认并行测试中等到首帧再退出 Electron，关窗保留任务，托盘退出回收忙碌实例，异版交接保留在途会话至完成。
 - [人工必核] 零引擎可上线；隔离测试设备核六款受管引擎原生参数，已装版本核首轮、续跑、跨目录搜索、原地写与停止；macOS 启动零批量探测，未检查不显示拒绝。
 - [人工必核] 物理设备通过统一「＋」工具箱管理第三方工具与智能体；智能体卡无开关，用「…」菜单禁用、从「＋」重新启用，不重装或退出。移除托管 GitHub 后系统 PATH 中的 `gh` 登录保持，重新添加可用。
 - [人工必核] 下载期间逐帧核对按钮引用、禁用状态和样式，零闪烁、零重挂，未确认节点不可写；多盘按 `metrics.disks` 分盘显示已用与剩余两段，热插拔不重复计量。

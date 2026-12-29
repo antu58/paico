@@ -159,7 +159,7 @@ test("symlinks, hardlinks and unexpected files are never traversed or chmodded",
   assert.equal((await f.clear()).skippedNodes,1);assert.equal(fs.readFileSync(sentinel,"utf8"),"private");
 });
 
-test("real Electron cache IPC and detached handoff keep an active device session across restarts", async t=>{
+test("real Electron tray quits a busy device; an attached upgrade still drains before switching", async t=>{
   const f=fixture(t); const a=f.version(1),b=f.version(2);
   f.json(`worker-skills/${worker}.json`,[pin(1)]);
   const {WebSocketServer}=require("ws");
@@ -180,7 +180,7 @@ test("real Electron cache IPC and detached handoff keep an active device session
     const send=frame=>client.send(JSON.stringify(frame));
     if(m.type==="register"){
       send({type:"registered",user_id:user,node_id:m.node_id});
-      if(++registrations===1)send({type:"desktop_open",session_id:session});
+      if(++registrations<=2)send({type:"desktop_open",session_id:session});
     }else if(m.type==="desktop_output"){
       const value=Buffer.from(m.data,"base64").toString();
       events.push(value);
@@ -194,14 +194,15 @@ test("real Electron cache IPC and detached handoff keep an active device session
   try{
     await new Promise((resolve,reject)=>{gateway.once("error",reject);gateway.listen(0,"127.0.0.1",resolve);});
     const origin="http://127.0.0.1:"+gateway.address().port;
-    const root=require("../dist/runner-profile").runnerProfile(f.userData,origin,user).state;
+    const profile=require("../dist/runner-profile").runnerProfile(f.userData,origin,user);
+    const root=profile.state;
     for(const name of fs.readdirSync(f.node(user)))fs.renameSync(join(f.node(user),name),join(root,name));
     const isolatedHome=resolveDesktopTestUserData();t.after(isolatedHome.cleanup);
     const home=isolatedHome.userData;
     const env={...process.env,HOME:home,USERPROFILE:home,APPDATA:home,LOCALAPPDATA:home,XDG_CONFIG_HOME:home,XDG_CACHE_HOME:home,CODEX_HOME:home,CLAUDE_CONFIG_DIR:home,PI_CODING_AGENT_DIR:home,SKIFF_WEB_URL:origin,SKIFF_GATEWAY_URL:origin,SKIFF_OIDC_CLIENT_ID:"skiff-local-cli",SKIFF_RUNNER_BINARY:binary,SKIFF_AGENT_CONFIG:"{}"};
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.CLOUD_NODE_SECRET;
-    const upgraded=join(buildProfile.userData,"upgraded");
+    const upgraded=join(buildProfile.userData,"upgraded.exe");
     execFileSync("go",["build","-ldflags=-s -w","-o",upgraded,"./node-runner"],{cwd:resolve(__dirname,"../../.."),timeout:120000});
     env.SKIFF_ENABLE_REMOTE_DESKTOP="true";
     env.SKIFF_ENABLE_TERMINAL="false";
@@ -210,10 +211,16 @@ test("real Electron cache IPC and detached handoff keep an active device session
     const state=join(f.userData,"runner-instance.json");
     try {
       await launch("first");
-      const {pid}=JSON.parse(fs.readFileSync(state));
-      process.kill(pid,0);
-      await launch("restore");
+      assert.equal(fs.existsSync(state),false,"tray quit left a busy runner");
       assert.equal(registrations,1);
+      assert.equal(peer.destroyed,true);
+      events.length=0;
+      // A still-running launcher, not an orphan, owns this upgrade fixture.
+      const active=await require("../dist/runner-lifecycle").openRunner(f.userData,binary,join(profile.root,"runner-config.json"),
+        {...env,SKIFF_TOKEN:"fixture",PAICO_MANAGED_HOME:profile.home});
+      active.socket.destroy();
+      for(let i=0;!events.length&&i<200;i++)await new Promise(r=>setTimeout(r,25));
+      assert.deepEqual(events,["before"]);
       env.SKIFF_RUNNER_BINARY=upgraded;
       await launch("upgrade");
       assert.deepEqual(events,["before","after","Device updating, retry later","ended"]);

@@ -1085,14 +1085,7 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   if (quitting) return;
   quitting = true;
-  // Busy work may outlive the UI. The owner pipe also closes on process death.
-  void Promise.race([
-    withRunnerLock(() => {
-      if (process.platform === "darwin") return quitRunner(app.getPath("userData"));
-      runner?.socket.end();
-    }),
-    delay(6000),
-  ])
+  void withRunnerLock(() => quitRunner(app.getPath("userData"), runner))
     .then(async () => {
       powerSave?.dispose();
       if(authStore){
