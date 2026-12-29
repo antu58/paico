@@ -47,7 +47,9 @@ func TestTaskCollaborationContextIsolation(t *testing.T) {
 func TestTargetedCollaborationRouteAndReceipt(t *testing.T) {
 	f := newCollaborationFixture(t)
 	targetBot := f.bots[1]
-	session := f.a.createChatSession(f.ctx, f.a.db, f.p, targetBot, "任务现场")
+	topics := topicTest{f}
+	main := topics.request("GET", "bots/"+targetBot+"/topics", nil, 200)["main_session"].(map[string]any)["id"]
+	session := topics.create(targetBot, "任务现场")
 	original := f.worker(session, targetBot, "desk", "running")
 	exec(f.ctx, f.a.db, `UPDATE workers SET task_title='核对定价' WHERE id=$1`, original)
 	busy := id()
@@ -61,7 +63,7 @@ func TestTargetedCollaborationRouteAndReceipt(t *testing.T) {
 	if x["target_session_id"] != session {
 		t.Fatal(x)
 	}
-	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM bot_sessions WHERE user_id=$1)=2`, f.p.UserID)
+	f.fact(`SELECT 1 WHERE (SELECT count(*) FROM bot_sessions WHERE user_id=$1)=3`, f.p.UserID)
 	var message string
 	must(f.a.db.QueryRow(`SELECT id FROM task_cards WHERE target_session_id=$1 AND status='pending' AND from_bot_id=$2 AND origin_session_id=$3 AND id=$4 AND target_worker_id=$5`, session, f.bots[0], f.origin, key, original).Scan(&message))
 	api := foregroundTestAPI{t: t, a: f.a, p: f.p, bot: targetBot, session: session}
@@ -91,8 +93,10 @@ func TestTargetedCollaborationRouteAndReceipt(t *testing.T) {
 	if fg == nil || fg.messageID != later {
 		t.Fatal("foreground queue lost the next turn")
 	}
+	follow := f.send(f.sender, targetBot, map[string]any{"collaboration_id": key}, 202)["collaboration"].(map[string]any)
+	f.fact(`SELECT FROM task_cards WHERE id=$1 AND target_session_id=$2 AND target_worker_id=$3`, follow["id"], session, original)
 	independent := f.send(f.sender, targetBot, nil, 202)["collaboration"].(map[string]any)
-	if independent["target_session_id"] == session {
+	if independent["target_session_id"] != main {
 		t.Fatal("unrelated request reused active task session")
 	}
 	f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND active_turn_id=$2 AND collaboration_id IS NULL`, session, fg.turn)

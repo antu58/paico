@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/antu58/paico/server/internal/connector"
+	webhookdriver "github.com/antu58/paico/server/internal/connector/webhook"
 )
 
 func TestPrivateBindingAndImmediateRevocation(t *testing.T) {
@@ -137,5 +141,113 @@ func TestVisibilityLeaseRejectsOldSceneAndIdleInput(t *testing.T) {
 	report(generation, 5, 0, "")
 	if exists(f.ctx, f.a.db, "SELECT FROM notification_views WHERE visible_session_id IS NOT NULL") {
 		t.Fatal("blur did not clear lease")
+	}
+}
+
+func TestConnectorTopic(t *testing.T) {
+	for _, kind := range []string{"feishu", "wechat", "webhook"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newIMFixture(t)
+			t.Setenv("CONNECTOR_ENCRYPTION_KEY", digest(id()))
+			b := id()
+			exec(f.ctx, f.a.db, `INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename)
+				SELECT host_node_id,user_id,$2,'Other','seed','seed.webp' FROM bots WHERE id=$1`, f.bot, b)
+			topics := topicTest{&collaborationFixture{a: f.a, p: f.p, t: t, ctx: f.ctx, bots: []string{f.bot, b}}}
+			main := topics.main()
+			first, second, foreign := topics.create(f.bot, "收件"), topics.create(f.bot, "周报"), topics.create(b, "周报")
+			path := "/api/v1/bots/" + f.bot + "/connectors"
+			opts := map[string]any{"kind": kind, "name": "收件箱", "enabled": true, "app_id": "app", "app_secret": "fixture", "bot_id": "app", "secret": "fixture", "inbound_enabled": true, "default_topic_id": first}
+			row := platformObject(t, callPlatform(t, f.a, "POST", path, "createBotConnector", string(mustJSON(opts)), false, 201))
+			key := row["id"].(string)
+			if row["default_topic_id"] != first {
+				t.Fatal("create lost default topic")
+			}
+			patch := func(input any, status int) {
+				t.Helper()
+				callPlatform(t, f.a, "PATCH", path+"/"+key, "updateBotConnector", string(mustJSON(input)), false, status)
+			}
+			check := func(want string, reset bool) {
+				t.Helper()
+				var list []map[string]any
+				must(json.Unmarshal(callPlatform(t, f.a, "GET", path, "listBotConnectors", "", false, 200).Body.Bytes(), &list))
+				if len(list) != 1 || list[0]["default_topic_id"] != want || (list[0]["topic_unavailable"] == true) != reset {
+					t.Fatal("unexpected connector destination or fallback")
+				}
+			}
+			check(first, false)
+			patch(map[string]string{"name": "收件箱 2"}, 200)
+			check(first, false)
+			chat := id()
+			deliver := func(goal, want string) string {
+				t.Helper()
+				if kind == "webhook" {
+					body := mustJSON(map[string]string{"event": goal})
+					headers := webhookdriver.SampleHeaders("standard", row["inbound_secret"].(string), id(), body, time.Now())
+					for range 2 {
+						req := httptest.NewRequest("POST", "/api/v1/webhooks/inbound/"+row["config"].(map[string]any)["public_id"].(string), bytes.NewReader(body))
+						req.Header = headers.Clone()
+						req.RemoteAddr = f.a.gatewayIP + ":1234"
+						w := httptest.NewRecorder()
+						f.a.handler().ServeHTTP(w, req)
+						if w.Code != 202 {
+							t.Fatalf("signed webhook returned %d", w.Code)
+						}
+					}
+				} else {
+					ev, _ := f.submit(connector.Inbound{UserID: f.p.UserID, ConnectorID: key, BotID: f.bot, Kind: kind, AppID: "app", SenderID: "guest", ChatType: "group", ChatID: chat}, goal)
+					must(f.a.SubmitIM(f.ctx, ev))
+				}
+				var thread, source string
+				must(f.a.db.QueryRow(`SELECT a.scope_json->>'thread',a.source_id FROM admissions a JOIN decisions d ON d.id=a.decision_id
+				   JOIN items i ON i.id=a.task_id JOIN session_messages m ON m.id=d.id
+				   WHERE a.actor=$1 AND a.session_id=$2 AND i.session_id=$2 AND m.session_id=$2 AND a.status='pending'
+				   AND strpos(m.content,$3)>0`, key, want, goal).Scan(&thread, &source))
+				topics.fact("SELECT FROM admissions WHERE actor=$1 AND source_id=$2 AND session_id<>$3 HAVING count(*)=1", key, source, thread)
+				return thread
+			}
+			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", first, id())
+			thread := deliver("第一件", first)
+			topics.fact("SELECT FROM items WHERE session_id=$1 AND source_turn_id IS NULL", first)
+			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", first)
+			for _, bad := range []string{foreign, main, thread, id()} {
+				patch(map[string]string{"default_topic_id": bad}, 400)
+			}
+			patch(map[string]string{"default_topic_id": second}, 200)
+			check(second, false)
+			topics.fact("SELECT FROM bound_ingress WHERE session_id=$1 AND status='pending'", first)
+			d := f.a.collaborationDispatcher()
+			var task, activity, approval string
+			must(f.a.db.QueryRow("SELECT task_id,decision_id,id FROM admissions WHERE actor=$1 AND session_id=$2", key, first).Scan(&task, &activity, &approval))
+			callPlatform(t, f.a, "POST", "/api/v1/sessions/"+first+"/approvals/"+approval, "answerApproval", string(mustJSON(map[string]string{"task_id": task, "activity_id": activity, "decision": "allow"})), false, 200)
+			exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input) VALUES($1,$2,'user','OWNER-PRIVATE','{"owner_workbench":true}')`, id(), first)
+			job := d.claim(f.ctx)
+			if job == nil || job.Session != first || job.Task != task {
+				t.Fatal("existing admission moved")
+			}
+			data, token, finish := f.a.startTestCard(t, job)
+			if len(data.History) > 0 || len(data.Resources) > 0 || data.CacheID != "" || bytes.Contains(data.Input, []byte("OWNER-PRIVATE")) {
+				t.Fatal("private context leaked")
+			}
+			topics.tool(token, "read_topic", map[string]any{"session_id": first}, 403)
+			finish("已处理")
+			f.a.settleIngress(f.ctx)
+			topics.fact("SELECT FROM session_messages WHERE session_id=$1 AND content='已处理'", first)
+			topics.request("PATCH", "sessions/"+second+"/topic", map[string]string{"status": "archived"}, 200)
+			check("", true)
+			deliver("回落", main)
+			patch(map[string]string{"default_topic_id": second}, 400)
+			topics.request("PATCH", "sessions/"+second+"/topic", map[string]string{"status": "active"}, 200)
+			check("", true)
+			patch(map[string]string{"default_topic_id": second}, 200)
+			api := foregroundTestAPI{t, f.a, f.p, f.bot, second}
+			api.call(f.a.deleteChatSession, "DELETE", second, "", "", 204)
+			check("", true)
+			deliver("删除后", main)
+			patch(map[string]string{"default_topic_id": first}, 200)
+			patch(map[string]string{"default_topic_id": ""}, 200)
+			check("", false)
+			deliver("清空后", main)
+			topics.fact("SELECT FROM bot_sessions WHERE bot_id=$1 AND connector_kind IS NULL HAVING count(*)=2", f.bot)
+		})
 	}
 }

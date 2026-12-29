@@ -11,6 +11,10 @@
 
 ## 定向入口
 
+#1064 在隔离 PostgreSQL 运行 `go test -race -count=1 ./server -run '^Test(ConnectorTopic|TopicsIngress|ConnectorCannotForwardToOwnerTask|IMTerminalPublication)$'`。创建、编辑和回退由下表连接器页面及各端原生单测覆盖。
+
+Android 预览保存后重开的回归在 `apps/mobile/android` 运行 `./gradlew :app:testDebugUnitTest --tests com.paico.mobile.MilestoneConnectorTest.reopenConnectorKeepsSeededTopic`。
+
 在仓库根目录执行，产物统一归入 `tests/.runs/<ID>/`：
 
 | 行为与脚本 | 命令或入口 | 核验要点 |

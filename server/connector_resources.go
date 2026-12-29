@@ -35,6 +35,7 @@ type connectorSecrets struct {
 }
 
 type connectorRow struct {
+	DefaultTopicID     *string           `json:"default_topic_id"`
 	TrustMode          string            `json:"trust_mode"`
 	PolicyRevision     int64             `json:"policy_revision"`
 	BoundSender        string            `json:"bound_sender"`
@@ -60,30 +61,32 @@ type connectorRow struct {
 }
 
 type connectorView struct {
-	TrustMode      string          `json:"trust_mode"`
-	PolicyRevision int64           `json:"policy_revision"`
-	BoundSender    string          `json:"bound_sender,omitempty"`
-	BotID          string          `json:"bot_id"`
-	InboundSecret  string          `json:"inbound_secret,omitempty"`
-	Deliveries     json.RawMessage `json:"deliveries,omitempty"`
-	UserID         string          `json:"user_id"`
-	ID             string          `json:"id"`
-	Kind           string          `json:"kind"`
-	Name           string          `json:"name"`
-	AppID          string          `json:"app_id"`
-	Enabled        bool            `json:"enabled"`
-	Configured     bool            `json:"configured"`
-	Status         string          `json:"status"`
-	Config         map[string]any  `json:"config"`
-	LastTestedAt   *time.Time      `json:"last_tested_at"`
-	LastTestOK     *bool           `json:"last_test_ok"`
-	LastTestError  string          `json:"last_test_error"`
+	DefaultTopicID   string          `json:"default_topic_id"`
+	TopicUnavailable bool            `json:"topic_unavailable,omitempty"`
+	TrustMode        string          `json:"trust_mode"`
+	PolicyRevision   int64           `json:"policy_revision"`
+	BoundSender      string          `json:"bound_sender,omitempty"`
+	BotID            string          `json:"bot_id"`
+	InboundSecret    string          `json:"inbound_secret,omitempty"`
+	Deliveries       json.RawMessage `json:"deliveries,omitempty"`
+	UserID           string          `json:"user_id"`
+	ID               string          `json:"id"`
+	Kind             string          `json:"kind"`
+	Name             string          `json:"name"`
+	AppID            string          `json:"app_id"`
+	Enabled          bool            `json:"enabled"`
+	Configured       bool            `json:"configured"`
+	Status           string          `json:"status"`
+	Config           map[string]any  `json:"config"`
+	LastTestedAt     *time.Time      `json:"last_tested_at"`
+	LastTestOK       *bool           `json:"last_test_ok"`
+	LastTestError    string          `json:"last_test_error"`
 }
 
-const connectorSelect = `SELECT c.trust_mode,c.policy_revision,c.bound_sender,c.bound_chat,c.user_id,c.bot_id,c.id,c.kind,c.name,c.app_id,c.secret_ciphertext,c.enabled,c.config,c.config AS stored_config,c.last_tested_at,c.last_test_ok,c.last_test_error,
+const connectorSelect = `SELECT c.default_topic_id,c.trust_mode,c.policy_revision,c.bound_sender,c.bound_chat,c.user_id,c.bot_id,c.id,c.kind,c.name,c.app_id,c.secret_ciphertext,c.enabled,c.config,c.config AS stored_config,c.last_tested_at,c.last_test_ok,c.last_test_error,
  c.public_id,c.inbound_secret_ciphertext,c.inbound_secret_hint,c.callback_secret_ciphertext,
  CASE WHEN c.kind='webhook' THEN coalesce((SELECT json_agg(d) FROM (
- SELECT id,delivery_id,event_key,session_id,status,signature_valid,is_sample,payload_preview,error_message,callback_status,created_at,completed_at FROM bot_webhook_deliveries
+ SELECT id,delivery_id,event_key,(SELECT a.session_id FROM admissions a WHERE a.user_id=d.user_id AND a.id=d.admission_id) AS session_id,status,signature_valid,is_sample,payload_preview,error_message,callback_status,created_at,completed_at FROM bot_webhook_deliveries d
  WHERE webhook_id=c.id AND user_id=c.user_id ORDER BY created_at DESC,id DESC LIMIT 10)d),'[]'::json) END AS deliveries
  FROM connectors c WHERE c.user_id=$1`
 
@@ -139,6 +142,11 @@ func (a *app) publicConnector(c connectorRow) connectorView {
 		UserID: c.UserID, BotID: c.BotID, ID: c.ID, Kind: c.Kind, Name: c.Name, AppID: c.AppID,
 		Enabled: c.Enabled, Config: map[string]any{},
 		LastTestOK: c.LastTestOK, LastTestedAt: c.LastTestedAt, LastTestError: c.LastTestError,
+	}
+	if c.DefaultTopicID == nil {
+		v.TopicUnavailable = true
+	} else {
+		v.DefaultTopicID = *c.DefaultTopicID
 	}
 	if c.Kind == "webhook" {
 		v.AppID = ""
@@ -275,13 +283,20 @@ func (a *app) saveConnector(w http.ResponseWriter, r *http.Request, create bool)
 	var view connectorView
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
-		c := connectorRow{UserID: p.UserID, ID: key, Kind: "feishu", BotID: member}
+		c := connectorRow{UserID: p.UserID, ID: key, Kind: "feishu", BotID: member, DefaultTopicID: new(string)}
 		if !create {
 			c = connectorStored(ctx, t, p.UserID, key)
 			require(c.BotID == member, 404, "connector not found")
 		}
 		requireWebhookBot(ctx, t, p.UserID, c.BotID)
 		before := c
+		if i["default_topic_id"] != nil {
+			var topic string
+			scheduleString(i, "default_topic_id", &topic)
+			require(topic == "" || exists(ctx, t, `SELECT FROM bot_sessions s WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3
+				AND NOT s.is_main AND s.closed_at IS NULL AND `+internalTopic, p.UserID, member, topic), 400, "default_topic_id: active topic required")
+			c.DefaultTopicID = &topic
+		}
 		if _, ok := i["kind"]; ok {
 			kind := configString(i, "kind")
 			require(connectorKind(kind) && (create || kind == c.Kind), 400, "invalid connector kind")
@@ -345,13 +360,13 @@ func (a *app) saveConnector(w http.ResponseWriter, r *http.Request, create bool)
 			exec(ctx, t, "UPDATE bot_sessions SET im_chat_type=NULL,im_last_activity_at=NULL WHERE im_last_activity_at IS NOT NULL AND user_id=$1 AND connector_id=$2", c.UserID, c.ID)
 		}
 		if create {
-			exec(ctx, t, `INSERT INTO connectors(user_id,id,kind,name,app_id,enabled,secret_ciphertext,config,bot_id,public_id,inbound_secret_ciphertext,inbound_secret_hint,callback_secret_ciphertext,trust_mode)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12,$13,$14)`, append(args, c.TrustMode)...)
+			exec(ctx, t, `INSERT INTO connectors(user_id,id,kind,name,app_id,enabled,secret_ciphertext,config,bot_id,public_id,inbound_secret_ciphertext,inbound_secret_hint,callback_secret_ciphertext,trust_mode,default_topic_id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12,$13,$14,$15)`, append(args, c.TrustMode, c.DefaultTopicID)...)
 		} else {
-			exec(ctx, t, `UPDATE connectors SET trust_mode=$15,bound_sender=$16,bound_chat=$17,name=$4,app_id=$5,enabled=$6,secret_ciphertext=$7,config=$8,
+			exec(ctx, t, `UPDATE connectors SET trust_mode=$15,bound_sender=$16,bound_chat=$17,default_topic_id=$18,name=$4,app_id=$5,enabled=$6,secret_ciphertext=$7,config=$8,
       public_id=NULLIF($10,''),inbound_secret_ciphertext=$11,inbound_secret_hint=$12,callback_secret_ciphertext=$13,updated_at=now(),
       last_tested_at=CASE WHEN $14 THEN NULL ELSE last_tested_at END,last_test_ok=CASE WHEN $14 THEN NULL ELSE last_test_ok END,
-      last_test_error=CASE WHEN $14 THEN '' ELSE last_test_error END WHERE user_id=$1 AND id=$2 AND kind=$3 AND bot_id=$9`, append(args, reset, c.TrustMode, c.BoundSender, c.BoundChat)...)
+      last_test_error=CASE WHEN $14 THEN '' ELSE last_test_error END WHERE user_id=$1 AND id=$2 AND kind=$3 AND bot_id=$9`, append(args, reset, c.TrustMode, c.BoundSender, c.BoundChat, c.DefaultTopicID)...)
 		}
 		view = a.connectorFor(ctx, t, p.UserID, key)
 		view.InboundSecret = secret

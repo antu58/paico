@@ -53,7 +53,9 @@ function configure(row: MemberConnector, patch: MemberConnectorPatch): MemberCon
     if (enabled && !configured) throw Error("provider credentials required");
   }
   const reset = !!app_secret || !!secret || outbound_secret !== undefined || JSON.stringify(config) !== JSON.stringify(row.config);
-  const updated: MemberConnector = {...row, trust_mode:patch.trust_mode??row.trust_mode??"require_approval", config, enabled, name, configured,
+  const updated: MemberConnector = {...row,
+    ...(patch.default_topic_id !== undefined && {default_topic_id:patch.default_topic_id, topic_unavailable:false}),
+    trust_mode:patch.trust_mode??row.trust_mode??"require_approval", config, enabled, name, configured,
     ...(reset && {last_test_ok:null, last_test_error:null, last_tested_at:null}),
     status: !enabled ? "disabled" : row.kind !== "webhook" || (!reset && row.last_test_ok) ? "connected" : "configured"};
   return firstInbound ? withSecret(updated) : updated;
@@ -70,6 +72,8 @@ export function previewConnectors(
   }
   function store(state: PreviewWorkspace, result: MemberConnectorResult) {
     const {inbound_secret: _oneTime, ...row} = result;
+    if (row.default_topic_id && !state.sessions.some(s=>s.bot_id===row.bot_id && s.session_id===row.default_topic_id &&
+      s.topic_status==="active" && !s.deleting_at)) throw Error("Active topic required");
     const rows = memberRows(state, row.bot_id);
     save(state, row.bot_id, row.id, [...rows.filter(c => c.id !== row.id), row].sort((a,b) => a.name.localeCompare(b.name)));
     return result;

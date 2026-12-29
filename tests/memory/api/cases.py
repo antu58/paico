@@ -215,9 +215,10 @@ def load(f):
 
 
 def collaboration(f):
-    """协作会话中主人直发能读写记忆，追问保留临时上下文"""
-    a, origin = f.pair()
-    b = f.bot('B')
+    """主会话接收协作后，主人直发能读写记忆，追问保留临时上下文"""
+    a, b = f.bot(), f.bot('B')
+    origin = f.api.get(f'/bots/{a}/topics')['main_session']['id']
+    f.sessions[origin] = a
     seed, prior, saved, transient, final = (uid()[:8] for _ in range(5))
     f.send(origin, f'委派给派派 {f.tag}B（ID {b}），让对方把我的协作代号 {seed} '
                    '写入它的长期记忆首页，完成后回执。')
@@ -230,8 +231,8 @@ def collaboration(f):
                     return row['target_session_id']
 
     sid = f.until(delegated, '协作未完成')
-    sessions = f.api.get(f'/bots/{b}/sessions')['items']
-    require(any(s['id'] == sid and s.get('source_bot_id') == a for s in sessions), '非协作新建会话')
+    topics = f.api.get(f'/bots/{b}/topics')
+    require(sid == topics['main_session']['id'] and not topics['items'], '主会话派工偏离目标或额外建题')
     f.sessions[sid] = b
     require(seed in f.recall(b, '我的协作代号是什么？'), '接收派派未提交记忆')
     # The new value never occurs in the collaboration thread or recall question.

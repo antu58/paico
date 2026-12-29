@@ -162,7 +162,8 @@ func (a *app) sessionCache(w http.ResponseWriter, r *http.Request) {
 		tx(ctx, conn, func(t *sql.Tx) {
 			clearSessionResources(ctx, t, p.UserID, session)
 			retireSessionDirectories(ctx, t, p.UserID, bot, session)
-			exec(ctx, t, `UPDATE bot_sessions SET updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, p.UserID, session)
+			exec(ctx, t, `UPDATE bot_sessions SET topic_key=CASE WHEN NOT is_main THEN $3 END,updated_at=clock_timestamp()
+				WHERE user_id=$1 AND id=$2`, p.UserID, session, id())
 		})
 		a.invalidateHost(p, "", bot, session)
 	})

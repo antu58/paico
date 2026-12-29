@@ -260,7 +260,7 @@ class Fixture:
         return row['memory_updated_at']
 
     def recall(self, bot, question):
-        return self.chat(self.session(bot), '只查本派派当前的长期记忆，不搜索历史会话，不修改记忆。' + question)
+        return self.chat(self.session(bot), '只查本派派当前的长期记忆，不搜索过去的对话或其他话题，不修改记忆。' + question)
 
     def tasks(self, sid):
         return self.api.get('/tasks?status=all&session_id=' + sid)['tasks']

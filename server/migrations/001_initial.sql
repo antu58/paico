@@ -299,6 +299,7 @@ CREATE TABLE bot_sessions (
     im_last_activity_at timestamptz,
     revision bigint NOT NULL DEFAULT 1,
     turn_revision bigint NOT NULL DEFAULT 0,
+    topic_key text,
 
     CONSTRAINT im_binding CHECK ((im_chat_type IS NULL)=(im_last_activity_at IS NULL)
         AND (im_chat_type IS NULL OR (im_chat_type IN ('group','p2p') AND connector_id IS NOT NULL
@@ -415,17 +416,18 @@ CREATE TABLE task_cards (
     schedule_id text,
     rule_revision bigint,
     scheduled_for_utc timestamptz,
+    return_topic jsonb,
     PRIMARY KEY(user_id,id),
     UNIQUE(user_id,idempotency_key),
     CHECK (kind <> 'receipt' OR (reply_to_card_id IS NOT NULL AND NOT need_callback)),
     CHECK ((kind='receipt')=(reply_to_card_id IS NOT NULL)),
     CHECK (kind<>'decision' OR to_kind='owner'),
-    CHECK (to_kind<>'pai' OR (to_bot_id IS NOT NULL AND target_session_id IS NOT NULL)),
-    CHECK (NOT need_callback OR (from_kind='pai' AND from_bot_id IS NOT NULL AND origin_session_id IS NOT NULL)),
+    CHECK (to_kind<>'pai' OR to_bot_id IS NOT NULL),
+    CHECK (NOT need_callback OR (from_kind='pai' AND from_bot_id IS NOT NULL)),
     CHECK (from_bot_id IS DISTINCT FROM to_bot_id OR from_bot_id IS NULL),
     CHECK (depends_on_id IS DISTINCT FROM id AND parent_id IS DISTINCT FROM id),
-    FOREIGN KEY (user_id,from_bot_id,origin_session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE CASCADE,
-    FOREIGN KEY (user_id,to_bot_id,target_session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id,from_bot_id,origin_session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE SET NULL (origin_session_id),
+    FOREIGN KEY (user_id,to_bot_id,target_session_id) REFERENCES bot_sessions(user_id,bot_id,id) ON DELETE SET NULL (target_session_id),
     FOREIGN KEY (user_id,depends_on_id) REFERENCES task_cards(user_id,id) ON DELETE SET NULL (depends_on_id),
     FOREIGN KEY (user_id,parent_id) REFERENCES task_cards(user_id,id) ON DELETE CASCADE,
     FOREIGN KEY (user_id,root_id) REFERENCES task_cards(user_id,id) ON DELETE CASCADE,
@@ -893,6 +895,8 @@ CREATE TABLE connectors (
     policy_revision bigint NOT NULL DEFAULT 1 CHECK (policy_revision>0),
     bound_sender text NOT NULL DEFAULT '',
     bound_chat text NOT NULL DEFAULT '',
+    -- Empty is Main by choice. NULL records a retired destination until reselected.
+    default_topic_id text DEFAULT '',
     CONSTRAINT connectors_verified_sender CHECK (trust_mode<>'full_trust' OR (kind IN ('feishu','wechat') AND app_id<>'' AND bound_sender<>'' AND bound_chat<>'')),
     UNIQUE(user_id,bot_id,id),
     CONSTRAINT connector_webhook_direction CHECK (kind<>'webhook' OR config @> '{"inbound_enabled":true}' OR config @> '{"outbound_enabled":true}'),
@@ -901,6 +905,17 @@ CREATE TABLE connectors (
     CONSTRAINT connectors_supported_kind_check CHECK ((kind = ANY (ARRAY['feishu'::text, 'wechat'::text, 'webhook'::text]))),
     CONSTRAINT connectors_pkey PRIMARY KEY (user_id, id)
 );
+
+CREATE FUNCTION retire_connector_topic() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP='DELETE' OR NEW.closed_at IS NOT NULL OR NEW.deleting_at IS NOT NULL THEN
+        UPDATE connectors SET default_topic_id=NULL,updated_at=now()
+        WHERE user_id=OLD.user_id AND bot_id=OLD.bot_id AND default_topic_id=OLD.id;
+    END IF;
+    RETURN NULL;
+END $$;
+CREATE TRIGGER retire_connector_topic AFTER UPDATE OF closed_at,deleting_at OR DELETE ON bot_sessions
+    FOR EACH ROW EXECUTE FUNCTION retire_connector_topic();
 
 CREATE TABLE connector_webhook_queue (
     id bigint GENERATED ALWAYS AS IDENTITY,
@@ -1157,6 +1172,8 @@ CREATE INDEX bot_webhook_callback_queue ON bot_webhook_deliveries USING btree (c
 CREATE UNIQUE INDEX bot_webhook_delivery_dedup ON bot_webhook_deliveries USING btree (webhook_id, delivery_id) WHERE (delivery_id <> ''::text);
 CREATE INDEX bot_webhook_delivery_recent ON bot_webhook_deliveries USING btree (webhook_id, created_at DESC);
 CREATE UNIQUE INDEX one_secretary_per_user ON bots USING btree (user_id) WHERE (kind = 'secretary'::text);
+CREATE UNIQUE INDEX active_topic_key ON bot_sessions(user_id,bot_id,coalesce(topic_key,id))
+    WHERE NOT is_main AND closed_at IS NULL AND deleting_at IS NULL;
 CREATE UNIQUE INDEX bot_main_session ON bot_sessions(user_id,bot_id) WHERE is_main;
 CREATE INDEX personal_chat_recent ON bot_sessions USING btree (user_id, bot_id, last_message_at DESC, id);
 CREATE INDEX scheduled_tasks_due_idx ON scheduled_tasks USING btree (status, enabled, next_run_at);
@@ -1848,6 +1865,16 @@ CREATE TABLE bot_mcp_servers (
 );
 CREATE UNIQUE INDEX mcp_servers_name ON mcp_servers (user_id,lower(btrim(name)));
 
+-- A local topic starts its own chain. Only active copies participate in routing.
+CREATE FUNCTION peer_topic(account text, bot text, chain text, label text, sender text)
+RETURNS text LANGUAGE sql AS $$
+    INSERT INTO bot_sessions(user_id,bot_id,id,topic_key,title,title_customized,source_bot_id)
+    VALUES(account,bot,replace(gen_random_uuid()::text,'-',''),chain,label,true,sender)
+    ON CONFLICT (user_id,bot_id,coalesce(topic_key,id)) WHERE NOT is_main AND closed_at IS NULL AND deleting_at IS NULL
+    DO UPDATE SET title=excluded.title
+    RETURNING id
+$$;
+
 -- The first winning terminal transition and its reverse edge commit together.
 CREATE FUNCTION card_transition() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -1877,10 +1904,12 @@ BEGIN
             RAISE EXCEPTION 'terminal card' USING ERRCODE='23514';
         END IF;
         IF (NEW.id,NEW.user_id,NEW.created_seq,NEW.created_at,NEW.task_epoch,NEW.secret_refs,NEW.origin_message_id,NEW.root_id,NEW.parent_id,NEW.reply_to_card_id,NEW.kind,NEW.depth,NEW.origin,NEW.grant_ref,NEW.need_callback,
-            NEW.from_kind,NEW.from_bot_id,NEW.origin_session_id,NEW.to_kind,NEW.to_bot_id,NEW.target_session_id,NEW.node_id,NEW.description)
+            NEW.from_kind,NEW.from_bot_id,NEW.to_kind,NEW.to_bot_id,NEW.node_id,NEW.description,NEW.return_topic)
           IS DISTINCT FROM
            (OLD.id,OLD.user_id,OLD.created_seq,OLD.created_at,OLD.task_epoch,OLD.secret_refs,OLD.origin_message_id,OLD.root_id,OLD.parent_id,OLD.reply_to_card_id,OLD.kind,OLD.depth,OLD.origin,OLD.grant_ref,OLD.need_callback,
-            OLD.from_kind,OLD.from_bot_id,OLD.origin_session_id,OLD.to_kind,OLD.to_bot_id,OLD.target_session_id,OLD.node_id,OLD.description) THEN
+            OLD.from_kind,OLD.from_bot_id,OLD.to_kind,OLD.to_bot_id,OLD.node_id,OLD.description,OLD.return_topic)
+          OR (NEW.origin_session_id IS DISTINCT FROM OLD.origin_session_id AND (NEW.origin_session_id IS NOT NULL OR pg_trigger_depth()=1))
+          OR (NEW.target_session_id IS DISTINCT FROM OLD.target_session_id AND (NEW.target_session_id IS NOT NULL OR pg_trigger_depth()=1)) THEN
             RAISE EXCEPTION 'immutable card scope' USING ERRCODE='23514';
         END IF;
         NEW.updated_at:=clock_timestamp();
@@ -1902,6 +1931,17 @@ BEGIN
         END IF;
         IF current_epoch IS DISTINCT FROM NEW.task_epoch OR (NEW.grant_ref IS NOT NULL AND NOT EXISTS(SELECT FROM live_ingress WHERE user_id=NEW.user_id AND grant_id=NEW.grant_ref)) THEN
             NEW.status:='canceled'; NEW.completed_at:=clock_timestamp();
+        ELSIF original.return_topic IS NOT NULL THEN
+            -- A receipt carries the old title only to seed a missing copy.
+            SELECT id INTO NEW.target_session_id FROM bot_sessions
+            WHERE user_id=NEW.user_id AND bot_id=NEW.to_bot_id AND coalesce(topic_key,id)=original.return_topic->>'key'
+              AND NOT is_main AND closed_at IS NULL AND deleting_at IS NULL;
+            IF NOT FOUND THEN
+                NEW.target_session_id:=peer_topic(NEW.user_id,NEW.to_bot_id,original.return_topic->>'key',original.return_topic->>'title',NEW.from_bot_id);
+            END IF;
+            UPDATE items SET session_id=NEW.target_session_id
+            WHERE user_id=NEW.user_id AND id=NEW.task_id AND epoch=NEW.task_epoch
+              AND bot_id=NEW.to_bot_id AND session_id=original.return_topic->>'session' AND session_id<>NEW.target_session_id;
         END IF;
     ELSIF NEW.parent_id IS NOT NULL THEN
         SELECT * INTO STRICT parent FROM task_cards WHERE user_id=NEW.user_id AND id=NEW.parent_id;
@@ -1916,6 +1956,14 @@ BEGIN
         END IF;
     ELSIF NEW.root_id<>NEW.id OR NEW.depth<>1 THEN
         RAISE EXCEPTION 'invalid root';
+    END IF;
+    IF NEW.status<>'canceled' AND ((NEW.to_kind='pai' AND NEW.target_session_id IS NULL) OR (NEW.need_callback AND NEW.origin_session_id IS NULL)) THEN
+        RAISE EXCEPTION 'missing card address' USING ERRCODE='23514';
+    END IF;
+    NEW.return_topic:=NULL;
+    IF NEW.need_callback AND NEW.to_kind='pai' AND NEW.origin='owner_workbench' AND NEW.grant_ref IS NULL THEN
+        SELECT jsonb_build_object('session',id,'key',coalesce(topic_key,id),'title',title) INTO NEW.return_topic
+        FROM bot_sessions WHERE id=NEW.origin_session_id AND NOT is_main;
     END IF;
     RETURN NEW;
 END $$;
@@ -1961,7 +2009,7 @@ BEGIN
             NEW.from_bot_id,NEW.origin_session_id,NEW.node_id,NEW.root_id,NEW.parent_id,NEW.id,NEW.depth,NEW.origin,NEW.grant_ref,coalesce(subject,''),
             left(coalesce(nullif(result,''),NEW.status),1600),NEW.attachments,false);
         INSERT INTO session_messages(id,session_id,role,content,created_at)
-        SELECT anchor,NEW.origin_session_id,'assistant','',created_at FROM task_cards
+        SELECT anchor,target_session_id,'assistant','',created_at FROM task_cards
         WHERE user_id=NEW.user_id AND id=receipt AND status='pending';
     END IF;
     RETURN NULL;

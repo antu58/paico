@@ -531,7 +531,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         return copy(status = if (running) "running" else "idle", runtimeActivity = previous.copy(
             running = running, active_turn = activeTurnId != null, queued_messages = queued, running_workers = active))
     }
+    private fun Conversation.previewTopicStatus() =
+        if (isMain == true || connectorId.isNotEmpty() || closedAt.isNotEmpty()) null else topicStatus ?: "active"
     private fun sessionWire(session: Conversation) = session.projectRuntime().copy(draft_attachments = drafts(session.id),
+        userId = "preview", isMain = session.isMain == true, topicStatus = session.previewTopicStatus(),
         messages = session.messages.map { it.previewBinding() }).wire()
     private fun pendingDecision(session: String, input: JsonObject, kind: String): Message =
         previewSession(session).messages.singleOrNull { row ->
@@ -918,10 +921,10 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     }
     private fun appendTurn(session: String, message: String, reply: String, fileRows: List<JsonObject> = emptyList(),
                            route: ExecutionRoute? = null, clientId: String? = null,
-                           refs: List<JsonObject> = emptyList()) {
+                           refs: List<JsonObject> = emptyList(), source: MessageSource? = null) {
         val userId = UUID.randomUUID().toString()
         val assistantId = UUID.randomUUID().toString()
-        val user = Message.from(json("id" to userId, "role" to "user", "content" to message, "client_message_id" to clientId, "attachments" to fileRows, "local_files" to refs))
+        val user = Message.from(json("id" to userId, "role" to "user", "content" to message, "client_message_id" to clientId, "attachments" to fileRows, "local_files" to refs, "source" to source))
         val assistant = Message.from(json("id" to assistantId, "role" to "assistant", "content" to reply,
             "execution_route" to route))
         fileRows.forEach { attachments.getValue(it.str("id")).messageId = userId }
@@ -932,18 +935,28 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 lastMessageAt = Instant.now().toString(), preview = reply)
         })
     }
-    /** Simulate an incoming IM message using the same connector/chat window as the provider. */
-    internal fun receivePreviewIM(connectorId: String, chat: String, text: String): String {
-        val connector = list("connectors").singleOrNull { it.str("id") == connectorId } ?: throw ApiFailure(404)
-        if (!connector.str("enabled").toBoolean() || connector.str("kind") !in setOf("feishu", "wechat")) throw ApiFailure(403)
-        val cutoff = Instant.now().minusSeconds(12 * 3600)
-        val active = conversations.sessions.firstOrNull { it.connectorId == connectorId && it.externalChatId == chat &&
-            it.closedAt.isEmpty() && it.latest.isAfter(cutoff) }
-        val session = active ?: Conversation(botId = connector.str("bot_id"), title = text.take(60),
-            connectorKind = connector.str("kind"), connectorId = connectorId, externalChatId = chat).also {
+    private fun previewMain(bot: String) = conversations.sessions.firstOrNull { it.botId == bot && it.isMain == true }
+        ?: Conversation("preview-main-$bot", bot, userId = "preview", isMain = true).also {
             conversations = conversations.copy(sessions = conversations.sessions + it)
         }
-        appendTurn(session.id, text, t("已收到消息。", "Message received."))
+
+    private fun previewTopics(bot: String, status: String = "active") = visibleSessions().filter {
+        it.botId == bot && it.previewTopicStatus() == status
+    }
+
+    private fun retireDestination(id: String) {
+        list("connectors").filter { it.str("default_topic_id") == id }.forEach {
+            it.addProperty("default_topic_id", "")
+            it.addProperty("topic_unavailable", true)
+        }
+    }
+
+    internal fun receivePreviewIM(connectorId: String, chat: String, text: String): String {
+        val row = list("connectors").singleOrNull { it.str("id") == connectorId } ?: throw ApiFailure(404)
+        if (chat.isBlank() || !row.str("enabled").toBoolean() || row.str("kind") !in setOf("feishu", "wechat")) throw ApiFailure(403)
+        val bot = row.str("bot_id")
+        val session = previewTopics(bot).find { it.id == row.str("default_topic_id") } ?: previewMain(bot)
+        appendTurn(session.id, text, t("已收到消息。", "Message received."), source = MessageSource("admission", row.str("kind")))
         return session.id
     }
 
@@ -975,6 +988,12 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             if (!validWebhookSecret(oneTime)) throw ApiFailure(400)
         } else {
             if (operation.isNotEmpty() || method != (if (previous == null) "POST" else "PATCH")) throw ApiFailure(405)
+            if (input.has("default_topic_id")) {
+                val target = input.str("default_topic_id")
+                if (target.isNotEmpty() && previewTopics(bot).none { it.id == target }) throw ApiFailure(400)
+                row.addProperty("default_topic_id", target)
+                row.remove("topic_unavailable")
+            }
             for (field in listOf("name", "enabled", "trust_mode")) input.get(field)?.let { row.add(field, it.deepCopy()) }
             if (row.str("name").isBlank() || row.str("kind") !in connectorKinds) throw ApiFailure(400)
             input.obj("config")?.entrySet()?.forEach { (key, value) ->
@@ -1514,6 +1533,15 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     })
                     return json("session_id" to id, "worker_id" to worker.id, "worker_ids" to listOf(worker.id), "text" to "")
                 }
+                if (method == "PATCH" && sub == "topic") {
+                    val session = previewSession(id)
+                    val status = input.str("status")
+                    if (session.isMain == true || session.connectorId.isNotEmpty() || status !in setOf("active", "archived")) throw ApiFailure(400)
+                    if (status == "archived") retireDestination(id)
+                    val next = session.copy(userId = "preview", isMain = false, topicStatus = status)
+                    updatePreviewSession(next)
+                    return sessionWire(next)
+                }
                 if (method == "POST" && sub == "close") {
                     val old = conversations.sessions.firstOrNull { it.id == id } ?: throw ApiFailure(404)
                     val closed = old.copy(closedAt = old.closedAt.ifEmpty { Instant.now().toString() })
@@ -1537,6 +1565,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                         queuedReplies.remove(message.id)?.waiter?.completeExceptionally(ApiFailure(409,
                             json("error" to "session was reset or deleted", "session_id" to id)))
                     }
+                    retireDestination(id)
                     conversations = conversations.remove(id)
                     removeAttachments { it.session == id }
                 }
@@ -1549,10 +1578,23 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val input = body ?: JsonObject()
         val row = list(type).find { it.str("id") == id }
         val empty = JsonObject()
-        if (type == "tasks" && id.isEmpty() && method == "GET") {
-            val query = path.substringAfter('?', "").split('&').filter { '=' in it }.associate {
-                it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8")
+        val query = path.substringAfter('?', "").split('&').filter { '=' in it }.associate {
+            it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8")
+        }
+        if (type == "bots" && sub == "topics") {
+            if (row == null) throw ApiFailure(404)
+            if (method == "POST") {
+                val topic = Conversation(botId = id, userId = "preview", title = input.str("title"), isMain = false, topicStatus = "active")
+                conversations = conversations.copy(sessions = conversations.sessions + topic)
+                return sessionWire(topic)
             }
+            val rows = previewTopics(id, query.getValue("status")).sortedByDescending { it.latest }
+            val offset = query.getValue("offset").toInt()
+            val limit = query.getValue("limit").toInt()
+            return json("main_session" to sessionWire(previewMain(id)), "items" to rows.drop(offset).take(limit).map(::sessionWire),
+                "has_more" to (rows.size > offset + limit))
+        }
+        if (type == "tasks" && id.isEmpty() && method == "GET") {
             val status = query["status"].orEmpty().ifEmpty { "active" }
             if (status !in setOf("active", "in_progress", "planned", "todo", "doing", "needs-you", "blocked", "done", "canceled", "all")) throw ApiFailure(400)
             val code = query["task_code"]?.takeIf { it.isNotEmpty() }

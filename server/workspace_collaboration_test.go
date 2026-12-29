@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -148,11 +149,11 @@ func TestWorkspaceDeltaCollaborationAttention(t *testing.T) {
 		return read("/api/v1/workspace/delta?since=" + url.QueryEscape(cursor(r)))
 	}
 	first := delta(snapshot)
-	check := func(r map[string]json.RawMessage, status string, needs bool, note string) {
+	check := func(r map[string]json.RawMessage, status string, targetNeeds bool, note string) {
 		t.Helper()
 		var ids []string
 		must(json.Unmarshal(r["session_ids"], &ids))
-		if len(ids) != 2 || !(ids[0] == f.origin && ids[1] == target || ids[1] == f.origin && ids[0] == target) {
+		if !slices.Contains(ids, target) || len(ids) > 1 && (len(ids) != 2 || !slices.Contains(ids, f.origin)) {
 			t.Fatal("unexpected histories", ids)
 		}
 		if string(r["resync_required"]) != "false" || r["bots"] != nil || r["nodes"] != nil {
@@ -169,11 +170,10 @@ func TestWorkspaceDeltaCollaborationAttention(t *testing.T) {
 			}
 		}
 		var sessions []struct {
-			ID            string
-			Needs         bool   `json:"needs_you"`
-			Source        string `json:"source_bot_id"`
-			Collaboration string `json:"collaboration_id"`
-			Messages      []struct {
+			ID       string
+			Needs    bool `json:"needs_you"`
+			Main     bool `json:"is_main"`
+			Messages []struct {
 				Card struct {
 					Kind, Status string
 					Note         string `json:"progress_note"`
@@ -185,10 +185,10 @@ func TestWorkspaceDeltaCollaborationAttention(t *testing.T) {
 			if note != "" && (len(s.Messages) != 1 || s.Messages[0].Card.Note != note) {
 				t.Fatal("missing progress on collaboration anchor")
 			}
-			if s.ID == target && (s.Source != f.bots[0] || s.Collaboration != c["id"]) {
+			if s.ID == target && (!s.Main || s.Needs != targetNeeds) {
 				t.Fatal("target source", s)
 			}
-			if s.ID == f.origin && (s.Needs != needs || len(s.Messages) != 1 || s.Messages[0].Card.Kind != "request" || s.Messages[0].Card.Status != map[string]string{"queued": "pending", "running": "running"}[status]) {
+			if s.ID == f.origin && (s.Needs || len(s.Messages) != 1 || s.Messages[0].Card.Kind != "request" || s.Messages[0].Card.Status != map[string]string{"queued": "pending", "running": "running"}[status]) {
 				t.Fatal("origin card", s)
 			}
 		}

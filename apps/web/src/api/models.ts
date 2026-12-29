@@ -181,7 +181,7 @@ export type Message = {
   tool_steps?: ToolStep[];
   engine_switch?: {from_engine:string;to_engine:string;to_model:string} | null;
   source?: {
-    kind: "collaboration" | "forward";
+    kind: "collaboration" | "forward" | "admission";
     channel: "session" | "feishu" | "wechat" | "webhook";
     bot_id?: string;
     bot_name?: string;

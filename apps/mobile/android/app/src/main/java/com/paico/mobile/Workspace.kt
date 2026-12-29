@@ -315,14 +315,16 @@ data class Worker(val id: String, val bot_id: String, val task: String, val stat
 data class Connector(val id: String, val name: String, val kind: String, val enabled: Boolean,
                      val configured: Boolean, val status: String, val config: JsonObject,
                      val last_tested_at: String?, val last_test_ok: Boolean?, val last_test_error: String?,
-                     val deliveries: List<BotWebhookDelivery>, val trust_mode: String = "require_approval", val bound_sender: String = "") {
+                     val deliveries: List<BotWebhookDelivery>, val trust_mode: String = "require_approval", val bound_sender: String = "",
+                     val default_topic_id: String = "", val topic_unavailable: Boolean = false) {
     companion object {
         fun from(row: JsonObject) = Connector(row.str("id"), row.str("name"), row.str("kind"),
             row.str("enabled").toBoolean(), row.str("configured").toBoolean(), row.str("status"),
             row.obj("config") ?: JsonObject(), row.str("last_tested_at").ifBlank { null },
             row.str("last_test_ok").toBooleanStrictOrNull(), row.str("last_test_error").ifBlank { null },
             row.rows("deliveries").map(BotWebhookDelivery::from),
-            row.str("trust_mode").takeIf { it in listOf("bot_judged","full_trust") } ?: "require_approval", row.str("bound_sender"))
+            row.str("trust_mode").takeIf { it in listOf("bot_judged","full_trust") } ?: "require_approval", row.str("bound_sender"),
+            row.str("default_topic_id"), row.str("topic_unavailable").toBoolean())
     }
 }
 
@@ -486,7 +488,7 @@ data class MessageSource(val kind: String, val channel: String = "", val bot_nam
     fun label(english: Boolean): String? {
         val name = when (kind) {
             "collaboration" -> bot_name.ifBlank { if (english) "another Pai" else "其他派派" }
-            "forward" -> when (channel) {
+            "forward", "admission" -> when (channel) {
                 "feishu" -> if (english) "Feishu" else "飞书"
                 "wechat" -> if (english) "WeCom" else "企业微信"
                 "webhook" -> "Webhook"

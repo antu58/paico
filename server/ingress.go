@@ -42,7 +42,15 @@ func (a *app) intake(ctx context.Context, t *sql.Tx, user, bot, channel, key, so
 	require(len(goal) <= 32<<10, 400, "request too long")
 
 	p := actor{UserID: user}
-	must(t.QueryRowContext(ctx, "SELECT subject FROM users WHERE id=$1", user).Scan(&p.Subject))
+	var session, provider string
+	must(t.QueryRowContext(ctx, `SELECT u.subject,c.kind,coalesce(s.id,'')
+		FROM connectors c JOIN users u ON u.id=c.user_id
+		LEFT JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(c.user_id,c.bot_id,c.default_topic_id)
+			AND s.closed_at IS NULL AND NOT s.is_main AND `+internalTopic+`
+		WHERE c.user_id=$1 AND c.bot_id=$2 AND c.id=$3`, user, bot, key).Scan(&p.Subject, &provider, &session))
+	if session == "" {
+		session = a.mainSession(ctx, t, p, bot)
+	}
 	lang := userLanguage(ctx, t, user)
 	title := localized(lang, "外部消息请求", "Incoming message")
 	origin := originIM
@@ -50,10 +58,10 @@ func (a *app) intake(ctx context.Context, t *sql.Tx, user, bot, channel, key, so
 		title = localized(lang, "Webhook 请求", "Webhook request")
 		origin = originWebhook
 	}
-	session := a.createChatSession(ctx, t, p, bot, title)
-	task := a.insertTask(ctx, t, user, bot, session, "doing", input{"title": mustJSON(title)})
-	root := id()
-	scope := map[string]string{"action": "task.execute", "goal": goal, "mode": mode, "revision": revision, "thread": thread, "principal": principal, "request": request, "target": target}
+	// A concurrent owner turn in this chat is never the source of an admission.
+	task, root := id(), id()
+	exec(ctx, t, "INSERT INTO items(user_id,id,bot_id,session_id,title,status) VALUES($1,$2,$3,$4,$5,'doing')", user, task, bot, session, title)
+	scope := map[string]string{"action": "task.execute", "goal": goal, "mode": mode, "revision": revision, "thread": thread, "entry": session, "principal": principal, "request": request, "target": target}
 	expires := time.Now().UTC().Add(24 * time.Hour)
 	state, decision := "active", ""
 	if mode == requireApproval {
@@ -74,9 +82,12 @@ func (a *app) intake(ctx context.Context, t *sql.Tx, user, bot, channel, key, so
 		changed(ctx, t, "UPDATE bot_webhook_deliveries SET admission_id=$3 WHERE user_id=$1 AND id=$2", user, source, root)
 	}
 	if decision == "" {
+		// Show the admitted text without granting an owner turn or exposing the grant.
+		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,history_audience,queue_input)
+			VALUES($1,$2,'user',$3,$4,jsonb_build_object('source',jsonb_build_object('kind','admission','channel',$5::text)))`, root, session, goal, origin, provider)
 		queueIngress(ctx, t, root, session, goal, origin, root, task)
 	}
-	changed(ctx, t, "UPDATE bot_sessions SET unread_count=1,last_message_at=now(),last_message_preview=$2 WHERE id=$1", session, title)
+	changed(ctx, t, "UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=clock_timestamp(),last_message_preview=$2 WHERE id=$1", session, title)
 }
 
 func queueIngress(ctx context.Context, t *sql.Tx, message, session, goal, origin, grant, task string) {

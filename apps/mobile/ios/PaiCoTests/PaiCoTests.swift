@@ -2640,6 +2640,40 @@ final class PaiCoTests: XCTestCase {
         XCTAssertNil(target.device(in: app))
         XCTAssertThrowsError(try app.resetCardAgent(nodeID: "cloud", agentID: agent.id))
     }
+    @MainActor func testConnectorDefaultTopicAndFallback() async throws {
+        let app = AppState(preferences: Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults), store: MemoryStore())
+        await app.startPreview()
+        let bot = try XCTUnwrap(app.workspace.secretary).id
+        let topic = try await app.createTopic(bot, title: "收件")
+        var draft = ConnectorDraft(.feishu)
+        draft.name = "Inbox"
+        draft.account = "fixture"
+        draft.secret = "test-only-password"
+        draft.defaultTopicID = topic
+        let row = try await app.saveMemberConnector(bot, draft: draft, baseline: nil).connector
+        func receive() -> String? {
+            app.receivePreviewIM(botID: bot, connectorID: row.id, externalChat: "test", senderID: "guest", text: "Review")
+        }
+        XCTAssertEqual(receive(), topic)
+        var change = ConnectorDraft(.feishu, source: row)
+        XCTAssertTrue(change.fields(from: row).isEmpty)
+        change.defaultTopicID = ""
+        XCTAssertEqual(change.fields(from: row) as? [String: String], ["default_topic_id": ""])
+        let cleared = try await app.saveMemberConnector(bot, draft: change, baseline: row).connector
+        let main = try XCTUnwrap(receive())
+        XCTAssertEqual(app.mainSession(bot)?.id, main)
+        change.defaultTopicID = topic
+        _ = try await app.saveMemberConnector(bot, draft: change, baseline: cleared)
+        try await app.setArchived(XCTUnwrap(app.chatConversation(topic)), true)
+        try await app.setArchived(XCTUnwrap(app.chatConversation(topic)), false)
+        XCTAssertEqual(receive(), main)
+        let reset = try XCTUnwrap(app.memberConnectors(bot).first { $0.id == row.id })
+        XCTAssertEqual(reset.topic_unavailable, true)
+        _ = try await app.saveMemberConnector(bot, draft: change, baseline: reset)
+        await app.deleteConversation(try XCTUnwrap(app.chatConversation(topic)))
+        XCTAssertEqual(receive(), main)
+    }
+
     @MainActor func testMemberConnectorWritesDoNotLeakCredentialsAndPreserveHistory() async throws {
         let app = AppState(preferences: Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults), store: MemoryStore())
         await app.startPreview()
@@ -4390,7 +4424,7 @@ final class PaiCoTests: XCTestCase {
             p.language = .zh
             XCTAssertTrue(app.closeConfirmationMessage(session).contains(zh))
             XCTAssertTrue(app.closeConfirmationMessage(session).contains("左侧列表收起"))
-            XCTAssertTrue(app.closeConfirmationMessage(session).contains("历史会话"))
+            XCTAssertTrue(app.closeConfirmationMessage(session).contains("话题"))
             p.language = .en
             XCTAssertTrue(app.closeConfirmationMessage(session).contains(en))
             tabs.close(tab)

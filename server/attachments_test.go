@@ -491,7 +491,10 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 				target = f.accept(f.propose(), 200)["session_id"].(string)
 			} else {
 				target = f.request("POST", "bots/"+bot+"/topics", map[string]string{"title": "灯光复核"}, 201)["id"].(string)
-				f.action("topics.send", map[string]any{"session_id": target, "message": "请看截图"}, 200)
+				brief := f.create(bot, "摘要")
+				f.action("topics.send", map[string]any{"session_id": brief, "message": "只投递摘要"}, 200)
+				f.fact("SELECT FROM session_messages WHERE session_id=$1 AND NOT queue_input ? 'topic_files'", brief)
+				f.action("topics.send", map[string]any{"session_id": target, "message": "请看截图", "include_attachments": true}, 200)
 				retainedTarget, want = target, []attachmentMetadata{image}
 			}
 			rt.release(route)

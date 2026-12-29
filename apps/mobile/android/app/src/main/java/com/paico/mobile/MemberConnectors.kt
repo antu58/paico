@@ -151,6 +151,9 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
                                 }
                             )
                         }
+                        if (row.topic_unavailable) Text(model.t("原话题不可用，已恢复主会话。可编辑重选。",
+                            "The topic is unavailable. New messages go to Main. Edit to choose another."),
+                            style = MaterialTheme.typography.bodySmall, color = linear.secondary)
                         row.last_test_ok?.let { ok ->
                             val result = if (ok) model.t("测试成功", "Test passed") else connectorTestError(model, row.last_test_error.orEmpty())
                             val time = scheduleTime(row.last_tested_at, ZoneId.systemDefault().id, model.display.english())
@@ -167,7 +170,7 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
         }
     }
     editing?.let { state ->
-        MemberConnectorEditor(model, state.kind, state.initial, close = { editing = null }) { body ->
+        MemberConnectorEditor(model, member.id, state.kind, state.initial, close = { editing = null }) { body ->
             model.writeConnector(member.id, state.initial?.id.orEmpty(), body, ::receive)
         }
     }
@@ -234,7 +237,7 @@ private fun ToggleField(label: String, checked: Boolean, tag: String, change: (B
 }
 
 @Composable
-private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connector?, close: () -> Unit, save: (JsonObject) -> Unit) {
+private fun MemberConnectorEditor(model: AppModel, bot: String, kind: String, initial: Connector?, close: () -> Unit, save: (JsonObject) -> Unit) {
     val config = initial?.config ?: JsonObject()
     val hook = kind == "webhook"
     val wecom = kind == "wechat"
@@ -248,6 +251,7 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
     var inbound by remember { mutableStateOf(config.str("inbound_enabled", "true").toBoolean()) }
     var outbound by remember { mutableStateOf(config.str("outbound_enabled").toBoolean()) }
     var adapter by remember { mutableStateOf(config.str("adapter", "standard")) }
+    var destination by remember { mutableStateOf(initial?.default_topic_id.orEmpty()) }
     var trust by remember { mutableStateOf(initial?.trust_mode ?: "require_approval") }
     var bindingCode by remember { mutableStateOf("") }
     var rate by remember { mutableStateOf(config.str("rate_limit_per_hour", "60")) }
@@ -296,6 +300,7 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
             if (initial != null) values.keySet().removeAll { values[it] == config[it] }
             save(json("config" to values).apply {
                 if (creating) addProperty("kind", kind)
+                if ((!hook || inbound) && destination != initial?.default_topic_id.orEmpty()) addProperty("default_topic_id", destination)
                 if (initial?.trust_mode != trust) addProperty("trust_mode", trust)
                 if (trust == "full_trust" && bindingCode.isNotBlank()) addProperty("binding_code", bindingCode.trim())
                 if (name.trim() != initial?.name) addProperty("name", name.trim())
@@ -306,6 +311,22 @@ private fun MemberConnectorEditor(model: AppModel, kind: String, initial: Connec
         Field(name, { name = it }, model.t("名称", "Name"), modifier = Modifier.fillMaxWidth().testTag("connector-name"))
         ToggleField(model.t("启用", "Enabled"), enabled, "form-enabled") { enabled = it }
         if (!hook || inbound) {
+            ObserveTopics(model, bot)
+            val topics = model.topics
+            val page = topics.list(bot)
+            val key = topics.key(bot, false)
+            if (page?.more == true && key !in topics.pending && key !in topics.failures) {
+                LaunchedEffect(page) { topics.load(bot, next = true) }
+            }
+            Choice(model.t("默认入口", "Default destination"), destination, buildList {
+                add("" to model.t("主会话", "Main"))
+                topics.rows(bot).forEach { add(it.id to it.title) }
+            }, { destination = it }, enabled = page != null)
+            if (key in topics.failures) Text(model.t("无法加载话题，请重新打开。", "Couldn’t load topics. Reopen to retry."),
+                style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+            if (initial?.topic_unavailable == true && destination.isEmpty()) Text(model.t("原话题不可用，已恢复主会话，可重新选择。",
+                "The topic is unavailable. New messages go to Main until you choose another."),
+                style = MaterialTheme.typography.bodySmall, color = linear.secondary)
             Choice(model.t("入口信任", "Incoming requests"), trust, buildList {
                 add("require_approval" to model.t("需要审批", "Require approval"))
                 add("bot_judged" to model.t("替我判断", "Let Pai decide"))
@@ -450,7 +471,7 @@ private fun DeleteConnectorDialog(model: AppModel, hook: Connector, close: () ->
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
                     model.t(
-                        "删除「${hook.name}」后，连接将断开，历史会话仍可查看。",
+                        "删除「${hook.name}」后，连接将断开，已有话题仍可查看。",
                         "Deleting \"${hook.name}\" disconnects this channel. Conversation history is preserved."
                     ),
                     style = MaterialTheme.typography.bodySmall, color = linear.secondary

@@ -9,10 +9,10 @@ import (
 	"strings"
 )
 
-// Direct connector threads and their separate owner admission chats are both external.
+// Exclude provider threads and legacy standalone admission chats, even after disconnection.
 const internalConversation = workbenchSession + ` AND s.connector_id IS NULL AND s.deleting_at IS NULL
  AND NOT EXISTS(SELECT FROM task_cards c WHERE c.user_id=s.user_id AND c.id=s.collaboration_id AND c.origin IN ('external_im','external_webhook'))
- AND NOT EXISTS(SELECT FROM admissions a WHERE a.user_id=s.user_id AND a.session_id=s.id AND a.channel IN ('im','webhook'))`
+ AND NOT EXISTS(SELECT FROM admissions a WHERE a.user_id=s.user_id AND a.session_id=s.id AND a.channel IN ('im','webhook') AND NOT a.scope_json ? 'entry')`
 const internalTopic = internalConversation + ` AND s.activated_at IS NOT NULL AND NOT s.attachment_only`
 const topicBusy = "TOPIC_BUSY: active work or pending decision"
 const topicDenied = "TOPIC_ACCESS_DENIED: private owner conversation required"
@@ -109,7 +109,13 @@ func (a *app) changeTopic(ctx context.Context, p actor, key string, archived boo
 		bot := topicBot(ctx, t, p, key)
 		require(key != a.mainSession(ctx, t, p, bot), 409, mainProtected)
 		require(!archived || sessionCanClose(ctx, t, p.UserID, key), 409, topicBusy)
-		exec(ctx, t, `UPDATE bot_sessions SET closed_at=CASE WHEN $2 THEN now() END,updated_at=now() WHERE id=$1 AND (closed_at IS NOT NULL)<>$2`, key, archived)
+		// Restoring a past copy must not take over a newer active route.
+		exec(ctx, t, `UPDATE bot_sessions s SET closed_at=CASE WHEN $2 THEN now() END,updated_at=now(),
+			topic_key=CASE WHEN NOT $2 AND EXISTS(SELECT FROM bot_sessions b
+				WHERE (b.user_id,b.bot_id,coalesce(b.topic_key,b.id))=(s.user_id,s.bot_id,coalesce(s.topic_key,s.id))
+				AND NOT b.is_main AND b.closed_at IS NULL AND b.deleting_at IS NULL)
+				THEN $3 ELSE s.topic_key END
+			WHERE s.id=$1 AND (s.closed_at IS NOT NULL)<>$2`, key, archived, id())
 		result = one(ctx, t, topicSelect, p.UserID, key)
 	})
 	return result
@@ -213,20 +219,15 @@ func insertTopicMessage(ctx context.Context, t *sql.Tx, session, key, body strin
 	changed(ctx, t, `UPDATE bot_sessions SET last_message_at=clock_timestamp(),last_message_preview=$2,updated_at=now() WHERE id=$1`, session, textPreview(body, 160))
 }
 
-// A card routed through main must keep its original reply address. Under
-// userLock, give each participating main chat one topic per task.
-func ensureCollaborationTopic(ctx context.Context, t *sql.Tx, user, bot, session, task, card, title string) {
-	key := id()
-	var code string
-	err := t.QueryRowContext(ctx, `INSERT INTO bot_sessions(id,user_id,bot_id,title,collaboration_id)
- SELECT $1,$2,$3,$4,$5 FROM bot_sessions s
- WHERE s.user_id=$2 AND s.bot_id=$3 AND s.id=$6 AND s.is_main AND `+internalTopic+`
- AND NOT EXISTS(SELECT FROM bot_sessions b JOIN task_cards c ON (c.user_id,c.id)=(b.user_id,b.collaboration_id)
- WHERE b.user_id=$2 AND b.bot_id=$3 AND c.task_id=$7 AND b.deleting_at IS NULL)
- RETURNING (SELECT code FROM items WHERE user_id=$2 AND id=$7)`, key, user, bot, textPreview(title, sessionTitleLimit), card, session, task).Scan(&code)
-	if err == sql.ErrNoRows {
-		return
+func (a *app) collaborationTarget(ctx context.Context, t *sql.Tx, call callContext, to string) string {
+	if a.mainSession(ctx, t, call.Actor, call.Bot) == call.Session {
+		return a.mainSession(ctx, t, call.Actor, to)
 	}
+	var target string
+	err := t.QueryRowContext(ctx, `SELECT peer_topic(s.user_id,$4,coalesce(s.topic_key,s.id),s.title,s.bot_id)
+		FROM bot_sessions s WHERE s.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND s.closed_at IS NULL AND `+internalTopic,
+		call.Actor.UserID, call.Bot, call.Session, to).Scan(&target)
+	require(err != sql.ErrNoRows, 409, "source topic unavailable")
 	must(err)
-	insertTopicMessage(ctx, t, key, id(), code+" · "+title, map[string]any{"topic_message": map[string]string{"source_session_id": session, "source_bot_id": bot}})
+	return target
 }

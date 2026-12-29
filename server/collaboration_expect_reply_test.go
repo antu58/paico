@@ -63,7 +63,8 @@ func TestCollaborationExpectReplyTerminal(t *testing.T) {
 			// Receiving-session attention must not leak to the origin.
 			f.attention(target.(string), true)
 			f.fact(`SELECT 1 FROM task_cards WHERE id=$1 AND status='running'`, key)
-			f.fact(`SELECT 1 FROM bot_sessions WHERE id=$1 AND needs_you=$2`, f.origin, scenario.reply)
+			f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND NOT needs_you`, f.origin)
+			f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND needs_you`, target)
 			f.attention(target.(string), false)
 			var outcome error
 			summary := "结果已经核对"

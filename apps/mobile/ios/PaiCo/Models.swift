@@ -1324,6 +1324,8 @@ struct ConnectorConfig: Codable, Equatable {
 }
 
 struct Connector: Codable, Identifiable, Equatable {
+    var default_topic_id: String? = nil
+    var topic_unavailable: Bool? = nil
     var trust_mode: String? = nil
     var bound_sender: String? = nil
     var id: String
@@ -1363,6 +1365,7 @@ struct ConnectorDraft {
     var inbound: Bool
     var outbound: Bool
     var adapter: WebhookAdapter
+    var defaultTopicID: String
     var trust: ConnectorTrust
     var bindingCode = ""
     var mode: WebhookSessionMode
@@ -1386,6 +1389,7 @@ struct ConnectorDraft {
         inbound = config.inbound_enabled ?? true
         outbound = config.outbound_enabled ?? false
         adapter = WebhookAdapter(rawValue: config.adapter ?? "") ?? .standard
+        defaultTopicID = source?.default_topic_id ?? ""
         trust = ConnectorTrust(rawValue: source?.trust_mode ?? "") ?? .approval
         mode = WebhookSessionMode(rawValue: config.session_mode ?? "") ?? .reuse
         rate = String(config.rate_limit_per_hour ?? 60)
@@ -1431,7 +1435,8 @@ struct ConnectorDraft {
         return fields
     }
     func matchesCreated(_ row: Connector) -> Bool {
-        guard row.kind == kind, row.name == trimmed(name), row.enabled == enabled else { return false }
+        guard row.kind == kind, row.name == trimmed(name), row.enabled == enabled,
+              (row.default_topic_id ?? "") == defaultTopicID else { return false }
         var expected = self
         expected.secret = ""
         expected.outboundSecret = ""
@@ -1442,6 +1447,9 @@ struct ConnectorDraft {
         let original = baseline.map { ConnectorDraft(kind, source: $0) }
         var result = [String: Any]()
         if baseline == nil { result["kind"] = kind.rawValue }
+        if (kind != .webhook || inbound) && (original?.defaultTopicID ?? "") != defaultTopicID {
+            result["default_topic_id"] = defaultTopicID
+        }
         if original?.trust != trust { result["trust_mode"] = trust.rawValue }
         if trust == .full && !bindingCode.isEmpty { result["binding_code"] = trimmed(bindingCode) }
         if trimmed(name) != baseline?.name { result["name"] = trimmed(name) }
@@ -1503,7 +1511,7 @@ struct MessageSource: Codable, Equatable {
         switch kind {
         case "collaboration":
             return p.text("来自 ", "From ") + (bot_name.flatMap { $0.isEmpty ? nil : $0 } ?? p.text("其他派派", "another Pai"))
-        case "forward":
+        case "forward", "admission":
             switch channel {
             case "feishu": return p.text("来自飞书", "From Feishu")
             case "wechat": return p.text("来自企业微信", "From WeCom")

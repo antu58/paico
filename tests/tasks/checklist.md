@@ -88,12 +88,13 @@
 
 - [自动] #1063 `TestCollaborationTopicPreview`、`TestWorkspaceDeltaCollaborationAttention` 真实派工、接单、万字回执，回读两端话题预览和空正文锚点，进度增量刷新双方，普通消息接管后不再引用旧卡。`TestCollaborationPreviewPrivacy`、Web `Handoff.test.tsx`、Android `MarkdownSummaryTest`、Apple `PaiCoTests` 核对委托脱敏、无安全摘要的旧卡、文件链接跨截断边界和按需展开。`TestCollaborationTopicLinks` 真派工后核对话题页和会话搜索的标题、预览不残留括号路径、文件名，纯链接有本地化标题；Android `TopicsTest.emptyCollaborationTitle` 回放同页旧协作空标题。
 - [实拍复核] #1063 `first-person-cards.audit.cjs`、`testFirstPersonCards`、`deviceAndPeerReferences` 与四端深浅色（含 iPad 竖屏收起侧栏）：协作话题在对话栏和话题列表显示单行预览，草稿优先；收起卡可见双方、标题、状态及至多两行摘要，展开仍可查原文和任务。
+- [自动] #1064 `TestTopicLateReceipt` 归档发起话题，两份回执之间由主人改名。第二份仍进同一新副本，保留新标题，原归档不变。
 
 - [自动] `TestPaiReceiptOwnerExchange` 主人指定简报范围再交给另一派核对，交接前后各插一句。接收派只见委托，原派处理回执时只读到这轮主人的要求和标为不可信的回执，不串前后轮次、不恢复敏感轮次，不增加工具权限。
 
-- [自动] `TestTopicsCollaboration` 主会话派工后双方各见自己的话题，原卡与回执保持原路。同任务追发不复制话题，忙时拒绝归档，接收方归档后拒绝追发，激活后可继续。
+- [自动] #1064 `TestTopicsCollaboration`、`TestTopicRelay`、`TestTopicReturn` 核主对主零建题，话题 A → B → C 同名同源复用，同名异源隔离。单边归档、清理缓存或删除后再投递、原卡追发和迟到回执只进新的活跃副本，旧归档不变。覆盖接单前删除、两张卡同源回流、手动恢复旧归档不抢占新地址，工作台两端地址始终为字符串。逐跳核目标、原任务、消息与回执各一次。
 - [自动] `TestTaskHandoff` 与 `TestCollaborationExpectReplyFollowUpAndIntent` 交接保留任务与权限边界，同操作重试只落一张卡。
-- [自动] `TestRestrictedCollaborationProjection` 外部授权派工的接收会话不进入主人内部话题。`TestTopicsDirectedTask` 定向交接保留双方主会话，重试不复制话题，任务结束后双方可独立归档。
+- [自动] `TestRestrictedCollaborationProjection` 外部授权派工的接收会话不进入主人内部话题。`TestTopicsDirectedTask` 显式任务定向交接保留实际目标，重试不复制原卡，不派生额外话题。`TestTargetedCollaborationRouteAndReceipt` 复核定向派工的续单仍留在原工作现场，独立协作走主会话。`apps/web/src/api/preview.test.ts` 复核预览里的协作话题同名、目标各自独立。
 - [自动] `TestTaskHandoffs` 从原委派追到接收方的回执原卡，核对目标派派、话题和来源。已过期或上代确认不能冒充本代待办。Web `Tasks.test.tsx`、Apple `TaskCodesTests/testActionableHandoffs` 和 Android `TaskCodesTest.actionableHandoffs` 核对接力、并行与确认，不把设备的等待状态再算作第二张卡。
 - [实拍复核] `tests/tasks/ui/task-handoffs.audit.cjs` 通过本机预览的 `SKIFF_QA_URL` 和独立 `SKIFF_QA_DIR`，核对中英、宽窄、深浅主题的待确认数量、交接、触区和原卡定位。
 - [自动] #1024 `TestBotCollaborationDepthCycleAndOwnerScope` 来信标明来源任务只读，接收派拿它转派必须拒绝，独立派单按父卡接回原链。`TestOneWayCollaborationTargetsAnActiveTask` 定向来信仍可识别自己的任务。用 S16 核对逐级回执和原卡。

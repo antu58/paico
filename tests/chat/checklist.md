@@ -44,7 +44,7 @@
 - [自动] `TestTopics`：并发认领唯一主会话，老派派保留最近主人会话；无历史可直达，话题默认最近四条、空数组、分页、手建、归档和激活；主会话不可归档、删除，旧字段不改义。`TestSessionAttachmentsPostgres`、`TestCanvasAdmission`：保留主会话附件，忙碌话题拒删，按原轮停止后再删日常话题，清理附件与画布。
 - [自动] `TestTopicLifecycle` 真实 Host 从授权目录用明确 ID 管理本派话题，归档和删除按卡逐项回执，拒绝、重放、跨派、主会话、在途和确认后变忙不写入，激活可恢复，消费 session.updated。`TestTopicLifecycleLegacyRoutes` 阻止旧关闭和同步、异步删除接口打断活跃话题。
 - [自动] `node --test runtime/bot-runtime/host.test.mjs`：七次工具后正常答复；第八次完成后仅给一次无工具契约的最终答复，携带全部结果。继续请求工具则 CLI_INVALID_TOOL，不执行第九次、不误报 CLI_INCOMPLETE。
-- [自动] `TestTopicTrajectory`、`runtime/bot-runtime/host-pi.test.mjs`：复杂长线或明确要求才提议，简单问答不拆；提议回执明确等待主人决定，卡片标题最多 60 码点，接受原子落开场背景及跳转，拒绝同题冷却，SSE 重读；同主人跨派派读写限长，重名返回候选，单跳无工具回传短结论，离线独立三轮全过。
+- [自动] `TestTopicTrajectory`、`runtime/bot-runtime/host-pi.test.mjs`：主人明确要求才提议，普通长线讨论与简单问答均不拆；提议回执明确等待主人决定，卡片标题最多 60 码点，接受原子落开场背景及跳转，拒绝同题冷却，SSE 重读；同主人跨派派读写限长，重名返回候选，单跳无工具回传短结论，离线独立三轮全过。
 - [自动] `python3 -B -m unittest discover -s deploy -p test_contract_checks.py`：四个话题入口、文件卡补读和原件预览仅走主人授权 Gateway 契约。
 
 本清单覆盖跨端共通的对话契约、排队打断、画布与 AI 轨迹评测；四端界面交互与视觉差异见模块索引登记的分端清单。
@@ -117,6 +117,8 @@
 
 ## 主会话与话题
 
+- [自动] #1064 `TestTopicTransfer`、`TestTopicTrajectory` 和 Host 目录测试。普通多轮讨论留在原处，仅主人明确要求新建才提议。按主人要求从主会话或话题向本派或指定派的已有活跃话题转交摘要，原处可确认。核对下一轮可读、重放不重复、同名不猜、已归档和越权目标拒绝，无新增话题或代发主人提问。
+
 - [自动] #1033 `TestTopicSplitDevice` 从主人实际派工开始，同轮派工、排队、运行、失败和待回执分别在拆分前后交错。确认后主会话运行设备为 0，新话题为 1（已结束则只计待回执），工作台、任务动态和推送一致。核原编号、同代唯一回执、重复结算、并行任务隔离和停止范围。
 - [自动] #1033 `TestActionBridgeReplay` 在真实跨运行时动作目录上核对拆题建议后未绑定任务的重复问题返回 409，保留其他任务的原卡操作。宿主专属的两项网页动作不能借用该轮授权。
 - [自动] #1033 `TestTopicSplitDecision` 在确认后重放原轮提议、流式步骤、追问和最终答复。原卡只收起一次，后续直发、打断或转题使旧建议失效，旧卡不可再确认，列表预览同步收起。升级前遗留的跨轮旧卡不得重新生效或拦截新请求。四端尾页、定位页收到乱序待决状态仍不可操作。
@@ -129,7 +131,7 @@
 - [自动] `TopicsTests/testClosedTopicSummary`、`TopicsTest.closedTopicSummary` 收到只有关闭时间的会话摘要时，已知活动话题不继续占用标签。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testTopicNavigation` 与 `tests/chat/ui/topics.audit.cjs` 核对归档后旧标签消失、主会话回退，从已归档列表主动打开时只读，恢复后可发送。
 
-- [自动] `node --test --test-name-pattern="project topic" runtime/bot-runtime/host.test.mjs` 主会话持续讨论同一项目时建议一次，单次问答不打扰，创建前须确认。`TestTopicTrajectory` 验证接受、拒绝及冷却。
+- [自动] `node --test --test-name-pattern="topics stay put" runtime/bot-runtime/host.test.mjs` 主会话持续讨论同一项目也不建议新建，明确要求新建时再确认。`TestTopicTrajectory` 验证接受、拒绝及冷却。
 
 - [人工必核] 构造 0、1、4、5+ 条话题及同名、旧会话和外部来源，点派派只进入服务确认的唯一主会话。仅列最近四个进行中话题，未读各归其行，归档补位，查看旧话题不重排。主会话无改名、关闭、归档或自由新建入口。
 - [人工必核] 派派详情保留一级导航，二级话题用无底文字区分选中状态，读屏可辨，新建靠右。触区至少为 Web 手机 44px、iOS 44pt、Android 48dp。深浅主题核对两种空态无框、加载及失败与空态互斥、切换后保留列表操作。

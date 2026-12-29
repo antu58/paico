@@ -235,7 +235,7 @@ func (a *app) claimDeletion(ctx context.Context, t *sql.Tx, p actor, kind, key s
 		require(!deleting && !exists(ctx, t, `SELECT 1 FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND deleting_at IS NOT NULL`, p.UserID, key), 409, deletionInProgress)
 		must(t.QueryRowContext(ctx, `UPDATE bots SET deleting_at=clock_timestamp() WHERE user_id=$1 AND id=$2 RETURNING deleting_at`, p.UserID, key).Scan(&deletingAt))
 	case "session":
-		require(!exists(ctx, t, "SELECT 1 FROM items WHERE user_id=$1 AND session_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
+		require(!exists(ctx, t, localSessionTasks, p.UserID, key), 409, activeTaskError)
 		must(t.QueryRowContext(ctx, `SELECT s.title,(s.deleting_at IS NOT NULL OR b.deleting_at IS NOT NULL)
 			FROM bot_sessions s JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
 			WHERE s.user_id=$1 AND s.id=$2 AND b.deleted_at IS NULL FOR UPDATE OF s`, p.UserID, key).Scan(&name, &deleting))

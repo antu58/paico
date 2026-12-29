@@ -130,8 +130,10 @@ func TestIMDurableBurstAndDelivery(t *testing.T) {
 	}
 	if !exists(f.ctx, f.a.db, `SELECT FROM admissions a JOIN decisions d ON d.id=a.decision_id
  JOIN notification_intents n ON n.decisions ? d.id JOIN items i ON i.id=a.task_id
+ JOIN bot_sessions s ON s.id=a.session_id AND s.is_main
  WHERE a.scope_json->>'thread'=$1 AND d.status='pending' AND i.status='needs-you'
- HAVING count(distinct a.session_id)=2 AND count(distinct a.scope_json->>'principal')=2`, thread) {
+ HAVING count(distinct a.session_id)=1 AND count(distinct a.task_id)=2 AND count(distinct d.id)=2
+ AND count(distinct a.scope_json->>'principal')=2`, thread) {
 		t.Fatal("merged requests or missing intents")
 	}
 	if f.a.foregroundDispatcher().claim(f.ctx) != nil || d.workReply(f.ctx) {
@@ -273,7 +275,7 @@ func TestIMCannotUseCrossSessionWorkerTools(t *testing.T) {
 				t.Fatal("uncommitted card")
 			}
 			f.a.settleIngress(f.ctx)
-			if token == "" || exists(f.ctx, f.a.db, "SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id))", j.Session) ||
+			if token == "" || exists(f.ctx, f.a.db, "SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' AND NOT EXISTS(SELECT FROM decisions d WHERE (d.session_id,d.id)=(session_messages.session_id,session_messages.id))", j.Session, j.Turn) ||
 				!exists(f.ctx, f.a.db, "SELECT FROM decisions WHERE session_id=$1 AND kind='task-question' AND status='pending'", j.Session) || f.a.imDispatcher().workReply(f.ctx) {
 				t.Fatal("card-only answer did not wait")
 			}

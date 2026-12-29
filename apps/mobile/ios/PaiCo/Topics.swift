@@ -265,8 +265,10 @@ extension AppState {
         guard index.pending.insert(row.id).inserted else { return }
         defer { index.pending.remove(row.id) }
         var response = current
-        if preview { response.topic_status = status }
-        else {
+        if preview {
+            response.topic_status = status
+            if value { retireDestination(row) }
+        } else {
             response = try await topicRequest(bot, path: sessionPath(row.id, suffix: "/topic"),
                                               method: "PATCH", fields: ["status": status])
         }

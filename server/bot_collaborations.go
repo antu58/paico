@@ -14,8 +14,8 @@ import (
 const cardActive = "('pending','running')"
 const collaborationActive = "('queued','running','waiting_user')"
 
-const collaborationSelect = `SELECT c.id,c.purpose AS kind,c.from_bot_id,f.name AS from_bot_name,c.origin_session_id,c.origin_message_id,
-	c.to_bot_id,b.name AS to_bot_name,c.target_session_id,c.depends_on_id,c.parent_id,c.root_id,c.depth,c.origin AS root_origin,
+const collaborationSelect = `SELECT c.id,c.purpose AS kind,c.from_bot_id,f.name AS from_bot_name,coalesce(c.origin_session_id,'') AS origin_session_id,c.origin_message_id,
+	c.to_bot_id,b.name AS to_bot_name,coalesce(c.target_session_id,'') AS target_session_id,c.depends_on_id,c.parent_id,c.root_id,c.depth,c.origin AS root_origin,
 	CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END AS status,c.title,c.description AS request_body,c.progress_note,left(c.result_summary,1200) AS result_summary,CASE WHEN c.status='failed' THEN left(c.result_summary,1200) ELSE '' END AS error_message,c.created_at,c.started_at,c.updated_at,c.completed_at,c.task_id,c.need_callback AS expect_reply,
 	greatest(0, floor(extract(epoch from coalesce(c.completed_at,clock_timestamp())-coalesce(c.started_at,c.created_at))))::bigint AS elapsed_seconds,
 	CASE WHEN c.status='pending' AND d.status IN ` + cardActive + ` THEN 'dependency'
@@ -180,20 +180,31 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			return
 		}
 		to = resolvePaiTarget(ctx, t, user, to)
-		targetTaskID := i.str("target_task_id")
+		task := a.resolveTaskAttachment(ctx, t, user, call.Bot, i, nil)
+		call.checkIngressTarget(task)
+		depends, targetTaskID := i.str("depends_on_id"), i.str("target_task_id")
+		var target, worker string
 		if key != "" {
-			var originalBot, originalTask, originalSession string
-			err := t.QueryRowContext(ctx, `SELECT c.to_bot_id,c.target_session_id,coalesce(c.target_task_id,'')
-				FROM task_cards c WHERE c.user_id=$1 AND c.id=$2 AND c.from_bot_id=$3 AND c.origin_session_id=$4`,
-				user, safeID(key), call.Bot, call.Session).Scan(&originalBot, &originalSession, &originalTask)
+			var originalBot, originalTask, priorDepends, priorKind, priorOrigin, priorTask string
+			var callback bool
+			err := t.QueryRowContext(ctx, `SELECT to_bot_id,coalesce(target_session_id,''),coalesce(target_task_id,''),coalesce(target_worker_id,''),
+				coalesce(depends_on_id,''),purpose,need_callback,origin,coalesce(task_id,'') FROM task_cards
+				WHERE user_id=$1 AND id=$2 AND from_bot_id=$3 AND origin_session_id=$4 FOR UPDATE`,
+				user, safeID(key), call.Bot, call.Session).Scan(&originalBot, &target, &originalTask, &worker, &priorDepends, &priorKind, &callback, &priorOrigin, &priorTask)
 			require(err != sql.ErrNoRows, 403, "collaboration access denied")
 			must(err)
 			require(to == "" || to == originalBot, 409, "follow-up must keep original Pai")
-			to = originalBot
+			require(priorOrigin == call.origin(), 403, "不同来源的来信请新建协作，不得提升原始授权")
+			require(kind == priorKind && (depends == "" || depends == priorDepends), 409, "follow-up must keep original collaboration route")
+			require(task == "" || task == priorTask, 409, "follow-up must keep original task")
+			to, task = originalBot, priorTask
+			if expectReply == nil {
+				expectReply = &callback
+			}
 			if originalTask != "" {
 				require(targetTaskID == "" || targetTaskID == originalTask, 409, "follow-up must keep original target task")
 				require(exists(ctx, t, `SELECT 1 FROM items i JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(i.user_id,i.bot_id,i.session_id)
-					WHERE i.user_id=$1 AND i.id=$2 AND i.bot_id=$3 AND i.session_id=$4 AND s.deleting_at IS NULL`, user, originalTask, originalBot, originalSession), 409, "original target task unavailable")
+					WHERE i.user_id=$1 AND i.id=$2 AND i.bot_id=$3 AND i.session_id=$4 AND s.deleting_at IS NULL`, user, originalTask, originalBot, target), 409, "original target task unavailable")
 				targetTaskID = originalTask
 			}
 		}
@@ -208,35 +219,19 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 		safeID(to)
 		require(to != call.Bot, 409, "cannot send a collaboration to yourself")
 		require(exists(ctx, t, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleted_at IS NULL AND deleting_at IS NULL", user, to), 403, "target Pai access denied")
-		depends, target := i.str("depends_on_id"), ""
 		directed := i["target_session_id"] != nil || i["target_worker_id"] != nil || i["target_task_id"] != nil
-		selected, worker := "", ""
 		if directed {
-			selected, worker = resolveActiveTaskTarget(ctx, t, user, to, call.Session, i)
+			selected, selectedWorker := resolveActiveTaskTarget(ctx, t, user, to, call.Session, i)
+			require(key == "" || target == selected, 409, "follow-up must keep original collaboration route")
+			target, worker = selected, selectedWorker
 			if targetTaskID != "" && worker != "" {
 				require(exists(ctx, t, "SELECT 1 FROM workers WHERE user_id=$1 AND id=$2 AND task_id=$3", user, worker, targetTaskID), 409, "follow-up worker must match original target task")
 			}
+		} else if key != "" {
+			directed = targetTaskID != "" || worker != "" || !pass.internal
 		}
-		task := a.resolveTaskAttachment(ctx, t, user, call.Bot, i, nil)
-		call.checkIngressTarget(task)
 		if depends != "" {
 			require(exists(ctx, t, "SELECT 1 FROM task_cards WHERE user_id=$1 AND id=$2", user, safeID(depends)), 403, "dependency access denied")
-		}
-		if key != "" {
-			var priorDepends, priorKind, priorOrigin, priorTask string
-			var callback bool
-			err := t.QueryRowContext(ctx, `SELECT target_session_id,coalesce(depends_on_id,''),purpose,need_callback,origin,coalesce(task_id,'') FROM task_cards
-				WHERE user_id=$1 AND id=$2 AND from_bot_id=$3 AND origin_session_id=$4 AND to_bot_id=$5 FOR UPDATE`, user, safeID(key), call.Bot, call.Session, to).Scan(&target, &priorDepends, &priorKind, &callback, &priorOrigin, &priorTask)
-			require(err != sql.ErrNoRows, 403, "collaboration access denied")
-			must(err)
-			require(priorOrigin == call.origin(), 403, "不同来源的来信请新建协作，不得提升原始授权")
-			require((!directed || target == selected) && kind == priorKind && (depends == "" || depends == priorDepends), 409, "follow-up must keep original collaboration route")
-			require(task == "" || task == priorTask, 409, "follow-up must keep original task")
-			task = priorTask
-			if expectReply == nil {
-				expectReply = &callback
-			}
-			directed, selected = true, target
 		}
 		{
 			key = id()
@@ -259,9 +254,10 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 					JOIN task_cards c ON c.user_id=$1 AND c.id=w.id LEFT JOIN task_cards k ON k.user_id=c.user_id AND k.parent_id=c.id AND k.status IN `+cardActive+`
 					WHERE c.status IN `+cardActive+`) SELECT 1 FROM waits WHERE id=$3`, user, depends, parent), 409, "cyclic collaboration dependency")
 			}
-			target = selected
 			if directed {
 				require(exists(ctx, t, `SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND id=$3 AND closed_at IS NULL AND deleting_at IS NULL`, user, to, target), 409, "target conversation unavailable")
+			} else if pass.internal {
+				target = a.collaborationTarget(ctx, t, call, to)
 			} else {
 				target = id()
 				exec(ctx, t, `INSERT INTO bot_sessions(id,user_id,bot_id,title,source_bot_id,collaboration_id) VALUES($1,$2,$3,$4,$5,$6)`, target, user, to, textPreview(title, sessionTitleLimit), call.Bot, key)
@@ -281,12 +277,6 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			safe := a.searchRedact(a.sourceMask(ctx, t, user).text(body))
 			line, _, _ := strings.Cut(strings.TrimSpace(safe), "\n")
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'assistant','',clock_timestamp(),jsonb_build_object('card_id',$1::text,'request_preview',$3::text))`, key, target, textPreview(line, 121))
-			if origin == originOwner {
-				ensureCollaborationTopic(ctx, t, user, call.Bot, call.Session, task, key, title)
-				if directed {
-					ensureCollaborationTopic(ctx, t, user, to, target, task, key, title)
-				}
-			}
 		}
 		touchTask(ctx, t, user, task, call.Session)
 		setResult(key)

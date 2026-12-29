@@ -73,12 +73,16 @@ func (a *app) topicExcerpts(ctx context.Context, t *sql.Tx, user, session string
 	return result
 }
 
-func (a *app) topicDirectory(ctx context.Context, t *sql.Tx, p actor, bot, title string, offset int) []map[string]any {
+func (a *app) topicDirectory(ctx context.Context, t *sql.Tx, p actor, bot, title string, offset int, sending bool) []map[string]any {
 	a.mainSession(ctx, t, p, bot)
+	match := "strpos(lower(s.title),lower($3))>0"
+	if sending {
+		match = "NOT s.is_main AND s.closed_at IS NULL AND lower(s.title)=lower($3)"
+	}
 	raw := many(ctx, t, `SELECT s.id AS session_id,s.title,s.is_main,`+topicState+`,
  (SELECT m.content`+topicHistory+` AND m.role='user' ORDER BY m.position DESC LIMIT 1) AS question,
  (SELECT m.content`+topicHistory+` AND m.role='assistant' ORDER BY m.position DESC LIMIT 1) AS answer
- FROM bot_sessions s WHERE s.user_id=$1 AND s.bot_id=$2 AND `+internalTopic+` AND strpos(lower(s.title),lower($3))>0
+ FROM bot_sessions s WHERE s.user_id=$1 AND s.bot_id=$2 AND `+internalTopic+` AND `+match+`
  ORDER BY s.is_main DESC,s.last_message_at DESC,s.id LIMIT 12 OFFSET $4`, p.UserID, bot, title, offset)
 	var items []map[string]any
 	must(json.Unmarshal(raw, &items))
@@ -110,6 +114,11 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 			}{a.proposeTopic(ctx, t, c, source, i), "owner"}
 			return
 		}
+		if mid := receipt.lookup(ctx, t); mid != "" {
+			result = one(ctx, t, `SELECT m.session_id,m.id AS message_id FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
+				WHERE s.user_id=$1 AND m.id=$2 AND m.queue_input#>>'{topic_message,source_session_id}'=$3`, p.UserID, mid, c.Session)
+			return
+		}
 		bot = i.str("bot_id")
 		key = i.str("session_id")
 		if key == "" {
@@ -119,7 +128,7 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 			if i["offset"] != nil {
 				must(json.Unmarshal(i["offset"], &offset))
 			}
-			rows := a.topicDirectory(ctx, t, p, firstConfigured(bot, c.Bot), title, offset)
+			rows := a.topicDirectory(ctx, t, p, firstConfigured(bot, c.Bot), title, offset, tool == "send_topic")
 			if tool == "list_topics" {
 				result = map[string]any{"items": rows}
 				return
@@ -136,18 +145,16 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 			result = map[string]any{"session_id": key, "items": a.topicExcerpts(ctx, t, p.UserID, key)}
 			return
 		}
-		require(key != c.Session && exists(ctx, t, `SELECT FROM bot_sessions WHERE id=$1 AND closed_at IS NULL`, key), 409, "TOPIC_UNAVAILABLE: select a different open conversation")
+		require(key != c.Session && exists(ctx, t, `SELECT FROM bot_sessions WHERE id=$1 AND NOT is_main AND closed_at IS NULL`, key), 409, "TOPIC_UNAVAILABLE: select a different active topic")
 		require(message != "" && message == a.searchRedact(message), 400, "invalid topic message")
 		a.checkSourceText(ctx, t, p.UserID, message)
-		if mid := receipt.lookup(ctx, t); mid != "" {
-			result = one(ctx, t, `SELECT session_id,id AS message_id FROM session_messages WHERE id=$1 AND session_id=$2`, mid, key)
-			return
+		meta := map[string]any{"topic_message": map[string]any{"source_session_id": c.Session, "source_bot_id": c.Bot, "ask": false}}
+		if i.yes("include_attachments") {
+			meta["topic_files"], _ = topicSource(ctx, t, c.Session, source)
 		}
-		meta := map[string]any{"source_session_id": c.Session, "source_bot_id": c.Bot, "ask": false}
-		files, _ := topicSource(ctx, t, c.Session, source)
 		expireTopicSplit(ctx, t, p.UserID, c.Session, c.Turn)
 		mid := id()
-		insertTopicMessage(ctx, t, key, mid, message, map[string]any{"topic_message": meta, "topic_files": files})
+		insertTopicMessage(ctx, t, key, mid, message, meta)
 		receipt.save(ctx, t, mid)
 		changed(ctx, t, `UPDATE session_messages SET queue_input=queue_input||'{"effect_attempted":true,"topic_sent":true}' WHERE session_id=$1 AND id=$2`, c.Session, source)
 		result = map[string]any{"session_id": key, "message_id": mid}

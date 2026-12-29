@@ -201,6 +201,10 @@ struct MemberConnectorSection: View {
                         Text([row.kind == .webhook ? "Webhook" : row.kind.label(p), p.status(row.status)].joined(separator: " · "))
                             .font(.system(size: 12))
                             .foregroundStyle(SkiffTheme.muted)
+                        if row.topic_unavailable == true {
+                            Text(p.text("原话题不可用，已恢复主会话。可编辑重选。", "The topic is unavailable. New messages go to Main. Edit to choose another."))
+                                .font(.footnote).foregroundStyle(SkiffTheme.muted)
+                        }
                         if let tested = row.last_tested_at, let ok = row.last_test_ok {
                             Text((ok ? p.text("测试通过", "Test passed") : p.text("测试失败", "Test failed")) + " · " + webhookDate(tested, p))
                                 .font(.system(size: 11.5))
@@ -325,6 +329,8 @@ struct MemberConnectorEditor: View {
     @Environment(\.dismiss) private var dismiss
     let botID: String
     let source: Connector?
+    @State private var destinations: [Conversation] = []
+    @State private var loadFailed = false
     @State private var draft: ConnectorDraft
     @State private var credential: ConnectorWriteResponse?
 
@@ -341,6 +347,35 @@ struct MemberConnectorEditor: View {
 
     @ViewBuilder private var trustControl: some View {
         if draft.kind != .webhook || draft.inbound {
+            let label = p.text("默认入口", "Default destination")
+            let main = p.text("主会话", "Main")
+            let topic = destinations.first { $0.id == draft.defaultTopicID }
+            menuRow(title: label, value: draft.defaultTopicID.isEmpty ? main : topic?.title ?? "—") {
+                Picker(label, selection: $draft.defaultTopicID) {
+                    Text(main).tag("")
+                    ForEach(destinations) { Text($0.title).tag($0.id) }
+                }
+            }
+            .accessibilityIdentifier("skiff-connector-destination")
+            .task(id: state.topics.changes[botID]) {
+                loadFailed = false
+                do {
+                    var rows: [Conversation] = []
+                    while true {
+                        let page = try await state.fetchTopics(botID, offset: rows.count, limit: 100)
+                        rows += page.items
+                        if !page.has_more { break }
+                    }
+                    destinations = rows
+                } catch is CancellationError {} catch { loadFailed = true }
+            }
+            if loadFailed {
+                Text(p.text("无法加载话题，请重新打开。", "Couldn’t load topics. Reopen to retry."))
+                    .font(.footnote).foregroundStyle(SkiffTheme.muted)
+            } else if source?.topic_unavailable == true && draft.defaultTopicID.isEmpty {
+                Text(p.text("原话题不可用，已恢复主会话，可重新选择。", "The topic is unavailable. New messages go to Main until you choose another."))
+                    .font(.footnote).foregroundStyle(SkiffTheme.muted)
+            }
             menuRow(title: p.text("入口信任", "Incoming requests"), value: draft.trust.title(p)) {
                 Picker(p.text("入口信任", "Incoming requests"), selection: $draft.trust) {
                     ForEach(ConnectorTrust.allCases.filter { $0 != .full || (draft.kind != .webhook && source != nil) }) {

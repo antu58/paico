@@ -15,6 +15,48 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MilestoneConnectorTest {
+    @Test fun reopenConnectorKeepsSeededTopic() = runBlocking {
+        val repo = Repository(PreviewEndpoint(false), "preview")
+        val topic = repo.topicPage("preview", "bot-1", "active", 100, 0).items.single { it.title == "需求确认" }
+        val id = repo.saveConnector(topic.botId, "", json("name" to "收件", "kind" to "feishu",
+            "default_topic_id" to topic.id, "config" to json("app_id" to "demo", "app_secret" to "fixture"))).str("id")
+        val workspace = repo.load()
+        val target = workspace.bots.single { it.id == topic.botId }.connectors.single { it.id == id }.default_topic_id
+        val row = workspace.sessions.single { it.id == target }
+        assertEquals(topic.title, row.title)
+        assertEquals(false, row.isMain)
+        assertEquals("active", row.topicStatus)
+        assertEquals(topic.userId, row.userId)
+    }
+
+    @Test fun defaultDestinationFollowsOnlyAnActiveTopicOfThisPai() = runBlocking {
+        val preview = PreviewEndpoint(true)
+        val repo = Repository(preview, "preview")
+        val bot = "bot-2"
+        val page = repo.topicPage("preview", bot, "active", 100, 0)
+        val topic = page.items.first()
+        val create = repo.saveConnector(bot, "", json("name" to "Inbox", "kind" to "feishu", "enabled" to true,
+            "default_topic_id" to topic.id, "config" to json("app_id" to "demo", "app_secret" to "fixture")))
+        val key = create.str("id")
+        fun receive() = preview.receivePreviewIM(key, "room", "Review")
+        suspend fun set(id: String) = repo.saveConnector(bot, key, json("default_topic_id" to id))
+        assertEquals(topic.id, receive())
+        assertEquals(topic.id, repo.connectors(bot).single().default_topic_id)
+        assertTrue(runCatching { set("s-1") }.isFailure)
+        set("")
+        assertEquals(page.main.id, receive())
+        set(topic.id)
+        val archived = repo.changeTopic("preview", topic, "archived")
+        assertTrue(runCatching { set(topic.id) }.isFailure)
+        repo.changeTopic("preview", archived, "active")
+        assertEquals(page.main.id, receive())
+        assertTrue(repo.connectors(bot).single().topic_unavailable)
+        set(topic.id)
+        repo.deleteConversation(topic.id)
+        assertEquals(page.main.id, receive())
+        assertTrue(repo.connectors(bot).single().topic_unavailable)
+    }
+
     @Test fun imAccountsBelongToMembersAndPreserveStoredSecrets() = runBlocking {
         val repo = Repository(PreviewEndpoint(true), "preview")
         for ((kind, accountKey, secretKey) in listOf(Triple("feishu", "app_id", "app_secret"), Triple("wechat", "bot_id", "secret"))) {

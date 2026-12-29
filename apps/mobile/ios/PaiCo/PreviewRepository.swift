@@ -173,6 +173,7 @@ final class PreviewRepository: WorkspaceRepository {
 
     func deleteConversation(_ state: AppState, c: Conversation) async throws {
         if state.workspace.workers.contains(where: { $0.session_id == c.id && $0.active }) { throw SkiffError.invalidInput }
+        state.retireDestination(c)
         for i in state.workspace.schedules.indices where state.workspace.schedules[i].session_id == c.id { state.workspace.schedules[i].session_id = nil }
     }
 
@@ -233,6 +234,11 @@ final class PreviewRepository: WorkspaceRepository {
         var row = state.memberConnectors(botID).first { $0.id == baseline?.id } ?? Connector(
             id: UUID().uuidString, bot_id: botID, kind: draft.kind, name: draft.name,
             enabled: draft.enabled, configured: true, status: "configured", config: .init())
+        if let id = fields["default_topic_id"] as? String {
+            guard id.isEmpty || state.previewDestination(botID, id) != nil else { throw SkiffError.invalidInput }
+            row.default_topic_id = id
+            row.topic_unavailable = false
+        }
         row.trust_mode = draft.trust.rawValue
         row.name = fields["name"] as? String ?? row.name
         row.enabled = fields["enabled"] as? Bool ?? row.enabled
