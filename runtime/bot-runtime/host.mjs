@@ -675,8 +675,9 @@ async function run({executable,script,turn,memory,codex}){
       if(i===maxTools)continue;
       return publish('已达到本轮工具调用上限，最后一次请求未执行，未能整理出最终结论。');
     }
-    if(!call?.tool){
-      if(text.trimStart().startsWith('{')&&(!call||turn.origin==='schedule'||turn.origin==='owner_workbench'&&!receipt||call.args!==undefined||call.user_message!==undefined)||
+    if(!tools.length||!call?.tool){
+      const toolOnly=tools.length&&(turn.origin==='schedule'||turn.origin==='owner_workbench'&&!receipt);
+      if(text.trimStart().startsWith('{')&&(!call||toolOnly||!receipt&&Object.keys(call).some(k=>/^(tool|args|user_message|reported_receipts)$/i.test(k)))||
          pi&&!call)throw new Failure('CLI_INVALID_TOOL');
       publish(text,receipt);
       return;

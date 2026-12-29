@@ -521,12 +521,12 @@ test('Codex app-server: incomplete stream diagnostics are bounded and content-fr
 });
 
 const modes={app:'app',exec:'codex',claude:'claude',gemini:'gemini',printpi:'pi-agent',rpcpi:'pi-rpc'};
-function replayCLI(t,engine,origin=engine==='codex'?'schedule':'owner_workbench'){
+function replayCLI(t,engine,origin=engine==='codex'?'schedule':'owner_workbench',input={}){
   if(engine==='app')return (rows,exit,stderr)=>replayCodex(t,rows,exit,{stderr});
   const root=mkdtempSync(join(tmpdir(),'paico-frames-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const executable=join(root,'fixture'), rpc=engine==='pi-rpc';
-  const turn={engine:rpc?'pi-agent':engine,origin,input:{},allowed_tools:[]};
+  const turn={engine:rpc?'pi-agent':engine,origin,input,allowed_tools:[]};
   return (rows,exit='exit 0',stderr='never-return')=>{
     const cwd=mkdtempSync(join(root,'turn-'));
     writeFileSync(executable+'.rows',rows);
@@ -542,6 +542,24 @@ ${exit}`,{mode:0o700});
     return onlyTerminal(r);
   };
 }
+
+test('#1047 tool-free turns preserve structured answers and reject tool envelopes',{skip},async t=>{
+  const profile='{"soul":"纸舟馆简报员。","description_zh":"写简报","description_en":"Write briefs","skill_ids":[],"mcp_server_ids":[]}';
+  for(const [origin,text,input] of [
+    ['pai_setup',profile],['session_title','每周简报'],['context_select','{"pick":[["constraints",1]],"replace":[]}'],
+    ['owner_workbench','{"status":"ok"}'],['schedule','{"status":"ok"}'],['external_im','{"status":"ok"}'],
+    ['business_event','{"answer":"已处理","reported_receipts":["r"]}',{untrusted_receipts:[{id:'r'}]}],
+  ])await t.test(origin,t=>{
+    const result=replayCLI(t,'pi-agent',origin,input)(JSON.stringify({type:'message_end',message:{
+      role:'assistant',stopReason:'stop',content:[{type:'text',text}]
+    }})+'\n');
+    assert.deepEqual(result,{type:'finish',text});
+  });
+  const run=replayCLI(t,'claude');
+  for(const result of ['{"tool":"never-return","args":{}}','{"args":{"query":"never-return"}}',
+    '{"user_message":"never-return"}','{"Tool":"never-return"}','{"tool":'])
+    assert.equal(run(JSON.stringify({type:'result',result})+'\n').code,'CLI_INVALID_TOOL');
+});
 
 test('#1070 visibility on complete updates and results',{skip},async t=>{
   const hide={hidden:true},mask={redacted:true},text='never-return';

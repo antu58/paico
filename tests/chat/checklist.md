@@ -11,6 +11,7 @@
 - [自动] #1070 `node --test runtime/bot-runtime/{host,host-pi,host-images}.test.mjs` 用真实子进程回放六个入口的长流短答、超长单行、早退和信号。Codex 再验 8 字节分片、CRLF、非法 UTF-8、隐藏与交错条目、同块及延迟 60 毫秒的尾帧。真实异常退出仍须失败。Pi 慢读只保留最新进度，普通事件不能占用图片回显额度。`host-context.test.mjs` 核对普通帧不累计限额，同类回显只抵扣一次，图像单独回显不能抵扣未回显的提示词。RPC 长流后正常退出可接短答，未结算或异常退出不得重放提示词。
 - [自动] #1070 `node --test --test-name-pattern='#1070' runtime/bot-runtime/host.test.mjs` 经真实子进程回放 198 例（可见性 29、退出与条目次序 69、消息与分片组合 64、说明长度与短答 36）。逐帧核对进度、唯一终态与固定诊断。Pi 完整和精简事件共用消息编号与块序号，迟到的 A 不能借 B 重新公开。隐藏片段合并或拆到空格、标点都不能影响公开回答。Codex、Claude、Gemini 在说明跨过 131,072 字符及按 32、4,096 字节分片时均交付独立短答，完整隐藏内容重放仍拦截。另对照 131,072 个不同增量，检查首尾字符变化不再增加常驻状态。
 - [自动] #1070 `TestHostRunner`、`TestChatFrameLimit`、`TestHostAnswerEnvelope`、`TestHostEncodedAnswer` 和 `TestTurnFinishUsage` 核对编码后的进度与终答、超出单帧的临时进度丢弃后下一帧从完整快照恢复、唯一终态、实际入库、信号和退出码。`TestHostDeniedToolKind` 核对故障日志只含固定分类与计数，禁止记录正文、凭据和标准错误。
+- [自动] #1047 `runtime/bot-runtime/host.test.mjs` 用无工具真实子进程回放建派资料、纯文本标题、选句、回执和工作台、定时、外部会话 JSON。逐字核对最终结果，显式工具请求、残缺请求和旧过渡字段不得下发。
 - [自动] #1032 `TestToolActivityReplay`、`TestPublicStepBeforeTool` 核对开始与结束、三次工具共用一条系统消息，过渡正文不入消息，原卡独立，按序号去重。旧轮、未授权、伪装为过渡正文的工具 JSON 和带参数的帧不落库，步骤不冒充正文、推送或会话历史。
 - [自动] `TestTopicSplitDevice` 覆盖在跑任务移入新话题时清理缓存的竞争。执行期间原会话和新话题均拒绝清理，结束后原会话可清理，任务回执只到新话题。
 - [自动] `App.test.tsx`、`SessionCache.test.tsx` 核对派派行只打开主会话，派派信息的更多菜单始终清理本派主会话，即使当前选中话题。前一条历史消息移除时，当前工具行不重挂，追加正文不重读千条旧步骤。
