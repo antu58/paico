@@ -26,6 +26,8 @@ const loginErrors=process.argv.includes("--login-errors");
 const agentLogin=loginErrors || brands || process.argv.includes("--agent-login");
 const toolbox=agentLogin || process.argv.includes("--toolbox");
 const resume=process.argv.includes("--resume");
+const surface=process.argv.includes("--agent-surface") ? process.env.SKIFF_QA_CASE || "" : null;
+if(surface!==null)assert.match(surface,/^(chrome|electron)-(light|dark)-(390|1280)$/);
 const storage=process.argv.includes("--storage");
 const inspector=process.argv.includes("--inspector");
 const touch=inspector && process.argv.includes("--touch");
@@ -96,7 +98,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(toolbox && path.endsWith("/session-ticket"))return send({ticket:"fixture"});
   if(resume && space && path===extension.detailPath)return send(space);
-  if((toolbox || storage || resume || process.argv.includes("--device-detail")) && path.endsWith("/secrets"))return send({node_id:path.split("/").at(-2),online:true,secrets:[]});
+  if((toolbox || surface || storage || resume || process.argv.includes("--device-detail")) && path.endsWith("/secrets"))return send({node_id:path.split("/").at(-2),online:true,secrets:[]});
   if(path==="/api/me")return send(account);
   if(path===workspacePath || path===workspacePath+"/delta"){
     if(holdSnapshot)await holdSnapshot;
@@ -1163,6 +1165,57 @@ async function audit(origin,electron) {
       }
       return;
     }
+    if(surface){
+      const dark=surface.includes("-dark-"), narrow=surface.endsWith("-390");
+      const width=narrow?390:1280, height=narrow?844:1040;
+      if(electron)await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setContentSize(...size),[width,height]);
+      else await page.setViewportSize({width,height});
+      switchTo("complete");
+      const desk=state.nodes[0], gib=1024**3;
+      desk.metrics={disk_total_bytes:960*gib,disk_used_bytes:241*gib};
+      desk.model_catalog=[];
+      desk.agents[0].model="";
+      desk.agents[0].quota={windows:[{name:"7d",used_percent:22,resets_at:new Date(Date.now()+156*3600000).toISOString()}]};
+      if(narrow){
+        desk.agents.push({...desk.agents[0],id:"8".repeat(32),engine:"claude",name:"Claude Code · Cross-platform development workspace"});
+        desk.agent_probes.push({...desk.agent_probes[0],engine:"claude"});
+      }
+      if(!electron && narrow)desk.agent_probes=[];
+      if(electron)await page.addInitScript(rows=>{
+        if(location.protocol!=="http:")return;
+        window.catalog=rows;
+        window.skiffDesktop.folderPermissionsList=async()=>({supported:true,entries:["desktop","documents","downloads"].map(kind=>({kind,id:kind,status:"unchecked"}))});
+        window.skiffDesktop.folderPermissionCheck=()=>{throw Error("Unexpected permission check");};
+      },desk.agent_probes);
+      await go(dark);
+      await button(dark?"Devices":"设备").click();
+      await page.locator(".device-node-card").first().click();
+      await visible(".storage-bar");
+      if(electron)await visible(".folder-permissions-list");
+      const cards=page.locator(".node-detail-main .agent-compact-row");
+      const codex=cards.filter({hasText:"Codex"});
+      await codex.locator(".quota-reset").waitFor();
+      assert(await codex.locator(".quota-track").isVisible());
+      assert.equal(await codex.locator(".quota-percent").innerText(),"78%");
+      assert.equal(await cards.count(),narrow?2:1);
+      await cards.last().scrollIntoViewIfNeeded();
+      await shot(surface);
+      const more=codex.locator(".agent-more");
+      await more.press("Enter");
+      await visible(".agent-menu");
+      await shot(surface+"-menu");
+      await page.keyboard.press("Escape");
+      await page.locator(".agent-menu").waitFor({state:"hidden"});
+      assert(await more.evaluate(el=>el===document.activeElement));
+      const panels=await page.locator(".device-disks,.folder-permissions-list,.node-detail-main .agent-compact-row").evaluateAll(nodes=>nodes.map(el=>{
+        const {left,right}=el.getBoundingClientRect();
+        const {backgroundColor,borderRadius,borderWidth,boxShadow,paddingLeft,paddingRight}=getComputedStyle(el);
+        return {left,right,backgroundColor,borderRadius,borderWidth,boxShadow,paddingLeft,paddingRight};
+      }));
+      console.log(surface,JSON.stringify(panels));
+      for(const panel of panels.slice(1))assert.deepEqual(panel,panels[0]);
+      return;
+    }
     if(process.argv.includes("--device-detail")){
       for(const dark of [false,true])for(const server of [false,true]){
         switchTo("complete");
@@ -2036,7 +2089,7 @@ server.listen(0,"127.0.0.1",async()=>{
   try {
     const origin="http://127.0.0.1:"+server.address().port;
     console.log(origin);
-    const platforms=touch?[false]:notice||inspector?[true,false]:[false,true];
+    const platforms=surface?[surface.startsWith("electron")]:touch?[false]:notice||inspector?[true,false]:[false,true];
     for(const electron of platforms)await audit(origin,electron);
   } catch(e) {console.error(e);process.exitCode=1;}
   finally {server.close();server.closeAllConnections();}

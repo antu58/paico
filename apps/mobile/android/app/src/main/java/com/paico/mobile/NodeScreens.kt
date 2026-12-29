@@ -418,7 +418,7 @@ internal fun ManagedCLIRow(model: AppModel, node: Node, probe: AgentProbe, login
             else -> "…"
         }
     } else status
-    Column(Modifier.fillMaxWidth().padding(horizontal = if (edit == null) 0.dp else 12.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = if (edit == null) 0.dp else 14.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.heightIn(min = 48.dp)) {
             ServiceIcon(engineMark(engine), Modifier.padding(end = 8.dp))
             Column(Modifier.weight(1f)) {
@@ -492,11 +492,9 @@ internal fun NodeAgentCard(
     Surface(
         Modifier.fillMaxWidth().testTag("agent-card-${agent.id}"),
         shape = LinearTokens.lg,
-        border = linearBorder,
-        color = linear.navigation,
-        tonalElevation = 0.dp
+        color = linear.panel
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

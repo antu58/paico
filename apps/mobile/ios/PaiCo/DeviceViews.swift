@@ -383,7 +383,7 @@ struct NodeAgentRow: View {
         .padding(.vertical, 8)
         .padding(.bottom, windows.isEmpty ? 0 : 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .linearPanel(SkiffTheme.card, radius: 12)
+        .linearPanel(width: 0)
     }
 
     private func badge(_ title: String, color: Color = SkiffTheme.muted) -> some View {
@@ -722,21 +722,21 @@ struct NodeDetail: View {
                             if node.visibleAgents.isEmpty && node.detailCLIs.isEmpty {
                                 let noCLI = node.canManageExternalAgents && node.registeredAgents.isEmpty &&
                                     AgentProbe.supportedEngines.allSatisfy { node.availability($0) == .notInstalled }
-                                SkiffCard {
-                                    VStack(spacing: 5) {
-                                        Text(noCLI ? p.text("未检测到智能体", "No agents detected") : p.text("暂无智能体", "No agents"))
-                                            .font(.system(size: 14, weight: .medium))
-                                        if node.canManageExternalAgents {
-                                            Text(p.text("点按右上角 + 添加智能体", "Tap + at the top right to add an agent"))
-                                                .font(.system(size: 12))
-                                                .foregroundStyle(SkiffTheme.muted)
-                                        }
+                                VStack(spacing: 5) {
+                                    Text(noCLI ? p.text("未检测到智能体", "No agents detected") : p.text("暂无智能体", "No agents"))
+                                        .font(.system(size: 14, weight: .medium))
+                                    if node.canManageExternalAgents {
+                                        Text(p.text("点按右上角 + 添加智能体", "Tap + at the top right to add an agent"))
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(SkiffTheme.muted)
                                     }
-                                    .multilineTextAlignment(.center)
-                                    .frame(maxWidth: .infinity, minHeight: 72)
-                                    .accessibilityElement(children: .combine)
-                                    .accessibilityIdentifier("skiff-device-agents-empty")
                                 }
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity, minHeight: 72)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityIdentifier("skiff-device-agents-empty")
+                                .padding(14)
+                                .linearPanel(width: 0)
                             }
                             VStack(spacing: 10) {
                                 ForEach(node.detailCLIs, id: \.engine) { probe in
@@ -748,7 +748,7 @@ struct NodeDetail: View {
                                     } else {
                                         ManagedCLIRow(node: node, probe: probe)
                                             .padding(.horizontal, 14).padding(.vertical, 8)
-                                            .linearPanel(SkiffTheme.card, radius: 12)
+                                            .linearPanel(width: 0)
                                     }
                                 }
                                 ForEach(node.visibleAgents.filter { node.probe($0.engine)?.managed != true }) { agent in

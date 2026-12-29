@@ -3692,6 +3692,7 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .node-detail-scroll .section:has(.agent-help) > .section-heading { margin-bottom: 4px; }
 .node-detail-scroll .section-empty { min-height: 44px; padding: 6px 0; font-size: 13px; }
 .node-detail-main > .section .section-heading { margin-bottom: 12px; }
+.node-detail-main .agent-compact-row { padding: 9px 14px; border: 0; border-radius: 12px; background: var(--surface); }
 .node-detail-main .agent-compact-row:last-child { margin-bottom: 0; }
 .node-detail-main .quota-window-label { color: var(--ink-muted); font-weight: 500; }
 .detail-inner .node-title-row h1 { margin: 0; font-size: clamp(21px, 2.3vw, 24px); }
