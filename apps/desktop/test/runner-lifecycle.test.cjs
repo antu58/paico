@@ -113,19 +113,26 @@ test("detached instance verifies directory, account and control, reuses equal bi
       assert.equal(fs.existsSync(state),false);
     }
     if(process.platform!=="win32"){
-      // No IPC socket or UI handle remains to keep Node alive while waiting.
-      const config=join(runnerProfile(data,server,user).root,"runner-config.json");
+      // Hang the runner while Node and its detached child are both alive.
+      fs.unlinkSync(marker);
+      const config=join(runnerProfile(data,server,"b".repeat(32)).root,"runner-config.json");
       const result=execFileSync(process.execPath,["-e",`
         const [lifecycle,root,binary,config]=process.argv.slice(1);
         const {openRunner,quitRunner}=require(lifecycle);
         openRunner(root,binary,config,{HOME:root,PATH:"",SKIFF_TOKEN:"fixture"}).then(async r=>{
+          const fs=require("node:fs");
+          while(!fs.existsSync("descendant"))await new Promise(done=>setTimeout(done,10));
           r.socket.destroy();
           process.kill(r.instance.pid,"SIGSTOP");
           await quitRunner(root);
           require("node:fs").writeSync(1,"reaped");
         });
-      `,require.resolve("../dist/runner-lifecycle"),data,first,config],{timeout:12000});
+      `,require.resolve("../dist/runner-lifecycle"),data,first,config],{timeout:12000,cwd:data});
       assert.equal(result.toString(),"reaped");
+      const detached=Number(fs.readFileSync(marker));
+      try { assert.ok(detached>1 && gone(detached),"detached Node survived hung runner"); }
+      finally { if(detached>1&&!gone(detached))process.kill(detached,"SIGKILL"); }
+      assert.equal(fs.existsSync(state),false);
       r=await open(data);
       await quitRunner(data);
     }

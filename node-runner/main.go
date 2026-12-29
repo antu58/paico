@@ -1555,6 +1555,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 func main() {
 	session := flag.String("session", "", "Linux Server: login, logout or reset")
 	detached := flag.Bool("desktop-control", false, "use authenticated detached desktop control")
+	reap := flag.Int("desktop-reap", 0, "reap a stalled sibling desktop runner on Unix")
 	parent := flag.Bool("desktop-parent", false, "stop on desktop stdin EOF")
 	probe := flag.Bool("probe-agents", false, "scan supported local Agent CLIs")
 	probeLocalOnly := flag.Bool("probe-local-only", false, "with -probe-agents, scan local metadata without running Agent CLIs")
@@ -1564,6 +1565,12 @@ func main() {
 	action := flag.String("local-cli", "", "local Server action: install, update, login, probe or enable")
 	cli := flag.String("agent", "", "managed Agent for -local-cli")
 	flag.Parse()
+	if *reap != 0 {
+		if err := reapDesktopTree(*reap); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *cacheRoot != "" {
 		result, err := maintainDesktopCaches(*cacheRoot, nil, *clearCache)
 		if err != nil {

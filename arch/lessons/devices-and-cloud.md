@@ -23,7 +23,7 @@
 | 证据 | [带图回环](../../runtime/bot-runtime/host-images.test.mjs) · [#999 托管 Pi 联网实载、调用与回读](../../runtime/bot-runtime/managed-web.test.mjs) |
 | 编号与状态 | `AL-017 · Superseded` |
 | 原设计设想 | 桌面退出时断开控制连接，保留设备进程供重连。 |
-| 真实代价 | macOS 空闲子进程在应用退出 30 秒后仍由系统托管，更新时需要手动回收。 |
+| 真实代价 | macOS 空闲子进程在应用退出 30 秒后仍由系统托管；仅排空也会留下忙碌实例。[裁决 721e5eeaa046:AL-017](../../apps/desktop/README.md) |
 | 现行红线 | 铁律 3、5。以启动时专属管道识别父进程退出，退出回收直属进程树，只有版本交接才排空；控制连接仍可重连。 |
 | 证据 | [桌面生命周期回归](../../apps/desktop/test/runner-lifecycle.test.cjs) |
 | 编号与状态 | `AL-018 · Superseded` |

@@ -33,6 +33,8 @@ func ownDesktopTree() error {
 	return err
 }
 
+func reapDesktopTree(int) error { return syscall.EINVAL } // Contained by the Job instead.
+
 func configureProcess(cmd *exec.Cmd) {
 	host.HideWindow(cmd)
 	cmd.SysProcAttr.CreationFlags |= syscall.CREATE_NEW_PROCESS_GROUP

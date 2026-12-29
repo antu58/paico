@@ -239,7 +239,9 @@ export function decodeHosts(raw: unknown, previous?: HostSnapshot, delta = false
   for (const b of bots) {
     const host = byNode.get(b.host_node_id), before = old.get(b.id);
     check(host?.host_attached && host.host_configured && b.host_online === host.online);
-    check(!b.online || host.host_ready);
+    // host_ready describes the device default, not a Pai's explicit choice.
+    if (b.online && !host.host_ready)
+      check(!host.all_agents_disabled && (b.effective_chat?.source === "bot" || b.effective_chat_model?.inherited === false));
     check(host.online || b.availability === "host_offline" || b.availability === "moving");
     check(!host.host_bot_ids || host.host_bot_ids.includes(b.id));
     if (host.device_type === "cloud") {

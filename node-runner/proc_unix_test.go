@@ -91,6 +91,19 @@ wait`)
 	}
 }
 
+func TestDesktopControlReaperRejectsAnotherLauncher(t *testing.T) {
+	other := exec.Command("/bin/sleep", "30")
+	other.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Process.Kill(); _ = other.Wait() }()
+	// The reaper can only take a sibling, not even its own child.
+	if reapDesktopTree(other.Process.Pid) != os.ErrProcessDone || other.Process.Signal(syscall.Signal(0)) != nil {
+		t.Fatal("unrelated process group accepted")
+	}
+}
+
 func TestProcessTreeDoesNotFollowReusedPID(t *testing.T) {
 	tree := processTree{42: 100}
 	tree.expand(map[int]processInfo{42: {start: 200}, 43: {parent: 42, start: 201}})

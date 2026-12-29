@@ -12,6 +12,11 @@ async function check(window){
   const call=(method,...args)=>window.webContents.executeJavaScript(`window.skiffDesktop.${method}(${args.map(JSON.stringify).join(",")})`);
   const settings=await call("serverSettings");
   const session={gateway:settings.baseUrl,clientId:settings.clientId,token:"fixture",email:"fixture@example.invalid",expiresAt:Date.now()+3600000};
+  if(process.env.PHASE==="logout"){
+    await window.webContents.executeJavaScript("void window.skiffDesktop.clearAuthSession()");
+    await fetch(settings.baseUrl+"/pending",{signal:AbortSignal.timeout(5000)});
+    return;
+  }
   if(process.env.PHASE==="upgrade"){
     require("../dist/auth-session").AuthSessionStore.prototype.restore=function(){return this.store(session);};
     await call("authSession");

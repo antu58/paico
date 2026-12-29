@@ -1,5 +1,5 @@
 import {afterEach,expect,it,vi} from "vitest";
-import {decodeHosts,InvalidHostSnapshot} from "./hostSnapshot";
+import {canSubmitChat,decodeHosts,InvalidHostSnapshot} from "./hostSnapshot";
 import {HostSync} from "./hostSync";
 import {createRemoteApi} from "./remote";
 
@@ -66,6 +66,25 @@ it("isolates Pai presence by host generation, login and confirmed connection",()
   sync.reset();
   sync.begin().publish(offline);
   expect(status()).toBeUndefined();
+});
+
+it("keeps an explicit Pai online after restart loses the device default",()=>{
+  const raw=fixture(), previous=decodeHosts(raw);
+  const choice={engine:"claude",provider:"anthropic",model:"sonnet",thinking:"medium",speed:"standard"};
+  const node={...raw.nodes[0],host_ready:false,capabilities:{chat:true},default_chat_model:{...choice,model:"custom-sonnet"},
+    model_catalog:[{...choice,supports_chat:true,supports_worker:true,thinking_levels:["medium"],speed_levels:["standard","fast"]}]};
+  const bot={...raw.bots[0],chat:choice,chat_model:choice,effective_chat:{...choice,source:"bot"},effective_chat_model:{...choice,inherited:false}};
+  const inherited={...raw.bots[0],id:"c".repeat(32),online:false,availability:"model_unavailable",effective_chat:null};
+  const lost={...raw,nodes:[node],bots:[bot,inherited],onboarding:{...raw.onboarding,ready_host_node_ids:[]}};
+  for(const s of [decodeHosts(lost),decodeHosts(lost,previous,true,true)]){
+    expect(s.nodes[0].host_ready).toBe(false);
+    expect(s.bots[0].effective_chat_model).toMatchObject(choice);
+    expect(canSubmitChat(s,pai)).toBe(true);
+    expect(s.bots[1]).toMatchObject({availability:"model_unavailable",effective_chat:null});
+  }
+  expect(canSubmitChat(decodeHosts({...lost,nodes:[{...node,owned:false}]}),pai)).toBe(false);
+  expect(()=>decodeHosts({...lost,bots:[{...bot,host_epoch:1}]},previous,true)).toThrow(InvalidHostSnapshot);
+  expect(()=>decodeHosts({...lost,bots:raw.bots})).toThrow(InvalidHostSnapshot);
 });
 
 it("allows a model-only Pai projection without relaxing legacy field checks",()=>{

@@ -165,11 +165,13 @@ test("real Electron tray quits a busy device; an attached upgrade still drains b
   const {WebSocketServer}=require("ws");
   const session="e".repeat(32);
   let peer,registrations=0;
-  const firstFrame=Promise.withResolvers();
+  const firstFrame=Promise.withResolvers(),logout=Promise.withResolvers();
   const events=[];
   const endpoint=require("node:net").createServer(socket=>{peer=socket;socket.write("before");});
   await new Promise(resolve=>endpoint.listen(0,"127.0.0.1",resolve));
   const gateway=createServer((req,res)=>{
+    if(req.url==="/pending")return logout.promise.then(()=>res.end());
+    if(req.url==="/api/logout"&&registrations===0){logout.resolve(Date.now());return;}
     if(req.url==="/ready")return firstFrame.promise.then(()=>res.end());
     if(req.url==="/finish")peer.write("after");
     res.end(req.url==="/api/me"?JSON.stringify({user_id:user}):"<!doctype html><title>Skill cache fixture</title>");
@@ -180,7 +182,7 @@ test("real Electron tray quits a busy device; an attached upgrade still drains b
     const send=frame=>client.send(JSON.stringify(frame));
     if(m.type==="register"){
       send({type:"registered",user_id:user,node_id:m.node_id});
-      if(++registrations<=2)send({type:"desktop_open",session_id:session});
+      if(++registrations<=4)send({type:"desktop_open",session_id:session});
     }else if(m.type==="desktop_output"){
       const value=Buffer.from(m.data,"base64").toString();
       events.push(value);
@@ -210,11 +212,49 @@ test("real Electron tray quits a busy device; an attached upgrade still drains b
     const launch=phase=>promisify(execFile)(require("electron"),[join(__dirname,"skill-cache-ipc.fixture.cjs"),"--user-data-dir="+f.userData,"--use-mock-keychain","--disable-gpu"],{env:{...env,PHASE:phase},timeout:45000,killSignal:"SIGKILL"});
     const state=join(f.userData,"runner-instance.json");
     try {
+      await launch("logout");
+      assert.ok(Date.now()-await logout.promise<4000,"tray quit waited for stalled logout");
       await launch("first");
       assert.equal(fs.existsSync(state),false,"tray quit left a busy runner");
       assert.equal(registrations,1);
       assert.equal(peer.destroyed,true);
       events.length=0;
+      // An older launcher provided no parent pipe. Lose IPC during a busy upgrade.
+      const lifecycle=require("../dist/runner-lifecycle");
+      const config=join(profile.root,"runner-config.json");
+      for(const crash of [false,true]){
+        const legacy=require("node:child_process").spawn(binary,["-config",config,"-desktop-control"],
+          {cwd:f.userData,env:{...env,SKIFF_TOKEN:"fixture",PAICO_MANAGED_HOME:profile.home},windowsHide:true,stdio:"ignore"});
+        try {
+          for(let i=0;!events.length&&i<200;i++)await new Promise(r=>setTimeout(r,25));
+          if(crash){
+            const pid=execFileSync(process.execPath,["-e",`
+              const [modulePath,root,binary,config]=process.argv.slice(1);
+              require(modulePath).openRunner(root,binary,config,{SKIFF_TOKEN:"fixture"}).then(r=>{
+                require("node:fs").writeSync(1,String(r.instance.pid));
+                process.exit(0);
+              });
+            `,require.resolve("../dist/runner-lifecycle"),f.userData,upgraded,config],{timeout:10000,windowsHide:true});
+            assert.equal(Number(pid),legacy.pid);
+            for(let i=0;fs.existsSync(state)&&i<120;i++)await new Promise(r=>setTimeout(r,25));
+          }else{
+            const old=await lifecycle.openRunner(f.userData,upgraded,config,{SKIFF_TOKEN:"fixture"});
+            assert.equal(old.instance.pid,legacy.pid);
+            assert.ok(old.health.busy&&old.draining);
+            old.socket.destroy();
+            const record=fs.readFileSync(state);
+            fs.appendFileSync(state," ");
+            try { await assert.rejects(lifecycle.quitRunner(f.userData),/identity/); }
+            finally { fs.writeFileSync(state,record); }
+            assert.equal(peer.destroyed,false);
+            await lifecycle.quitRunner(f.userData);
+          }
+          assert.equal(fs.existsSync(state),false,"lost busy legacy instance");
+          events.length=0;
+        } finally {
+          if(legacy.exitCode===null)await lifecycle.stopInstance(f.userData);
+        }
+      }
       // A still-running launcher, not an orphan, owns this upgrade fixture.
       const active=await require("../dist/runner-lifecycle").openRunner(f.userData,binary,join(profile.root,"runner-config.json"),
         {...env,SKIFF_TOKEN:"fixture",PAICO_MANAGED_HOME:profile.home});
