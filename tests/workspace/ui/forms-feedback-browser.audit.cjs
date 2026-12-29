@@ -75,6 +75,7 @@ async function audit(page,scene,width,height,lang,theme) {
   }else if(scene==="schedule"){
     await library(t("任务","Tasks"));
     await loc(".task-schedules").click();
+    await loc('[data-schedule-id="schedule-research"] .structured-task-link').click();
     const failure=loc(".schedule-last-error");
     await failure.waitFor();
     assert.equal(await failure.locator("details").evaluate(el=>el.open),false);

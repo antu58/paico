@@ -3196,6 +3196,7 @@ final class PaiCoTests: XCTestCase {
 
     func testScheduleFrequencyInBothLanguages() throws {
         var task = try XCTUnwrap(ScheduledTask.preview(chinese: false).first)
+        task.timezone = "Asia/Shanghai"
         XCTAssertEqual(task.frequency(chinese: true), "每天 09:00 · Asia/Shanghai")
         XCTAssertEqual(task.frequency(chinese: false), "Daily at 09:00 · Asia/Shanghai")
         task.cron_expr = "30 8 * * 1-5"
@@ -3218,6 +3219,8 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(task.frequency(chinese: false), "Every 1 day 1 hour")
         task.schedule_kind = "once"
         task.run_at = "2026-12-07T01:30:00.123Z"
+        XCTAssertEqual(task.frequency(chinese: true, compact: true), "单次 · 12-07 09:30")
+        XCTAssertEqual(task.frequency(chinese: false, compact: true), "Once · 12-07 09:30")
         XCTAssertTrue(task.frequency(chinese: true).contains("9:30"))
         XCTAssertTrue(task.frequency(chinese: false).contains("9:30"))
         XCTAssertTrue(task.frequency(chinese: true).hasPrefix("单次"))

@@ -67,17 +67,21 @@ internal val ScheduledTask.displayStatus get() = when {
 internal fun confirmedScheduleDeletion(pendingId: String?, confirmed: Boolean, tasks: List<ScheduledTask>): String? =
     pendingId?.takeIf { confirmed && tasks.any { task -> task.id == it } }
 
-internal fun scheduleTime(value: String?, timezone: String, english: Boolean): String? {
+internal fun scheduleTime(value: String?, timezone: String, english: Boolean, compact: Boolean = false): String? {
     if (value.isNullOrBlank()) return null
     val zone = runCatching { ZoneId.of(timezone) }.getOrDefault(ZoneOffset.UTC)
     return runCatching {
-        val pattern = if (english) "MMM d, yyyy, HH:mm" else "yyyy年M月d日 HH:mm"
+        val pattern = when {
+            compact -> if (english) "MMM d HH:mm" else "M月d日 HH:mm"
+            english -> "MMM d, yyyy, HH:mm"
+            else -> "yyyy年M月d日 HH:mm"
+        }
         DateTimeFormatter.ofPattern(pattern, if (english) Locale.ENGLISH else Locale.SIMPLIFIED_CHINESE)
             .withZone(zone).format(Instant.parse(value))
     }.getOrNull()
 }
 
-internal fun ScheduledTask.frequencyText(english: Boolean): String {
+internal fun ScheduledTask.frequencyText(english: Boolean, compact: Boolean = false): String {
     fun t(zh: String, en: String) = if (english) en else zh
     return when (schedule_kind) {
         "interval" -> {
@@ -91,7 +95,7 @@ internal fun ScheduledTask.frequencyText(english: Boolean): String {
             }
             t("每 ${parts.joinToString(" ")}", "Every ${parts.joinToString(" ")}")
         }
-        "once" -> scheduleTime(run_at, timezone, english)?.let { t("单次 · $it", "Once · $it") }
+        "once" -> scheduleTime(run_at, timezone, english, compact)?.let { t("单次 · $it", "Once · $it") }
             ?: t("单次执行", "Once")
         "cron" -> cronFrequency(cron_expr, english)
         else -> t("定时执行", "Scheduled")

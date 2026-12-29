@@ -965,9 +965,19 @@ describe("member connectors", () => {
 
 describe("scheduled tasks", () => {
   const row = (id: string) => host.querySelector<HTMLElement>(`[data-schedule-id="${id}"]`)!;
-  const action = (id: string, label: string) => [...row(id).querySelectorAll<HTMLButtonElement>(".schedule-action")].find(b => b.textContent === label)!;
-  const toggle = (id: string) => row(id).querySelector<HTMLButtonElement>('[role="switch"]')!;
-  const go = async () => {await click(titleButton("任务"));await click([...host.querySelectorAll<HTMLButtonElement>(".task-filters button")].find(b=>b.textContent==="定时任务")!);};
+  const detail = (id: string) => {
+    expect(row(id).getAttribute("aria-current")).toBe("true");
+    return host.querySelector<HTMLElement>(".task-detail")!;
+  };
+  const select = (id: string) => click(row(id).querySelector<HTMLButtonElement>(".structured-task-link")!);
+  const action = (id: string, label: string) => [...detail(id).querySelectorAll<HTMLButtonElement>(".schedule-action")].find(b => b.textContent === label)!;
+  const toggle = (id: string) => detail(id).querySelector<HTMLButtonElement>('[role="switch"]')!;
+  const go = async () => {
+    await click(titleButton("任务"));
+    await click(host.querySelector<HTMLButtonElement>(".tasks-top .task-schedules")!);
+    expect(host.querySelector(".task-detail")).toBeNull();
+    await select("schedule-daily");
+  };
   const modalButton = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("dialog .modal-footer button")].find(b=>b.textContent===name)!;
   it("keeps task filters and search on the return from schedules", async () => {
     await render();
@@ -975,28 +985,37 @@ describe("scheduled tasks", () => {
     await filterTasks("planned");
     await typeText(host.querySelector<HTMLInputElement>(".task-search input")!, "T-006");
     await click(host.querySelector<HTMLButtonElement>(".task-schedules")!);
+    await filterTasks("paused");
+    expect(host.querySelectorAll("[data-schedule-id]")).toHaveLength(1);
+    await select("schedule-research");
     await click(titleButton("返回任务"));
     expect(host.querySelector<HTMLSelectElement>(".task-filter-menu select")?.value).toBe("planned");
     expect(host.querySelector<HTMLInputElement>(".task-search input")?.value).toBe("T-006");
+    await click(host.querySelector<HTMLButtonElement>(".task-schedules")!);
+    expect(taskFilter().value).toBe("paused");
+    expect(detail("schedule-research").querySelector(".task-code")).toBeNull();
   });
   it("shows quota, all four facts and statuses; toggles, runs and finishes through preview events", async () => {
     await render();
     await go();
     expect(titleButton("任务").getAttribute("aria-current")).toBe("page");
-    expect(host.querySelector(".context-sidebar")).toBeNull();
+    expect(host.querySelector(".context-sidebar.tasks-page")).not.toBeNull();
     expect(host.querySelector(".schedule-quota strong")?.textContent).toBe("1 / 20");
     expect(row("schedule-daily").textContent).toContain("每天 09:00");
-    expect(row("schedule-daily").textContent).toContain("负责人");
-    expect(row("schedule-daily").textContent).toContain("艾拉");
-    const failure = row("schedule-research").querySelector(".schedule-last-error")!;
+    expect(detail("schedule-daily").textContent).toContain("负责人");
+    expect(detail("schedule-daily").textContent).toContain("艾拉");
+    await select("schedule-research");
+    const failure = detail("schedule-research").querySelector(".schedule-last-error")!;
     expect(failure.querySelector("p")!.textContent).toContain("模型服务暂时不可用，请稍后重试。");
     expect(failure.querySelector("p")!.textContent).not.toContain("Model service");
     expect(failure.querySelector("details")!.open).toBe(false);
     await click(failure.querySelector("summary")!);
     expect(failure.querySelector("details")!.open).toBe(true);
     expect(failure.querySelector("details")!.textContent).toContain("Model service unavailable");
+    await select("schedule-review");
     expect(toggle("schedule-review")).toBeNull();
     expect(row("schedule-review").textContent).toContain("已完成");
+    await select("schedule-daily");
     await click(toggle("schedule-daily"));
     expect(toggle("schedule-daily").getAttribute("aria-checked")).toBe("false");
     expect(host.querySelector(".schedule-quota strong")?.textContent).toBe("0 / 20");
@@ -1004,10 +1023,10 @@ describe("scheduled tasks", () => {
     expect(toggle("schedule-daily").getAttribute("aria-checked")).toBe("true");
     await click(action("schedule-daily","立即执行一次"));
     expect(document.body.textContent).toContain("执行请求已受理");
-    expect(row("schedule-daily").querySelector(".schedule-status.running")).not.toBeNull();
+    expect(detail("schedule-daily").querySelector(".schedule-status.running")).not.toBeNull();
     expect(action("schedule-daily","立即执行一次").disabled).toBe(true);
     await act(async () => { await vi.advanceTimersByTimeAsync(1400); });
-    expect(row("schedule-daily").querySelector(".schedule-status.active")).not.toBeNull();
+    expect(detail("schedule-daily").querySelector(".schedule-status.active")).not.toBeNull();
     expect(action("schedule-daily","立即执行一次").disabled).toBe(false);
     expect(JSON.parse(localStorage.getItem("skiff.preview.v2")!).schedules[0].last_run_status).toBe("succeeded");
   });
@@ -1033,6 +1052,7 @@ describe("scheduled tasks", () => {
     await click(modalButton("取消"));
     expect(row("schedule-daily")).toBeTruthy();
     for (const id of ["schedule-daily","schedule-research","schedule-review"]) {
+      await select(id);
       await click(action(id,"删除"));
       await click(modalButton("删除"));
       expect(row(id)).toBeNull();
@@ -1048,9 +1068,11 @@ describe("scheduled tasks", () => {
       return original(action);
     });
     await render(); await go();
+    await select("schedule-research");
     await click(toggle("schedule-research"));
     expect(toggle("schedule-research").getAttribute("aria-checked")).toBe("false");
     expect(document.querySelector(".toast [role=alert]")?.textContent).toContain("最多启用 20 个定时任务");
+    await select("schedule-daily");
     await click(action("schedule-daily","立即执行一次"));
     expect(document.querySelector(".toast [role=alert]")?.textContent).toContain("正在执行或等待执行");
     expect(action("schedule-daily","立即执行一次").disabled).toBe(false);
@@ -1089,9 +1111,9 @@ describe("scheduled tasks", () => {
     expect(host.querySelector(".pai-engine-entry,.region-zone,.cloud-storage")).toBeNull();
     expect(host.querySelector(".profile-page")?.textContent).not.toContain("Sign out");
     await click(titleButton("Tasks"));
-    const link = [...host.querySelectorAll<HTMLButtonElement>(".task-filters button")].find(b=>b.textContent==="Schedules")!;
+    const link = [...host.querySelectorAll<HTMLButtonElement>(".tasks-top button")].find(b=>b.textContent==="Schedules")!;
     await click(link);
-    expect(host.querySelector(".schedules-top h1")?.textContent).toBe("Schedules");
+    expect(host.querySelector(".tasks-top h1")?.textContent).toBe("Schedules");
     expect(host.querySelector(".context-sidebar")).toBeNull();
     expect(mobile()[3].getAttribute("aria-current")).toBe("page");
     expect(row("schedule-daily").textContent).toContain("Every day at 09:00");

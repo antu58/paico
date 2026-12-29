@@ -43,8 +43,9 @@ internal fun resourceListWidth(available: Dp) = (available - 320.dp).coerceIn(20
 internal fun Split(
     model: AppModel, wide: Boolean, selected: Boolean, clear: () -> Unit,
     list: @Composable () -> Unit, detail: @Composable () -> Unit,
-    detailTitle: String, page: Page, actions: @Composable RowScope.() -> Unit = {},
-    emptyDetail: (@Composable () -> Unit)? = null
+    detailTitle: String?, page: Page, actions: @Composable RowScope.() -> Unit = {},
+    emptyDetail: (@Composable () -> Unit)? = null,
+    listTitle: (@Composable () -> Unit)? = null
 ) {
     val fullDetail = !wide && selected
     val extension = !LocalWide.current && page !in primaryPages
@@ -52,8 +53,16 @@ internal fun Split(
     BackHandler(fullDetail, onBack = clear)
     val background = if (!wide && !selected && page == Page.Nodes) ProfileStyle.canvas else linear.canvas
     Column(Modifier.fillMaxSize().background(background)) {
-        if (!wide) PageTopBar(
-            model, if (fullDetail) detailTitle else pageTitle(model, page),
+        if (!wide && !fullDetail && listTitle != null) LinearTopBar(
+            title = listTitle,
+            navigationIcon = {
+                LinearIconAction("‹", model.t("返回", "Back")) {
+                    model.page = if (page == Page.Schedules) Page.Tasks else Page.Me
+                }
+            },
+            actions = actions
+        ) else if (!wide && (!fullDetail || detailTitle != null)) PageTopBar(
+            model, if (fullDetail) detailTitle.orEmpty() else pageTitle(model, page),
             back = when { fullDetail -> clear; extension -> ({ model.page = Page.Me }); else -> null },
             containerColor = background,
             actions = actions
@@ -71,7 +80,7 @@ internal fun Split(
                 } else if (wide) {
                     Column(Modifier.width(listWidth).testTag("resource-list").workspaceList()) {
                         LinearTopBar(
-                            title = { Text(pageTitle(model, page), fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                            title = listTitle ?: { Text(pageTitle(model, page), fontSize = 17.sp, fontWeight = FontWeight.Bold,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             expandedHeight = 56.dp, containerColor = Color.Transparent,
                             navigationIcon = { PanelToggle(model, true, page = page) { collapsed = true } },

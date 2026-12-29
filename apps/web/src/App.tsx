@@ -95,6 +95,7 @@ import { useSystemFavicon } from "./app-icon";
 import type { Creation } from "./components/WorkspaceDialogs";
 
 import { Drawer as TaskDrawer } from "./components/overlays";
+import type { SchedulePosition } from "./components/SchedulesPage";
 import { taskAttention, TaskCard, WorkspaceTasks, type TaskListPosition } from "./components/Tasks";
 
 const LoginScreen = lazy(() => import("./components/WorkspaceDialogs").then(m => ({default: m.LoginScreen})));
@@ -172,6 +173,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const notificationLocks = useRef(new Set<string>());
   const [page, setPage] = useState<Page>("bots");
   const searchPosition = useMemo(() => createRef<SearchPosition>(), [state?.account?.user_id]);
+  const schedulePosition = useMemo(() => createRef<SchedulePosition>(), [state?.account?.user_id]);
   const taskPosition = useMemo(() => createRef<TaskListPosition>(), [state?.account?.user_id]);
   const userId = state?.account?.user_id;
   const [botId, setBotId] = useState("");
@@ -1868,9 +1870,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     openPush.current(entry);
     if(entry.message)setMessageJump({sessionId:entry.session,messageId:entry.message});
   }} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
+  const offlineNotice=page!=="nodes"&&state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span></div>;
   const sidebarTitle = pageName(page, lang);
   const attention = mobile && page==="profile" ? taskAttention(state.tasks,lang) : undefined;
-  const showList = page !== "notifications" && page !== "profile" && page !== "schedules";
+  const showList = page !== "notifications" && page !== "profile";
   const chatList=mobile && page==="bots" && (drawer || !bot) && !settingUp;
   const sessionTabs=bot && titleTabs.some(s=>!s.is_main) &&
     <SessionTabs lang={lang} bot={bot} tabs={titleTabs} activeId={session?.session_id}
@@ -2000,7 +2003,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         <EmptyDevices lang={lang} loading={state.loading} offline={state.offline}/>
       )
     ) : page === "schedules" ? (
-      <SchedulesPage state={state} lang={lang} mutate={mutate}
+      <SchedulesPage key={userId} position={schedulePosition} offlineNotice={offlineNotice} mobileBack={mobile?()=>switchPage("profile"):undefined} state={state} lang={lang} mutate={mutate}
         openSession={task => {
           if (task.session_id && allSessions.some(s => s.session_id === task.session_id && s.bot_id === task.executor_bot_id))
             selectSession(task.session_id);
@@ -2082,7 +2085,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       retryingRunner={retryingRunner}
     />
   );
-  const offlineNotice=page!=="nodes"&&state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span></div>;
   const created=(id:string)=>{setCreation(null);setBotId(id);setSessionId(null);switchPage("bots");};
   const shell=(
     <TopicsContext.Provider value={topics.actions}>
@@ -2147,7 +2149,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         <Suspense><WorkspaceTasks key={userId} position={taskPosition} back={mobile ? ()=>switchPage("profile") : undefined}
           schedules={()=>switchPage("schedules")} historyRevision={taskHistoryRevision} listWorkspaceTasks={api.listWorkspaceTasks}
           mutate={mutate} openTask={openTaskChat} state={state} lang={lang} offlineNotice={offlineNotice}/></Suspense>
-      ) : page === "mcp" ? (
+      ) : page === "schedules" ? <Suspense>{detail}</Suspense> : page === "mcp" ? (
         <Suspense><McpPage key={`${currentEpoch}:${userId}`} client={api.mcp} lang={lang} mobile={mobile}
           close={()=>switchPage("profile")} offlineNotice={offlineNotice}/></Suspense>
       ) : <>

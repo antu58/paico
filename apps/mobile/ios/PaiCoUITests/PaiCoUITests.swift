@@ -425,22 +425,76 @@ final class PaiCoUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         defer { app.terminate() }
-        app.launchArguments = ["--preview", "--preview-stage2", "--preview-task-tabs", "--ui-testing-fresh", "--preview-zh"]
-        app.launch()
-        showTasks(app)
-        let filter = app.buttons["skiff-task-filter"].firstMatch
-        filter.tap()
-        app.buttons["待规划"].firstMatch.tap()
-        let query = app.textFields["skiff-task-query"].firstMatch
-        query.tap()
-        query.typeText("T-006\n")
-        filter.tap()
-        app.buttons["skiff-task-schedules"].firstMatch.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["skiff-schedule-count"].firstMatch.waitForExistence(timeout: 8))
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(query.waitForExistence(timeout: 5))
-        XCTAssertEqual(query.value as? String, "T-006")
-        XCTAssertTrue(filter.label.contains("待规划"))
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        func button(_ id: String) -> XCUIElement { app.buttons["skiff-" + id].firstMatch }
+        func back() {
+            if phone { app.navigationBars.buttons.firstMatch.tap() }
+        }
+        for theme in ["light", "dark"] {
+            app.launchArguments = ["--preview", "--preview-stage2", "--preview-task-tabs", "--ui-testing-fresh",
+                                   "--preview-zh", "--preview-" + theme, "-AppleLanguages", "(zh-Hans)"]
+            app.launch()
+            showTasks(app)
+            let prefix = (phone ? "iphone-" : "ipad-") + theme + "-"
+            let filter = button("task-filter")
+            let item = button("task-task-preview-release")
+            XCTAssertTrue(item.waitForExistence(timeout: 8))
+            XCTAssertGreaterThanOrEqual(filter.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(button("task-schedules").frame.height, 44)
+            screenshot(prefix + "tasks")
+            filter.tap()
+            XCTAssertTrue(app.buttons["进行中"].firstMatch.waitForExistence(timeout: 5))
+            screenshot(prefix + "filter")
+            app.buttons["进行中"].firstMatch.tap()
+            let query = app.textFields["skiff-task-query"].firstMatch
+            query.tap()
+            query.typeText("T-001\n")
+            XCTAssertTrue(item.waitForExistence(timeout: 5))
+            item.tap()
+            XCTAssertTrue(button("task-status").waitForExistence(timeout: 5))
+            screenshot(prefix + "task-detail")
+            button("task-status").tap()
+            XCTAssertTrue(app.buttons["待办"].firstMatch.waitForExistence(timeout: 5))
+            app.buttons["待办"].firstMatch.tap()
+            XCTAssertTrue(app.textFields["skiff-task-edit-title"].waitForExistence(timeout: 5))
+            screenshot(prefix + "task-edit")
+            app.buttons["取消"].firstMatch.tap()
+            back()
+            button("task-schedules").tap()
+            let search = app.textFields["skiff-schedule-query"].firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            XCTAssertFalse(button("new-task").exists)
+            XCTAssertTrue(app.descendants(matching: .any)["skiff-schedule-count"].firstMatch.exists)
+            screenshot(prefix + "schedules")
+            for id in ["active", "completed", "paused"] {
+                let row = button("schedule-preview-schedule-" + id)
+                XCTAssertTrue(row.waitForExistence(timeout: 5))
+                row.tap()
+                XCTAssertTrue(button("schedule-run-preview-schedule-" + id).waitForExistence(timeout: 5))
+                XCTAssertEqual(app.switches["skiff-schedule-toggle-preview-schedule-" + id].exists, id != "completed")
+                screenshot(prefix + "schedule-" + id)
+                back()
+            }
+            let scheduleFilter = button("schedule-filter")
+            scheduleFilter.tap()
+            app.buttons["已暂停"].firstMatch.tap()
+            search.tap()
+            search.typeText("客户\n")
+            XCTAssertTrue(button("schedule-preview-schedule-paused").waitForExistence(timeout: 5))
+            XCTAssertFalse(button("schedule-preview-schedule-active").exists)
+            button("task-ordinary").tap()
+            XCTAssertTrue(query.waitForExistence(timeout: 5))
+            XCTAssertEqual(query.value as? String, "T-001")
+            XCTAssertTrue(filter.label.contains("进行中"))
+            if !phone { XCTAssertTrue(item.isSelected) }
+            screenshot(prefix + "task-return")
+            button("task-schedules").tap()
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            XCTAssertTrue(scheduleFilter.label.contains("已暂停"))
+            XCTAssertEqual(search.value as? String, "客户")
+            screenshot(prefix + "schedule-return")
+            app.terminate()
+        }
     }
 
     @MainActor func testTaskActivityLoop() {
@@ -4534,7 +4588,6 @@ final class PaiCoUITests: XCTestCase {
         for (language, theme) in [("zh", "light"), ("en", "dark"), ("zh", "dark"), ("en", "light")] {
             let zh = language == "zh"
             let suffix = (phone ? "iPhone-" : "iPad-") + language + "-" + theme
-            let title = zh ? "定时任务" : "Schedules"
             app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-" + language, "--preview-" + theme,
                                    "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
             app.launch()
@@ -4546,29 +4599,37 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertFalse(app.buttons["skiff-profile-schedules"].exists)
                 screenshot("Stage4 profile " + suffix)
             }
-            func schedules() {
-                showTasks(app)
-                if !app.switches["skiff-schedule-toggle-preview-schedule-active"].exists {
-                    app.buttons["skiff-task-filter"].firstMatch.tap()
-                    app.buttons["skiff-task-schedules"].firstMatch.tap()
-                }
-                XCTAssertTrue(app.staticTexts[title].firstMatch.waitForExistence(timeout: 8))
-            }
-            schedules()
             let active = "preview-schedule-active"
             let paused = "preview-schedule-paused"
             let completed = "preview-schedule-completed"
+            func open(_ id: String) {
+                if phone && app.buttons["skiff-schedule-run-" + active].exists ||
+                    phone && app.buttons["skiff-schedule-run-" + paused].exists {
+                    app.navigationBars.buttons.firstMatch.tap()
+                }
+                app.buttons["skiff-schedule-" + id].firstMatch.tap()
+                XCTAssertTrue(app.buttons["skiff-schedule-run-" + id].waitForExistence(timeout: 5))
+            }
+            func schedules() {
+                showTasks(app)
+                app.buttons["skiff-task-schedules"].firstMatch.tap()
+                XCTAssertTrue(app.textFields["skiff-schedule-query"].firstMatch.waitForExistence(timeout: 8))
+                open(active)
+            }
+            schedules()
             let toggle = app.switches["skiff-schedule-toggle-" + active]
             XCTAssertTrue(toggle.waitForExistence(timeout: 8))
             XCTAssertEqual(toggle.value as? String, "1")
             XCTAssertFalse(app.switches["skiff-schedule-toggle-" + completed].exists)
             screenshot("Stage4 schedules " + suffix)
+            open(paused)
             let details = app.buttons["skiff-schedule-error-toggle"].firstMatch
             XCTAssertTrue(details.waitForExistence(timeout: 4))
             details.tap()
             XCTAssertTrue(app.staticTexts["skiff-schedule-error-detail"].firstMatch.waitForExistence(timeout: 4))
             screenshot("Stage4 failure " + suffix)
             details.tap()
+            open(active)
             let delete = app.buttons["skiff-schedule-delete-" + active]
             delete.tap()
             let alert = app.alerts.firstMatch
@@ -4581,10 +4642,12 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "0"), object: toggle)], timeout: 5), .completed)
                 toggle.tap()
                 XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: toggle)], timeout: 5), .completed)
+                open(paused)
                 let pausedToggle = app.switches["skiff-schedule-toggle-" + paused]
                 XCTAssertTrue(pausedToggle.exists)
                 pausedToggle.tap()
                 XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: pausedToggle)], timeout: 5), .completed)
+                open(active)
                 let run = app.buttons["skiff-schedule-run-" + active]
                 run.tap()
                 XCTAssertTrue(app.descendants(matching: .any)["skiff-operation-toast"].waitForExistence(timeout: 3))
@@ -6696,11 +6759,9 @@ final class VisualRedesignShowcaseUITests: XCTestCase {
                 snap("10_me_\(language)_\(theme)")
 
                 showTasks(app)
-                app.buttons["skiff-task-filter"].firstMatch.tap()
                 app.buttons["skiff-task-schedules"].firstMatch.tap()
                 XCTAssertTrue(app.descendants(matching: .any)["skiff-schedule-count"].firstMatch.waitForExistence(timeout: 8))
                 snap("11_schedules_\(language)_\(theme)")
-                app.navigationBars.buttons.firstMatch.tap()
                 app.navigationBars.buttons.firstMatch.tap()
 
                 app.buttons["skiff-phone-tab-bots"].tap()
@@ -6753,7 +6814,6 @@ final class VisualRedesignShowcaseUITests: XCTestCase {
 
                 // Schedules view
                 showTasks(app)
-                app.buttons["skiff-task-filter"].firstMatch.tap()
                 app.buttons["skiff-task-schedules"].firstMatch.tap()
                 XCTAssertTrue(app.descendants(matching: .any)["skiff-schedule-count"].firstMatch.waitForExistence(timeout: 8))
                 snap("09_schedules_\(language)_\(theme)")

@@ -48,11 +48,11 @@ private struct ScheduleFailureView: View {
 }
 
 extension ScheduledTask {
-    func frequency(chinese: Bool) -> String {
+    func frequency(chinese: Bool, compact: Bool = false) -> String {
         func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
         switch schedule_kind {
         case "once":
-            return t("单次", "Once") + (dateLabel(run_at, chinese: chinese).map { " · " + $0 } ?? "")
+            return t("单次", "Once") + (dateLabel(run_at, chinese: chinese, compact: compact).map { " · " + $0 } ?? "")
         case "interval":
             let units: [(Int64, String, String)] = [(86400, "天", "day"), (3600, "小时", "hour"), (60, "分钟", "minute"), (1, "秒", "second")]
             var seconds = interval_seconds
@@ -64,25 +64,29 @@ extension ScheduledTask {
             }
             return t("每 ", "Every ") + (parts.isEmpty ? "—" : parts.joined(separator: " "))
         case "cron":
-            return cronLabel(chinese: chinese)
+            return cronLabel(chinese: chinese, compact: compact)
         default:
             return t("定时执行", "Scheduled")
         }
     }
 
-    func dateLabel(_ value: String?, chinese: Bool, includesTimezone: Bool = true) -> String? {
+    func dateLabel(_ value: String?, chinese: Bool, includesTimezone: Bool = true, compact: Bool = false) -> String? {
         let date = Conversation.parseDate(value)
         guard date != .distantPast else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: chinese ? "zh_CN" : "en_US")
         formatter.timeZone = TimeZone(identifier: timezone) ?? .current
+        if compact {
+            formatter.dateFormat = "MM-dd HH:mm"
+            return formatter.string(from: date)
+        }
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
         let localTime = formatter.string(from: date)
         return includesTimezone ? localTime + " · " + timezone : localTime
     }
 
-    private func cronLabel(chinese: Bool) -> String {
+    private func cronLabel(chinese: Bool, compact: Bool) -> String {
         func t(_ zh: String, _ en: String) -> String { chinese ? zh : en }
         let fields = cron_expr.split(whereSeparator: \.isWhitespace).map(String.init)
         guard fields.count == 5 else { return t("自定义定时", "Custom schedule") }
@@ -139,75 +143,132 @@ extension ScheduledTask {
             let minuteLabel = fields[0] == "*" ? t("每分钟", "every minute") : t("\(minutes.map(String.init).joined(separator: "、")) 分", "minutes " + minutes.map(String.init).joined(separator: ", "))
             time = hourLabel + " · " + minuteLabel
         }
-        return calendar + t(" ", " at ") + time + " · " + timezone
+        return calendar + t(" ", " at ") + time + (compact ? "" : " · " + timezone)
     }
 }
 
+enum ScheduleFilter: CaseIterable {
+    case all, enabled, paused, completed
+
+    @MainActor func label(_ p: Preferences) -> String {
+        switch self {
+        case .all: p.text("全部", "All")
+        case .enabled: p.text("已启用", "Enabled")
+        case .paused: p.text("已暂停", "Paused")
+        case .completed: p.text("已完成", "Completed")
+        }
+    }
+}
+
+extension ScheduledTask {
+    var scheduleFilter: ScheduleFilter { completed ? .completed : enabled ? .enabled : .paused }
+}
+
 struct SchedulesView: View {
+    @State private var list = TaskListState(scheduled: true)
+    var sidebarWidth: CGFloat?
+
+    var body: some View { TaskListView(list: $list, sidebarWidth: sidebarWidth) }
+}
+
+struct ScheduleRows: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Environment(\.dismiss) private var dismiss
-    var showsBackButton = false
-    @State private var deleting: ScheduledTask?
+    @Binding var list: TaskListState
+    @FocusState.Binding var focused: Bool
+    let split: Bool
 
     var body: some View {
-        VStack(spacing: 0) {
+        let query = list.scheduleQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows = state.workspace.schedules.filter {
+            (list.scheduleFilter == .all || $0.scheduleFilter == list.scheduleFilter)
+            && (query.isEmpty || $0.content.localizedCaseInsensitiveContains(query))
+        }
+        Group {
             if state.workspace.schedules.isEmpty {
                 SkiffEmptyState(title: p.text("暂无定时任务", "No Scheduled Tasks"),
                                 subtitle: p.text("可在对话中让派派为你创建", "Ask a Pai in chat to create one."),
                                 symbol: "clock")
+            } else if rows.isEmpty {
+                RiverEmptyState(scene: .drift, title: p.text("没有找到相关定时任务", "No matching schedules"),
+                                focused: focused, actionTitle: p.text("清除条件", "Clear search and filter")) {
+                    list.scheduleQuery = ""
+                    list.scheduleFilter = .all
+                }
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(state.workspace.schedules) { task in
-                            scheduleRow(task)
-                            if let id = task.task_id { ScheduleHistory(task: id).id(task.updated_at) }
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows) { task in
+                            let selected = split && list.scheduleID == task.id
+                            Button {
+                                focused = false
+                                list.scheduleID = task.id
+                            } label: {
+                                TaskLine(title: task.content) {
+                                    Image(systemName: "clock.arrow.circlepath").font(.system(size: 14))
+                                        .foregroundStyle(SkiffTheme.muted)
+                                } metadata: {
+                                    HStack(spacing: 6) {
+                                        Text(task.frequency(chinese: p.chinese, compact: true)).lineLimit(1).minimumScaleFactor(0.86)
+                                        Spacer(minLength: 0)
+                                        if task.running { SessionStatusRing(status: .running) }
+                                        Text(task.scheduleFilter.label(p)).fixedSize()
+                                    }.font(.caption).foregroundStyle(SkiffTheme.muted)
+                                }.padding(.trailing, 12)
+                            }
+                            .buttonStyle(.plain)
+                            .taskRow(selected: selected, divider: task.id != rows.last?.id)
+                            .accessibilityIdentifier("skiff-schedule-" + task.id)
                         }
                     }
-                    .padding(16)
-                    .frame(maxWidth: 760)
-                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 6)
                 }
-                .task { state.requestSync(workspace: true, transfers: false, refreshTasks: true) }
+                .scrollDismissesKeyboard(.interactively)
             }
         }
-        .navigationTitle(Area.schedules.label(p))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Text("\(state.workspace.activeScheduleCount) / \(state.workspace.scheduleLimits.max_active)")
-                    .monospacedDigit()
-                    .accessibilityLabel(p.text("活跃定时任务", "Active scheduled tasks"))
-                    .accessibilityValue("\(state.workspace.activeScheduleCount) / \(state.workspace.scheduleLimits.max_active)")
-                    .accessibilityIdentifier("skiff-schedule-count")
-            }
-        }
-        .background(SkiffTheme.canvas.ignoresSafeArea())
-        .alert(p.text("删除定时任务？", "Delete scheduled task?"), isPresented: Binding(
-            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
-        ), presenting: deleting) { task in
-            Button(p.text("删除", "Delete"), role: .destructive) { Task { await state.deleteSchedule(task.id) } }
-            Button(p.text("取消", "Cancel"), role: .cancel) {}
-        } message: { task in
-            Text(p.text("「\(task.content)」将不再定时执行，已有会话保留。", "“\(task.content)” will no longer run on a schedule. Its conversation will be kept."))
+        .task(id: list.scheduled) {
+            if list.scheduled { state.requestSync(workspace: true, transfers: false, refreshTasks: true) }
         }
     }
+}
 
-    private func scheduleRow(_ task: ScheduledTask) -> some View {
-        SkiffCard {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 10) {
-                    Text(task.content)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(SkiffTheme.ink)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityIdentifier("skiff-schedule-content-" + task.id)
+struct ScheduleDetail: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let task: ScheduledTask
+    var close: (() -> Void)?
+    @State private var deleting = false
 
-                    if task.completed && !task.running {
-                        SkiffBadge(title: p.text("已完成", "Completed"), color: SkiffTheme.muted)
-                    } else if task.completed {
-                        runningStatus
-                    } else {
+    private var deleteButton: some View {
+        Button(role: .destructive) { deleting = true } label: {
+            Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .disabled(state.busy)
+        .accessibilityLabel(p.text("删除", "Delete"))
+        .accessibilityIdentifier("skiff-schedule-delete-" + task.id)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if let close {
+                    HStack(spacing: 0) {
+                        Text(Area.schedules.label(p)).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                        Spacer()
+                        deleteButton
+                        TabletBarButton(symbol: "xmark", label: p.text("关闭", "Close"), action: close)
+                    }
+                }
+                Text(task.content).taskDetailTitle()
+                    .accessibilityIdentifier("skiff-schedule-content-" + task.id)
+                HStack(spacing: 8) {
+                    if task.running {
+                        SessionStatusRing(status: .running)
+                        Text(p.text("运行中", "Running")).foregroundStyle(SkiffTheme.statusRunningText)
+                    }
+                    Text(task.scheduleFilter.label(p))
+                    Spacer()
+                    if !task.completed {
                         Toggle(p.text("启用", "Enabled"), isOn: Binding(get: { task.enabled }, set: { enabled in
                             Task { await state.setScheduleEnabled(task.id, enabled: enabled) }
                         }))
@@ -215,9 +276,8 @@ struct SchedulesView: View {
                         .disabled(state.busy || (task.running && !task.enabled))
                         .accessibilityIdentifier("skiff-schedule-toggle-" + task.id)
                     }
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
+                }.frame(minHeight: 44)
+                VStack(alignment: .leading, spacing: 8) {
                     Label(task.frequency(chinese: p.chinese), systemImage: "clock")
                     if let next = task.dateLabel(task.next_run_at, chinese: p.chinese, includesTimezone: task.schedule_kind == "interval") {
                         Text(p.text("下次：", "Next: ") + next)
@@ -225,66 +285,41 @@ struct SchedulesView: View {
                     Text(p.text("执行：", "Executor: ") + (state.workspace.bots.first { $0.id == task.executor_bot_id }?.displayName(chinese: p.chinese) ?? task.executor_bot_name))
                     Text(p.text("创建：", "Created by: ") + (state.workspace.bots.first { $0.id == task.creator_bot_id }?.displayName(chinese: p.chinese) ?? task.creator_bot_name))
                 }
-                .font(.system(size: 12.5))
-                .foregroundStyle(SkiffTheme.muted)
-
-                if !task.completed {
-                    if task.running {
-                        runningStatus
-                    } else {
-                        Text(task.enabled ? p.text("已启用", "Enabled") : p.text("已暂停", "Paused"))
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(task.enabled ? SkiffTheme.success : SkiffTheme.muted)
-                    }
-                }
-
                 if !task.running && !task.last_error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ScheduleFailureView(raw: task.last_error, chinese: p.chinese).id(task.last_error)
                 }
-
-                SkiffHairlineDivider()
-
+                Divider()
                 HStack(spacing: 10) {
                     Button { Task { await state.runSchedule(task.id) } } label: {
-                        Label(p.text("立即执行", "Run now"), systemImage: "play")
+                        Label(p.text("立即执行", "Run now"), systemImage: "play").frame(minHeight: 44)
                     }
-                    .buttonStyle(SkiffSecondaryButtonStyle(compact: true))
                     .disabled(state.busy || task.running)
                     .accessibilityIdentifier("skiff-schedule-run-" + task.id)
-
                     if task.conversationID != nil {
                         Button { state.openScheduleConversation(task.id) } label: {
-                            Label(p.text("查看会话", "Chat"), systemImage: "bubble.left")
+                            Label(p.text("查看会话", "Chat"), systemImage: "bubble.left").frame(minHeight: 44)
                         }
-                        .buttonStyle(SkiffSecondaryButtonStyle(compact: true))
                         .accessibilityIdentifier("skiff-schedule-chat-" + task.id)
                     }
-
-                    Spacer()
-
-                    Button(role: .destructive) { deleting = task } label: {
-                        Image(systemName: "trash")
-                            .font(.system(size: 14))
-                            .foregroundStyle(SkiffTheme.danger)
-                            .frame(width: 34, height: 34)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(state.busy)
-                    .accessibilityLabel(p.text("删除", "Delete"))
-                    .accessibilityIdentifier("skiff-schedule-delete-" + task.id)
                 }
+                .buttonStyle(.plain).foregroundStyle(SkiffTheme.ink)
+                if let id = task.task_id { ScheduleHistory(task: id).id(task.updated_at) }
             }
+            .font(.subheadline).foregroundStyle(SkiffTheme.muted)
+            .padding(.horizontal, 20).padding(.vertical, 4).frame(maxWidth: 740)
         }
-    }
-
-    private var runningStatus: some View {
-        HStack(spacing: 6) {
-            SessionStatusRing(status: .running)
-            Text(p.text("运行中", "Running"))
+        .background(SkiffTheme.canvas)
+        .navigationTitle(Area.schedules.label(p))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if close == nil { ToolbarItem(placement: .topBarTrailing) { deleteButton } }
         }
-        .font(.system(size: 12, weight: .medium))
-        .foregroundStyle(SkiffTheme.statusRunningText)
+        .alert(p.text("删除定时任务？", "Delete scheduled task?"), isPresented: $deleting) {
+            Button(p.text("删除", "Delete"), role: .destructive) { Task { await state.deleteSchedule(task.id) } }
+            Button(p.text("取消", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(p.text("「\(task.content)」将不再定时执行，已有会话保留。", "“\(task.content)” will no longer run on a schedule. Its conversation will be kept."))
+        }
     }
 }
 

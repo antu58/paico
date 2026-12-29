@@ -179,13 +179,18 @@ private fun FilterAction(model: AppModel, active: Boolean, enabled: Boolean, ope
         contentDescription = label
         stateDescription = state
     }, enabled = enabled) {
-        Canvas(Modifier.size(22.dp)) {
-            val s = size.width / 24
-            for ((x, y) in listOf(14f to 7f, 9f to 17f)) {
-                drawLine(tint, Offset(3*s, y*s), Offset((x-2.6f)*s, y*s), 1.8f*s, StrokeCap.Round)
-                drawLine(tint, Offset((x+2.6f)*s, y*s), Offset(21*s, y*s), 1.8f*s, StrokeCap.Round)
-                drawCircle(tint, 2.6f*s, Offset(x*s, y*s), style = Stroke(1.8f*s))
-            }
+        FilterGlyph(tint)
+    }
+}
+
+@Composable
+internal fun FilterGlyph(tint: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val s = size.width / 24
+        for ((x, y) in listOf(14f to 7f, 9f to 17f)) {
+            drawLine(tint, Offset(3*s, y*s), Offset((x-2.6f)*s, y*s), 1.8f*s, StrokeCap.Round)
+            drawLine(tint, Offset((x+2.6f)*s, y*s), Offset(21*s, y*s), 1.8f*s, StrokeCap.Round)
+            drawCircle(tint, 2.6f*s, Offset(x*s, y*s), style = Stroke(1.8f*s))
         }
     }
 }

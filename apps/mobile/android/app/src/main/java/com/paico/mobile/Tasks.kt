@@ -4,6 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -31,6 +34,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -81,13 +85,16 @@ internal fun TaskStatusGlyph(status: String, size: Dp = 15.dp) {
     val check = linear.canvas
     Canvas(Modifier.size(size)) {
         val s = this.size.width / 24f
-        val stroke = 1.9f * s
+        val stroke = (if (status == "doing") 1.75f else 1.9f) * s
         val center = Offset(12f * s, 12f * s)
-        val radius = 9.2f * s
+        val radius = (if (status == "doing") 10f else 9.2f) * s
         val dash = if (status == "planned") PathEffect.dashPathEffect(floatArrayOf(3 * s, 2.5f * s)) else null
         drawCircle(color, radius, center, style = Stroke(stroke, pathEffect = dash))
         when (status) {
-            "doing" -> drawArc(color, -90f, 180f, true, Offset(5*s, 5*s), Size(14*s, 14*s))
+            "doing" -> {
+                val r = 7.35f * s
+                drawArc(color, -90f, 180f, true, center - Offset(r, r), Size(2 * r, 2 * r))
+            }
             "needs-you" -> {
                 drawLine(color, Offset(12f * s, 7.6f * s), Offset(12f * s, 13.0f * s), stroke, StrokeCap.Round)
                 drawCircle(color, 1.25f * s, Offset(12f * s, 16.4f * s))
@@ -251,6 +258,7 @@ internal fun TaskCard(
     task: Task,
     surfaceColor: Color,
     openSource: (String, String) -> Unit,
+    close: (() -> Unit)? = null,
     open: (() -> Unit)? = null
 ) {
     val detail = open == null
@@ -284,144 +292,142 @@ internal fun TaskCard(
         }
     }
 
+    fun edit(status: String) {
+        editStatus = status
+        editTitle = task.title
+        editDescription = task.description
+        editSummary = task.summary
+        error = ""
+        dialog = "edit"
+    }
+
+    @Composable
+    fun MoreActions() {
+        val canOpen = !task.bot_id.isNullOrBlank() && !task.session_id.isNullOrBlank()
+        Box {
+            LinearIconAction(
+                glyph = "⋯",
+                description = model.t("任务操作", "Task actions") + " · " + task.title,
+                enabled = !inFlight,
+                modifier = Modifier.size(48.dp).testTag("task-more-${task.id}")
+            ) { menu = true }
+            LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (canOpen) {
+                    LinearDropdownItem(model.t("查看对话", "Open chat"), onClick = {
+                        menu = false
+                        openSource(task.bot_id!!, task.session_id!!)
+                    })
+                }
+                if (!detail && task.planned) {
+                    LinearDropdownItem(model.t("开始执行", "Start task"), onClick = {
+                        menu = false
+                        run { model.startTask(task) }
+                    })
+                }
+                if (task.active) {
+                    LinearDropdownItem(
+                        text = model.t("标记完成", "Mark complete"),
+                        modifier = Modifier.testTag("task-action-complete-${task.id}"),
+                        onClick = {
+                            menu = false
+                            run { model.completeTask(task) }
+                        }
+                    )
+                    LinearDropdownItem(
+                        text = model.t("编辑标题/摘要", "Edit title / summary"),
+                        modifier = Modifier.testTag("task-action-edit-${task.id}"),
+                        onClick = {
+                            menu = false
+                            edit(task.status)
+                        }
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
+                    LinearDropdownItem(
+                        text = model.t("取消任务", "Cancel task"),
+                        danger = true,
+                        modifier = Modifier.testTag("task-action-cancel-${task.id}"),
+                        onClick = {
+                            menu = false
+                            error = ""
+                            dialog = "cancel"
+                        }
+                    )
+                } else {
+                    LinearDropdownItem(
+                        text = model.t("重新打开", "Reopen"),
+                        modifier = Modifier.testTag("task-action-reopen-${task.id}"),
+                        enabled = !inFlight,
+                        onClick = {
+                            menu = false
+                            run { model.reopenTask(task) }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth().testTag("structured-task-${task.id}"),
         shape = LinearTokens.md,
-        color = surfaceColor,
-        tonalElevation = 0.dp
+        color = surfaceColor
     ) {
         Column(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 8.dp).then(if (detail) Modifier.padding(start = 10.dp, end = 4.dp) else Modifier),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val canOpen = !task.bot_id.isNullOrBlank() && !task.session_id.isNullOrBlank()
-                if (detail) {
-                    Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = task.active) {
-                        editStatus = task.status
-                        editTitle = task.title
-                        editSummary = task.summary
-                        editDescription = task.description
-                        dialog = "edit"
-                    }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TaskStatusGlyph(task.status)
-                        Text(taskStatusLabel(model, task.status), style = MaterialTheme.typography.bodyMedium)
-                        if (task.active) Text("⌄", color = linear.secondary)
-                    }
-                    if (task.planned) LinearTextButton(onClick = { run { model.startTask(task) } },
-                        modifier = Modifier.testTag("task-start-${task.id}")) { Text(model.t("开始执行", "Start task")) }
-                } else {
-                    Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag("structured-task-link-${task.id}")
-                        .clickable(role = Role.Button) { open?.invoke() }.padding(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.padding(top = 3.dp)) { TaskStatusGlyph(task.status) }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(task.title, style = MaterialTheme.typography.titleSmall, fontSize = if (compact) 14.sp else 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                TaskCode(task.code)
-                                if (!compact || (reviews.isEmpty() && task.status != "blocked")) {
-                                    model.workspace.bots.find { it.id == task.bot_id }?.let { Avatar(model, it, size = 14.dp) }
-                                    Text(member, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.labelSmall, color = linear.secondary)
-                                }
-                                if (reviews.isNotEmpty()) Text(model.t("${reviews.size} 项待确认", "${reviews.size} to review"),
-                                    style = MaterialTheme.typography.labelSmall, color = linear.warning)
-                                if (task.status == "blocked") Text(taskStatusLabel(model, task.status),
-                                    style = MaterialTheme.typography.labelSmall, color = linear.danger)
-                                if (!compact) Text(taskTime(model, task.updated_at), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
+            if (detail) {
+                if (close != null) TaskDetailBar(model, "task", close, { TaskCode(task.code) }) { MoreActions() }
+                val scroll = if (close == null) Modifier else Modifier.verticalScroll(rememberScrollState())
+                Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().align(Alignment.CenterHorizontally)
+                    .then(scroll).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TaskDetailTitle(task.title)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically) {
+                            if (task.active) StatusPicker(model, task.status, TaskFilter.activeGroups,
+                                Modifier.testTag("task-state"), enabled = !inFlight, select = ::edit)
+                            else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TaskStatusGlyph(task.status)
+                                Text(taskStatusLabel(model, task.status), style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                model.workspace.bots.find { it.id == task.bot_id }?.let { Avatar(model, it, size = 16.dp) }
+                                Text(member, style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
+                            }
+                            if (task.planned) LinearTextButton(onClick = { run { model.startTask(task) } },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("task-start-${task.id}")) {
+                                Text(model.t("开始执行", "Start task"))
                             }
                         }
+                        TaskProgress(model, task, reviews)
+                        if (task.description.isNotBlank()) Text(task.description, style = MaterialTheme.typography.bodyMedium)
+                        if (task.done_means.isNotBlank()) Text(model.t("完成标准：", "Done when: ") + task.done_means, style = MaterialTheme.typography.bodyMedium)
+                        if (task.summary.isNotBlank() && task.summary != task.description)
+                            Text(task.summary, style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
+                        task.terminalNote?.let { note ->
+                            val label = if (task.status == "done") model.t("完成说明：", "Completion note: ") else model.t("取消原因：", "Cancellation reason: ")
+                            Text(label + note, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        HorizontalDivider(color = linear.border)
                     }
+                    TaskTimeline(model, task, member)
                 }
-                Box {
-                    LinearIconAction(
-                        glyph = "⋯",
-                        description = model.t("任务操作", "Task actions") + " · " + task.title,
-                        enabled = !inFlight,
-                        modifier = Modifier.size(48.dp).testTag("task-more-${task.id}")
-                    ) { menu = true }
-                    LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        if (canOpen) {
-                            LinearDropdownItem(model.t("查看对话", "Open chat"), onClick = {
-                                menu = false
-                                openSource(task.bot_id!!, task.session_id!!)
-                            })
+            } else {
+                Row {
+                    TaskListEntry(task.title, Modifier.weight(1f).testTag("structured-task-link-${task.id}"),
+                        open = requireNotNull(open), glyph = { TaskStatusGlyph(task.status, 16.dp) }) {
+                        TaskCode(task.code)
+                        if (!compact || (reviews.isEmpty() && task.status != "blocked")) {
+                            model.workspace.bots.find { it.id == task.bot_id }?.let { Avatar(model, it, size = 14.dp) }
+                            Text(member, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall, color = linear.secondary)
                         }
-                        if (!detail && task.planned) {
-                            LinearDropdownItem(model.t("开始执行", "Start task"), onClick = {
-                                menu = false
-                                run { model.startTask(task) }
-                            })
-                        }
-                        if (task.active) {
-                            LinearDropdownItem(
-                                text = model.t("标记完成", "Mark complete"),
-                                modifier = Modifier.testTag("task-action-complete-${task.id}"),
-                                onClick = {
-                                    menu = false
-                                    run { model.completeTask(task) }
-                                }
-                            )
-                            LinearDropdownItem(
-                                text = model.t("编辑标题/摘要", "Edit title / summary"),
-                                modifier = Modifier.testTag("task-action-edit-${task.id}"),
-                                onClick = {
-                                    menu = false
-                                    editStatus = task.status
-                                    editTitle = task.title
-                                    editDescription = task.description
-                                    editSummary = task.summary
-                                    error = ""
-                                    dialog = "edit"
-                                }
-                            )
-                            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
-                            LinearDropdownItem(
-                                text = model.t("取消任务", "Cancel task"),
-                                danger = true,
-                                modifier = Modifier.testTag("task-action-cancel-${task.id}"),
-                                onClick = {
-                                    menu = false
-                                    error = ""
-                                    dialog = "cancel"
-                                }
-                            )
-                        } else {
-                            LinearDropdownItem(
-                                text = model.t("重新打开", "Reopen"),
-                                modifier = Modifier.testTag("task-action-reopen-${task.id}"),
-                                enabled = !inFlight,
-                                onClick = {
-                                    menu = false
-                                    run { model.reopenTask(task) }
-                                }
-                            )
-                        }
+                        if (reviews.isNotEmpty()) Text(model.t("${reviews.size} 项待确认", "${reviews.size} to review"),
+                            style = MaterialTheme.typography.labelSmall, color = linear.warning)
+                        if (task.status == "blocked") Text(taskStatusLabel(model, task.status),
+                            style = MaterialTheme.typography.labelSmall, color = linear.danger)
+                        if (!compact) Text(taskTime(model, task.updated_at), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
                     }
+                    MoreActions()
                 }
-            }
-            if (detail) {
-                Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(task.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        model.workspace.bots.find { it.id == task.bot_id }?.let {
-                            Avatar(model, it, size = 16.dp)
-                        }
-                        Text(member, style = MaterialTheme.typography.labelMedium, color = linear.secondary)
-                    }
-                    TaskProgress(model, task, reviews)
-                    if (task.description.isNotBlank()) Text(task.description, style = MaterialTheme.typography.bodyMedium)
-                    if (task.done_means.isNotBlank()) Text(model.t("完成标准：", "Done when: ") + task.done_means, style = MaterialTheme.typography.bodyMedium)
-                    if (task.summary.isNotBlank() && task.summary != task.description)
-                        Text(task.summary, style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
-                    task.terminalNote?.let { note ->
-                        val label = if (task.status == "done") model.t("完成说明：", "Completion note: ") else model.t("取消原因：", "Cancellation reason: ")
-                        Text(label + note, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    HorizontalDivider(color = linear.border)
-                }
-                TaskTimeline(model, task, member)
             }
             if (error.isNotBlank() && dialog == null) {
                 Text(
@@ -511,17 +517,20 @@ internal fun TaskCard(
 }
 
 @Composable
-private fun StatusPicker(model: AppModel, status: String, options: List<TaskFilter>, select: (String) -> Unit) {
+private fun StatusPicker(model: AppModel, status: String, options: List<TaskFilter>,
+    modifier: Modifier = Modifier, enabled: Boolean = true, select: (String) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
-        LinearTextButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+        LinearTextButton(onClick = { menu = true }, enabled = enabled,
+            modifier = modifier.heightIn(min = 48.dp).background(if (menu) linear.surfaceHoverSoft else Color.Transparent, LinearTokens.md),
+            contentPadding = PaddingValues(horizontal = 4.dp)) {
             TaskStatusGlyph(status)
             Text(taskStatusLabel(model, status), Modifier.padding(horizontal = 6.dp))
             LinearChevronDown(size = 12.dp)
         }
         LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             options.forEach { option ->
-                LinearDropdownItem(model.t(option.zh, option.en), leadingIcon = { TaskStatusGlyph(option.wire) },
+                LinearDropdownItem(model.t(option.zh, option.en), selected = option.wire == status, leadingIcon = { TaskStatusGlyph(option.wire, 14.dp) },
                     onClick = { menu = false; select(option.wire) })
             }
         }
@@ -577,28 +586,109 @@ internal fun TaskDetail(model: AppModel, initial: Task, showHeader: Boolean, clo
         if (live != null) wasLive = true
     }
     Column(Modifier.fillMaxSize().navigationBarsPadding().testTag("task-detail")) {
-        if (showHeader) PageTopBar(model, initial.code, back = close)
-        LazyColumn(Modifier.widthIn(max = 760.dp).fillMaxWidth().align(Alignment.CenterHorizontally),
-            contentPadding = PaddingValues(12.dp)) {
-            item { TaskCard(model, live ?: initial, linear.canvas, model::openSourceConversation) }
+        TaskCard(model, live ?: initial, linear.canvas, model::openSourceConversation, close = close)
+    }
+}
+
+@Composable
+internal fun ColumnScope.TaskDetailBar(model: AppModel, prefix: String, close: () -> Unit,
+    title: @Composable () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+    val wide = LocalWide.current
+    Box(Modifier.widthIn(max = 760.dp).fillMaxWidth().align(Alignment.CenterHorizontally)) {
+        LinearTopBar(
+            title = title,
+            navigationIcon = { if (!wide) LinearIconAction("‹", model.t("返回", "Back"), close) },
+            actions = {
+                actions()
+                if (wide) LinearIconAction("×", model.t("关闭", "Close"),
+                    modifier = Modifier.testTag("$prefix-detail-close"), onClick = close)
+            }
+        )
+    }
+}
+
+@Composable
+internal fun TaskDetailTitle(title: String) {
+    Text(title, style = MaterialTheme.typography.titleMedium, fontSize = 18.sp, lineHeight = 26.sp,
+        fontWeight = FontWeight.SemiBold, color = linear.ink)
+}
+
+@Composable
+internal fun TaskListEntry(title: String, modifier: Modifier, open: () -> Unit,
+    glyph: @Composable () -> Unit, meta: @Composable RowScope.() -> Unit) {
+    Row(modifier.clickable(role = Role.Button, onClick = open).padding(start = 8.dp, top = 12.dp, bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.padding(top = 3.dp)) { glyph() }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontSize = if (LocalWide.current) 14.sp else 15.sp,
+                lineHeight = 23.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically, content = meta)
         }
     }
 }
 
 @Composable
+internal fun TaskTabs(model: AppModel) {
+    Row {
+        for (page in listOf(Page.Tasks, Page.Schedules)) {
+            val current = model.page == page
+            Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                .testTag(if (page == Page.Tasks) "tab-tasks" else "tab-schedules")
+                .selectable(current, role = Role.Tab) { model.page = page }, contentAlignment = Alignment.CenterStart) {
+                Text(if (page == Page.Tasks) pageTitle(model, page) else model.t("定时", "Scheduled"),
+                    Modifier.padding(end = 6.dp), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (current) linear.ink else linear.secondary)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TaskSearch(model: AppModel, prefix: String, query: String, change: (String) -> Unit, hint: String,
+    filter: String, active: Boolean, options: @Composable ColumnScope.(dismiss: () -> Unit) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LinearInput(query, change, modifier = Modifier.fillMaxWidth().testTag("$prefix-query"), singleLine = true,
+        placeholder = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                PageGlyph(Page.Search, 16.dp, linear.secondary)
+                Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focus.clearFocus() }),
+        trailingIcon = {
+            Box {
+                Row(Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp).testTag("$prefix-filter")
+                    .semantics { contentDescription = model.t("筛选 · $filter", "Filter · $filter") }
+                    .clickable(role = Role.Button) { focus.clearFocus(); menu = true }.padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                    if (active) Text(filter, style = MaterialTheme.typography.bodySmall, color = linear.ink)
+                    FilterGlyph(linear.secondary)
+                }
+                LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    options { menu = false }
+                }
+            }
+        })
+}
+
+@Composable
 internal fun AllTasksScreen(model: AppModel, wide: Boolean) {
-    var selected by remember(model.workspaceAccount) { mutableStateOf<Task?>(null) }
-    val close = { selected = null }
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var initial by remember { mutableStateOf<Task?>(null) }
+    val close = { selectedId = null; initial = null }
     var creating by remember { mutableStateOf(false) }
     if (creating) NewPlanDialog(model) { creating = false }
     var filter by rememberSaveable { mutableStateOf(TaskFilter.Open) }
     var query by rememberSaveable { mutableStateOf("") }
-    var menu by remember { mutableStateOf(false) }
 
     val open = model.workspace.tasks
     val openIDs = open.mapTo(HashSet()) { it.id }
     val focus = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
     val closed = filter == TaskFilter.Done || filter == TaskFilter.Canceled
     val status = when {
         closed -> filter.wire
@@ -618,35 +708,17 @@ internal fun AllTasksScreen(model: AppModel, wide: Boolean) {
     val rows = (remote ?: open).filter {
         filter.includes(it) && it.matches(query) && (!closed || it.id !in openIDs)
     }
+    val selected = initial ?: (remote ?: open).find { it.id == selectedId }
     Split(model, wide, selected != null, close, list = {
-        Column(Modifier.fillMaxSize().imePadding().padding(horizontal = if (wide) 10.dp else 16.dp, vertical = 8.dp),
+        Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            LinearInput(query, { query = it }, modifier = Modifier.fillMaxWidth().testTag("tasks-query"), singleLine = true,
-                placeholder = { Text(model.t("搜索编号或标题", "Search code or title")) },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focus.clearFocus() }))
-            Box {
-                LinearTextButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp).testTag("tasks-filter")) {
-                    if (filter != TaskFilter.Open) {
-                        TaskStatusGlyph(filter.wire)
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Text(model.t(filter.zh, filter.en))
-                    Spacer(Modifier.width(6.dp))
-                    LinearChevronDown(size = 12.dp)
-                }
-                LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    TaskFilter.entries.forEach { option ->
-                        LinearDropdownItem(text = model.t(option.zh, option.en), modifier = Modifier.testTag("tasks-filter-${option.wire}"),
-                            leadingIcon = { if (option != TaskFilter.Open) TaskStatusGlyph(option.wire) },
-                            onClick = { filter = option; menu = false })
-                    }
-                    HorizontalDivider(color = linear.border)
-                    LinearDropdownItem(text = pageTitle(model, Page.Schedules), modifier = Modifier.testTag("tasks-filter-periodic"),
-                        leadingIcon = { PageGlyph(Page.Schedules) }, onClick = {
-                            menu = false
-                            model.page = Page.Schedules
-                        })
+            TaskSearch(model, "tasks", query, { query = it }, model.t("搜索编号或标题", "Search code or title"),
+                model.t(filter.zh, filter.en), filter != TaskFilter.Open) { dismiss ->
+                TaskFilter.entries.forEach { option ->
+                    LinearDropdownItem(model.t(option.zh, option.en), modifier = Modifier.testTag("tasks-filter-${option.wire}"),
+                        selected = option == filter,
+                        leadingIcon = { if (option != TaskFilter.Open) TaskStatusGlyph(option.wire, 14.dp) },
+                        onClick = { filter = option; dismiss() })
                 }
             }
             when {
@@ -673,9 +745,9 @@ internal fun AllTasksScreen(model: AppModel, wide: Boolean) {
                     val groups = if (filter == TaskFilter.Open) TaskFilter.activeGroups else listOf(filter)
                     groups.forEach { group ->
                         val grouped = if (group == TaskFilter.Planned) rows.planQueue() else rows.filter(group::includes)
-                        if (grouped.isNotEmpty() && filter == TaskFilter.Open) {
+                        if (rows.size > 1 && grouped.isNotEmpty() && filter == TaskFilter.Open) {
                             item {
-                                Row(Modifier.padding(top = 14.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                Row(Modifier.padding(start = 8.dp, top = 10.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     Text(model.t(group.zh, group.en), style = MaterialTheme.typography.labelLarge,
                                         fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = linear.secondary)
@@ -685,8 +757,8 @@ internal fun AllTasksScreen(model: AppModel, wide: Boolean) {
                         }
                         items(grouped, key = { it.id }) { task ->
                             TaskCard(model, task, if (selected?.id == task.id) linear.workspaceSelection else Color.Transparent,
-                                model::openSourceConversation) { focus.clearFocus(); selected = task }
-                            if (!wide && task.id != grouped.last().id) HorizontalDivider(Modifier.padding(start = 25.dp), color = linear.border)
+                                model::openSourceConversation) { focus.clearFocus(); initial = task; selectedId = task.id }
+                            if (task.id != grouped.last().id) HorizontalDivider(Modifier.padding(start = 34.dp), color = linear.border)
                         }
                     }
                 }
@@ -694,7 +766,7 @@ internal fun AllTasksScreen(model: AppModel, wide: Boolean) {
         }
     }, detail = {
         selected?.let { task -> key(task.id) { TaskDetail(model, task, wide, close) } }
-    }, detailTitle = selected?.code.orEmpty(), page = Page.Tasks, actions = {
+    }, detailTitle = null, page = Page.Tasks, listTitle = { TaskTabs(model) }, actions = {
         if (wide || selected == null) {
             LinearIconAction("+", model.t("新建任务", "New task"), modifier = Modifier.testTag("new-task")) { creating = true }
         }

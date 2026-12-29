@@ -41,6 +41,8 @@ class SchedulesTest {
         val once = task.copy(schedule_kind = "once", run_at = "2026-12-08T01:00:00Z")
         assertEquals("单次 · 2026年12月8日 09:00", once.frequencyText(false))
         assertEquals("Once · Dec 8, 2026, 09:00", once.frequencyText(true))
+        assertEquals("单次 · 12月8日 09:00", once.frequencyText(false, compact = true))
+        assertEquals("Once · Dec 8 09:00", once.frequencyText(true, compact = true))
         assertEquals("Dec 8, 2026, 01:00", scheduleTime(once.run_at, "UTC", true))
         assertNull(scheduleTime(null, "UTC", true))
         assertNull(scheduleTime("invalid", "UTC", true))
