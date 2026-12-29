@@ -259,7 +259,7 @@ extension AppState {
                 preferences.text("下条渠道消息将新建会话。已有消息可在历史中查看。", "The next channel message will start a new conversation. Past messages remain in history.")
         }
         return confirmationStatusLine(protectedStatusLabels(current)) +
-            preferences.text("关闭后将从左侧列表收起，仍可在历史会话中找回。", "Closing hides it from the sidebar. You can still find it in conversation history.")
+            preferences.text("关闭后将从左侧列表收起，仍可在话题中找回。", "Closing hides it from the sidebar. You can still find it in Topics.")
     }
     func restoreDraftsIfNeeded() {
         guard !preview, let account = workspace.account, let session else { return }

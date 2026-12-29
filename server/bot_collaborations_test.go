@@ -198,7 +198,7 @@ func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 	if x["status"] != "queued" || x["origin_session_id"] != f.origin || x["depth"] != float64(1) || x["elapsed_seconds"].(float64) < 0 {
 		t.Fatal(x)
 	}
-	f.fact(`SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.id=$2 WHERE s.id=$1 AND s.source_bot_id=$3 AND s.collaboration_id=$4 AND m.session_id=$5 AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.id=$4)`, target, x["origin_message_id"], f.bots[0], key, f.origin)
+	f.fact(`SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.id=$2 WHERE s.id=$1 AND s.is_main AND m.session_id=$5 AND EXISTS(SELECT FROM task_cards c WHERE c.origin_message_id=m.id AND c.id=$4 AND c.from_bot_id=$3 AND c.target_session_id=s.id)`, target, x["origin_message_id"], f.bots[0], key, f.origin)
 	f.fact("SELECT FROM event_outbox WHERE type='message.created' AND resource_id=$1 HAVING count(*)=1", x["origin_message_id"])
 	f.fact("SELECT FROM event_outbox WHERE type='task.updated' AND resource_id=$1 HAVING count(*)=1", x["task_id"])
 	dependent := f.send(f.sender, f.bots[2], map[string]any{"depends_on_id": key}, 202)

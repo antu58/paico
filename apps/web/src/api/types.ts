@@ -60,6 +60,8 @@ export type MemberConnectorStatus = {
 };
 
 export type MemberConnector = MemberConnectorStatus & {
+  default_topic_id?: string;
+  topic_unavailable?: boolean;
   trust_mode?: TrustMode;
   bound_sender?: string;
   policy_revision?: number;
@@ -72,6 +74,7 @@ export type MemberConnector = MemberConnectorStatus & {
 };
 
 export type MemberConnectorInput = {
+  default_topic_id?: string;
   trust_mode?: TrustMode;
   binding_code?: string;
   name: string;

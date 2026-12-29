@@ -120,7 +120,7 @@ export function previewStage2(lang:"zh"|"en"):PreviewWorkspace {
     {task_id:"task-preview-release",activity_id:"activity-review",id:"activity-review",kind:"ask",from_bot_id:bot_id,to_bot_id:"bot-web-manager",origin_session_id:session_id,target_session_id:"session-stage2-review",title:t("复核交付范围","Review release scope"),status:"running",progress_note:tasks[0].activities[1].summary},
     {task_id:"task-preview-api",activity_id:"activity-unlinked",id:"activity-unlinked",kind:"delegate",from_bot_id:bot_id,to_bot_id:"bot-server",origin_session_id:session_id,target_session_id:"session-stage2-summary",title:summaryActivity.summary,status:"queued"}
   ];
-  const collaborationSessions=collaborations.map(c=>({...emptySession(c.target_session_id,c.to_bot_id,c.title),collaboration_id:c.id,source_bot_id:bot_id,updated_at:at,last_message_at:at,last_message_preview:c.title}));
+  const collaborationSessions=collaborations.map(c=>({...emptySession(c.target_session_id,c.to_bot_id,session.title),source_bot_id:bot_id,updated_at:at,last_message_at:at,last_message_preview:c.title}));
   const ownerWorker={worker_id:run.id,session_id,task_id:tasks[0].id,node_id:node.node_id,bot_id,title:tasks[0].title,agent_id:"agent-mac-codex",status:"running" as const,progress:0,progress_known:false,detail:run.summary};
   const layoutWorker=activity("worker-web","device_run",t("梳理前端工作台结构","Review the workspace layout"),"running",{task_id:"task-preview-docs",activity_id:"worker-web",session_id:"session-launch",node_id:node.node_id,node_name:node.name,node_alias:node.alias});
   tasks[2].activities.push(layoutWorker);
@@ -687,6 +687,14 @@ export function createPreviewApi(
     return sessionWorkers(session,state.workers).some(w=>isActiveWorker(w.status))||
       state.collaborations?.some(c=>["queued","running"].includes(c.status)&&[c.origin_session_id,c.target_session_id].includes(session.session_id));
   }
+  function retireDestination(state:PreviewWorkspace, id:string) {
+    for (const bot of state.bots) for (const row of bot.connectors ?? []) {
+      if (row.default_topic_id === id) {
+        row.default_topic_id = "";
+        row.topic_unavailable = true;
+      }
+    }
+  }
   function publishSession(state:PreviewWorkspace,session:Session) {
     const next=save({...state,sessions:upsert(state.sessions,session,"session_id")});
     emit(session,"session.updated");return next;
@@ -866,6 +874,7 @@ export function createPreviewApi(
       async change(s,status){
         const state=load(),row=state.sessions.find(item=>item.bot_id===s.bot_id && item.session_id===s.session_id);
         if(!row?.topic_status)throw Error("Invalid topic");
+        if (status==="archived") retireDestination(state,row.session_id);
         const next={...row,topic_status:status,closed_at:null,updated_at:now()};
         publishSession(state,next);
         return next;
@@ -907,11 +916,12 @@ export function createPreviewApi(
       const allowed = channel.config.allowed_senders ?? [];
       if (allowed.length && !allowed.includes(senderId)) throw Error("Sender not allowed");
       const stamp = now();
-      const session=state.sessions.find(s=>s.bot_id===botId && s.is_main);
+      const session=state.sessions.find(s=>s.bot_id===botId && s.session_id===channel.default_topic_id && s.topic_status==="active" && !s.deleting_at)
+        ?? state.sessions.find(s=>s.bot_id===botId && s.is_main);
       if(!session)throw Error("Missing Main");
       const updated:Session={...session,updated_at:stamp,last_message_at:stamp,last_message_preview:text,
         unread_count:session.unread_count+1,messages:[...session.messages,{message_id:uid("msg"),role:"user",
-          content:text,created_at:stamp,source:{kind:"forward",channel:channel.kind}}]};
+          content:text,created_at:stamp,source:{kind:"admission",channel:channel.kind}}]};
       publishSession(state,updated);
       return updated;
     },
@@ -1067,6 +1077,7 @@ export function createPreviewApi(
         throw e;
       }
       const {has_active_workers,...durable}=reduced;
+      if (action.type==="session.delete") retireDestination(durable,action.session_id);
       const updated=save(durable);
       if(updated.account&&(action.type.startsWith("task.")||action.type==="workspace.action.answer")){
         const task=action.type==="task.create"?updated.tasks?.[0]:"task_id" in action?

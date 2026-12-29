@@ -63,15 +63,28 @@ extension AppState {
         return TopicPage(main_session: previewMain(bot), items: Array(rows.dropFirst(offset).prefix(limit)), has_more: rows.count > offset + limit)
     }
 
+    func previewDestination(_ bot: String, _ id: String) -> Conversation? {
+        previewTopicPage(bot, status: "active", offset: 0, limit: .max).items.first { $0.id == id }
+    }
+
+    func retireDestination(_ row: Conversation) {
+        var connectors = memberConnectors(row.botID)
+        for index in connectors.indices where connectors[index].default_topic_id == row.id {
+            connectors[index].default_topic_id = ""
+            connectors[index].topic_unavailable = true
+        }
+        replaceConnectors(connectors, for: row.botID)
+    }
+
     func receivePreviewIM(botID: String, connectorID: String, externalChat: String, senderID: String, text: String) -> String? {
         guard preview, !externalChat.isEmpty, !text.isEmpty,
               let row = memberConnectors(botID).first(where: { $0.id == connectorID && $0.enabled && $0.configured && $0.kind != .webhook })
         else { return nil }
         let allowed = row.config.allowed_senders ?? []
         guard allowed.isEmpty || allowed.contains(senderID) else { return nil }
-        var chat = previewMain(botID)
+        var chat = previewDestination(botID, row.default_topic_id ?? "") ?? previewMain(botID)
         var incoming = ChatMessage(user: true, content: text)
-        incoming.source = .init(kind: "forward", channel: row.kind.rawValue)
+        incoming.source = .init(kind: "admission", channel: row.kind.rawValue)
         chat.messages.append(incoming)
         chat.last_message_at = Conversation.now()
         chat.last_message_preview = text

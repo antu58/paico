@@ -393,11 +393,14 @@ ${engine==='gemini'?'':"echo '"+JSON.stringify(final)+"'"}
   }
 });
 
-test('project topic suggestion covers sustained discussion and owner consent', {skip}, t => {
-  const run = hostProbe(t);
-  const {contracts} = JSON.parse(run(['suggest_topic_split']).text);
-  const guidance = contracts.suggest_topic_split.description;
-  for (const rule of [/same project/i, /multiple turns/i, /one.off/i, /once/i, /confirm/i]) assert.match(guidance, rule);
+test('topics stay put unless the owner requests a split or a concise transfer', {skip}, t => {
+  const {contracts} = JSON.parse(hostProbe(t)(['suggest_topic_split','send_topic','send_to_bot']).text);
+  assert.match(contracts.suggest_topic_split.description, /only.*explicit.*owner|only.*owner.*explicit/i);
+  assert.doesNotMatch(contracts.suggest_topic_split.description, /multiple turns/i);
+  assert.match(contracts['cards.send'].description, /current (chat|topic)/i);
+  const send = contracts['topics.send'];
+  assert.match(send.description, /owner.*summar.*confirm/i);
+  assert.equal(send.properties.message.maxLength,600);
 });
 
 test('inline canvas is a direct closed action with no device or file grant', {skip}, t=>{

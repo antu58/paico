@@ -42,7 +42,9 @@ func TestConnectorCannotForwardToOwnerTask(t *testing.T) {
 	for _, channel := range []string{"feishu", "wechat", "webhook"} {
 		t.Run(channel, func(t *testing.T) {
 			f := newIMFixture(t)
-			target := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bot, "任务会话")
+			topics := topicTest{&collaborationFixture{a: f.a, p: f.p, t: t, ctx: f.ctx, bots: []string{f.bot}}}
+			main := topics.main()
+			target := topics.create(f.bot, "任务话题")
 			busyTurn := id()
 			cf := collaborationFixture{t: t, ctx: f.ctx, a: f.a, p: f.p}
 			task := id()
@@ -85,7 +87,7 @@ func TestConnectorCannotForwardToOwnerTask(t *testing.T) {
 			if submit("普通问候") != source {
 				t.Fatal("unrelated input changed the external session")
 			}
-			cf.fact("SELECT FROM admissions WHERE scope_json->>'thread'=$1 AND status='pending' HAVING count(distinct session_id)=2", source)
+			cf.fact("SELECT FROM admissions WHERE scope_json->>'thread'=$1 AND status='pending' HAVING count(*)=2 AND count(distinct session_id)=1 AND min(session_id)=$2", source, main)
 			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", target)
 			if f.a.foregroundDispatcher().claim(f.ctx) != nil || f.a.collaborationDispatcher().claim(f.ctx) != nil {
 				t.Fatal("unrelated input queued another forward")
@@ -117,7 +119,7 @@ func TestConnectorCannotForwardToOwnerTask(t *testing.T) {
 				must(f.a.db.QueryRow(`SELECT id,session_id,task_id,decision_id FROM admissions WHERE scope_json->>'thread'=$1 AND strpos(scope_json->>'goal',$2)>0 AND status='pending'`, source, pair[0]).Scan(&approval, &session, &bound, &decision))
 				callPlatform(t, f.a, "POST", "/api/v1/sessions/"+session+"/approvals/"+approval, "answerApproval", string(mustJSON(map[string]string{"task_id": bound, "activity_id": decision, "decision": "allow"})), false, 200)
 				job := f.a.collaborationDispatcher().claim(f.ctx)
-				if job == nil || job.Session != session || session == target || session == source {
+				if job == nil || job.Session != session || session != main || session == source {
 					t.Fatal("wrong admitted session")
 				}
 				execute(job)

@@ -860,6 +860,33 @@ describe("member connectors", () => {
     await click(row(name).querySelector<HTMLButtonElement>("button[aria-haspopup]")!);
     await click(control(row(name), label));
   }
+  it("routes a new connector to an active topic beyond recent shortcuts and clears it on edit", async () => {
+    await info();
+    const destination=()=>modal().querySelector<HTMLSelectElement>('select[aria-label="默认入口"]')!;
+    const choose=async(id:string)=>act(async()=>{
+      destination().value=id;
+      destination().dispatchEvent(new Event("change",{bubbles:true}));
+    });
+    const update=vi.spyOn(api,"updateBotConnector");
+    await add("飞书");
+    expect(destination().value).toBe("");
+    expect([...destination().options].map(o=>o.text)).toContain("Dev older");
+    expect([...destination().options].map(o=>o.text)).not.toContain("Research history");
+    await choose("Dev older");
+    await typeText(field("名称"),"话题收件");
+    await typeText(field("App ID"),"demo-id");
+    await typeText(field("App Secret"),"fixture-secret");
+    await click(control(modal(),"创建"));
+    await action("话题收件","编辑");
+    expect(destination().value).toBe("Dev older");
+    await choose("Dev previous");
+    await click(control(modal(),"保存"));
+    expect(update).toHaveBeenLastCalledWith("bot-orange",expect.any(String),{default_topic_id:"Dev previous"});
+    await action("话题收件","编辑");
+    await choose("");
+    await click(control(modal(),"保存"));
+    expect(update).toHaveBeenLastCalledWith("bot-orange",expect.any(String),{default_topic_id:""});
+  });
   it("edits credentials without resending them, normalizes sender IDs, and shows IM test results", async () => {
     await info();
     const create = vi.spyOn(api,"createBotConnector"), update = vi.spyOn(api,"updateBotConnector");
@@ -3242,7 +3269,7 @@ it("keeps phone history actions separate from the row and confirms a nonempty de
 
 it("stops a history delete click at the trash button instead of bubbling to row selection", async () => {
   const parentClick = vi.fn(), select = vi.fn(), mutate = vi.fn(async () => true);
-  const session = {...emptySession("history", "bot", "历史会话"),is_main:false,topic_status:"active" as const};
+  const session = {...emptySession("history", "bot", "已保存的话题"),is_main:false,topic_status:"active" as const};
   await act(async () => root.render(<div onClick={parentClick}><AllSessions sessions={[session]} selected="history" select={select} mutate={mutate}/></div>));
   const row = host.querySelector(".all-session-row.selected")!;
   expect(row.contains(host.querySelector(".session-status-ring"))).toBe(true);

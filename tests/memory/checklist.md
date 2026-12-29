@@ -18,7 +18,7 @@
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-3` 让派派在新会话逐字给出两版长约定，核对中段内容和原 ID。按主题和原 ID 分别验证撤回后不可读。宿主版本与条目错误码由 `TestHostMemoryMultiline` 核验。
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-4` 验证同版本五轮遵守已保存规则，独立核对热页存在且每轮默认投射 0 字节，缺计量证据标 BLOCKED。
 - [自动] `TestPiHostPool` 无状态、Pi 新上下文、热进程重建或切模均不传记忆热页，仅保留一份固定引导和身份。
-- [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-6`、`--case M-8` 与 `--case M-10` 验证准入后 `bot_judged` 可更正长期记忆、跨年矛盾改口胜出及协作会话记忆边界。
+- [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-6`、`--case M-8` 与 `--case M-10` 验证准入后 `bot_judged` 可更正长期记忆、跨年矛盾改口胜出及同一主会话中协作和主人直发的记忆边界。
 - [自动] `tests/memory/api/cases.py` 经 `python3 tests/run.py api --case M-7` 与 `--case M-9`（获准高负载）核验 独立观测器的 `memory_upkeep_at` 与整理前后召回；窗口内未观察到整理记 `PARTIAL`。
 - [自动] `TestHostSecretSourceCommitAndNightCursor`、`TestToolGrantCeiling` 与 `node --test runtime/bot-runtime/host-pi.test.mjs`：整理只用三个直达记忆工具，不再注册、发现或授予改名工具，整理后保留原会话标题。
 - [自动] `npm --prefix apps/web test -- HostSetup.test.tsx -t 'renders only a scoped summary'` 核对断流时仅保留已确认的记忆时间、禁止读取，撤权后立即移除时间。

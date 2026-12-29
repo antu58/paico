@@ -64,7 +64,7 @@ func ownerFollowUp(t *testing.T, explicit bool) {
 		t.Fatal("missing collaboration")
 	}
 	sid := job.Session
-	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND source_bot_id=$2`, sid, f.bots[0])
+	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND is_main AND bot_id=$2`, sid, bot)
 	const first, follow = "你的记忆有更新相关内容了吗？", "有结果了吗？"
 	start, token, finish := a.startTestCard(t, job)
 	if job.hostJob.host.call.WorkspaceWriteMode != "continuation" || start.MemoryMode != "read_write" || slices.Contains(start.AllowedTools, "save_secret") {

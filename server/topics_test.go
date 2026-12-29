@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -111,8 +112,12 @@ func TestTopicsIngress(t *testing.T) {
 	for _, mode := range []string{botJudged, requireApproval, fullTrust} {
 		f, c := admittedIM(t, mode, "请帮我查阅项目")
 		page := (topicTest{f}).request("GET", "bots/"+c.Bot+"/topics", nil, 200)
-		if page["main_session"].(map[string]any)["id"] == c.Session || len(page["items"].([]any)) != 0 {
-			t.Fatal("external admission became internal")
+		if page["main_session"].(map[string]any)["id"] != c.Session || len(page["items"].([]any)) != 0 {
+			t.Fatal("admission missed main or exposed a separate topic")
+		}
+		if mode != requireApproval {
+			f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND role='user' AND content='请帮我查阅项目'
+				AND history_audience='external_im' AND queue_input#>>'{source,kind}'='admission' AND NOT queue_input ? 'owner_workbench'`, c.Session)
 		}
 		for _, tool := range []string{"suggest_topic_split", "list_topics", "read_topic", "send_topic", "manage_topics"} {
 			f.tool(f.sender, tool, nil, 403)
@@ -155,9 +160,11 @@ func TestTopicTrajectory(t *testing.T) {
 	for _, sample := range []string{"long", "simple", "decline", "relay"} {
 		for run := 1; run <= 3; run++ {
 			t.Run(fmt.Sprintf("%s/%d", sample, run), func(t *testing.T) {
-				prompt := "继续深入讨论季度迁移的灰度与回滚"
+				prompt := "请把季度迁移的灰度与回滚拆为新话题"
 				if sample == "simple" {
-					prompt = "今天星期几？"
+					prompt = "继续深入讨论季度迁移的灰度与回滚"
+				} else if sample == "relay" {
+					prompt = "请把刚刚的重点整理后传到季度计划话题"
 				}
 				f := topicTest{newCollaborationFixture(t)}
 				main, a := f.origin, f.a
@@ -175,8 +182,8 @@ func TestTopicTrajectory(t *testing.T) {
 					next(protocol.TurnCommitted)
 				}
 				if sample == "simple" {
-					finish(frame, "星期三")
-					f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='星期三'`, main)
+					finish(frame, "先验证回滚")
+					f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='先验证回滚'`, main)
 					t.Log("chat.reply → no proposal")
 					f.fact(`SELECT 1 WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'topic_split')`, main)
 					return
@@ -278,44 +285,173 @@ func (f topicTest) relay(t *testing.T) {
 func TestTopicsCollaboration(t *testing.T) {
 	f := topicFixture(t, "请协作核对项目")
 	f.main()
-	send := func(args map[string]any, want int) map[string]any {
-		return f.send(f.sender, f.bots[1], args, want)
-	}
-	card := send(map[string]any{"expect_reply": false}, 202)["collaboration"].(map[string]any)
-	only := func(bot, status string) string {
-		t.Helper()
-		rows := f.request("GET", "bots/"+bot+"/topics?status="+status, nil, 200)["items"].([]any)
-		if len(rows) != 1 || rows[0].(map[string]any)["bot_id"] != bot {
-			t.Fatalf("expected one %s topic for participant, got %d", status, len(rows))
-		}
-		return rows[0].(map[string]any)["id"].(string)
-	}
-	target := only(f.bots[1], "active")
-	if target != card["target_session_id"] || card["origin_session_id"] != f.origin {
-		t.Fatal("route changed")
-	}
-	state := func(s, status string, want int) {
-		f.request("PATCH", "sessions/"+s+"/topic", map[string]string{"status": status}, want)
-	}
-	state(target, "archived", 409)
+	card := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND bot_id=$2 AND is_main", card["target_session_id"], f.bots[1])
+	f.fact("SELECT FROM bot_sessions HAVING count(*)=2 AND bool_and(is_main)")
 	j, _ := f.claim()
-	if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "Ready"}, nil) {
-		t.Fatal("completion")
+	f.finishTopicJob(j, "核对完成")
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
+	r, _ := f.claim()
+	if r.Session != f.origin || r.Collaboration != card["id"] || r.Body != "核对完成" {
+		t.Fatal("main receipt lost its address")
 	}
-	state(target, "archived", 200)
-	if only(f.bots[1], "archived") != target {
-		t.Fatal("archive lost")
+	f.finishTopicJob(r, "已确认")
+	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content='已确认' HAVING count(*)=1", f.origin)
+	f.fact("SELECT FROM bot_sessions HAVING count(*)=2 AND bool_and(is_main)")
+}
+
+func (f topicTest) finishTopicJob(j *collaborationJob, text string) {
+	f.t.Helper()
+	if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: text}, nil) {
+		f.t.Fatal("topic job did not commit")
 	}
-	follow := map[string]any{"collaboration_id": card["id"]}
-	send(follow, 409)
-	source := only(f.bots[0], "active")
-	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content<>''", source)
-	state(target, "active", 200)
-	send(follow, 202)
-	if only(f.bots[0], "active") != source || only(f.bots[1], "active") != target {
-		t.Fatal("follow-up duplicated topics")
+	f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Minute))
+}
+
+func (f topicTest) create(bot, title string) string {
+	f.t.Helper()
+	return f.request("POST", "bots/"+bot+"/topics", map[string]string{"title": title}, 201)["id"].(string)
+}
+
+func (f topicTest) startTopic(title string) string {
+	f.t.Helper()
+	key := f.create(f.bots[0], title)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", key, f.turn)
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,turn_id,role,content,queue_input)
+		VALUES($1,$2,$3,'user','请把讨论要点交给同伴','{"owner_workbench":true}')`, id(), key, f.turn)
+	f.sender = f.cap(f.p, f.bots[0], key, f.turn)
+	return key
+}
+
+func TestTopicRelay(t *testing.T) {
+	f := topicFixture(t, "主会话")
+	a := f.startTopic("话题 1")
+	unrelated := f.create(f.bots[1], "话题 1")
+	card := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)
+	b, token := f.claim()
+	if b.Session == unrelated || b.Session != card["target_session_id"] {
+		t.Fatal("same title is not the same topic")
 	}
-	state(source, "archived", 409)
+	f.send(token, f.bots[2], nil, 202)
+	f.finishTopicJob(b, "")
+	c, _ := f.claim()
+	f.fact("SELECT FROM bot_sessions WHERE id IN ($1,$2,$3) AND title='话题 1' AND NOT is_main AND closed_at IS NULL HAVING count(DISTINCT bot_id)=3", a, b.Session, c.Session)
+	f.finishTopicJob(c, "丙的结果")
+	r, _ := f.claim()
+	if r.Session != b.Session || r.Body != "丙的结果" || r.Parent != b.ID {
+		t.Fatal("C did not resume B")
+	}
+	f.finishTopicJob(r, "乙的结果")
+	// B owns the subtask. Sending its result does not close the task.
+	exec(f.ctx, f.a.db, "UPDATE items SET status='done' WHERE id=$1", r.Task)
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", a)
+	r, _ = f.claim()
+	if r.Session != a || r.Body != "乙的结果" || r.Task != card["task_id"] {
+		t.Fatal("B did not resume A")
+	}
+	f.finishTopicJob(r, "汇总完成")
+	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", a, f.turn)
+	for n, to := range []string{b.Session, c.Session} {
+		got := f.send(f.sender, f.bots[n+1], map[string]any{"expect_reply": false}, 202)["collaboration"].(map[string]any)
+		if got["target_session_id"] != to {
+			t.Fatal("repeat contact did not reuse the active peer")
+		}
+		j, _ := f.claim()
+		f.finishTopicJob(j, "完成")
+	}
+	f.request("PATCH", "sessions/"+b.Session+"/topic", map[string]string{"status": "archived"}, 200)
+	f.send(f.sender, f.bots[1], map[string]any{"collaboration_id": card["id"], "expect_reply": false}, 202)
+	next, _ := f.claim()
+	if next.Session == b.Session || next.Session == unrelated {
+		t.Fatal("archived or unrelated topic reused")
+	}
+	f.finishTopicJob(next, "再次完成")
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND closed_at IS NOT NULL", b.Session)
+	f.request("PATCH", "sessions/"+b.Session+"/topic", map[string]string{"status": "active"}, 200)
+	f.send(f.sender, f.bots[1], map[string]any{"expect_reply": false}, 202)
+	restored, _ := f.claim()
+	if restored.Session != next.Session {
+		t.Fatal("restoring the archive stole the active route")
+	}
+	f.finishTopicJob(restored, "继续")
+	f.fact("SELECT FROM bot_sessions WHERE id IN ($1,$2,$3) AND title='话题 1' AND closed_at IS NULL HAVING count(*)=3", a, c.Session, next.Session)
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[1], next.Session}
+	api.call(f.a.deleteChatSession, "DELETE", next.Session, "", "", 204)
+	f.send(f.sender, f.bots[1], map[string]any{"expect_reply": false}, 202)
+	last, _ := f.claim()
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND id NOT IN ($2,$3,$4) AND title='话题 1'", last.Session, unrelated, b.Session, next.Session)
+	f.finishTopicJob(last, "删除后重新交接")
+	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content='汇总完成'", a)
+}
+
+func TestTopicReturn(t *testing.T) {
+	for _, mode := range []string{"archive", "delete", "clear", "before_claim"} {
+		t.Run(mode, func(t *testing.T) {
+			f := topicFixture(t, "主会话")
+			origin := f.startTopic("话题 1")
+			same := f.create(f.bots[0], "话题 1")
+			card := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)
+			var j *collaborationJob
+			if mode == "before_claim" {
+				f.send(f.sender, f.bots[2], nil, 202)
+			} else {
+				j, _ = f.claim()
+			}
+			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", origin)
+			switch mode {
+			case "archive":
+				f.request("PATCH", "sessions/"+origin+"/topic", map[string]string{"status": "archived"}, 200)
+			case "clear":
+				f.a.gatewayIP = "127.0.0.1"
+				url := "/api/v1/sessions/" + origin + "/cache?version=" + cacheVersion(f.ctx, f.a.db, f.p.UserID, origin)
+				callPlatformAs(t, f.a, f.p.Subject, "DELETE", url, "clearSessionCache", "", false, 200)
+				f.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='user'", origin)
+			case "delete", "before_claim":
+				api := foregroundTestAPI{t, f.a, f.p, f.bots[0], origin}
+				api.call(f.a.deleteChatSession, "DELETE", origin, "", "", 204)
+				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_sessions WHERE id=$1)", origin)
+			}
+			if mode == "before_claim" {
+				j, _ = f.claim()
+			}
+			f.finishTopicJob(j, "交付")
+			if mode == "before_claim" {
+				second, _ := f.claim()
+				f.finishTopicJob(second, "第二份")
+			}
+			r, _ := f.claim()
+			if r.Session == same || r.Session == origin || r.Collaboration != card["id"] || r.Task != card["task_id"] || r.Body != "交付" {
+				t.Fatal("receipt switched task or entered an unrelated topic")
+			}
+			input, _, finish := f.a.startTestCard(t, r)
+			if strings.Contains(string(input.Input), "请把讨论要点交给同伴") || len(input.History) != 0 {
+				t.Fatal("new topic replayed a retired conversation")
+			}
+			finish("接到回执")
+			f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Minute))
+			if mode == "before_claim" {
+				second, _ := f.claim()
+				if second.Session != r.Session || second.Body != "第二份" {
+					t.Fatal("parallel receipts diverged")
+				}
+				f.finishTopicJob(second, "收到第二份")
+				req := httptest.NewRequest("GET", "/api/v1/workspace", nil).WithContext(context.WithValue(f.ctx, contextKey{}, f.p))
+				w := httptest.NewRecorder()
+				f.a.workspaceSnapshot(w, req)
+				if w.Code != 200 || strings.Contains(w.Body.String(), `"origin_session_id":null`) {
+					t.Fatal("detaching a topic broke the mobile collaboration address")
+				}
+			}
+			f.fact(`SELECT FROM bot_sessions s JOIN items i ON i.session_id=s.id JOIN task_cards c ON c.task_id=i.id
+				JOIN session_messages m ON (m.session_id,m.id)=(s.id,c.origin_message_id)
+				WHERE s.id=$1 AND s.bot_id=$2 AND s.title='话题 1' AND NOT s.is_main AND s.closed_at IS NULL AND c.reply_to_card_id=$3 AND c.status='done'`, r.Session, f.bots[0], j.ID)
+			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content='接到回执' HAVING count(*)=1", r.Session)
+			if mode != "clear" {
+				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_sessions WHERE id=$1 AND closed_at IS NULL)", origin)
+			}
+			f.fact("SELECT FROM bot_sessions WHERE id=$1 AND closed_at IS NULL", j.Session)
+		})
+	}
 }
 
 func TestTopicsDirectedTask(t *testing.T) {
@@ -338,16 +474,59 @@ func TestTopicsDirectedTask(t *testing.T) {
 		t.Fatal("completion")
 	}
 	exec(f.ctx, f.a.db, "UPDATE items SET status='done' WHERE id=$1", task)
-	for _, b := range f.bots[:2] {
-		path := "bots/" + b + "/topics"
-		items := f.request("GET", path, nil, 200)["items"].([]any)
-		if len(items) != 1 {
-			t.Fatal("missing or duplicate topic")
-		}
-		key := items[0].(map[string]any)["id"].(string)
-		f.request("PATCH", "sessions/"+key+"/topic", map[string]string{"status": "archived"}, 200)
-		if len(f.request("GET", path, nil, 200)["items"].([]any)) != 0 {
-			t.Fatal("archived topic still active")
-		}
+	f.fact("SELECT FROM bot_sessions HAVING count(*)=2 AND bool_and(is_main)")
+}
+
+func TestTopicTransfer(t *testing.T) {
+	for _, from := range []string{"main", "topic"} {
+		t.Run(from, func(t *testing.T) {
+			f := topicFixture(t, "只把发布要点转给话题 2，不要转发上下文")
+			source := f.main()
+			bot := f.bots[0]
+			if from == "topic" {
+				source = f.startTopic("话题 1")
+				bot = f.bots[1]
+			}
+			dest := f.create(bot, "话题 2")
+			old := f.create(bot, "话题 2")
+			f.request("PATCH", "sessions/"+old+"/topic", map[string]string{"status": "archived"}, 200)
+			f.create(bot, "话题 20")
+			args := map[string]any{"title": "话题 2", "message": "周四灰度，周五复盘。"}
+			if bot != f.bots[0] {
+				args["pai_id"] = bot
+			}
+			op := digest(id())
+			for range 2 {
+				got := f.tool(f.sender, "use_action", map[string]any{"action": "topics.send", "input": args}, 200, op)
+				if got["session_id"] != dest || got["message_id"] == nil {
+					t.Fatal("no exact active target receipt")
+				}
+			}
+			f.fact(`SELECT FROM session_messages WHERE session_id=$1 HAVING count(*)=1 AND bool_and(content=$2
+				AND queue_input#>>'{topic_message,source_session_id}'=$3 AND role='assistant')`, dest, args["message"], source)
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1)", old)
+			f.action("topics.send", map[string]any{"session_id": old, "message": "不要复活"}, 409)
+			f.action("topics.send", map[string]any{"session_id": dest, "pai_id": f.bots[2], "message": "不得串派"}, 403)
+			f.action("topics.send", map[string]any{"session_id": dest, "message": strings.Repeat("字", 601)}, 400)
+			f.create(bot, "话题 2")
+			if f.tool(f.sender, "use_action", map[string]any{"action": "topics.send", "input": args}, 200, op)["session_id"] != dest {
+				t.Fatal("retry lost its confirmed destination after a name collision")
+			}
+			if len(f.action("topics.send", args, 200)["candidates"].([]any)) != 2 {
+				t.Fatal("ambiguous active titles")
+			}
+			f.fact("SELECT FROM session_messages WHERE session_id=$1 HAVING count(*)=1", dest)
+			f.origin, f.bots[0] = dest, bot
+			frame, next := f.startOwnerTurn("接着讲")
+			var grant protocol.TurnStartPayload
+			must(json.Unmarshal(frame.Payload, &grant))
+			history := string(mustJSON(grant.History))
+			if !strings.Contains(history, args["message"].(string)) || strings.Contains(history, "只把发布要点") {
+				t.Fatal("target did not receive only the extracted note")
+			}
+			answer := "周四开始。"
+			must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &answer})))
+			next(protocol.TurnCommitted)
+		})
 	}
 }

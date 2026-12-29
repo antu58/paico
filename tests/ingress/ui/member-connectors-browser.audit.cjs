@@ -52,6 +52,12 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
   assert.equal(await section.locator(".member-connector").count(),3);
   for (const [channel,idLabel,secretLabel] of [[t("飞书","Feishu"),"App ID","App Secret"],[t("企业微信","WeCom"),t("智能机器人 ID","WeCom bot ID"),"Secret"]]) {
     await add(channel);
+    const destination = field(t("默认入口","Default destination"));
+    await destination.locator("option").nth(1).waitFor({state:"attached"});
+    assert.equal(await destination.inputValue(),"");
+    const topic = await destination.locator("option").nth(1).getAttribute("value");
+    assert(topic);
+    await destination.selectOption(topic);
     const trust = field(t("入口信任","Incoming requests"));
     assert.equal(await trust.inputValue(), "require_approval");
     await trust.selectOption("bot_judged");
@@ -64,6 +70,15 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
     await checkDialog(channel===t("飞书","Feishu")?"feishu":null);
     await button(modal,t("创建","Create")).click();
     await card(label).waitFor();
+    await page.locator(".toast .toast-close").first().click();
+    await action(label,t("编辑","Edit"));
+    await destination.locator("option").nth(1).waitFor({state:"attached"});
+    assert.equal(await destination.inputValue(),topic);
+    await destination.selectOption("");
+    await checkDialog(channel===t("飞书","Feishu")?"edit-main":null);
+    await button(modal,t("保存","Save")).click();
+    await modal.waitFor({state:"hidden"});
+    await page.locator(".toast .toast-close").first().click();
     await action(label,t("测试连接","Test connection"));
     await card(label).locator("time").waitFor();
     await page.locator(".toast .toast-close").first().click();
@@ -78,6 +93,7 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
   assert.equal(await field(t("目标 HTTPS URL","Target HTTPS URL")).count(),0);
   await checkDialog();
   await inbound.click();
+  assert.equal(await field(t("默认入口","Default destination")).count(),0);
   assert(await button(modal,t("创建","Create")).isDisabled());
   await outbound.click();
   await field(t("目标 HTTPS URL","Target HTTPS URL")).fill("https://example.test/events");

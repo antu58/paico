@@ -37,15 +37,19 @@ func (a *app) deviceDisableTarget(ctx context.Context, t *sql.Tx, p actor, node,
 	return
 }
 
+// An outstanding peer can deliver its result to a fresh copy. Local work still blocks closure.
+const localSessionTasks = `SELECT FROM items i WHERE i.user_id=$1 AND i.session_id=$2 AND i.status IN ` + taskActive + `
+	AND NOT EXISTS(SELECT FROM task_cards c WHERE (c.user_id,c.task_id,c.task_epoch)=(i.user_id,i.id,i.epoch)
+		AND c.origin_session_id=$2 AND c.return_topic IS NOT NULL AND c.status IN ` + cardActive + `)`
+const localSessionWork = `SELECT 1 FROM workers WHERE user_id=$1 AND session_id=$2 AND status IN ` + collaborationActive + `
+	UNION ALL SELECT 1 FROM ` + deliveryCards + ` c WHERE user_id=$1 AND status IN ` + cardActive + `
+	AND (delivery_session_id=$2 OR origin_session_id=$2 AND return_topic IS NULL AND kind<>'receipt')`
+
 func sessionCanClose(ctx context.Context, t *sql.Tx, user, session string) bool {
 	return exists(ctx, t, `SELECT 1 FROM bot_sessions s WHERE s.user_id=$1 AND s.id=$2 AND s.deleting_at IS NULL
 		AND NOT s.is_main AND s.active_turn_id IS NULL
 		AND NOT s.needs_you AND NOT skiff_session_pending(s.id)
-		AND NOT EXISTS(SELECT 1 FROM items i WHERE i.user_id=$1 AND i.session_id=s.id AND i.status IN `+taskActive+`)
-		AND NOT EXISTS(SELECT FROM task_cards c JOIN items i ON (i.user_id,i.id)=(c.user_id,c.task_id)
-			WHERE c.user_id=$1 AND c.id=s.collaboration_id AND s.source_bot_id IS NULL AND i.status IN `+taskActive+`)
-		AND NOT EXISTS(SELECT 1 FROM workers w WHERE w.user_id=$1 AND w.session_id=s.id AND w.status IN `+collaborationActive+`)
-		AND NOT EXISTS(SELECT 1 FROM `+deliveryCards+` c WHERE c.user_id=$1 AND (c.delivery_session_id=s.id OR c.origin_session_id=s.id) AND c.status IN ('pending','running'))
+		AND NOT EXISTS(`+localSessionTasks+`) AND NOT EXISTS(`+localSessionWork+`)
 		AND NOT EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=s.id AND m.status='queued')`, user, session)
 }
 func closeSessionTx(ctx context.Context, t *sql.Tx, user, session string) {

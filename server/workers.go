@@ -1078,7 +1078,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			}
 			images = unique
 		}
-		if sourceSession != "" && node.chatUploads && (job.NativeExecution || len(images) > 0) {
+		if grant == "" && sourceSession != "" && node.chatUploads && (job.NativeExecution || len(images) > 0) {
 			job.SessionID = sourceSession
 			job.CacheID = sessionDirectory(ctx, t, job.UserID, job.BotID, sourceSession, job.NodeID)
 		}

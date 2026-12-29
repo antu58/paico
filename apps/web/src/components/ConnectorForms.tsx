@@ -1,5 +1,8 @@
 import { useCopyText } from "./useCopyText";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { recoverRead } from "../api/recoverRead";
+import { useTopics } from "../api/topics";
+import type { Session } from "../api/models";
 import { Copy } from "lucide-react";
 import type { ConnectorEvent, ConnectorKind, MemberConnector, MemberConnectorInput, MemberConnectorPatch, WebhookAdapter } from "../api/types";
 import type { Lang } from "../preferences";
@@ -33,11 +36,11 @@ function SwitchRow({label, checked, change}: {label: string; checked: boolean; c
 }
 
 type FormProps = {
-  kind: ConnectorKind; lang: Lang; row?: MemberConnector; busy: boolean; close: () => void;
+  botId: string; kind: ConnectorKind; lang: Lang; row?: MemberConnector; busy: boolean; close: () => void;
   save: (input: MemberConnectorInput, patch: MemberConnectorPatch) => void;
 };
 
-export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
+export function ConnectorForm({botId, kind, lang, row, busy, close, save}: FormProps) {
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
   const [base] = useState(row);
   const original = base?.config;
@@ -49,6 +52,23 @@ export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
   const [inbound, setInbound] = useState(original?.inbound_enabled ?? true);
   const [outbound, setOutbound] = useState(original?.outbound_enabled ?? false);
   const [adapter, setAdapter] = useState(original?.adapter || "standard");
+  const incoming = kind !== "webhook" || inbound;
+  const {page, version} = useTopics();
+  const [topics, setTopics] = useState<Session[] | null>();
+  const [choice, setChoice] = useState<string>();
+  const topic = choice ?? row?.default_topic_id ?? "";
+  useEffect(() => {
+    if (!incoming) return;
+    return recoverRead(async signal => {
+      const all: Session[] = [];
+      while (!signal.aborted) {
+        const next = await page(botId, "active", all.length);
+        all.push(...next.items);
+        if (!next.has_more) break;
+      }
+      return all;
+    }, setTopics, () => setTopics(null));
+  }, [botId, incoming, page, version]);
   const [trust, setTrust] = useState(base?.trust_mode || "require_approval");
   const [proof,setProof]=useState("");
   const [rate, setRate] = useState(String(original?.rate_limit_per_hour ?? 60));
@@ -80,10 +100,12 @@ export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
       if (providerSecret.trim()) config[kind === "wechat" ? "secret" : "app_secret"] = providerSecret;
       config.allowed_senders = [...new Set(senders.split(/[,，\n]/).map(s => s.trim()).filter(Boolean))];
     }
-    const input = {kind, name: name.trim(), enabled, config, trust_mode:trust};
+    const input = {kind, name: name.trim(), enabled, config, trust_mode:trust,
+      ...(incoming && topic ? {default_topic_id:topic} : {})};
     const changed = Object.fromEntries(Object.entries(config).filter(([k, v]) =>
       JSON.stringify(v) !== JSON.stringify(original?.[k as keyof typeof original])));
     const patch = {
+      ...(incoming && topic !== (row?.default_topic_id ?? "") ? {default_topic_id:topic} : {}),
       ...(trust !== (base?.trust_mode||"require_approval") ? {trust_mode: trust} : {}),
       ...(trust==="full_trust"&&proof.trim()?{binding_code:proof.trim()}:{}),
       ...(Object.keys(changed).length ? {config: changed} : {}),
@@ -100,7 +122,15 @@ export function ConnectorForm({kind, lang, row, busy, close, save}: FormProps) {
     <fieldset disabled={busy} className="member-connector-fields">
       <Field label={t("名称", "Name")}><input autoFocus required maxLength={120} value={name} onChange={e => setName(e.target.value)}/></Field>
       <SwitchRow label={t("启用连接器", "Enable connector")} checked={enabled} change={setEnabled}/>
-      {(kind !== "webhook" || inbound) && <>
+      {incoming && <>
+        <Field label={t("默认入口","Default destination")}>
+          <select aria-label={t("默认入口","Default destination")} value={topic} disabled={!topics} onChange={e=>setChoice(e.target.value)}>
+            <option value="">{t("主会话","Main")}</option>
+            {topics?.map(s=><option key={s.session_id} value={s.session_id}>{s.title}</option>)}
+          </select>
+        </Field>
+        {topics === null && <small role="alert">{t("话题加载失败，请重新打开。","Couldn't load topics. Reopen to retry.")}</small>}
+        {row?.topic_unavailable && !topic && <small>{t("原话题不可用，已恢复主会话，可重新选择。","The topic is unavailable. New messages go to Main until you choose another.")}</small>}
         <Field label={t("入口信任","Incoming requests")}><select aria-label={t("入口信任","Incoming requests")} value={trust} onChange={e=>setTrust(e.target.value as typeof trust)}>
           <option value="require_approval">{t("需要审批","Require approval")}</option>
           <option value="bot_judged">{t("替我判断","Let Pai decide")}</option>

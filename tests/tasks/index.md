@@ -24,6 +24,8 @@
 
 ## 定向入口
 
+#1064 在隔离 PostgreSQL 上执行 `go test -race -count=1 ./server -run '^Test(TopicsCollaboration|TopicRelay|TopicReturn|TopicsDirectedTask|RestrictedCollaborationProjection)$'`，核主会话、多跳同源、独立归档删除及原路回执。
+
 在仓库根目录执行，产物统一归入 `tests/.runs/<ID>/`：
 
 | 行为与脚本 | 命令或入口 | 核验要点 |

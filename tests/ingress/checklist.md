@@ -2,7 +2,8 @@
 
 [模块索引与前置](index.md) · [测试总索引](../index.md)
 
-- [自动] `TestTopicsIsolation`：连接器、Webhook、外部准入会话不进入话题，外部来源和跨主人不得提议、互读或投递，内部非主会话不得提议。
+- [自动] #1064 `TestTopicsIsolation`、`TestTopicsIngress`、`TestConnectorCannotForwardToOwnerTask`。外部传输线程与审批、工作台落点分开，主人仍可查看话题。外部请求即使落在主人正在使用的话题，也无权读取主人项目、历史或跨话题投递，不借用主人的任务或派工权限。
+- [自动] #1064 `TestConnectorTopic` 验连接器创建、回读、编辑、清空、重投和失效回退。实发合成飞书、企业微信、签名 Webhook，核对原审批卡、实际任务和回复。拒绝跨派、跨账号、外部线程、主会话 ID 和非活跃话题，切换落点不改变在途请求。`TestIMDurableBurstAndDelivery`、`TestIMCannotUseCrossSessionWorkerTools`、`TestRevokedAdmissionCleanup` 复核主会话里多请求分别审批、问题卡等回复、撤销一笔不清掉其他待处理。
 
 本清单覆盖外部连接器入站守门红线、审批隔离、防重放与连接器配置界面。
 
@@ -15,4 +16,4 @@
 - [实拍复核][Android][local] `MemberConnectorsUiTest#repeatWebhookCopy` 核对移动端连续复制 Webhook 信息仅显示一条提示且不泄漏历史凭据。
 - [人工必核] 在隔离环境确认任何受限外部来源（未绑定 IM、变更后凭据或修改后的 Webhook 目标）均默认拒绝，不会沿用旧授权或借子工作提权。
 
-- [人工必核] 分别打开话题时模拟飞书、企微和 Webhook 入站，主会话保留来源与原卡，话题列表无外部独立会话，当前页不跳转，原审批与外发目标不变。Webhook 设置不再提供「每次新建」入口，编辑其他字段不主动改写已有会话模式。
+- [实拍复核] #1064 `tests/ingress/ui/member-connectors-browser.audit.cjs`、`tests/ingress/ui/desktop-member-connectors.audit.cjs`。Web / Electron、iOS、Android 在创建和编辑连接器时核「默认入口」，主会话默认、仅本派进行中话题可选、保存后重开、可改回主会话。目标归档或删除后提示已恢复主会话并可重选。收到外部消息时当前页不跳转，原审批与外发目标不变。

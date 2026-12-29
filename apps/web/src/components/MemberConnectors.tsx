@@ -52,7 +52,7 @@ function DeleteConnector({lang, row, busy, close, submit}: {
     dismissible={!busy} onSubmit={e => {e.preventDefault();if (confirmation === row.name) submit();}}
     footer={<><button type="button" className="secondary ghost" onClick={close} disabled={busy}>{t("取消", "Cancel")}</button>
       <button type="submit" className="danger" disabled={busy || confirmation !== row.name}>{busy ? t("删除中…", "Deleting…") : t("删除", "Delete")}</button></>}>
-    <p>{t(`「${row.name}」将停止收发消息，连接配置和投递记录将永久删除。已有会话保留在历史记录中。`, `The configuration and delivery history for “${row.name}” will be permanently deleted. Existing conversations are retained.`)}</p>
+    <p>{t(`「${row.name}」将停止收发消息，连接配置和投递记录将永久删除。已有话题会保留。`, `The configuration and delivery history for “${row.name}” will be permanently deleted. Existing conversations are retained.`)}</p>
     <Field label={t("输入连接器名称确认删除", "Enter the connector name to confirm")}><input value={confirmation} onChange={e => setConfirmation(e.target.value)} placeholder={row.name} disabled={busy}/></Field>
   </Modal>;
 }
@@ -250,6 +250,7 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
           <ConnectorMenu label={t(c.name + "的操作", c.name + " actions")} items={items} disabled={busy}><Ellipsis size={17}/></ConnectorMenu>
         </div>
         <div className="member-connector-status"><span className={"connector-status-dot status-" + (c.enabled ? c.status : "disabled")}/>{phone && connectorName(c.kind, lang) + " · "}{t(...status)}</div>
+        {c.topic_unavailable && <small className="muted">{t("原话题不可用，已恢复主会话。可编辑重选。","The topic is unavailable. New messages go to Main. Edit to choose another.")}</small>}
         {c.last_tested_at && <div className={"member-connector-test" + (c.last_test_ok ? "" : " danger-text")} role="status">
           {c.last_test_ok ? t("测试通过", "Test passed") : testFailure(c.last_test_error || "", lang)}
           {" · "}<time dateTime={c.last_tested_at}>{new Date(c.last_tested_at).toLocaleString(lang, {dateStyle: "short", timeStyle: "short"})}</time>
@@ -257,7 +258,7 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
       </article>;
     })}</div>}
     {(dialog?.kind === "create" || (row && dialog?.kind === "edit")) &&
-      <ConnectorForm kind={dialog.kind === "create" ? dialog.channel : row!.kind} row={row} lang={lang} busy={saving} close={() => show()}
+      <ConnectorForm botId={botId} kind={dialog.kind === "create" ? dialog.channel : row!.kind} row={row} lang={lang} busy={saving} close={() => show()}
         save={(input, patch) => void run(async () => {
           if (row && !Object.keys(patch).length) {show(); return;}
           const result = row ? await api.updateBotConnector(botId, row.id, patch) : await api.createBotConnector(botId, input);

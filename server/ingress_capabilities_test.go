@@ -133,6 +133,9 @@ func TestIngressGrantRevocation(t *testing.T) {
 			seedTestHost(f.ctx, f.a.db, user)
 			exec(f.ctx, f.a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Target','seed','seed.webp')", user, target)
 			runtimeDeviceDispatcher(t, f)
+			f.a.nodesMu.Lock()
+			f.a.nodes[nodeKey(user, "test-device")].chatUploads = true
+			f.a.nodesMu.Unlock()
 			op := digest(id())
 			ask := map[string]any{"question": "确认吗？"}
 			command := func(to string, status int) {
@@ -160,6 +163,7 @@ func TestIngressGrantRevocation(t *testing.T) {
 			var worker, question, other, unrelated string
 			if mode != botJudged {
 				must(f.a.db.QueryRow("SELECT id FROM workers WHERE task_id=$1", task).Scan(&worker))
+				f.fact(`SELECT WHERE NOT EXISTS (SELECT FROM session_intent_receipts WHERE session_id=$1 AND scope='session-cache' AND intent_key='test-device')`, c.Session)
 				question = reauditAsk(t, f.a, f.p, "test-device", worker)
 				other = reauditInsertWorker(f.a, f.p, c.Bot, "test-device", "codex", "running", c.Session)
 				exec(f.ctx, f.a.db, "UPDATE workers SET task_id=$2 WHERE id=$1", other, task)
@@ -225,7 +229,7 @@ func TestRevokedAdmissionCleanup(t *testing.T) {
 		f.a.expireGrantDecisions(f.ctx, q, user, key, "")
 		closeTaskAdmissions(f.ctx, q, user, key, "")
 	})
-	f.fact("SELECT FROM admissions a JOIN decisions d ON d.id=a.decision_id JOIN bot_sessions s ON s.id=a.session_id WHERE a.actor=$1 AND a.status='revoked' AND d.status='expired' AND NOT s.needs_you", e.ConnectorID)
+	f.fact("SELECT FROM admissions a JOIN decisions d ON d.id=a.decision_id JOIN bot_sessions s ON s.id=a.session_id WHERE a.actor=$1 AND a.status='revoked' AND d.status='expired' AND s.needs_you AND s.is_main AND EXISTS(SELECT FROM decisions pending WHERE pending.session_id=s.id AND pending.task_id=$2 AND pending.status='pending')", e.ConnectorID, task)
 }
 
 func TestPrivateIMSecretGuard(t *testing.T) {

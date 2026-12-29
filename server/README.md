@@ -297,7 +297,7 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 
 ## 主会话与话题
 
-以下路径以 `/api/v1` 为前缀，Gateway 要求 `skiff.access`。主会话按派派惰性认领最近的主人会话，无则创建；外部线程、入站审批、空草稿不参与。所有 Session 增加 `is_main`；下表的 Session 另有 `topic_status`（主会话 null、话题 active/archived），原 `status` 仍为 idle/running。标题去首尾空白后 1–60 码点。
+以下路径以 `/api/v1` 为前缀，Gateway 要求 `skiff.access`。主会话按派派惰性认领最近的主人会话，无则创建；外部线程、旧版独立入站审批会话、空草稿不参与。所有 Session 增加 `is_main`；下表的 Session 另有 `topic_status`（主会话 null、话题 active/archived），原 `status` 仍为 idle/running。标题去首尾空白后 1–60 码点。
 
 | 方法与路径 | 请求、回执 |
 | --- | --- |
@@ -318,9 +318,11 @@ File Platform 通过服务内网向 Core 发起 `POST /internal/v1/authorization
 
 历史估算达到预算 60% 后，成功回复后异步选取早期证据，下轮接入就绪检查点；达到 95% 当轮同步整理。两者均按需求、进展、决策、问题与修法、状态与待办、约束、纠偏、缺口确定性抽取，不另调用模型。快照只保存分区来源 ID 与边界，重新组装时复核可见性并脱敏。原文不改，快照损坏可回放，写入失败仍使用本轮摘要。宿主在每次推理保留极简引导和一份 SOUL.md。`memory` 按需检索已提交的本派派记忆。挂载技能只下发编号、名称、摘要、版本、哈希和 `skills.read` 标识，命中后按本轮版本分页读取正文和清单内的参考文件。完成后仅新增空正文系统消息 `context_compaction:{summarized_messages:N}`，N 为本次新整理数；不改变预览、未读或推送。
 
-仅主人直发可用 `topics.list`（可传 pai_id、offset，每页 12 条）、`topics.read`（最近 6 条、每条最多 512 码点）与 `topics.send`（message 最多 600 码点）。按 session_id 或标题定位，重名返回 candidates，不猜测。投递消息带 `topic_message:{source_session_id,source_bot_id,ask:false}`，只转贴，不启动问答轮次。主会话专属 `suggest_topic_split` 接受 title 和最多 600 码点的 context_summary，一次一张待决卡，拒绝后相同规范化标题或相同背景七天内返回 TOPIC_COOLDOWN。
+主人发起协作时，主会话直接对主会话。具体话题以 `coalesce(topic_key,id)` 标识来源，在每个派派下只复用进行中的同源副本，缺失时按原名创建。清理或归档仅影响本派副本。需要回执的原卡保留来源键和标题，原话题不再可用时回到同源的新副本。指定任务或设备仍按实际目标投递。
 
-开场与转贴按本轮、明确引用或紧邻上一条主人消息选取附件，有明确引用时不再查相邻消息。截图、文件沿用来源的鉴权读取入口，不能在目标会话重绑。删除目标保留原件，来源删除后引用失效。
+仅主人直发可用 `topics.list`（可传 pai_id、offset，每页 12 条）、`topics.read`（最近 6 条、每条最多 512 码点）与 `topics.send`（message 最多 600 码点）。转交时按 session_id 或完整标题选择已有活跃话题，重名返回 candidates。投递消息带 `topic_message:{source_session_id,source_bot_id,ask:false}`，只转贴，不启动问答轮次。仅主人明确要求新建话题时使用主会话专属的 `suggest_topic_split`，它 接受 title 和最多 600 码点的 context_summary，一次一张待决卡，拒绝后相同规范化标题或相同背景七天内返回 TOPIC_COOLDOWN。
+
+转贴默认只发摘要，明确要求携带附件才传 `include_attachments=true`。开场与带附件的转贴按本轮、明确引用或紧邻上一条主人消息选取附件，有明确引用时不再查相邻消息。截图、文件沿用来源的鉴权读取入口，不能在目标会话重绑。删除目标保留原件，来源删除后引用失效。
 
 ## 对话、提问卡片与执行路由
 
@@ -439,7 +441,7 @@ ExecutionRoute：`status` 为 ready/select_node/agent_unavailable/node_offline/u
 
 角色 Skill 池：推荐元数据 recommended_roles 和 tags 为字符串数组，角色 developer/design/product/qa/ops/growth/general 等。新派派仅自动挂载账号已添加且适用于派派的非内置技能。首派及对话代建按角色和职责匹配；异步初始化和重试仅向宿主提供个人候选，提交时再次核验。不会安装推荐模板，空库不挂载。内置不可改删。Skill 内容版本不可变，Worker 按版本/hash 快照缓存。
 
-接入字段、会话切换和主动推送契约见[派派连接器](../docs/okf/integrations/连接器与飞书机器人.md)。
+连接器可选 `default_topic_id` 作为新来信入口，填本派活跃话题 ID 或空字符串（主会话）。PATCH 省略则保留。目标归档或删除后回到主会话，`topic_unavailable` 提示重选。接入字段、会话切换和主动推送契约见[派派连接器](../docs/okf/integrations/连接器与飞书机器人.md)。
 
 ## 统一设备节点与用户主动操作 v1
 

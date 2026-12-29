@@ -166,6 +166,20 @@ it("keeps new inbound messages on Main without overwriting historical connector 
   const page=await api.topics!.list("bot-orange","active",4,0);
   expect(page.main_session.session_id).toBe(session.session_id);
   expect(page.items.some(s=>s.connector_kind||s.is_main)).toBe(false);
+  const {botId,connectorId}=message;
+  const dest=await api.topics!.create(botId,"收件");
+  const set=(default_topic_id:string)=>api.updateBotConnector(botId,connectorId,{default_topic_id});
+  await expect(set(session.session_id)).rejects.toThrow();
+  await set(dest.session_id);
+  expect(api.receivePreviewIM(message).session_id).toBe(dest.session_id);
+  const archived=await api.topics!.change(dest,"archived");
+  await expect(set(dest.session_id)).rejects.toThrow();
+  await api.topics!.change(archived,"active");
+  expect(api.receivePreviewIM(message).session_id).toBe(session.session_id);
+  expect((await api.listBotConnectors(botId)).find(c=>c.id===connectorId)).toMatchObject({default_topic_id:"",topic_unavailable:true});
+  await set(dest.session_id);
+  await api.mutate({type:"session.delete",session_id:dest.session_id});
+  expect(api.receivePreviewIM(message).session_id).toBe(session.session_id);
 });
 
 it("separates the six recommendations from the personal library and migrates old cached internal skill IDs", async () => {
@@ -906,6 +920,16 @@ it("previews workspace action confirmation and cancellation without canceling a 
   expect((await api.load()).sessions.find(s=>s.session_id===answer.session_id)?.messages.at(-1)?.card_status).toBe("expired");
 });
 
+
+it("keeps peer topic titles aligned across Pai in the preview",()=>{
+  const {sessions,collaborations}=previewStage2("zh");
+  for (const card of collaborations!) {
+    const source=sessions.find(s=>s.session_id===card.origin_session_id)!;
+    const peer=sessions.find(s=>s.session_id===card.target_session_id)!;
+    expect(peer).toMatchObject({bot_id:card.to_bot_id,title:source.title,source_bot_id:source.bot_id});
+    expect(peer.collaboration_id).toBeUndefined();
+  }
+});
 
 it("ending a Preview device run or collaboration updates its activity, not the parent task",async()=>{
   const {previewStage2}=await import("./preview"),fixture=previewStage2("zh"),store=new Map([["skiff.preview.v2",JSON.stringify(fixture)]]);

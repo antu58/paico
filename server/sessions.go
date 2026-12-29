@@ -270,9 +270,8 @@ func (a *app) deleteCheckedSession(ctx context.Context, p actor, key string, op 
 		bot = a.chatSessionBot(ctx, conn, p, key)
 		validate := func(q querier) {
 			requireNotMain(ctx, q, p.UserID, key)
-			require(!exists(ctx, q, "SELECT 1 FROM items WHERE user_id=$1 AND session_id=$2 AND status IN "+taskActive, p.UserID, key), 409, activeTaskError)
-			require(!exists(ctx, q, `SELECT 1 FROM workers WHERE user_id=$1 AND session_id=$2 AND status IN `+collaborationActive+`
-				UNION ALL SELECT 1 FROM `+deliveryCards+` c WHERE user_id=$1 AND (origin_session_id=$2 OR delivery_session_id=$2) AND status IN ('pending','running')`, p.UserID, key), 409, activeWorkersError)
+			require(!exists(ctx, q, localSessionTasks, p.UserID, key), 409, activeTaskError)
+			require(!exists(ctx, q, localSessionWork, p.UserID, key), 409, activeWorkersError)
 			require(!exists(ctx, q, "SELECT 1 FROM bots WHERE user_id=$1 AND id=$2 AND deleting_at IS NOT NULL", p.UserID, bot), 409, deletionInProgress)
 			require(op != nil || !exists(ctx, q, "SELECT 1 FROM bot_sessions WHERE user_id=$1 AND id=$2 AND deleting_at IS NOT NULL", p.UserID, key), 409, deletionInProgress)
 		}

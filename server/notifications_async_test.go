@@ -520,7 +520,7 @@ func TestAsyncNotificationsPostgres(t *testing.T) {
 	// Preserve synchronous deletion, including when it satisfies a previous
 	// async failure. Retrying that now-absent target resolves the old notice.
 	staleBot := seedBot("已另行删除", "member")
-	staleSession := seedSession(staleBot, "历史会话")
+	staleSession := seedSession(staleBot, "旧话题")
 	staleWorker := seedWorker(staleBot, staleSession)
 	deleteBot(staleBot, owner, "", 202)
 	stale := waitNotice("notification.created", "", staleBot, "ACTIVE_WORKERS_EXIST", 1, "pending")
