@@ -189,7 +189,6 @@ export function WorkspaceSidebar({
             {identity}
             {!setup && main && <SidebarStatus status={sidebarSessionStatus(main)} unread={main.unread_count} lang={lang}/>}
           </button>
-          <SessionMore session={main} lang={lang}/>
         </div>
         {!setup && topics.length > 0 && (
           <div className="session-list sidebar-shortcuts">

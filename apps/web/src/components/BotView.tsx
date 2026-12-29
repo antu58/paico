@@ -78,6 +78,8 @@ import { DeviceIcon } from "./NodeActions";
 import { ActivityBar, type Activity } from "./ActivityBar";
 import { SessionChannel } from "./SessionChannel";
 import { TopicPanel } from "./SessionList";
+import { ClearCacheAction } from "./SessionTitle";
+import { mainSession } from "../api/topicDirectory";
 import { topicCard, topicReadOnly } from "../api/topics";
 import { TopicCard } from "./TopicCard";
 import { ChatHistory } from "./ChatHistory";
@@ -305,6 +307,7 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
 }) {
   const zh=lang==="zh",[tab,setTab]=useState<"info"|"sessions">("info"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
   const [menuOpen,setMenuOpen]=useState(false), menuAnchor=useRef<HTMLButtonElement>(null);
+  const main=menuOpen && mainSession(sessions,bot.bot_id);
   const initialValue=useRef("");
   const [editing,setEditing]=useState<"name"|"summary">(),[value,setValue]=useState(""),[editError,setEditError]=useState(""),[saving,setSaving]=useState(false);
   const {show} = useToast();
@@ -379,6 +382,8 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
             <button onClick={()=>edit("name")}>{zh?"修改名称":"Rename"}</button>
             <button aria-label={zh?"更换头像":"Change avatar"} onClick={()=>{setMenuOpen(false);setAvatarOpen(true);}}>{zh?"更换头像":"Change avatar"}</button>
             <button onClick={()=>edit("summary")}>{zh?"编辑简介":"Edit summary"}</button>
+            <div className="node-menu-divider"/>
+            {main && <ClearCacheAction session={main} lang={lang} icon={false} done={()=>setMenuOpen(false)}/>}
             <button className="danger" onClick={()=>{setMenuOpen(false);requestDeleteMember(bot);}}>{zh?"删除":"Delete"} </button>
           </Popover>}
       </div>

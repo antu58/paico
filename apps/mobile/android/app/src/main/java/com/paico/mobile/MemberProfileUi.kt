@@ -84,6 +84,8 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
             if (member.deletingAt.isNotEmpty()) {
                 Text(model.t("删除中…", "Deleting…"), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
             } else Box {
+                val main = model.topics.main(member.id)
+                var cleanup by remember(model.draftAccountScope, main?.id) { mutableStateOf<SessionCleanup?>(null) }
                 LinearIconAction(
                     glyph = "⋯",
                     description = model.t("派派更多操作", "More Pai actions"),
@@ -96,12 +98,17 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
                     LinearDropdownItem(text = model.t("修改名称", "Rename"), onClick = { menu = false; editing = "name" })
                     LinearDropdownItem(text = model.t("编辑简介", "Edit summary"), onClick = { menu = false; editing = "summary" })
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
+                    if (main != null) LinearDropdownItem(model.clearCacheLabel(), {
+                        menu = false
+                        model.requestSessionCleanup(main, false) { cleanup = it }
+                    })
                     LinearDropdownItem(
                         text = model.t("删除", "Delete"),
                         danger = true,
                         onClick = { menu = false; deleteMember() }
                     )
                 }
+                if (main != null) SessionCleanupDialog(model, sessionTitle(model, main), cleanup) { cleanup = null }
             }
         }
         if (member.summary.isNotBlank()) {

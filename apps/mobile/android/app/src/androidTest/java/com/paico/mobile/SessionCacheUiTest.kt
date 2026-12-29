@@ -72,13 +72,16 @@ class SessionCacheUiTest {
         }
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.runOnIdle { model.changeLanguage(Language.zh); model.enterPreview(endpoint) }
-        await("session-cache-menu-main")
+        await("session-cache-menu-plan")
+        tag("session-cache-menu-main").assertDoesNotExist()
         tag("session-cache-menu-plan").performClick()
         compose.onNodeWithText("删除话题").performClick()
         await("session-cleanup-confirm")
         shot("delete")
         compose.onNodeWithText("取消").performClick()
-        tag("session-cache-menu-main").performClick()
+        tag("member-row-bot-1").performClick()
+        compose.openChatMemberDetails("详情")
+        tag("member-more").performClick()
         compose.onNodeWithText("删除话题").assertDoesNotExist()
         compose.onNodeWithText("清理会话缓存").assertIsDisplayed()
         shot("menu")
@@ -88,7 +91,7 @@ class SessionCacheUiTest {
         shot("confirm")
         tag("session-cleanup-confirm").performClick()
         compose.waitUntil(10_000) { !model.busy && deletes == 1 }
-        tag("member-row-bot-1").performClick()
+        compose.closeChatMemberDetails("收起")
         await("session-cleared-file")
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("session-cleared-file").fetchSemanticsNodes().size == 4 }
         compose.onAllNodesWithTag("session-cleared-file").assertAll(hasClickAction().not())

@@ -66,18 +66,18 @@ export function useTitleMenu() {
   return useContext(TitleActions);
 }
 
-export function ClearCacheAction({session,lang,done}:{session:Session;lang:Language;done:()=>void}){
+export function ClearCacheAction({session,lang,done,icon=true}:{session:Session;lang:Language;done:()=>void;icon?:boolean}){
   const menu=useTitleMenu();
   if(!menu?.cache || !menu.canOpen(session))return null;
   return <button type="button" className="edit-title-action" onClick={()=>{done();menu.clear(session);}}>
-    <Eraser size={15} aria-hidden/>{clearLabel(lang==="zh")}
+    {icon && <Eraser size={15} aria-hidden/>}{clearLabel(lang==="zh")}
   </button>;
 }
 
-export function SessionMore({session,lang}:{session?:Session;lang:Language}) {
+export function SessionMore({session,lang}:{session:Session;lang:Language}) {
   const titles=useContext(TitleActions);
   const trigger=useRef<HTMLButtonElement>(null);
-  if(!session || !titles?.canOpen(session) || (!titles.canEdit(session) && !titles.cache))return null;
+  if(!titles?.canOpen(session) || (!titles.canEdit(session) && !titles.cache))return null;
   return <button ref={trigger} type="button" className="icon-button session-more" title={actions(lang)}
     aria-label={actions(lang)+" "+sessionDisplayTitle(session,lang)}
     aria-expanded={titles.anchor===trigger.current}

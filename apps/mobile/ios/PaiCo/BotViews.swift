@@ -4383,6 +4383,7 @@ struct MemberInformation: View {
             Button(p.text("修改名称", "Rename"), systemImage: "pencil") { editField = .name }
             Button(p.text("编辑简介", "Edit summary"), systemImage: "text.alignleft") { editField = .summary }
             Divider()
+            if let main = state.mainSession(bot.id) { SessionCacheActions(row: main) }
             Button(p.text("删除", "Delete"), systemImage: "trash", role: .destructive) {
                 if let requestDeletion { requestDeletion(bot) } else { state.memberDeletionRequest = bot }
             }

@@ -374,7 +374,6 @@ private fun MemberList(
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (main != null && !preparing) SidebarIndicator(model, main, active)
                             }
-                            if (main != null && !preparing && !deleting) SessionActions(model, main)
                             if (preparing) {
                                 val failed = model.hosts?.failedSetup(member.id) != null
                                 Text(if (failed) model.t("配置失败", "Setup failed") else model.t("配置中", "Setting up"),

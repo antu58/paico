@@ -215,8 +215,6 @@ internal data class SessionCleanup(val repo: Repository, val id: String, val del
 internal fun SessionActions(model: AppModel, session: Conversation, details: Boolean = false) {
     var menu by remember(session.id) { mutableStateOf(false) }
     var cleanup by remember(model.draftAccountScope, session.id) { mutableStateOf<SessionCleanup?>(null) }
-    val clear = model.t("清理会话缓存", "Clear chat cache")
-    val delete = model.t("删除话题", "Delete topic")
     val title = sessionTitle(model, session)
     fun preview(deleting: Boolean) {
         menu = false
@@ -236,10 +234,17 @@ internal fun SessionActions(model: AppModel, session: Conversation, details: Boo
                     { menu = false; model.topics.archive(session) },
                     Modifier.testTag("topic-archive-${session.id}"), enabled = session.id !in model.topics.pending)
             }
-            LinearDropdownItem(clear, { preview(false) })
-            if (session.isMain == false && session.topicStatus == "active") LinearDropdownItem(delete, { preview(true) }, danger = true)
+            LinearDropdownItem(model.clearCacheLabel(), { preview(false) })
+            if (session.isMain == false && session.topicStatus == "active") LinearDropdownItem(model.t("删除话题", "Delete topic"), { preview(true) }, danger = true)
         }
     }
+    SessionCleanupDialog(model, title, cleanup) { cleanup = null }
+}
+
+internal fun AppModel.clearCacheLabel() = t("清理会话缓存", "Clear chat cache")
+
+@Composable
+internal fun SessionCleanupDialog(model: AppModel, title: String, cleanup: SessionCleanup?, dismiss: () -> Unit) {
     cleanup?.let { request ->
         val size = fileSizeLabel(request.bytes)
         val sizeText = if (request.estimated) model.t("预计可释放", "Estimated space") else model.t("可释放空间", "Space to free")
@@ -248,7 +253,7 @@ internal fun SessionActions(model: AppModel, session: Conversation, details: Boo
                 "Messages, uploads and temporary files in “$title” will be permanently deleted. Memory will stay.")
         else model.t("仅清理「$title」中上传的附件和生成的临时文件，保留聊天记录和记忆。",
             "Only uploads and temporary files in “$title” will be cleared. Messages and memory will stay.")
-        LinearDialog({ cleanup = null }, title = { Text(if (request.deleting) delete else clear) },
+        LinearDialog(dismiss, title = { Text(if (request.deleting) model.t("删除话题", "Delete topic") else model.clearCacheLabel()) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("$sizeText $size", color = linear.ink, fontWeight = FontWeight.SemiBold)
@@ -256,10 +261,10 @@ internal fun SessionActions(model: AppModel, session: Conversation, details: Boo
                     if (request.estimated) Text(model.t("离线设备将在上线后自动清理。", "Files will be cleared when the device reconnects."))
                 }
             }, confirmButton = {
-                LinearDangerButton({ cleanup = null; model.confirmSessionCleanup(request) },
+                LinearDangerButton({ dismiss(); model.confirmSessionCleanup(request) },
                     Modifier.testTag("session-cleanup-confirm"), enabled = !model.busy) {
                     Text(if (request.deleting) model.t("确认删除", "Delete") else model.t("确认清理", "Clear"))
                 }
-            }, dismissButton = { LinearTextButton({ cleanup = null }) { Text(model.t("取消", "Cancel")) } })
+            }, dismissButton = { LinearTextButton(dismiss) { Text(model.t("取消", "Cancel")) } })
     }
 }
