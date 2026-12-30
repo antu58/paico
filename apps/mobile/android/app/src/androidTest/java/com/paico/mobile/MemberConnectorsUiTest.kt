@@ -44,7 +44,7 @@ class MemberConnectorsUiTest {
         ready { model.preview }
         compose.runOnIdle { model.openChat("bot-1", "s-1") }
         compose.openChatMemberDetails(t("详情", "Details"))
-        if (args.getString("viewport") == "tablet") tag("member-details-dialog").assertIsDisplayed()
+        if (args.getString("viewport") == "tablet") compose.assertWideMemberDetails()
         else tag("primary-bottom-nav").assertDoesNotExist()
         if (info) {
             compose.onNodeWithText(t("信息", "Info")).performClick()

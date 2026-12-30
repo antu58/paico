@@ -462,7 +462,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
                                         Page.Bots -> CompositionLocalProvider(LocalDialogPane provides (
                                             dual?.let { PaddingValues(start = it.end) } ?: singlePane.takeIf { fold?.separating == true }
                                         )) {
-                                            BotScreen(model, wide, dual)
+                                            BotScreen(model, layout)
                                         }
                                         Page.Tasks -> AllTasksScreen(model, wide)
                                         Page.Skills -> SkillScreen(model, wide)

@@ -21,7 +21,8 @@ import kotlin.math.round
 internal data class WorkspaceFold(val vertical: Boolean, val start: Dp, val end: Dp, val separating: Boolean = true)
 
 internal data class WorkspaceLayout(
-    val railWidth: Dp, val listWidth: Dp, val dual: WorkspaceFold?, val singlePane: PaddingValues
+    val railWidth: Dp, val listWidth: Dp, val dual: WorkspaceFold?, val singlePane: PaddingValues,
+    val inspectorWidth: Dp = 0.dp
 ) {
     val rail get() = railWidth > 0.dp
     val wide get() = listWidth > 0.dp
@@ -61,7 +62,12 @@ internal fun workspaceLayout(width: Dp, height: Dp, textScale: Float, fold: Work
         !split -> 0.dp
         else -> round(74 + span.value * .194f).dp.coerceAtMost(256.dp).coerceIn(minList, room - rail)
     }
-    return WorkspaceLayout(rail, list, dual, pane)
+    // The inspector is optional. Budget for the expanded list even when it is hidden.
+    // In a spread the entire start pane is already reserved, including rail and list.
+    val chatSpace = if (dual != null) width - dual.end else available - rail - list
+    val inspector = 120.dp + 200.dp * scale // includes the vertical divider and fixed controls
+    val fitsInspector = page == Page.Bots && span >= 1100.dp && chatSpace >= minBody + inspector
+    return WorkspaceLayout(rail, list, dual, pane, if (fitsInspector) inspector else 0.dp)
 }
 
 @Composable

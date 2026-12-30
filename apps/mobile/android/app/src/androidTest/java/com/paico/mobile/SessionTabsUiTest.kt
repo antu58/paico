@@ -193,6 +193,14 @@ class SessionTabsUiTest {
         assertEquals(one, shrunk, 1f)
     }
 
+    // Flat test windows at default text size. Insets are in pixels, like the window bounds.
+    private fun usableWidth(): Float {
+        val metrics = compose.activity.windowManager.currentWindowMetrics
+        val insets = metrics.windowInsets.getInsets(android.view.WindowInsets.Type.systemBars() or
+            android.view.WindowInsets.Type.displayCutout())
+        return (metrics.bounds.width() - insets.left - insets.right) / compose.density.density
+    }
+
     @Test fun widePaiDetailsToggleUsesLocalizedAccessibilityLabels() {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("viewport") == "tablet")
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
@@ -206,17 +214,27 @@ class SessionTabsUiTest {
             compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(appearance) }
             val chat = compose.onNodeWithTag("chat-pane").fetchSemanticsNode().boundsInRoot
             assertListEdges(if (english) LinearDark else LinearLight, "member-list")
-            toggle.assertContentDescriptionEquals(if (english) "Details" else "详情").assertTouchTarget().performClick()
-            val dialog = compose.onNodeWithTag("member-details-dialog").assertIsDisplayed()
-                .assert(hasAnyAncestor(isDialog())).fetchSemanticsNode()
-            val screen = compose.activity.window.decorView
-            assertEquals(screen.width / 2f, dialog.positionOnScreen.x + dialog.size.width / 2f, 2f)
-            assertEquals(screen.height / 2f, dialog.positionOnScreen.y + dialog.size.height / 2f, with(compose.density) { 32.dp.toPx() })
-            assertEquals(chat, compose.onNodeWithTag("chat-pane").fetchSemanticsNode().boundsInRoot)
+            val inline = usableWidth() >= 1100
+            val label = if (inline) model.t("展开派派详情", "Show Pai Details") else model.t("详情", "Details")
+            toggle.assertContentDescriptionEquals(label).assertTouchTarget().performClick()
+            if (inline) {
+                toggle.assertContentDescriptionEquals(if (english) "Hide Pai Details" else "收起派派详情")
+                compose.onNodeWithTag("member-details-sidebar").assertIsDisplayed()
+                compose.onNode(isDialog()).assertDoesNotExist()
+            } else {
+                val dialog = compose.onNodeWithTag("member-details-dialog").assertIsDisplayed()
+                    .assert(hasAnyAncestor(isDialog())).fetchSemanticsNode()
+                val screen = compose.activity.window.decorView
+                assertEquals(screen.width / 2f, dialog.positionOnScreen.x + dialog.size.width / 2f, 2f)
+                assertEquals(screen.height / 2f, dialog.positionOnScreen.y + dialog.size.height / 2f, with(compose.density) { 32.dp.toPx() })
+                assertEquals(chat, compose.onNodeWithTag("chat-pane").fetchSemanticsNode().boundsInRoot)
+                compose.onNodeWithTag("member-details-close").assertTouchTarget()
+            }
             captureUxScreenshot("pai-details-${language.name}")
-            compose.onNodeWithTag("member-details-close").assertTouchTarget()
-                .assertTextEquals(if (english) "Done" else "完成").performClick()
+            compose.closeChatMemberDetails(if (english) "Close" else "收起")
+            toggle.assertContentDescriptionEquals(label)
             compose.onNodeWithTag("member-details").assertDoesNotExist()
+            assertEquals(chat, compose.onNodeWithTag("chat-pane").fetchSemanticsNode().boundsInRoot)
             captureUxScreenshot("pai-closed-${language.name}")
         }
     }
@@ -451,23 +469,41 @@ class SessionTabsUiTest {
         compose.waitUntil(10_000) { reads.get() > 0 && !model.busy }
         tag("member-more").performClick()
         compose.onNodeWithText("修改名称").performClick()
-        tag("member-details").assertDoesNotExist()
+        compose.onAllNodes(isDialog()).assertCountEquals(1)
         tag("edit-member-name").performTextReplacement("Unsaved name")
+        captureUxScreenshot("edit-sidebar")
+        resize(834)
+        tag("member-details").assertDoesNotExist()
+        tag("edit-member-name").assertTextContains("Unsaved name")
+        captureUxScreenshot("edit-dialog")
         resize(360)
         tag("edit-member-name").assertTextContains("Unsaved name")
+        captureUxScreenshot("edit-sheet")
         compose.onNodeWithText("取消").performClick()
         tag("member-details").assertIsDisplayed()
         tag("primary-bottom-nav").assertDoesNotExist()
         tag("rail-Bots").assertDoesNotExist()
         captureUxScreenshot("outer-info")
-        resize(1200)
+        resize(1099)
         tag("member-details-dialog").assertIsDisplayed()
         anchor.assertIsDisplayed()
         compose.onNodeWithText("话题").performClick()
-        resize(520)
-        compose.onNodeWithText("话题").assertIsSelected()
-        resize(1200)
-        compose.onNodeWithText("话题").assertIsSelected()
+        compose.onNodeWithText("已归档").performClick().assertIsSelected()
+        for (size in listOf(1100, 1099, 614, 613, 669, 1200)) {
+            resize(size)
+            tag(when {
+                size >= 1100 -> "member-details-sidebar"
+                size >= 614 -> "member-details-dialog"
+                else -> "member-details-sheet"
+            }).assertIsDisplayed()
+            compose.onAllNodesWithTag("member-details").assertCountEquals(1)
+            compose.onNodeWithText("话题").assertIsSelected()
+            compose.onNodeWithText("已归档").assertIsSelected()
+            anchor.assertIsDisplayed()
+            tag("composer-input").assertTextContains("Unsaved fold draft")
+        }
+        captureUxScreenshot("inner-archived")
+        compose.onNodeWithText("进行中").performClick()
         captureUxScreenshot("inner-history")
         resize(510)
         tag("rail-Bots").assertDoesNotExist()
@@ -523,6 +559,14 @@ class SessionTabsUiTest {
             tag("rail-Nodes").performScrollTo().assertIsDisplayed()
             val button = tag("tablet-user-menu-trigger").assertIsDisplayed().fetchSemanticsNode().boundsInWindow
             captureUxScreenshot("rail-ime")
+            if (usableWidth() >= 1200) {
+                tag("tablet-member-details").performClick()
+                tag("member-details-sidebar").assertIsDisplayed()
+                input.assertIsFocused().assertTextContains(draft)
+                assertTrue(view.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime()))
+                captureUxScreenshot("inspector-ime")
+                tag("tablet-member-details").performClick()
+            }
             assertTrue(button.bottom <= view.height - view.rootWindowInsets.getInsets(android.view.WindowInsets.Type.ime()).bottom)
         }
         compose.runOnIdle { width.value = 800.dp }
@@ -558,7 +602,19 @@ class SessionTabsUiTest {
         input.assertTextContains(draft)
         compose.waitForIdle()
         captureUxScreenshot("dual")
-        compose.runOnIdle { fold.value = WorkspaceFold(false, 420.dp, 440.dp) }
+        if (usableWidth() >= 1120) {
+            compose.runOnIdle { width.value = 1120.dp }
+            tag("tablet-member-details").performClick()
+            tag("member-details-sidebar").assertWidthIsEqualTo(320.dp)
+            tag("chat-pane").assertWidthIsEqualTo(360.dp)
+            captureUxScreenshot("dual-sidebar")
+            compose.runOnIdle { width.value = 1119.dp }
+            tag("member-details-sidebar").assertDoesNotExist()
+            tag("member-details-dialog").assertIsDisplayed()
+            captureUxScreenshot("dual-dialog")
+            tag("member-details-close").performClick()
+        }
+        compose.runOnIdle { width.value = 860.dp; fold.value = WorkspaceFold(false, 420.dp, 440.dp) }
         assertTrue(tag("chat-composer").fetchSemanticsNode().boundsInRoot.bottom <= 420 * scale + 1)
         input.assertTextContains(draft)
     }
@@ -586,7 +642,7 @@ class SessionTabsUiTest {
                 UiAutomation.ROTATION_FREEZE_90 to Configuration.ORIENTATION_PORTRAIT,
                 UiAutomation.ROTATION_FREEZE_0 to Configuration.ORIENTATION_LANDSCAPE
             )
-            fun wide() = compose.activity.windowManager.currentWindowMetrics.bounds.width() / compose.density.density >= 614
+            fun wide() = usableWidth() >= 614
             for ((angle, orientation) in rotations) {
                 check(automation.setRotation(angle))
                 compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == orientation }
@@ -609,7 +665,11 @@ class SessionTabsUiTest {
                 check(automation.setRotation(angle))
                 compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == orientation }
                 automation.waitForIdle(500, 5_000)
-                compose.onNodeWithTag(if (wide()) "member-details-dialog" else "member-details-sheet").assertIsDisplayed()
+                compose.onNodeWithTag(when {
+                    usableWidth() >= 1100 -> "member-details-sidebar"
+                    wide() -> "member-details-dialog"
+                    else -> "member-details-sheet"
+                }).assertIsDisplayed()
                 compose.onAllNodesWithTag("member-details").assertCountEquals(1)
                 compose.onNodeWithText("话题").assertIsSelected()
                 captureUxScreenshot("rotation-details-$angle")
@@ -662,7 +722,7 @@ class SessionTabsUiTest {
                 tag("tablet-member-details").assertTouchTarget()
                 if (text == 1f) {
                     val expected = when (dp) {
-                        1000 -> 60 to 256
+                        in 1000..1210 -> 60 to 256
                         834 -> 56 to 236
                         else -> 50 to 204
                     }
@@ -676,7 +736,7 @@ class SessionTabsUiTest {
             }
             captureUxScreenshot("width-$dp-$text")
         }
-        for (dp in listOf(1000, 834, 669, 614, 613, 510)) resize(dp)
+        for (dp in listOf(1210, 1100, 1099, 1000, 834, 669, 614, 613, 510)) resize(dp)
         resize(669, 1.5f, false)
         resize(1000, 1.5f)
         resize(669)
@@ -687,6 +747,98 @@ class SessionTabsUiTest {
         tag("conversation-list-toggle").performClick()
         tag("conversation-row-t0").assertIsSelected()
         tag("message-review-24").assertIsDisplayed()
+    }
+
+    @Test fun inspectorInteraction() {
+        org.junit.Assume.assumeTrue(usableWidth() >= 1210)
+        val model = startTopics(longTitle = true)
+        val width = mutableStateOf(1099.dp)
+        val scale = mutableStateOf(1f)
+        compose.runOnIdle {
+            compose.activity.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale.value)) {
+                    LinearTheme(dark = scale.value > 1f) {
+                        Box(Modifier.wrapContentWidth().width(width.value)) { AppShell(model, null) }
+                    }
+                }
+            }
+            model.openChat("bot-1", "t0")
+            model.updateComposerText(model.selection, "周三安排评审")
+        }
+        fun resize(dp: Int, text: Float = 1f) = compose.runOnIdle { width.value = dp.dp; scale.value = text }
+        fun tag(id: String) = compose.onNodeWithTag(id)
+        fun bounds(id: String) = tag(id).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        fun closed() {
+            tag("member-details").assertDoesNotExist()
+            tag("member-details-divider").assertDoesNotExist()
+        }
+        closed()
+        resize(1100)
+        closed()
+        val full = bounds("chat-pane")
+        val list = bounds("member-list")
+        val toggle = tag("tablet-member-details")
+        toggle.performClick()
+        val side = bounds("member-details-sidebar")
+        tag("member-details-sidebar").assertWidthIsEqualTo(320.dp)
+        tag("member-details-divider").assertIsDisplayed()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        assertEquals(list, bounds("member-list"))
+        assertEquals(full.right, side.right, 1f)
+        assertEquals(side.left, bounds("chat-pane").right, 1f)
+        tag("chat-pane").assertWidthIsEqualTo(464.dp)
+        tag("message-review-24").assertIsDisplayed()
+        tag("conversation-list-toggle").performClick()
+        tag("member-list").assertDoesNotExist()
+        assertEquals(side, bounds("member-details-sidebar"))
+        tag("chat-pane").assertWidthIsEqualTo(720.dp)
+        captureUxScreenshot("inspector-list-hidden")
+        resize(1099)
+        tag("member-details-dialog").assertIsDisplayed()
+        tag("member-details-sidebar").assertDoesNotExist()
+        resize(1100)
+        tag("conversation-list-toggle").performClick()
+        assertEquals(list, bounds("member-list"))
+        compose.onNodeWithText("话题").performClick()
+        fun topic(parent: String, id: String) =
+            compose.onNode(hasTestTag("conversation-row-$id") and hasAnyAncestor(hasTestTag(parent)))
+        topic("member-details", "t1").performClick()
+        tag("session-tab-t1").assertIsSelected()
+        topic("member-list", "t0").performClick()
+        tag("session-tab-t0").assertIsSelected()
+        tag("composer-input").assertTextContains("周三安排评审")
+        compose.onNodeWithText("话题").assertIsSelected()
+        captureUxScreenshot("inspector-topics")
+        resize(1100, 1.5f)
+        tag("member-details-dialog").assertIsDisplayed()
+        tag("member-list").assertIsDisplayed()
+        captureUxScreenshot("inspector-large-dialog")
+        resize(669, 1.5f)
+        tag("member-details-sheet").assertIsDisplayed()
+        tag("member-list").assertDoesNotExist()
+        resize(1210)
+        compose.onNodeWithText("话题").assertIsSelected()
+        tag("member-details-sidebar").assertIsDisplayed()
+        pressSystemBack()
+        closed()
+        resize(1099)
+        closed()
+        resize(1100)
+        closed()
+        assertEquals(full, bounds("chat-pane"))
+        toggle.performClick()
+        tag("member-details-sidebar").assertIsDisplayed()
+        tag("member-row-bot-2").performClick()
+        compose.runOnIdle { assertEquals("bot-2", model.selection.bot) }
+        tag("member-profile-name").assertTextEquals(model.memberName(model.workspaceBots.single { it.id == "bot-2" }))
+        topic("member-list", "t0").performClick()
+        tag("member-details-sidebar").assertIsDisplayed()
+        toggle.performClick()
+        resize(613)
+        closed()
+        resize(1210)
+        closed()
+        tag("composer-input").assertTextContains("周三安排评审")
     }
 
     @Test fun adaptiveChatWindow() {
@@ -712,7 +864,12 @@ class SessionTabsUiTest {
             compose.waitForIdle()
             captureUxScreenshot("chat-${theme.name}")
             compose.openChatMemberDetails("详情")
-            tag(if (phone) "member-details-sheet" else "member-details-dialog").assertIsDisplayed()
+            when {
+                phone -> tag("member-details-sheet").assertIsDisplayed()
+                compose.density.fontScale > 1f -> compose.assertWideMemberDetails()
+                usableWidth() >= 1100 -> tag("member-details-sidebar").assertIsDisplayed()
+                else -> tag("member-details-dialog").assertIsDisplayed()
+            }
             compose.onAllNodesWithTag("member-details").assertCountEquals(1)
             captureUxScreenshot("details-${theme.name}")
             if (theme == Appearance.light) {
@@ -889,11 +1046,14 @@ class SessionTabsUiTest {
         }
         aligned(chat.center.x, bounds("pai-header").center.x)
         compose.onNodeWithTag("member-list-divider").assertDoesNotExist()
-        compose.onNodeWithTag("member-details-divider").assertDoesNotExist()
-        compose.onAllNodesWithTag("tablet-member-details").assertCountEquals(1)
-        if (expanded) compose.onNodeWithTag("member-details-dialog").assertIsDisplayed()
-        else compose.onNodeWithTag("member-details-top-bar").assertDoesNotExist()
-        compose.onNodeWithTag("tablet-member-details").assertContentDescriptionEquals("Details")
+        val inline = usableWidth() >= 1100
+        compose.onAllNodesWithTag("member-details-divider").assertCountEquals(if (expanded && inline) 1 else 0)
+        if (expanded) compose.assertWideMemberDetails() else compose.onNodeWithTag("member-details").assertDoesNotExist()
+        compose.onNodeWithTag("tablet-member-details").assertContentDescriptionEquals(when {
+            !inline -> "Details"
+            expanded -> "Hide Pai Details"
+            else -> "Show Pai Details"
+        })
         assertTrue(tabs.right - toggle.right < toggle.width)
         assertCompactComposer()
     }

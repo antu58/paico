@@ -153,7 +153,7 @@ class Stage3ScreenshotUiTest {
                 val toggle = compose.onNodeWithTag("tablet-member-details").fetchSemanticsNode().boundsInRoot
                 assertTrue(bell.right <= tabs.left && bell.bottom <= user.top + 1f)
                 assertTrue(toggle.right <= tabs.right && toggle.bottom <= tabs.bottom)
-                compose.onNodeWithTag("member-details-dialog").assert(hasAnyAncestor(isDialog()))
+                compose.assertWideMemberDetails()
             }
             shot("pai-details")
             compose.closeChatMemberDetails(t("收起", "Close"))

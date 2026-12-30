@@ -105,14 +105,20 @@ internal fun Modifier.sidebarRow(wide: Boolean, selected: Boolean) =
         })
 
 @Composable
-internal fun PanelToggle(model: AppModel, expanded: Boolean, page: Page = Page.Bots, toggle: () -> Unit) {
-    val label = if (page != Page.Bots) {
+internal fun PanelToggle(model: AppModel, expanded: Boolean, page: Page = Page.Bots, details: Boolean = false, toggle: () -> Unit) {
+    val label = if (details) {
+        if (expanded) model.t("收起派派详情", "Hide Pai Details") else model.t("展开派派详情", "Show Pai Details")
+    } else if (page != Page.Bots) {
         val title = pageTitle(model, page)
         if (expanded) model.t("收起${title}列表", "Hide $title list") else model.t("展开${title}列表", "Show $title list")
     } else {
         if (expanded) model.t("收起会话列表", "Hide conversations") else model.t("展开会话列表", "Show conversations")
     }
-    val tag = if (page == Page.Bots) "conversation-list-toggle" else "resource-list-toggle"
+    val tag = when {
+        details -> "tablet-member-details"
+        page == Page.Bots -> "conversation-list-toggle"
+        else -> "resource-list-toggle"
+    }
     IconButton(toggle, Modifier.size(48.dp).testTag(tag)
         .semantics { contentDescription = label }) {
         val color = linear.secondary
@@ -123,7 +129,7 @@ internal fun PanelToggle(model: AppModel, expanded: Boolean, page: Page = Page.B
                 color, Offset(inset, inset), Size(size.width - stroke, size.height - stroke),
                 CornerRadius(2.5.dp.toPx()), style = Stroke(stroke)
             )
-            val divider = size.width * .34f
+            val divider = size.width * if (details) .66f else .34f
             drawLine(color, Offset(divider, inset), Offset(divider, size.height - inset), stroke)
         }
     }

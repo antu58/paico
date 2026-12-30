@@ -110,8 +110,8 @@ class ChatActivityUiTest {
                     tabRing.assertDoesNotExist()
                     compose.onNodeWithTag("tablet-member-details").performClick()
                     compose.onNodeWithTag("member-list").assertIsDisplayed()
-                    compose.onNodeWithTag("member-details-dialog").assertIsDisplayed()
-                    compose.onNodeWithTag("member-details-close").performClick()
+                    compose.assertWideMemberDetails()
+                    compose.closeChatMemberDetails(if (model.display.english()) "Close" else "收起")
                     compose.waitForIdle()
                     tabRing.assertDoesNotExist()
                 }

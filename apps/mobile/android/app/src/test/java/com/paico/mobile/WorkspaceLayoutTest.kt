@@ -52,6 +52,25 @@ class WorkspaceLayoutTest {
         assertTrue(layout(1000, 1.5f).wide)
     }
 
+    @Test fun inspectorFitsAfterReservingChatAndList() {
+        for (width in listOf(613, 614, 669, 834, 1099)) assertEquals(0.dp, layout(width).inspectorWidth)
+        for (width in listOf(1100, 1210)) {
+            val shell = layout(width)
+            assertEquals(320.dp, shell.inspectorWidth)
+            assertTrue(width.dp - shell.railWidth - shell.listWidth - shell.inspectorWidth >= 360.dp)
+            assertEquals(shell, workspaceLayout(width.dp, 260.dp, 1f, null, Page.Bots))
+        }
+        assertEquals(0.dp, layout(1210, page = Page.Nodes).inspectorWidth)
+        assertTrue(layout(1100, 1.5f).wide)
+        assertEquals(0.dp, layout(1100, 1.5f).inspectorWidth)
+        assertTrue(layout(1460, 1.5f).inspectorWidth > 320.dp)
+        val fold = WorkspaceFold(true, 420.dp, 440.dp)
+        assertEquals(0.dp, layout(1119, hinge = fold).inspectorWidth)
+        assertEquals(320.dp, layout(1120, hinge = fold).inspectorWidth)
+        assertEquals(0.dp, layout(1210, hinge = WorkspaceFold(true, 600.dp, 610.dp)).inspectorWidth)
+        assertEquals(320.dp, layout(1100, hinge = WorkspaceFold(false, 380.dp, 400.dp)).inspectorWidth)
+    }
+
     @Test fun verticalHingeRequiresBothPanesToFitIndependently() {
         val fold = WorkspaceFold(true, 254.dp, 274.dp)
         assertEquals(fold, layout(634, hinge = fold).dual)

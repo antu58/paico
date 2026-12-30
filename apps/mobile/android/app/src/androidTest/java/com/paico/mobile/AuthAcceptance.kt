@@ -51,9 +51,19 @@ internal fun ComposeTestRule.openChatMemberDetails(phoneLabel: String = "Details
     onNode(details).assertIsDisplayed().performClick()
 }
 
-internal fun ComposeTestRule.closeChatMemberDetails(phoneLabel: String = "Close") =
-    onNodeWithTag("member-details-close").assertTextEquals(if (phoneLabel == "收起") "完成" else "Done")
-        .assertIsDisplayed().performClick()
+internal fun ComposeTestRule.assertWideMemberDetails() {
+    onNode(hasTestTag("member-details-sidebar") or (hasTestTag("member-details-dialog") and hasAnyAncestor(isDialog())))
+        .assertIsDisplayed()
+}
+
+internal fun ComposeTestRule.closeChatMemberDetails(phoneLabel: String = "Close") {
+    if (onAllNodesWithTag("member-details-sidebar").fetchSemanticsNodes().isNotEmpty()) {
+        onNodeWithTag("tablet-member-details").assertTouchTarget().performClick()
+    } else {
+        onNodeWithTag("member-details-close").assertTextEquals(if (phoneLabel == "收起") "完成" else "Done")
+            .assertIsDisplayed().performClick()
+    }
+}
 
 internal fun ComposeTestRule.openChatHistory(phoneLabel: String = "Details") {
     openChatMemberDetails(phoneLabel)

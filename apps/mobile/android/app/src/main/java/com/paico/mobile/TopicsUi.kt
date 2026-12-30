@@ -3,6 +3,7 @@ package com.paico.mobile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,8 +45,11 @@ internal fun TopicPageStatus(model: AppModel, bot: String, archived: Boolean) {
 }
 
 @Composable
-internal fun ColumnScope.TopicsPanel(model: AppModel, bot: String, select: (String) -> Unit, cleanup: (String, SessionCleanup) -> Unit) {
-    var archived by rememberSaveable(bot) { mutableStateOf(false) }
+internal fun ColumnScope.TopicsPanel(
+    model: AppModel, bot: String, archiveSelection: MutableState<Boolean>, listState: LazyListState,
+    select: (String) -> Unit, cleanup: (String, SessionCleanup) -> Unit
+) {
+    var archived by archiveSelection
     val topics = model.topics
     ObserveTopics(model, bot, archived)
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -66,7 +70,7 @@ internal fun ColumnScope.TopicsPanel(model: AppModel, bot: String, select: (Stri
     }
     key(bot, archived) {
         val rows = topics.rows(bot, archived)
-        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(10.dp)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), state = listState, contentPadding = PaddingValues(10.dp)) {
             items(rows, key = { it.id }) { session ->
                 ConversationRow(model, session, model.selection.conversation == session.id, cleanup) { select(session.id) }
                 TopicError(model, session.id)
