@@ -69,7 +69,7 @@ internal object LinearTokens {
     val xl = RoundedCornerShape(16.dp)
     val xxl = RoundedCornerShape(24.dp)
     val pill = RoundedCornerShape(50)
-    val replyBody = type(13.5f, line = 1.62f)
+    val replyBody = type(14f, line = 1.78f)
     val mono = TextStyle(
         fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Normal,
         fontSize = 12.5.sp, lineHeight = 19.sp, letterSpacing = 0.sp

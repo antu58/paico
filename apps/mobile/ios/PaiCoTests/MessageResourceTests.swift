@@ -776,9 +776,11 @@ final class MessageResourceTests: XCTestCase {
         XCTAssertTrue(results.open(try XCTUnwrap(URL(string: path + "#table"))))
         XCTAssertTrue(player.table)
         XCTAssertFalse(player.playing)
-        XCTAssertTrue(results.open(try XCTUnwrap(URL(string: path + "#gallery"))))
-        XCTAssertEqual(opened?.gallery, photos)
-        XCTAssertEqual(opened?.item, player.frame.item)
+        for fragment in ["cover", "gallery"] {
+            XCTAssertTrue(results.open(try XCTUnwrap(URL(string: path + "#" + fragment))))
+            XCTAssertEqual(opened?.gallery, photos)
+            XCTAssertEqual(opened?.item, player.frame.item)
+        }
         let controls = MessageResourceControls()
         controls.openFile(player.frame.item, card: player.frame.card, state: app, sessionID: session, owner: app.draftGeneration)
         await controls.filePreview?.work?.value

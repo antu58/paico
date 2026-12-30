@@ -3698,7 +3698,7 @@ struct ChatResults {
         if let player = players[path] {
             player.pause()
             switch url.fragment {
-            case "gallery": present(route(player.frame))
+            case "cover", "gallery": present(route(player.frame))
             case "table":
                 player.table = true
                 reveal(reply + path + "#table")
