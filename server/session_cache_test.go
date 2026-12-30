@@ -108,3 +108,35 @@ func TestSessionCacheDraft(t *testing.T) {
 		t.Fatal("unscoped cleanup left retrying forever")
 	}
 }
+
+func TestSessionCacheArtifact(t *testing.T) {
+	f := syntheticResources(t)
+	ctx, a, p, session := f.ctx, f.a, f.p, f.origin
+	bot := a.calls[f.sender].Bot
+	exec(ctx, a.db, "UPDATE bots SET host_node_id='source' WHERE user_id=$1 AND id=$2", p.UserID, bot)
+	key := f.action("artifact", map[string]any{"name": "preview.html", "content": "<p>version one</p>"}, 200)
+	rec := loadResource(ctx, a.db, p, key)
+	source := rec.Artifacts[1]
+	exec(ctx, a.db, "UPDATE bots SET host_node_id='target' WHERE user_id=$1 AND id=$2", p.UserID, bot)
+	f.action("artifact", map[string]any{"name": "preview.html", "content": "<p>version two</p>", "message_id": key, "expected_version": 1}, 200)
+	link := id()
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input)
+		VALUES($1,$2,'assistant','可读文字',jsonb_build_object('resource_refs',jsonb_build_object($3::text,1)))`, link, session, key)
+	size, ok := a.cacheRPC(ctx, p.UserID, bot, session, "source", source.Cache, "session_cache_size")
+	if !ok || size != int64(len("<p>version one</p>")) {
+		t.Fatal("host-only size mismatch", size)
+	}
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM artifact_versions WHERE message_id=$1)", key)
+	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", session)
+	tx(ctx, a.db, func(t *sql.Tx) { retireLocalSessionFiles(ctx, t, p.UserID, bot, session, "source") })
+	a.cleanupDirectories(ctx, p.UserID, "source")
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id='source')", p.UserID)
+	f.fact(`SELECT FROM session_messages WHERE id=$1 AND queue_input#>>'{resource_card,versions,0,status}'='cleared'
+		AND queue_input#>>'{resource_card,versions,1,status}' IS NULL AND queue_input->'artifact_sources' ? '2'`, key)
+	f.fact(`SELECT FROM (`+projectedMessages+` WHERE m.id=$2) row WHERE row.resource_links#>>'{0,status}'='cleared' AND row.content='可读文字'`, p.UserID, link)
+	url := resourceAPI + key + "/versions/"
+	callPlatform(t, a, "GET", url+"1", "readArtifactVersion", "", false, 410)
+	if r := callPlatform(t, a, "GET", url+"2", "readArtifactVersion", "", false, 200); r.Body.String() != "<p>version two</p>" {
+		t.Fatal("wrong remaining host version")
+	}
+}

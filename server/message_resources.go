@@ -35,6 +35,7 @@ type resourceFile struct {
 	MIME string `json:"mime_type"`
 }
 type artifactVersion struct {
+	Status   string         `json:"status,omitempty"`
 	Version  int            `json:"version"`
 	Canvas   *canvasSpec    `json:"canvas,omitempty"`
 	Timeline *mediaTimeline `json:"timeline,omitempty"`
@@ -77,7 +78,9 @@ const standaloneDeclaration = `{"schema":1,"kind":"html","mode":"standalone","co
 // Old published versions have no compilation result. Advertise only a
 // candidate. GET /canvas must still authorize the exact bytes under resourceScope.
 // Never retry a rejected declaration or expose a grant for an earlier version.
-const resourceProjection = `CASE WHEN m.queue_input#>>'{resource_card,kind}'='artifact'
+const resourceProjection = `CASE WHEN m.queue_input#>>'{resource_card,versions,-1,status}'='cleared'
+ THEN jsonb_set(m.queue_input,'{resource_card,status}','"cleared"')
+ WHEN m.queue_input#>>'{resource_card,kind}'='artifact'
  AND m.queue_input#>>'{resource_card,status}' IS DISTINCT FROM 'cleared'
  AND NOT (m.queue_input ? 'canvas_checked')
  AND m.queue_input#>>'{resource_card,versions,-1,mime_type}'='text/html'
@@ -156,7 +159,7 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 		require(update == (i["expected_version"] != nil), 400, "message_id and expected_version required together")
 		if update {
 			rec = loadResource(ctx, t, c.Actor, i.str("message_id"))
-			require(rec.Session == c.Session && rec.Card.Kind == "artifact", 404, "NOT_FOUND: artifact not found")
+			require(rec.Session == c.Session && rec.Card.Kind == "artifact" && rec.Card.Status != "cleared", 404, "NOT_FOUND: artifact not found")
 			require(int64(len(rec.Card.Versions)) == i.integer("expected_version"), 409, "CONFLICT: stale version")
 			rec.Card.Title, rec.Turn = title, c.Turn
 		}

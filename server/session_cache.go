@@ -53,6 +53,15 @@ func retireSessionDirectories(ctx context.Context, t *sql.Tx, user, bot, session
 }
 
 func retireDirectories(ctx context.Context, t *sql.Tx, user, bot, session, node string) {
+	// A visible reply can reference an invisible source card or an attachment
+	// in a different conversation. Refresh only those dependent messages.
+	exec(ctx, t, `WITH origins AS (
+		SELECT m.id FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
+		 WHERE s.user_id=$1 AND s.bot_id=$2 AND ($3='' OR s.id=$3)
+		 AND (m.queue_input ?| ARRAY['resource_card','local_files','cleared_attachments'] OR m.attachment_count>0))
+		UPDATE session_messages m SET queue_input=m.queue_input FROM bot_sessions s
+		WHERE s.id=m.session_id AND s.user_id=$1 AND m.queue_input ?| ARRAY['topic_files','resource_refs']
+		AND (m.queue_input->>'topic_files' IN (SELECT id FROM origins) OR m.queue_input->'resource_refs' ?| ARRAY(SELECT id FROM origins))`, user, bot, session)
 	exec(ctx, t, `WITH retired AS (
 		DELETE FROM session_intent_receipts WHERE user_id=$1 AND bot_id=$2 AND ($3='' OR session_id=$3)
 		AND scope='session-cache' AND ($4='' OR intent_key=$4) RETURNING user_id,bot_id,session_id,intent_key,result_id
@@ -146,6 +155,21 @@ func retireLocalSessionFiles(ctx context.Context, t *sql.Tx, user, bot, session,
 		UPDATE session_messages m SET queue_input=jsonb_set(jsonb_set(m.queue_input,'{resource_card,items}',cards.items),
 		'{resource_card,rev}',to_jsonb((m.queue_input#>>'{resource_card,rev}')::int+1)) FROM cards
 		WHERE m.id=cards.id AND m.queue_input#>'{resource_card,items}'<>cards.items`, user, session, node)
+	// Keep version numbers stable when a newer version lives on another host.
+	// Historical database versions have no artifact_sources entry.
+	exec(ctx, t, `WITH works AS (
+		SELECT m.id,jsonb_agg(CASE WHEN d.result_id IS NULL THEN v ELSE
+			(v-'canvas'-'timeline')||'{"status":"cleared"}' END ORDER BY n) AS versions,
+			array_agg(n::text) FILTER (WHERE d.result_id IS NOT NULL) AS removed
+		FROM session_messages m
+		CROSS JOIN LATERAL jsonb_array_elements(m.queue_input#>'{resource_card,versions}') WITH ORDINALITY AS x(v,n)
+		LEFT JOIN session_intent_receipts d ON d.user_id=$1 AND d.bot_id=$2 AND d.session_id=$3 AND d.intent_key=$4
+			AND d.scope='session-cache' AND m.queue_input->'artifact_sources'->(n::text) @>
+				jsonb_build_object('node_id',d.intent_key,'cache_id',d.result_id)
+		WHERE m.session_id=$3 AND m.queue_input ? 'artifact_sources' GROUP BY m.id)
+		UPDATE session_messages m SET queue_input=jsonb_set(jsonb_set(m.queue_input,'{resource_card,versions}',w.versions),
+			'{artifact_sources}',(m.queue_input->'artifact_sources')-w.removed)
+		FROM works w WHERE w.id=m.id AND w.removed IS NOT NULL`, user, bot, session, node)
 	retireDirectories(ctx, t, user, bot, session, node)
 	exec(ctx, t, "UPDATE bot_sessions SET updated_at=now() WHERE user_id=$1 AND id=$2", user, session)
 	exec(ctx, t, `UPDATE session_messages m SET queue_input=queue_input-'retryable' WHERE m.session_id=$1
