@@ -115,7 +115,7 @@
 - [自动] `npm --prefix apps/web test -- chatStreams.test.ts workspaceSync.test.ts remote.test.ts BotView.test.tsx -t 'conversation order'` 覆盖乱序重连、未见过的旧轮、后到的发送与已读回执、后台任务与前台等待并行。用原消息标识直接打开上下文，前后翻页并回到最新。旧窗口不能清掉新消息未读，也不允许把未加载区间伪装成连续对话。
 - [实拍复核] `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh order`、`node apps/web/src/components/ChatReply.audit.cjs electron dark 1152 en order` 用本地合成接口插入从未见过的旧轮、首字计时和跨页引用。原文高亮尚未结束时收到终答再点回到最新，不可又跳回旧页。已读仅提交实际显示的版本。
 
-## 存储空间
+## 存储与缓存
 
 - [自动] #1093 `mediaCache.test.ts`、`SessionCache.test.tsx` 验证小图与轻量网页按账号和版本隔离、按容量及最近使用淘汰，退出、换号、撤权、断线补清不留旧副本。在途下载迟到不回填，清理前旧图滚入零正文请求，点按只取一次，之后新图滚入自动加载。
 - [实拍复核] #1093 `tests/chat/ui/session-cache.audit.cjs` 核对桌面本机设备详情、网页账号中心的「存储与缓存」入口、派派信息直达话题清单、按派派与话题选择、两种清理范围、全端确认、老图占位与来源离线提示、全屏更多菜单下载，覆盖中英深浅色与宽窄屏。网页只留当前账号的会话缓存，验证跨标签清理。Electron 通过本机执行引擎验证目录归属，拒绝冒用。

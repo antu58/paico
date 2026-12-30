@@ -2,10 +2,13 @@ package main
 
 import (
 	"database/sql"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -38,7 +41,18 @@ func TestSessionHistory(t *testing.T) {
 	old := preview()
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,engine_switch,queue_input) VALUES($1,$2,'system','旧摘要','{}','{"context_cursor":"before","context_fence":"before"}')`, id(), main)
 	clear(old, 409)
-	tx(ctx, a.db, func(q *sql.Tx) { sessionDirectory(ctx, q, p.UserID, bot, main, "desk") })
+	files := host.SessionStore{State: t.TempDir(), Service: "test", User: p.UserID, Node: "desk"}
+	write := func() string {
+		t.Helper()
+		var generation string
+		tx(ctx, a.db, func(q *sql.Tx) { generation = sessionDirectory(ctx, q, p.UserID, bot, main, files.Node) })
+		dir, err := files.Directory(bot, main, generation, true, "tmp")
+		must(err)
+		defer dir.Close()
+		must(dir.WriteFile("design.html", []byte("<p>preview</p>"), 0600))
+		return filepath.Join(dir.Name(), "design.html")
+	}
+	oldFile := write()
 	exec(ctx, a.db, `INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,'过期回复')`, p.UserID, main, id(), id())
 	worker := f.worker(main, bot, "desk", "succeeded")
 	exec(ctx, a.db, `UPDATE workers SET session_ref='native-reference',resume_history='[{}]' WHERE id=$1`, worker)
@@ -106,4 +120,22 @@ func TestSessionHistory(t *testing.T) {
 	path = "/api/v1/sessions/" + id() + "/history"
 	callPlatformAs(t, a, p.Subject, "GET", path, "getSessionHistory", "", false, 403)
 	clear(v, 403)
+
+	// The offline generation and the first new turn can contain the same filename.
+	newFile := write()
+	if _, err := os.Stat(oldFile); err != nil {
+		t.Fatal("offline file lost before registration")
+	}
+	a.connectHostWithStore(t, p, false, files)
+	queueEventually(t, func() bool {
+		return !exists(ctx, a.db, "SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2 AND starts_with(bot_id,$3) AND strpos(bot_id,':worker:')=0", p.UserID, files.Node, bot+":"+main+":")
+	})
+	if _, err := os.Stat(oldFile); !os.IsNotExist(err) {
+		t.Fatal("receipt preceded physical cleanup")
+	}
+	if raw, err := os.ReadFile(newFile); err != nil || string(raw) != "<p>preview</p>" {
+		t.Fatal("replay damaged the replacement generation")
+	}
+	// This fixture cannot retire a native session. Its refused receipt must remain pending.
+	f.fact("SELECT FROM host_bot_cleanup WHERE node_id='desk' AND bot_id=$1", bot+":"+main+":worker:"+worker)
 }

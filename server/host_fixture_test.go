@@ -85,6 +85,12 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 }
 func (a *app) connectHostPeer(t *testing.T, p actor, node string, managed bool) {
 	t.Helper()
+	a.connectHostWithStore(t, p, managed, host.SessionStore{State: t.TempDir(), Service: "test", User: p.UserID, Node: node})
+}
+
+func (a *app) connectHostWithStore(t *testing.T, p actor, managed bool, files host.SessionStore) {
+	t.Helper()
+	node := files.Node
 	if a.nodes == nil {
 		a.nodes = map[string]*nodeConn{}
 	}
@@ -119,7 +125,6 @@ func (a *app) connectHostPeer(t *testing.T, p actor, node string, managed bool) 
 		reg.ChatUploads, reg.SessionCache, reg.WorkerImages = true, true, true
 	}
 	reg.SessionArtifacts = true
-	files := host.SessionStore{State: t.TempDir(), Service: "test", User: p.UserID, Node: node}
 	must(ws.WriteJSON(reg))
 	if readAgentProbeFrame(t, ws).Type != "registered" {
 		t.Fatal("host registration failed")
@@ -176,7 +181,8 @@ func (a *app) connectHostPeer(t *testing.T, p actor, node string, managed bool) 
 					if m.Resource.Op == "put_artifact" || m.Resource.Op == "read_artifact" {
 						reply = protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID}
 						reply.Error = files.Artifact(m, &reply, nil)
-					} else if m.Resource.Op == "clear_session_cache" {
+					} else if size, err := files.Cache(m); err == nil {
+						m.Resource.SizeBytes = size
 						reply = protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID, Resource: m.Resource}
 					} else {
 						reply = protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID, Error: "INTERRUPTED"}

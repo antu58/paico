@@ -4,6 +4,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"testing"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 func TestSessionCache(t *testing.T) {
@@ -122,20 +125,43 @@ func checkSessionCacheArtifact(t *testing.T, node string) {
 	exec(ctx, a.db, "UPDATE bots SET host_node_id='source' WHERE user_id=$1 AND id=$2", p.UserID, bot)
 	key := f.action("artifact", map[string]any{"name": "preview.html", "content": "<p>version one</p>"}, 200)
 	rec := loadResource(ctx, a.db, p, key)
-	source := rec.Artifacts[1]
 	exec(ctx, a.db, "UPDATE bots SET host_node_id='target' WHERE user_id=$1 AND id=$2", p.UserID, bot)
 	f.action("artifact", map[string]any{"name": "preview.html", "content": "<p>version two</p>", "message_id": key, "expected_version": 1}, 200)
 	link := id()
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input)
 		VALUES($1,$2,'assistant','可读文字',jsonb_build_object('resource_refs',jsonb_build_object($3::text,1)))`, link, session, key)
-	size, ok := a.cacheRPC(ctx, p.UserID, bot, session, "source", source.Cache, "session_cache_size")
-	if !ok || size != int64(len("<p>version one</p>")) {
-		t.Fatal("host-only size mismatch", size)
+	files := func(host, version, want string) protocol.SessionFileInfo {
+		t.Helper()
+		a.nodesMu.Lock()
+		n := a.nodes[nodeKey(p.UserID, host)]
+		a.nodesMu.Unlock()
+		reply := n.deviceRPC(ctx, protocol.Message{Type: protocol.ResourceRequest, ConnectionID: n.generation,
+			SessionID: session, Payload: mustJSON(version), Resource: &protocol.ResourceRPC{Op: "test_session_files"}}, 15*time.Second, "NODE")
+		var info protocol.SessionFileInfo
+		if json.Unmarshal(reply.Payload, &info) != nil || info.Error != want {
+			t.Fatalf("session files %s: %q, want %q", host, info.Error, want)
+		}
+		return info
 	}
+	old := files(node, "", "")
+	if old.Size != int64(len("<p>version one</p>")) || old.Version == "" {
+		t.Fatal("host-only size or confirmation mismatch", old.Size)
+	}
+	files(node, old.Version, "BUSY")
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM artifact_versions WHERE message_id=$1)", key)
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", session)
-	tx(ctx, a.db, func(t *sql.Tx) { retireLocalSessionFiles(ctx, t, p.UserID, bot, session, node) })
-	a.cleanupDirectories(ctx, p.UserID, node)
+	files(node, old.Version, "SESSION_FILES_CHANGED")
+	current := files(node, "", "")
+	other := "target"
+	if node == other {
+		other = "source"
+	}
+	files(other, current.Version, "SESSION_FILES_CHANGED")
+	files(node, current.Version, "")
+	files(node, current.Version, "SESSION_FILES_CHANGED")
+	if files(node, "", "").Size != 0 || files(other, "", "").Size != old.Size {
+		t.Fatal("wrong device cleared")
+	}
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2)", p.UserID, node)
 	rec = loadResource(ctx, a.db, p, key)
 	if rec.Card.Rev != 2 || rec.Card.Status == "cleared" || len(rec.Artifacts) != 1 {

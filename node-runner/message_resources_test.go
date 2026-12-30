@@ -70,6 +70,18 @@ func TestSyntheticResourcePeer(t *testing.T) {
 				if ws.ReadJSON(&m) != nil {
 					return
 				}
+				// Exercise the real desktop request and response on this authenticated socket.
+				if m.Type == protocol.SessionFilesResult || m.Type == protocol.ResourceRequest && m.Resource != nil && m.Resource.Op == "test_session_files" {
+					if m.Type == protocol.SessionFilesResult {
+						m.Type = protocol.ResourceResult
+					} else {
+						m.Type, m.Resource = protocol.SessionFiles, nil
+					}
+					if err = conn.Send(m); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
 				if m.Type == protocol.ResourceRequest && m.Resource != nil {
 					if m.Resource.Root != "" && m.Resource.Root != filepath.Join(args.Root, node) {
 						t.Fatal("unexpected source scope")
