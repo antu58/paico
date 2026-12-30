@@ -1376,9 +1376,14 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         signal,redirect:"error",cache:"no-store",referrerPolicy:"no-referrer",
         ...(range&&{headers:{Range:"bytes="+range.start+"-"+range.end}}),
       });
-      if(!response.ok || range && (response.status!==206 || response.headers.get("Content-Range")!==
-        "bytes "+range.start+"-"+range.end+"/"+range.size || Number(response.headers.get("Content-Length"))!==range.end-range.start+1)){
-        await response.body?.cancel();
+      if(response.status===409 || response.status===503){
+        const code=(await response.json().catch(()=>null))?.code;
+        if(code==="NODE_OFFLINE" || code==="SOURCE_OFFLINE")throw Error("NODE_OFFLINE");
+      }
+      if(response.status!==(range?206:200) || range && (response.headers.get("Accept-Ranges")!=="bytes" ||
+        response.headers.get("Content-Range")!=="bytes "+range.start+"-"+range.end+"/"+range.size ||
+        Number(response.headers.get("Content-Length"))!==range.end-range.start+1)){
+        if(!response.bodyUsed)await response.body?.cancel();
         if(response.status===401 || response.status===403)throw Error("ACCESS_REVOKED");
         if(response.status===404 || response.status===410)throw Error("NOT_FOUND");
         throw Error(copy("无法读取附件","Could not read the attachment."));

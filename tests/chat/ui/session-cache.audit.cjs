@@ -41,8 +41,8 @@ async function check(platform,width,theme,chrome) {
   topic.last_message_preview="请检查流程。";
   const pixel=readFileSync(resolve(__dirname,"../../../packages/flat-avatars/png-256/01-cloudlet.png"));
   const picture=(id,position)=>message(id,"assistant","![沿河散步](/api/v1/attachments/"+id+"/content)",{position});
-  main.messages.push(picture("before",7));
-  let calls=0,before=0,after=0;
+  if(!app)main.messages.push(picture("before",7));
+  let calls=0,before=0,after=0,offline=false;
   let model=structuredClone(workspace);
   const server = createServer(async (req, res) => {
     const {pathname:path, searchParams} = new URL(req.url, "http://localhost");
@@ -53,6 +53,7 @@ async function check(platform,width,theme,chrome) {
     if (path === "/api/me" || path==="/identity-api/api/me")return send({id:user,subject:user,user_id:user,name:"林舟",email:"tester@example.test",email_verified:true});
     if(path==="/api/v1/attachments/before/content"||path==="/api/v1/attachments/after/content"){
       path.includes("/before/")?before++:after++;
+      if(offline)return send({code:"NODE_OFFLINE"},409);
       return res.writeHead(200,{"Content-Type":"image/png","Cache-Control":"no-store"}).end(pixel);
     }
     if (path === "/notifications/stream") {
@@ -176,10 +177,11 @@ async function check(platform,width,theme,chrome) {
     await mainRow.waitFor();
     if(app){
       await Promise.race([ready,new Promise((_,reject)=>setTimeout(()=>reject(Error("local runner unavailable")),16000).unref())]);
-      // Registration may land after the renderer received its first snapshot.
+      // The first desktop snapshot may still contain the bootstrap host ID.
+      // Make the image available once the runner's actual grant has arrived.
+      main.messages.push(picture("before",7));
       await page.reload();
       await mainRow.waitFor();
-      await loc(".host-onboarding").waitFor({state:"hidden"});
     }
     if(!mobile)await mainRow.hover();
     assert.equal(await mainRow.locator("button").count(),1);
@@ -197,7 +199,14 @@ async function check(platform,width,theme,chrome) {
     await checkCards(4);
     await loc(".chat-scroll .attachment-image img").waitFor();
     assert.equal(before,1);
+    const stores=()=>page.evaluate(async()=>(await indexedDB.databases()).filter(db=>db.name?.startsWith("paico.media.")).length);
+    assert.equal(await stores(),app?1:0);
     if(app){
+      await page.reload();
+      await loc(".host-onboarding").waitFor({state:"hidden"});
+      await mainRow.locator(".sidebar-pai-main").click();
+      await loc(".chat-scroll .attachment-image img").first().waitFor();
+      assert.equal(before,1,"desktop reopening must use its authorized copy");
       await button(page,"设备").first().click();
       await loc(".device-local").first().click();
       await loc(".node-detail-scroll .storage-entry").filter({hasText:"KB"}).waitFor();
@@ -214,7 +223,11 @@ async function check(platform,width,theme,chrome) {
       const confirm=loc("dialog.storage-confirm[open]");
       await confirm.waitFor();
       await shot("files");
+      await page.keyboard.press("Escape");
+      await confirm.waitFor({state:"hidden"});
       assert.equal(removed,false);
+      await button(storage,"清理本机文件缓存").click();
+      await confirm.waitFor();
       await button(confirm,"清理 32 KB").click();
       await storage.getByText("暂无缓存",{exact:true}).waitFor();
       assert.equal(removed,true);
@@ -241,9 +254,18 @@ async function check(platform,width,theme,chrome) {
       await loc(".chat-scroll .attachment-image img").first().waitFor();
       assert.equal(before,1);assert.equal(after,1);
       await shot("placeholder");
+      offline=true;
+      await loc(".chat-scroll .reload-picture").first().click();
+      await loc(".chat-scroll .reload-picture").filter({hasText:"来源电脑离线，稍后再试"}).waitFor();
+      assert.equal(before,2);
+      await shot("offline");
+      offline=false;
+      await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+      await loc(".chat-scroll .reload-picture").filter({hasText:"重试"}).waitFor();
+      assert.equal(before,2);
       await loc(".chat-scroll .reload-picture").first().click();
       await loc(".chat-scroll .attachment-image img").nth(1).waitFor();
-      assert.equal(before,2);
+      assert.equal(before,3);
       await loc(".chat-scroll .attachment-image img").nth(1).click();
       const preview=loc(".attachment-preview-modal");
       await button(preview,"更多").click();
@@ -280,6 +302,10 @@ async function check(platform,width,theme,chrome) {
     assert.equal(await dialog.locator("button:focus").innerText(),"取消");
     assert.equal(calls,0);
     await shot("confirm");
+    await button(dialog,"取消").click();
+    await dialog.waitFor({state:"hidden"});
+    assert.equal(calls,0);
+    await view.locator(".storage-danger").click();
     await button(dialog,"清空记录").click();
     await dialog.waitFor({state:"hidden"});
     assert.equal(calls,1);
