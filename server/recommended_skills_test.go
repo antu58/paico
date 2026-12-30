@@ -27,6 +27,27 @@ var expectedRecommendedSeeds = [...]struct {
 	{"video-shotcraft", "design", "产品宣传视频制作（Video Shotcraft）", "Video Shotcraft", "Video Marketing Design"},
 }
 
+func TestRecommendedSkillRoots(t *testing.T) {
+	t.Setenv("SKIFF_SKILLS_DIR", "")
+	repo := t.TempDir()
+	server := filepath.Join(repo, "server")
+	root := filepath.Join(server, "assets", "skills")
+	seed := filepath.Join(root, "recommended-seeds", "fixture")
+	must(os.MkdirAll(seed, 0700))
+	must(os.WriteFile(filepath.Join(seed, "SKILL.md"), []byte("fixture"), 0600))
+	check := func(cwd string) {
+		t.Helper()
+		t.Chdir(cwd)
+		if body, _ := loadRecommendedSeed("fixture"); body != "fixture" {
+			t.Fatal("unexpected packaged skill")
+		}
+	}
+	check(repo)
+	check(server)
+	t.Setenv("SKIFF_SKILLS_DIR", root)
+	check(t.TempDir())
+}
+
 func TestRecommendedEngineeringPackages(t *testing.T) {
 	private := regexp.MustCompile(`(?i)/Users/|/home/|/tmp/|/var/folders/|[a-z]:\\Users\\|-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[a-z0-9]{30,}|sk-[a-z0-9_-]{30,}`)
 	for _, seed := range expectedRecommendedSeeds {

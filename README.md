@@ -79,9 +79,9 @@ apps/
   mobile/ios/     SwiftUI app for iPhone and iPad (PaiCo.xcodeproj)
   mobile/android/ Kotlin and Jetpack Compose app (com.paico.mobile)
 server/           Go API, scheduler, and SSE notification service
+  assets/skills/  Built-in skills and recommended skill seeds
 node-runner/      Pai host, Worker execution and file transfer
 runtime/          Node 24 chat adapter and actions contract
-skills/           Built-in skills and recommended skill seeds
 packages/         Shared protocols, libraries, and visual assets
 platform/         Five bundled Go modules
   Identity/       Sign-in and account management
@@ -115,10 +115,10 @@ flowchart LR
 
 Read [DESIGN.md](./DESIGN.md) and reuse the platform Design Tokens when developing or reviewing UI and UX.
 
-- [Product & architecture knowledge base (OKF)](./docs/okf/index.md) · [System architecture](./docs/okf/decisions/架构选型与一期边界.md) · [Design system](./DESIGN.md) · [PaiCo design skill](./skills/recommended-seeds/paico-design/SKILL.md)
+- [Product & architecture knowledge base (OKF)](./docs/okf/index.md) · [System architecture](./docs/okf/decisions/架构选型与一期边界.md) · [Design system](./DESIGN.md) · [PaiCo design skill](./server/assets/skills/recommended-seeds/paico-design/SKILL.md)
 - [Local Docker](./deploy/local/README.md) · [HTTPS deployment](./deploy/dev/README.md)
 - Client guides: [Web](./apps/web/README.md) · [Desktop](./apps/desktop/README.md) · [Mobile](./apps/mobile/README.md) · [iOS / iPadOS](./apps/mobile/ios/README.md) · [Android](./apps/mobile/android/README.md)
 
 ## License
 
-PaiCo is open source under the [MIT License](./LICENSE). Third-party components retain their respective licenses; the bundled recommended skill [Video Shotcraft](./skills/recommended-seeds/video-shotcraft/SKILL.md) is licensed under [Apache-2.0](./skills/recommended-seeds/video-shotcraft/references/LICENSE-APACHE-2.0.txt).
+PaiCo is open source under the [MIT License](./LICENSE). Third-party components retain their respective licenses; the bundled recommended skill [Video Shotcraft](./server/assets/skills/recommended-seeds/video-shotcraft/SKILL.md) is licensed under [Apache-2.0](./server/assets/skills/recommended-seeds/video-shotcraft/references/LICENSE-APACHE-2.0.txt).

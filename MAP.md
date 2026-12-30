@@ -18,7 +18,7 @@
 | 上下文与记忆 | [分片交付](server/context_delivery.go) 由 Core 对账；[宿主记忆](packages/host/memory.go) 保存在派派自己的目录，客户端只读更新时间 | [记忆](tests/memory/index.md) |
 | 多派协作、确认与取消 | Core 管原任务、回执和卡片；设备管实际进程，二者按[执行边界](arch/reviews/worker-runtime.md)对账 | [任务](tests/tasks/index.md) · [跨端场景](tests/scenarios/index.md) |
 | 设备与托管宿主 | [共享协议](packages/protocol/) 定义能力；宿主上报模型目录和运行状态。开源端只提供受信接入契约 | [设备](tests/devices/index.md) |
-| 技能与 MCP | [推荐种子](skills/recommended-seeds/) → [平台目录](server/platform_skills.go) → 个人版本 → 派派挂载。节点缓存只读；安装与挂载分开 | [扩展](tests/extensions/index.md) |
+| 技能与 MCP | [推荐种子](server/assets/skills/recommended-seeds/) → [平台目录](server/platform_skills.go) → 个人版本 → 派派挂载。节点缓存只读；安装与挂载分开 | [扩展](tests/extensions/index.md) |
 | IM、Webhook 和密钥 | [入口](server/ingress.go) 核验来源与准入；[密钥](server/secrets/) 按授权引用，外发另验权限 | [外部入口](tests/ingress/index.md) |
 | 发布与外部服务 | [部署](deploy/) 装配数据库、Redis、事件、文件、推送和网关；[平台快照](platform/) 由[同步脚本](scripts/sync-platform-base.py)核对路径、模式与内容 | [运维](tests/operations/index.md) · [止损](OPS.md) |
 

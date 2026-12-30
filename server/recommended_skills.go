@@ -25,11 +25,20 @@ var retiredEngineeringSeeds = map[string][]string{
 	retiredOpsSeedSlug: {"8c8a6388739603ddf6e45fb68f781a6c60ea43edb152ffca97b7957341d9575c", "a0e4844df16f6dcd9bdb0fae63c5e41b5f2d14bc583515167d61ba9481625240", "7fc7b13bf05548d5882e6d121bb76038307f850f6f8a6b54b6a505a8c8abbcfd"},
 }
 
-func loadRecommendedSeed(slug string) (string, map[string][]byte) {
-	dir := filepath.Join(env("SKIFF_SKILLS_DIR", "skills"), "recommended-seeds", slug)
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		dir = filepath.Join("..", dir)
+func packagedSkillsDir() string {
+	if dir := os.Getenv("SKIFF_SKILLS_DIR"); dir != "" {
+		return dir
 	}
+	// Local runs start in the repository root or in server/.
+	const dir = "server/assets/skills"
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		return "assets/skills"
+	}
+	return dir
+}
+
+func loadRecommendedSeed(slug string) (string, map[string][]byte) {
+	dir := filepath.Join(packagedSkillsDir(), "recommended-seeds", slug)
 	body, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	must(err)
 	files := map[string][]byte{}
@@ -206,7 +215,7 @@ func (a *app) initBuiltin(ctx context.Context, t *sql.Tx, user string) {
 // Preferences can publish a packaged translation but never change assignments,
 // restore removed skills or modify a user's personal copies.
 func (a *app) syncBuiltinTemplates(ctx context.Context, t *sql.Tx, user, lang string, languageOnly bool) {
-	root := env("SKIFF_SKILLS_DIR", "skills")
+	root := packagedSkillsDir()
 	for _, spec := range builtinSkills {
 		key := digest(user + ":" + spec.name)[:32]
 		if languageOnly && !exists(ctx, t, "SELECT 1 FROM skills WHERE user_id=$1 AND id=$2 AND builtin AND deleted_at IS NULL", user, key) {
@@ -214,9 +223,6 @@ func (a *app) syncBuiltinTemplates(ctx context.Context, t *sql.Tx, user, lang st
 		}
 		path := filepath.Join(root, spec.name, localized(lang, "SKILL.md", "SKILL.en.md"))
 		body, err := os.ReadFile(path)
-		if os.IsNotExist(err) {
-			body, err = os.ReadFile(filepath.Join("..", path))
-		}
 		must(err)
 		if languageOnly || exists(ctx, t, "SELECT 1 FROM skills WHERE user_id=$1 AND id=$2", user, key) {
 			var version int
