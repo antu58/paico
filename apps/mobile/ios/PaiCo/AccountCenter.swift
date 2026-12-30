@@ -417,6 +417,10 @@ private struct AccountCenterForm: View {
                     HStack { Spacer(); ProgressView().tint(SkiffTheme.muted); Spacer() }.padding(.vertical, 40)
                 }
 
+                if !state.deviceWorkspace.nodes.contains(where: { $0.id == state.localNodeID && !$0.isCloud && !$0.isBrowser }) {
+                    StorageEntry()
+                }
+
                 if let invites = model.invites {
                     PersonalInviteCard(model: model, page: invites)
                 }

@@ -35,6 +35,7 @@ data class MessageResource(
     val items: List<ResourceItem>, val operation: String, val target_node_id: String,
     val target_name: String, val status: String, val schema: Int = 1
 ) {
+    val retired get() = items.count { it.status == "cleared" } + if (status == "cleared") 1 else 0
     val path get() = "/api/v1/message-resources/" + enc(id)
     fun path(item: ResourceItem): String {
         require(status != "cleared" && item.status != "cleared" && item in items)
@@ -91,7 +92,8 @@ data class MessageResource(
                 val size = it.number("size_bytes")
                 require(!it.has(if (artifact) "id" else "version") && it.getAsJsonPrimitive("mime_type").isString)
                 val mime = it.string("mime_type")
-                if (artifact) ResourceItem(name, size, mime, version = it.number("version").also { v -> require(v > 0) },
+                if (artifact) ResourceItem(name, size, mime, node_id = it.string("node_id"), status = it.string("status"),
+                    version = it.number("version").also { v -> require(v > 0) },
                     canvas = it.obj("canvas")?.takeIf { marker -> canvasMode(marker) != null })
                 else {
                     val node = it.string("node_id")
@@ -125,6 +127,7 @@ internal val Message.results: Map<String, ChatResult>
         if (role != "assistant" || status != "sent" || interrupted || id.isBlank()) return emptyMap()
         return buildMap {
             for (card in resourceLinks) {
+                if (card.status == "cleared") continue
                 val items = if (card.kind == "artifact") card.items.takeLast(1) else card.items
                 for (item in items) if (item.status != "cleared") put(card.path(item), ChatResult(card, item, id))
             }
@@ -133,12 +136,14 @@ internal val Message.results: Map<String, ChatResult>
 
 internal fun Message.mergeResource(previous: Message?): Message {
     if (role != "assistant" || previous?.role != "assistant" || previous.id != id) return this
-    return if ((resource?.rev ?: 0) > (previous.resource?.rev ?: 0)) copy(text = text.ifEmpty { previous.text })
+    val prior = previous.resource
+    return if (resource != null && (prior == null || resource.rev > prior.rev ||
+            resource.rev == prior.rev && resource.retired > prior.retired)) copy(text = text.ifEmpty { previous.text })
         else copy(text = previous.text.ifEmpty { text }, resource = previous.resource)
 }
 
 internal fun Conversation.mergeResources(previous: Conversation?): Conversation {
-    if (previous == null || previous === this || previous.id != id || messages === previous.messages) return this
+    if (previous == null || previous === this || !sameHistory(previous) || messages === previous.messages) return this
     if (previous.messages.none { it.resource != null } && messages.none { it.resource != null }) return this
     val known = previous.messages.associateBy { it.id }
     return copy(messages = messages.map {
@@ -169,11 +174,14 @@ internal fun copyResource(input: InputStream, output: OutputStream, size: Long) 
 
 internal data class ResourcePreview(val text: String = "", val bitmap: Bitmap? = null)
 
-internal suspend fun ResourceClient.preview(card: MessageResource, item: ResourceItem): ResourcePreview {
+internal suspend fun ResourceClient.preview(card: MessageResource, item: ResourceItem, media: MediaStore? = null, session: String = ""): ResourcePreview {
     if (item.size_bytes > 1024 * 1024) throw ApiFailure(413, json("code" to "TOO_LARGE"))
-    val output = java.io.ByteArrayOutputStream()
-    read(card, item) { copyResource(it, output, item.size_bytes) }
-    val bytes = output.toByteArray()
+    suspend fun content(): ByteArray {
+        val output = java.io.ByteArrayOutputStream()
+        read(card, item) { copyResource(it, output, item.size_bytes) }
+        return output.toByteArray()
+    }
+    val bytes = if (item.isHTML && media != null) media.load(MediaRef(session, card, item), true, ::content) else content()
     val png = bytes.size >= 8 && bytes.copyOf(8).contentEquals(byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10))
     val jpeg = bytes.size >= 3 && bytes[0] == (-1).toByte() && bytes[1] == (-40).toByte() && bytes[2] == (-1).toByte()
     if (png || jpeg) {

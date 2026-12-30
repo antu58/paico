@@ -299,7 +299,7 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     const newer=row.revision!==undefined ? row.revision>(topic.revision??0) : Date.parse(row.updated_at)>Date.parse(topic.updated_at);
     const updated=newer && row.revision!==undefined && row.closed_at!==undefined;
     const topic_status=updated && !topic.is_main ? (row.closed_at?"archived":"active") : topic.topic_status;
-    const opening=!newer && row.history_pending && !row.messages.length && topic.messages.length
+    const opening=!newer && row.history_cleared_through===topic.history_cleared_through && row.history_pending && !row.messages.length && topic.messages.length
       ? {messages:topic.messages,next_before_cursor:topic.next_before_cursor,history_pending:false,
         runtime_activity:topic.runtime_activity??row.runtime_activity} : undefined;
     sessions.set(id,{...row,...opening,is_main:topic.is_main,topic_status,closed_at:updated?row.closed_at:topic.closed_at,

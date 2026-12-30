@@ -740,6 +740,7 @@ fun NodeScreen(model: AppModel, wide: Boolean) {
                                             }
                                         }
                                     }
+                                    if (ops?.localNode == n.node_id) StorageEntry(model)
                                 }
                                 NodeDetailSection.Storage -> if (client == null || host?.owned == true) {
                                     DeviceDisks(n, model.display.english(), displayed && host?.online != false)

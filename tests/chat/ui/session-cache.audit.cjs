@@ -4,7 +4,7 @@ const {selectCases} = require("../../shared/browser.cjs");
 const {once} = require("node:events");
 const {createServer} = require("node:http");
 const {join, resolve, sep} = require("node:path");
-const {realpathSync} = require("node:fs");
+const {realpathSync, readFileSync} = require("node:fs");
 const {chromium, _electron} = require("playwright");
 const desktop = resolve(__dirname, "../../../apps/desktop");
 const {createPageServer} = require(join(desktop, "dist/page-server"));
@@ -18,12 +18,12 @@ assert.equal(process.argv.length, 2);
 async function check(platform,width,theme,chrome) {
   const app=platform==="electron", mobile=width<768, lang="zh", height=mobile?844:886;
   const name=[platform,width,theme].join("-");
-  const bot=workspace.bots[0].id, user="fixture", now=new Date().toISOString();
+  const bot=workspace.bots[0].id, user="a".repeat(32), now=new Date().toISOString();
   const row=(id,title,status="active")=>({id,user_id:user,bot_id:bot,title,is_main:!status,topic_status:status,
-    updated_at:now,last_message_at:now,status:"idle",unread_count:0,messages:[]});
+    revision:7,created_at:now,updated_at:now,last_message_at:now,status:"idle",unread_count:0,messages:[]});
 
   const main=row(workspace.onboarding.first_session_id,"主会话",null);
-  const topic=row("draft","春季发布会");
+  const topic=row("d".repeat(32),"春季发布会");
   const rows=[main,topic], clients=new Set(), unexpected=[];
   const message=(id,role,content,fields)=>({id,session_id:main.id,role,content,status:"sent",created_at:now,...fields});
   const file=(id,filename,type)=>({id,filename,kind:type.startsWith("image/")?"image":"file",mime_type:type,size_bytes:284919,cleared:true});
@@ -39,13 +39,22 @@ async function check(platform,width,theme,chrome) {
   ];
   topic.messages=[{...message("note","user","请检查流程。",{}),session_id:topic.id}];
   topic.last_message_preview="请检查流程。";
-  let calls=0;
+  const pixel=readFileSync(resolve(__dirname,"../../../packages/flat-avatars/png-256/01-cloudlet.png"));
+  const picture=(id,position)=>message(id,"assistant","![沿河散步](/api/v1/attachments/"+id+"/content)",{position});
+  main.messages.push(picture("before",7));
+  let calls=0,before=0,after=0;
+  let model=structuredClone(workspace);
   const server = createServer(async (req, res) => {
     const {pathname:path, searchParams} = new URL(req.url, "http://localhost");
     const send = (data, status = 200) => res.writeHead(status, {"Content-Type":"application/json", "Cache-Control":"no-store"}).end(JSON.stringify(data));
     if (path === "/oauth2/browser-session") return send({protocol_version:1, active:true});
+    if (path==="/identity-api/oauth2/token" || path==="/oauth2/token")return send({access_token:"synthetic",refresh_token:"rotated",expires_in:900});
     if (req.headers.authorization !== "Bearer synthetic") return send({}, 401);
-    if (path === "/api/me") return send({subject:"fixture", user_id:"fixture"});
+    if (path === "/api/me" || path==="/identity-api/api/me")return send({id:user,subject:user,user_id:user,name:"林舟",email:"tester@example.test",email_verified:true});
+    if(path==="/api/v1/attachments/before/content"||path==="/api/v1/attachments/after/content"){
+      path.includes("/before/")?before++:after++;
+      return res.writeHead(200,{"Content-Type":"image/png","Cache-Control":"no-store"}).end(pixel);
+    }
     if (path === "/notifications/stream") {
       clients.add(res);
       res.on("close", () => clients.delete(res));
@@ -53,27 +62,65 @@ async function check(platform,width,theme,chrome) {
       res.write('event: ready\ndata: {"protocol_version":1,"requires_snapshot":true}\n\n');
       return;
     }
+    if(app && path==="/api/v1/nodes/register-device"){
+      let raw="";for await(const chunk of req)raw+=chunk;
+      model=JSON.parse(JSON.stringify(workspace).replaceAll("desk-1",JSON.parse(raw).node_id));
+      return send({});
+    }
     if (path === "/api/v1/workspace/streams") return send({streams:[]});
 
     if(/^\/api\/v1\/(pc\/)?workspace(\/delta)?$/.test(path))
-      return send({...workspace,sessions:rows,tasks:[],skills:[],schedules:[],workers:[],connectors:[],notifications:[]});
-    if(path==="/api/v1/bots/"+bot+"/topics")return send({main_session:main,items:[topic],has_more:false});
+      return send({...model,show_onboarding_guide:false,sessions:rows,tasks:[],skills:[],schedules:[],workers:[],connectors:[],notifications:[]});
+    if(path==="/api/v1/bots/"+bot+"/topics")return send({main_session:main,items:searchParams.get("status")==="archived"?[]:[topic],has_more:false});
     const current=rows.find(s=>path.startsWith("/api/v1/sessions/"+s.id+"/"));
     if(current && path.endsWith("/read"))return send({});
     if(current && path.endsWith("/messages"))return send({items:current.messages,has_more:false});
-    if(current && path.endsWith("/cache")){
-      if(req.method==="GET")return send({size_bytes:2621440,estimated:current===topic,version:"v1"});
+    if(current && path.endsWith("/history")){
+      if(req.method==="GET")return send({version:"v1"});
       if(req.method==="DELETE" && searchParams.get("version")==="v1" && current===main){
         calls++;
-        main.messages.at(-1).attachments[0].cleared=true;
+        main.messages=[];
+        main.history_cleared_through=++main.revision;
         main.updated_at=new Date().toISOString();
-        return send({pending:false});
+        return send({pending:false,history_cleared_through:main.revision});
       }
       unexpected.push(path);
     }
     if(path.includes("/attachments/") || path.includes("/message-resources/") || req.method==="DELETE")unexpected.push(path);
     send([]);
   });
+  // Disposable gateway. The actual renderer, preload, authenticated desktop
+  // pipe and runner own every file operation, including publication and size.
+  let ws,ready,removed=false;
+  if(app){
+    const {WebSocketServer}=require(join(desktop,"node_modules/ws"));
+    ws=new WebSocketServer({server,path:"/ws/node"});
+    ready=new Promise(resolve=>ws.on("connection",socket=>{
+      const generation="1".repeat(32),identity="2".repeat(32),version="3".repeat(64);
+      const send=m=>socket.send(JSON.stringify({connection_id:generation,...m}));
+      const rpc=(op,request_id,data)=>send({type:"resource_request",request_id,user_id:user,
+        node_id:model.nodes[0].node_id,bot_id:bot,session_id:main.id,resource:{op,identity,
+          artifact:"artifact-"+"4".repeat(32)+".html"},data});
+      const init="5".repeat(32);
+      socket.on("message",bytes=>{
+        const m=JSON.parse(bytes);
+        if(m.type==="register"){
+          model=JSON.parse(JSON.stringify(workspace).replaceAll("desk-1",m.node_id));
+          send({type:"registered",node_id:m.node_id,user_id:user});
+          rpc("put_artifact",init,Buffer.from("<p>draft</p>".padEnd(32768)).toString("base64"));
+        }else if(m.type==="session_files"){
+          if(m.session_id!==main.id)return send({type:"session_files_result",request_id:m.request_id,payload:{size_bytes:0}});
+          if(m.payload && m.payload!==version)unexpected.push("unconfirmed files");
+          rpc(m.payload?"clear_session_cache":"session_cache_size",m.request_id);
+        }else if(m.type==="resource_result"){
+          if(m.error)unexpected.push(m.error);
+          if(m.request_id===init)return resolve();
+          if(m.resource?.op==="clear_session_cache")removed=true;
+          send({type:"session_files_result",request_id:m.request_id,payload:{size_bytes:m.resource?.size_bytes??0,version}});
+        }
+      });
+    }));
+  }
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const url = "http://127.0.0.1:" + server.address().port;
@@ -81,9 +128,11 @@ async function check(platform,width,theme,chrome) {
   let browser, page, relay;
   try {
     if (app) {
+      const runner=join(profile.userData,"node-runner");
+      require("node:child_process").execFileSync("go",["build","-o",runner,"./node-runner"],{cwd:resolve(__dirname,"../../..")});
       browser = await _electron.launch({executablePath:require(join(desktop,"node_modules/electron")),
         args:[desktop, "--user-data-dir="+profile.userData, "--use-mock-keychain"],
-        env:{...process.env, SKIFF_WEB_URL:"", SKIFF_GATEWAY_URL:url, SKIFF_RUNNER_BINARY:join(profile.userData,"no-runner")}});
+        env:{...process.env, SKIFF_WEB_URL:"", SKIFF_GATEWAY_URL:url, HOME:profile.userData, SKIFF_RUNNER_BINARY:runner}});
       await assertDesktopUserData(browser, profile.userData);
       page = await browser.firstWindow();
       await browser.evaluate(({BrowserWindow}, [w,h]) => BrowserWindow.getAllWindows()[0].setContentSize(w,h), [width,height]);
@@ -102,7 +151,7 @@ async function check(platform,width,theme,chrome) {
       localStorage.setItem("skiff.language",lang);
     },{theme,lang});
     await page.evaluate(async ({app}) => {
-      const login = {token:"synthetic", loginId:"fixture", email:"tester@example.test", expiresAt:Date.now()+900000};
+      const login = {token:"synthetic", refreshToken:"fixture", loginId:"fixture", email:"tester@example.test", expiresAt:Date.now()+900000};
       if (app) {
         const {baseUrl,clientId} = await window.skiffDesktop.serverSettings();
         await window.skiffDesktop.storeAuthSession({...login,gateway:baseUrl,clientId});
@@ -125,6 +174,13 @@ async function check(platform,width,theme,chrome) {
     };
     const mainRow=loc(".sidebar-member-row").first();
     await mainRow.waitFor();
+    if(app){
+      await Promise.race([ready,new Promise((_,reject)=>setTimeout(()=>reject(Error("local runner unavailable")),16000).unref())]);
+      // Registration may land after the renderer received its first snapshot.
+      await page.reload();
+      await mainRow.waitFor();
+      await loc(".host-onboarding").waitFor({state:"hidden"});
+    }
     if(!mobile)await mainRow.hover();
     assert.equal(await mainRow.locator("button").count(),1);
     if(mobile)await shot("list");
@@ -136,9 +192,70 @@ async function check(platform,width,theme,chrome) {
       assert.equal(await files.locator("img,button,a,iframe").count(),0);
       assert.equal(await files.getByText("文件已清理",{exact:true}).count(),count);
       assert.equal(await files.locator(".resource-name").filter({hasText:original}).count(),1);
-      assert.equal(await loc(".chat-scroll .attachment-image, .chat-scroll iframe").count(),0);
+      assert.equal(await loc(".chat-scroll iframe").count(),0);
     };
     await checkCards(4);
+    await loc(".chat-scroll .attachment-image img").waitFor();
+    assert.equal(before,1);
+    if(app){
+      await button(page,"设备").first().click();
+      await loc(".device-local").first().click();
+      await loc(".node-detail-scroll .storage-entry").filter({hasText:"KB"}).waitFor();
+      await shot("device");
+      await loc(".node-detail-scroll .storage-entry").click();
+      const storage=loc(".storage-view");
+      await storage.getByText("本机文件 32 KB",{exact:true}).first().waitFor();
+      await shot("storage");
+      await button(storage,"清理临时缓存").click();
+      await storage.getByText("暂无缓存",{exact:true}).waitFor();
+      await storage.locator(".storage-row").first().click();
+      await storage.locator(".storage-topic").first().click();
+      await button(storage,"清理本机文件缓存").click();
+      const confirm=loc("dialog.storage-confirm[open]");
+      await confirm.waitFor();
+      await shot("files");
+      assert.equal(removed,false);
+      await button(confirm,"清理 32 KB").click();
+      await storage.getByText("暂无缓存",{exact:true}).waitFor();
+      assert.equal(removed,true);
+      assert.equal(calls,0);
+      await button(page,"对话").first().click();
+      await checkCards(4);
+      await loc(".reload-picture").waitFor();
+      assert.equal(before,1);
+    }else{
+      if(mobile)await button(page,"打开 对话列表").click();
+      await button(page,"我的").first().click();
+      await button(page,mobile?"账号中心":"账号").click();
+      await loc(".account-center-modal .storage-entry").click();
+      const storage=loc(".account-center-modal .storage-view");
+      await storage.getByText("当前浏览器临时缓存",{exact:true}).waitFor();
+      await shot("storage");
+      await button(storage,"清理临时缓存").click();
+      await storage.getByText("暂无缓存",{exact:true}).waitFor();
+      await button(loc(".account-center-modal"),"关闭").click();
+      main.revision=8;main.messages.push(picture("after",8));
+      await page.reload();
+      if(mobile)await mainRow.locator(".sidebar-pai-main").click();
+      await loc(".chat-scroll .reload-picture").first().waitFor();
+      await loc(".chat-scroll .attachment-image img").first().waitFor();
+      assert.equal(before,1);assert.equal(after,1);
+      await shot("placeholder");
+      await loc(".chat-scroll .reload-picture").first().click();
+      await loc(".chat-scroll .attachment-image img").nth(1).waitFor();
+      assert.equal(before,2);
+      await loc(".chat-scroll .attachment-image img").nth(1).click();
+      const preview=loc(".attachment-preview-modal");
+      await button(preview,"更多").click();
+      await button(page,"下载").waitFor();
+      await shot("download");
+      const [file]=await Promise.all([page.waitForEvent("download"),button(page,"下载").click()]);
+      assert.equal(await file.failure(),null);
+      assert.equal(readFileSync(await file.path()).length,pixel.length);
+      await file.delete();
+      await page.keyboard.press("Escape");
+      if(await preview.isVisible())await button(preview,"返回对话").click();
+    }
     const details=loc(mobile?".phone-pai":".bot-panel:visible");
     const openDetails=async()=>{
       if(!await details.isVisible())await button(page,mobile?"展开 派派详情":"展开派派详情").click();
@@ -147,45 +264,49 @@ async function check(platform,width,theme,chrome) {
     await button(details,"派派更多操作").click();
     const menu=loc(".agent-menu");
     await menu.waitFor();
-    assert.deepEqual((await menu.locator("button").allTextContents()).map(s=>s.trim()),["修改名称","更换头像","编辑简介","清理会话缓存","删除"]);
+    assert.deepEqual((await menu.locator("button").allTextContents()).map(s=>s.trim()),["修改名称","更换头像","编辑简介","管理聊天记录与文件","删除"]);
     await shot("menu");
-    await button(menu,"清理会话缓存").click();
-    const dialog=loc("dialog.session-cache-dialog[open]");
-    await dialog.getByText("2.5 MB").waitFor();
-    assert.match(await dialog.innerText(),/仅清理「主会话」.*保留聊天记录和记忆/);
+    await button(menu,"管理聊天记录与文件").click();
+    const view=details.locator(".storage-view");
+    await view.locator(".storage-topic").first().waitFor();
+    assert.match(await view.locator(".storage-topic").first().innerText(),/主会话/);
+    await shot("topics");
+    await view.locator(".storage-topic").first().click();
+    await shot("detail");
+    await view.locator(".storage-danger").click();
+    const dialog=loc("dialog.storage-confirm[open]");
+    await dialog.waitFor();
+    assert.match(await dialog.innerText(),/所有设备.*长期记忆/);
+    assert.equal(await dialog.locator("button:focus").innerText(),"取消");
     assert.equal(calls,0);
     await shot("confirm");
-    await button(dialog,"确认清理").click();
+    await button(dialog,"清空记录").click();
     await dialog.waitFor({state:"hidden"});
     assert.equal(calls,1);
-    if(mobile)await button(details,"返回").click();
-    await loc(".chat-scroll .cleared-file").nth(4).waitFor();
-    await checkCards(5);
-    await page.mouse.move(2,2);
-    await page.getByText("会话缓存已清理",{exact:true}).waitFor({state:"hidden"});
-    await loc(".chat-scroll").evaluate(el=>el.scrollTo({top:0,behavior:"instant"}));
-    await loc(".cleared-file").first().scrollIntoViewIfNeeded();
-    assert(await loc(".cleared-file").first().evaluate(el=>el.getBoundingClientRect().top>=el.closest(".chat-scroll").getBoundingClientRect().top-1));
+    await view.getByText("暂无聊天记录").waitFor();
+    assert.equal(await loc(".chat-scroll .attachment-image,.chat-scroll .cleared-file").count(),0);
     await shot("cleared");
-    await openDetails();
+    await view.locator(".storage-back").click();
+    await view.locator(".storage-back").click();
     await button(details,"话题").click();
     await details.locator(".topic-more").first().click();
-    await button(menu,"清理会话缓存").waitFor();
     await button(menu,"删除话题").click();
-    await dialog.getByText("2.5 MB").waitFor();
-    assert.match(await dialog.innerText(),/项目代码/);
-    assert.match(await dialog.innerText(),/上线后自动清理/);
+    await dialog.waitFor();
+    assert.match(await dialog.innerText(),/长期记忆/);
+    assert.match(await dialog.innerText(),/离线设备/);
     await shot("delete");
     await button(dialog,"取消").click();
     assert.deepEqual(unexpected,[]);
     console.log("PASS", name);
   } catch (error) {
+    if(unexpected.length)console.error("Unexpected operations",unexpected);
     await page?.screenshot({path:join(out,name+"-failed.png"), timeout:2000}).catch(()=>{});
     throw error;
   } finally {
     await browser?.close();
     relay?.close();
     if (profile) profile.cleanup();
+    if(ws){ws.clients.forEach(socket=>socket.terminate());ws.close();}
     server.closeAllConnections();
     server.close();
   }

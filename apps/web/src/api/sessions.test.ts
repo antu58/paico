@@ -7,7 +7,6 @@ import {
   sessionWorkers,
   sidebarSessionStatus,
   chatMessages,
-  needsDeleteConfirmation,
   sidebarSessions,
 } from "./sessions";
 const now = Date.parse("2026-12-05T16:00:00Z");
@@ -167,38 +166,6 @@ describe("Bot default selection", () => {
     expect(defaultSession([])).toBeUndefined();
   });
 });
-
-describe("delete confirmation", () => {
-  it("protects history summaries, active work and drafts", () => {
-    const empty = session("read", 1);
-    for (const signal of [{last_message_preview:"Earlier reply"}, {active_turn_id:"turn"}, {unread_count:1},
-      {replying:true}, {background_running:true}, {needs_you:true}, {collaboration_unread:true}]) {
-      expect(needsDeleteConfirmation({...empty, ...signal})).toBe(true);
-    }
-    expect(needsDeleteConfirmation(empty, true)).toBe(true);
-  });
-  it("deletes empty read idle directly", () =>
-    expect(needsDeleteConfirmation(session("read", 1))).toBe(false));
-  it("confirms unread or running, including both", () => {
-    expect(needsDeleteConfirmation(session("unread", 1, "idle", true))).toBe(
-      true,
-    );
-    expect(needsDeleteConfirmation(session("running", 1, "running"))).toBe(
-      true,
-    );
-    expect(needsDeleteConfirmation(session("both", 1, "running", true))).toBe(
-      true,
-    );
-    expect(
-      needsDeleteConfirmation(session("attention", 1, "idle", false, true)),
-    ).toBe(true);
-  });
-});
-
-it("requires deletion confirmation for drafts discovered on a different client",()=>{
- expect(needsDeleteConfirmation({...session("remote-draft",1),draft_attachments:[{id:"draft",filename:"notes",kind:"file",mime_type:"text/plain",size_bytes:12,content_url:"/api/v1/attachments/draft/content"}]})).toBe(true);
-});
-
 
 it("keeps dispatch cards, final summary and the later receipt chronological across refreshes", () => {
   const row = (message_id:string, time:string) => ({message_id, created_at:"2026-06-01T"+time+"Z", role:"assistant" as const, content:message_id});

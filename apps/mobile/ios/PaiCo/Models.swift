@@ -2055,6 +2055,7 @@ final class ChatHistory: Equatable {
 
 struct Conversation: Codable, Identifiable, Equatable {
     var revision: Int?
+    var history_cleared_through: Int?
     var turn_revision: Int?
     // A historical window never displaces the live tail or its pending cards.
     struct Window: Equatable {
@@ -2078,6 +2079,10 @@ struct Conversation: Codable, Identifiable, Equatable {
                 window = Window(history: ChatHistory(copy), before: page.before, after: page.after)
             }
         }
+    }
+    func sameHistory(as prior: Conversation) -> Bool {
+        id == prior.id && botID == prior.botID && history_cleared_through == prior.history_cleared_through &&
+            (created_at == nil || prior.created_at == nil || created_at == prior.created_at)
     }
     func older(than prior: Conversation) -> Bool {
         guard id == prior.id, bot_id == prior.bot_id, let saved = prior.revision else { return false }
@@ -2202,7 +2207,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         created_at = Self.now(); updated_at = created_at
     }
     enum CodingKeys: String, CodingKey {
-        case revision, turn_revision, is_main, topic_status, id, user_id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments, next_before_cursor, changed_message_ids, history_pending
+        case revision, history_cleared_through, turn_revision, is_main, topic_status, id, user_id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments, next_before_cursor, changed_message_ids, history_pending
         case chat_model, chat_thinking
         case chatEngine = "chat_engine"
     }
@@ -2211,6 +2216,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         id = try c.decode(String.self, forKey: .id)
         bot_id = try c.decode(String.self, forKey: .bot_id)
         revision = try c.decodeIfPresent(Int.self, forKey: .revision)
+        history_cleared_through = try c.decodeIfPresent(Int.self, forKey: .history_cleared_through)
         turn_revision = try c.decodeIfPresent(Int.self, forKey: .turn_revision)
         is_main = try? c.decodeIfPresent(Bool.self, forKey: .is_main)
         topic_status = try? c.decodeIfPresent(String.self, forKey: .topic_status)
@@ -2294,6 +2300,11 @@ struct Conversation: Codable, Identifiable, Equatable {
     }
     mutating func applyMessageChanges(to previous: Conversation?) {
         if let previous, older(than: previous) { self = previous; return }
+        if let previous, !sameHistory(as: previous) {
+            changed_message_ids = nil
+            window = nil
+            return
+        }
         guard let ids = changed_message_ids else { return }
         window = previous?.window
         changed_message_ids = nil

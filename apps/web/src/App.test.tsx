@@ -21,6 +21,7 @@ import type { Session, UserNotification, NotificationToast, Workspace, SkiffApi 
 import type { WorkspaceEvent } from "./api/notifications";
 import type { DesktopBridge, DesktopAuthState } from "./desktop";
 import { readFileSync } from "node:fs";
+import { Blob as NodeBlob } from "node:buffer";
 import { createHash, webcrypto } from "node:crypto";
 import { URL as NodeURL } from "node:url";
 import { createRemoteApi, RemoteRequestError } from "./api/remote";
@@ -1693,7 +1694,7 @@ describe("workspace title bar", () => {
     expect(document.querySelector('[aria-label="打开话题 Dev running"] [data-status="running"]')).toBeTruthy();
     await click(document.querySelector<HTMLButtonElement>('.all-session-row.selected .topic-more')!);
     await click(document.querySelector<HTMLButtonElement>(".agent-menu .danger")!);
-    const confirm=document.querySelector(".session-cache-dialog")!;
+    const confirm=document.querySelector(".storage-confirm")!;
     expect(confirm.textContent).toContain("Dev previous");
     expect(tab("Dev previous")).toBeDefined();
     await click(confirm.querySelector<HTMLButtonElement>("button.danger")!);
@@ -2000,7 +2001,7 @@ describe("session close and history", () => {
     await click(dialogButton("取消"));
     expect(history(title)).not.toBeNull();
     await remove(title);
-    await click(dialogButton("确认删除"));
+    await click(dialogButton("删除话题"));
     expect(storedSessions().some(s => s.title === title)).toBe(false);
   });
   it("lists every concurrent attention state in delete confirmations", async () => {
@@ -2663,7 +2664,7 @@ describe("strong member deletion confirmation", () => {
     await open("zh");
     const card = modal();
     expect(card.querySelector("h2")?.textContent).toBe("删除派派「开发派派」");
-    expect(card.textContent).toContain("此操作不可撤销。");
+    for (const text of ["销毁开发派派的长期记忆", "无法恢复", "离线设备下次上线时补清"]) expect(card.textContent).toContain(text);
     expect(card.textContent).toContain("我确认删除开发派派");
     expect(deleteButton().disabled).toBe(true);
     await typeText(input(), "我确认删除开发");
@@ -3249,8 +3250,8 @@ it("protects read history and local drafts and translates the entire delete dial
     const dialog = document.querySelector<HTMLDialogElement>("dialog.modal[open]")!;
     expect(dialog.textContent).toContain("Delete topic?");
     expect(dialog.textContent).toContain("Release notes");
-    expect(dialog.textContent).toContain("can’t be recovered");
-    expect(dialog.querySelector(".danger")?.textContent).toBe("Delete");
+    for (const text of ["permanently", "all devices", "Offline devices", "long-term memory stay"]) expect(dialog.textContent).toContain(text);
+    expect(dialog.querySelector(".danger")?.textContent).toBe("Delete topic");
     expect(dialog.querySelector(".secondary")?.textContent).toBe("Cancel");
     expect(dialog.querySelector('[aria-label="Close"]')).toBeTruthy();
     await click(dialog.querySelector<HTMLButtonElement>(".secondary")!);
@@ -3285,7 +3286,7 @@ it("keeps phone history actions separate from the row and confirms a nonempty de
   await click(action);
   expect(action.getAttribute("aria-expanded")).toBe("true");
   await click(document.querySelector<HTMLButtonElement>(".agent-menu .danger")!);
-  expect(document.querySelector("dialog.modal")?.textContent).toContain("确认删除话题");
+  expect(document.querySelector("dialog.modal")?.textContent).toContain("删除话题？");
   expect(select).not.toHaveBeenCalled();
   expect(mutate).not.toHaveBeenCalled();
 });
@@ -3301,6 +3302,8 @@ it("stops a history delete click at the trash button instead of bubbling to row 
   const remove = document.querySelector<HTMLButtonElement>(".agent-menu .danger")!;
   expect(remove.querySelector(".lucide-trash2")).not.toBeNull();
   await click(remove);
+  expect(mutate).not.toHaveBeenCalled();
+  await click(document.querySelector<HTMLButtonElement>(".storage-confirm .danger")!);
   expect(mutate).toHaveBeenCalledWith({type:"session.delete",session_id:"history"});
   expect(parentClick).not.toHaveBeenCalled();
   expect(select).not.toHaveBeenCalled();
@@ -4313,6 +4316,7 @@ it.each(["isolated","snapshot","denied","inactive"])("718 hosts %s in the real c
     expect(close).toHaveBeenCalledOnce();
     expect(host.textContent).toContain("style.html");
     expect(resources.bytes).not.toHaveBeenCalled();
+    vi.stubGlobal("Blob",NodeBlob);
     resources.bytes.mockResolvedValue(new TextEncoder().encode("<script>bad()</script>"));
     await click(document.querySelector<HTMLButtonElement>("button:has(.lucide-code-xml)")!);
     expect(document.querySelector("dialog pre")?.textContent).toContain("<script>");
@@ -4321,7 +4325,9 @@ it.each(["isolated","snapshot","denied","inactive"])("718 hosts %s in the real c
   }
   const dialog=button!.closest("dialog")!;
   expect(dialog.querySelector("select")).toBeTruthy();
-  expect(dialog.querySelector(".lucide-download")).toBeTruthy();
+  await click(dialog.querySelector<HTMLButtonElement>('[aria-label="更多"]')!);
+  expect(document.querySelector(".agent-menu .lucide-download")).toBeTruthy();
+  await click(dialog.querySelector<HTMLButtonElement>('[aria-label="更多"]')!);
   expect(dialog.querySelector(".lucide-code-xml")).toBeTruthy();
   expect(dialog.open).toBe(true);
   await click(button!);

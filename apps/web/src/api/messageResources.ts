@@ -12,7 +12,7 @@ export function previewKind(file: ResourceFile) {
   return kind;
 }
 export type MediaTimeline = {unit:string; initial:number; points:{minute:number; value:number; image?:string; label?:string}[]};
-export type ResourceVersion = Metadata & { version: number; canvas?: unknown; timeline?: MediaTimeline };
+export type ResourceVersion = Metadata & { version: number; status?:"cleared"; canvas?: unknown; timeline?: MediaTimeline };
 const itemStates = ["pending", "running", "completed", "failed", "canceled"] as const;
 export type TransferStatus = typeof itemStates[number] | "partial";
 export type TransferItem = ResourceFile & {
@@ -60,6 +60,12 @@ export function parseResourceCard(raw: unknown, messageId: string): ResourceCard
         (item.retryable === undefined || typeof item.retryable === "boolean"))) return card;
 }
 
+// Publishing sets rev to the version number. Retiring a version keeps that number.
+function retired(card?:ResourceCard){
+  if(card?.kind==="artifact")return card.versions.filter(v=>v.status).length+Number(!!card.status);
+  return card?.kind==="files"?card.items.filter(f=>f.status).length:0;
+}
+
 /** An action may resolve after a newer snapshot, account change or session removal. */
 export function applyResourceCard(state: Workspace | null, userId: string, sessionId: string, card: ResourceCard): Workspace | null {
   if (state?.account?.user_id !== userId) return state;
@@ -76,7 +82,9 @@ export function reconcileResources(previous: Session[], next: Session[]): Sessio
   if (previous === next || !next.length) return next;
   const sessions = new Map(previous.map(s => [s.session_id, s]));
   return next.map(session => {
-    const before = sessions.get(session.session_id)?.messages;
+    const old = sessions.get(session.session_id);
+    if(old && (old.created_at!==session.created_at || old.history_cleared_through!==session.history_cleared_through))return session;
+    const before = old?.messages;
     if (before === session.messages || !(before?.some(m => m.resource_card) || session.messages.some(m => m.resource_card))) return session;
     const known = new Map(before?.map(m => [m.message_id, m]));
     const rows = new Map<string, Message>();
@@ -84,7 +92,9 @@ export function reconcileResources(previous: Session[], next: Session[]): Sessio
       const id = message.message_id;
       const prior = rows.get(id) ?? known.get(id);
       if (message.role === "assistant" && prior?.role === "assistant" && (prior.resource_card || message.resource_card)) {
-        const newer = (message.resource_card?.rev ?? 0) > (prior.resource_card?.rev ?? 0);
+        const card = message.resource_card;
+        const newer = (card?.rev ?? 0) > (prior.resource_card?.rev ?? 0) ||
+          card?.rev === prior.resource_card?.rev && retired(card)>retired(prior.resource_card);
         rows.set(id, {...message,
           content: newer ? message.content || prior.content : prior.content || message.content,
           resource_card: newer ? message.resource_card : prior.resource_card});

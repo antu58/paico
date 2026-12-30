@@ -111,6 +111,7 @@ private fun AccountCenterContent(model: AppModel, wide: Boolean, request: Accoun
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (error.isNotBlank()) Text(error, color = linear.danger, style = MaterialTheme.typography.bodySmall)
+            if (model.workspace.nodes.none { it.node_id == model.nodeOperations?.localNode && it.isPhysical }) StorageEntry(model)
             if (profile == null) {
                 if (!busy) LinearSecondaryButton(onClick = { run { reload() } }) { Text(model.t("重试", "Retry")) }
             } else {

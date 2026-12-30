@@ -1,3 +1,4 @@
+import {mediaCache} from "./mediaCache";
 import { RemoteRequestError } from "./clientErrors";
 import { workspacePath } from "#workspace";
 import { canvasSpec } from "./canvasHost";
@@ -67,7 +68,7 @@ import {
 } from "./models";
 import { desktop, type RunnerState } from "../desktop";
 import {keepDecisions,knownSplit,validSplit,validTopicTitle,type TopicClient,type TopicStatus} from "./topics";
-import { matchesWorkspaceAction, recentSessions } from "./sessions";
+import { clearedHistory, matchesWorkspaceAction, recentSessions } from "./sessions";
 import { shareRows, sameSnapshot, mergeChatReceipt, mergeSessionDelta, mergeMessageChanges } from "./workspaceSync";
 import { parseResourceCard, reconcileResources } from "./messageResources";
 import { subscribeWorkspace } from "./notifications";
@@ -157,7 +158,7 @@ function mapMessages(rows: Row[], session: string, seen = new Set<string>()): Me
   }
   return messages;
 }
-const mapSession = (row: Row): Session => ({session_id:row.id,revision:row.revision,turn_revision:row.turn_revision,user_id:row.user_id,is_main:row.is_main,topic_status:row.topic_status,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:mapMessages(row.messages||[],row.id)});
+const mapSession = (row: Row): Session => ({session_id:row.id,created_at:row.created_at,history_cleared_through:row.history_cleared_through??undefined,revision:row.revision,turn_revision:row.turn_revision,user_id:row.user_id,is_main:row.is_main,topic_status:row.topic_status,history_pending:row.history_pending,next_before_cursor:row.next_before_cursor,connector_id:row.connector_id,connector_kind:row.connector_kind,external_chat_id:row.external_chat_id,closed_at:row.closed_at,...(row.deleting_at?{deleting_at:row.deleting_at}:{}),chat_model:row.chat_model,chat_thinking:row.chat_thinking,source_bot_id:row.source_bot_id,collaboration_id:row.collaboration_id,chat_engine:typeof row.chat_engine==="string"&&row.chat_engine?row.chat_engine:null,bot_id:row.bot_id,title:row.title,updated_at:row.updated_at,last_message_at:row.last_message_at,last_message_preview:row.last_message_preview,last_read_at:row.last_read_at,status:row.runtime_activity?(row.runtime_activity.running?"running":"idle"):row.status,runtime_activity:row.runtime_activity,active_turn_id:row.active_turn_id,unread_count:row.unread_count,needs_you:row.needs_you??false,draft_attachments:row.draft_attachments||[],messages:mapMessages(row.messages||[],row.id)});
 const publicModels = (rows: unknown): AgentModel[] => (Array.isArray(rows)?rows:[]).filter(m=>typeof m?.id==="string"&&m.id.length>0).map(m=>({id:m.id,owned_by:typeof m.owned_by==="string"?m.owned_by:undefined,...(typeof m.name==="string"?{name:m.name}:{}),...(typeof m.is_default==="boolean"?{is_default:m.is_default}:{}),...(Array.isArray(m.supported_thinking_levels)?{supported_thinking_levels:m.supported_thinking_levels.filter((v:unknown)=>typeof v==="string")}:{}),...(typeof m.default_thinking==="string"?{default_thinking:m.default_thinking}:{})}));
 const publicAgentProbes = (rows: unknown): AgentCapability[] => (Array.isArray(rows)?rows:[]).filter(p=>typeof p?.engine==="string").map(p=>({engine:p.engine,supports_chat:p.supports_chat===true,...(typeof p.interactive_approval==="boolean"?{interactive_approval:p.interactive_approval}:{}),found:p.found===true,runnable:p.runnable===true,available:typeof p.available==="boolean"?p.available:undefined,...(p.managed===true?{managed:true,latest_version:p.latest_version,reason:p.reason,progress:p.progress}:{}),status:["available","unavailable","not_installed","ready","needs_login","update_available","update_required"].includes(p.status)?p.status:undefined,version:typeof p.version==="string"?p.version:undefined,default_model:typeof p.default_model==="string"?p.default_model:undefined,default_thinking:typeof p.default_thinking==="string"?p.default_thinking:undefined,models:publicModels(p.models)}));
 // The skill write endpoints may return skill_id while snapshots use id.
@@ -516,7 +517,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     const received=mapMessages(page?.items.filter((m:Row)=>m.session_id===id || (!through && !m.session_id))??[],id);
     if(through && !received.some(m=>m.message_id===through))throw new RemoteRequestError(copy("找不到这条消息","Message unavailable"),404);
     const sessions=unfilteredCache.sessions.map(s=>{
-      if(s.session_id!==id || s.bot_id!==original.bot_id)return s;
+      if(s.session_id!==id || s.bot_id!==original.bot_id || s.history_cleared_through!==original.history_cleared_through || s.created_at!==original.created_at)return s;
       if(!page)return {...s,historyFocus:undefined};
       const rows=s.is_main ? keepDecisions(received,key=>knownSplit(s,key)) : received;
       if(through)return {...s,historyFocus:{messages:rows,before:page.next_before_cursor,after:page.next_after_cursor}};
@@ -621,8 +622,10 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     }catch(error){
       signal?.throwIfAborted();
       if(staleHost(error) || authIdentity()!==identity&&!isDesktopAuthRestoring())throw error;
-      if(error instanceof RemoteRequestError && [401,403].includes(error.status) && generation===authGeneration() && identity===authIdentity())
+      if(error instanceof RemoteRequestError && [401,403].includes(error.status) && generation===authGeneration() && identity===authIdentity()){
+        mediaCache.reset();
         hosts.revoke();
+      }
       if(desktop&&!seats.blocked&&!(options?.canCommit && hosts.deviceDisplay)&&(isDesktopAuthRestoring()||getAuth())&&
           !(error instanceof RemoteRequestError&&error.status>=400&&error.status<500&&![408,429].includes(error.status)))return offlineWorkspace();
       throw error;
@@ -640,6 +643,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     }
     const user = await validAuth();
     if (!user) {
+      mediaCache.reset();
       resetCanvases();
       if(desktop&&isDesktopAuthRestoring())return offlineWorkspace();
       hosts.reset();
@@ -692,6 +696,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       }
       userId=me.user_id;subject=me.subject;
       if(!await seats.admit(me.seat)){
+        mediaCache.reset();
         hosts.reset();
         cursor="";
         cache=unfilteredCache=blank();
@@ -1141,17 +1146,20 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
   const currentHosts = ()=>accountGeneration===authGeneration() && cacheIdentity===authIdentity() ? hosts.confirmed : undefined;
   return {
     mode: "remote", canvas, topics, seats,
-    sessionCache:{
+    sessionHistory:{
       async get(session){
-        const row=await topicRequest(session.bot_id,"/sessions/"+encodeURIComponent(session.session_id)+"/cache");
-        if(!Number.isSafeInteger(row?.size_bytes)||row.size_bytes<0||typeof row.estimated!=="boolean"||
-          typeof row.version!=="string"||!row.version)throw Error("Invalid cache summary");
-        return {size_bytes:row.size_bytes,estimated:row.estimated,version:row.version};
+        const row=await topicRequest(session.bot_id,"/sessions/"+encodeURIComponent(session.session_id)+"/history");
+        if(typeof row?.version!=="string" || !row.version)throw Error("Invalid history version");
+        return row.version;
       },
       async clear(session,version){
-        const row=await topicRequest(session.bot_id,"/sessions/"+encodeURIComponent(session.session_id)+"/cache?version="+encodeURIComponent(version),"DELETE");
-        if(typeof row?.pending!=="boolean")throw Error("Missing cleanup receipt");
-        return {pending:row.pending};
+        const row=await topicRequest(session.bot_id,"/sessions/"+encodeURIComponent(session.session_id)+"/history?version="+encodeURIComponent(version),"DELETE");
+        if(typeof row?.pending!=="boolean" || !Number.isSafeInteger(row.history_cleared_through))throw Error("Missing history receipt");
+        const clear=(s:Session)=>s.session_id===session.session_id && s.bot_id===session.bot_id &&
+          (s.revision??0)<=row.history_cleared_through ? clearedHistory(s,row.history_cleared_through) : s;
+        unfilteredCache={...unfilteredCache,sessions:unfilteredCache.sessions.map(clear)};
+        cache=publicWorkspace(unfilteredCache);
+        return {pending:row.pending,history_cleared_through:row.history_cleared_through};
       },
     },
     get hosts() { return hosts; },
@@ -1362,11 +1370,24 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     async deleteAttachment(id) {
       await request(path("/attachments/" + encodeURIComponent(id)), "DELETE");
     },
-    async attachmentContent(id, signal) {
-      // Only construct a first-party URL from the attachment ID. No token in a URL.
-      const response = await authorizedFetch(base.replace(/\/$/, "") + path("/attachments/" + encodeURIComponent(id) + "/content"), {signal,redirect:"error"});
-      if (!response.ok) throw Error(copy("无法读取附件", "Could not read the attachment."));
-      return response.blob();
+    async attachmentContent(id,signal,range) {
+      const identity=authIdentity(),generation=authGeneration();
+      const response=await authorizedFetch(base.replace(/\/$/,"")+path("/attachments/"+encodeURIComponent(id)+"/content"),{
+        signal,redirect:"error",cache:"no-store",referrerPolicy:"no-referrer",
+        ...(range&&{headers:{Range:"bytes="+range.start+"-"+range.end}}),
+      });
+      if(!response.ok || range && (response.status!==206 || response.headers.get("Content-Range")!==
+        "bytes "+range.start+"-"+range.end+"/"+range.size || Number(response.headers.get("Content-Length"))!==range.end-range.start+1)){
+        await response.body?.cancel();
+        if(response.status===401 || response.status===403)throw Error("ACCESS_REVOKED");
+        if(response.status===404 || response.status===410)throw Error("NOT_FOUND");
+        throw Error(copy("无法读取附件","Could not read the attachment."));
+      }
+      const blob=await response.blob();
+      signal?.throwIfAborted();
+      if(identity!==authIdentity() || generation!==authGeneration())throw new DOMException("Account changed","AbortError");
+      if(range && blob.size!==range.end-range.start+1)throw Error("INTERRUPTED");
+      return blob;
     },
     async updateRegion(patch) {
       const identity = authIdentity();

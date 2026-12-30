@@ -84,8 +84,7 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
             if (member.deletingAt.isNotEmpty()) {
                 Text(model.t("删除中…", "Deleting…"), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
             } else Box {
-                val main = model.topics.main(member.id)
-                var cleanup by remember(model.draftAccountScope, main?.id) { mutableStateOf<SessionCleanup?>(null) }
+                var storage by remember(model.activeRepository, member.id) { mutableStateOf(false) }
                 LinearIconAction(
                     glyph = "⋯",
                     description = model.t("派派更多操作", "More Pai actions"),
@@ -98,17 +97,15 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
                     LinearDropdownItem(text = model.t("修改名称", "Rename"), onClick = { menu = false; editing = "name" })
                     LinearDropdownItem(text = model.t("编辑简介", "Edit summary"), onClick = { menu = false; editing = "summary" })
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
-                    if (main != null) LinearDropdownItem(model.clearCacheLabel(), {
-                        menu = false
-                        model.requestSessionCleanup(main, false) { cleanup = it }
-                    })
+                    LinearDropdownItem(model.t("管理聊天记录与文件", "Manage chat history and files"),
+                        { menu = false; storage = true }, Modifier.testTag("storage-manage"))
                     LinearDropdownItem(
                         text = model.t("删除", "Delete"),
                         danger = true,
                         onClick = { menu = false; deleteMember() }
                     )
                 }
-                if (main != null) SessionCleanupDialog(model, sessionTitle(model, main), cleanup) { cleanup = null }
+                if (storage) StorageScreen(model, member.id) { storage = false }
             }
         }
         if (member.summary.isNotBlank()) {
@@ -336,8 +333,8 @@ internal fun DeleteMemberDialog(model: AppModel, member: Bot, close: () -> Unit,
                         val keyboard = LocalSoftwareKeyboardController.current
                         Text(
                             model.t(
-                                "该派派的会话、上传的附件、配置、连接器和定时任务将一并删除，无法恢复。",
-                                "This permanently deletes the Pai’s conversations, uploaded attachments, settings, connectors and scheduled tasks."
+                                "将删除该派派和全部话题、配置、连接器和定时任务，销毁长期记忆，并清空所有设备上的对应聊天记录和缓存，无法恢复。离线设备下次上线时补清。其他派派不受影响。",
+                                "This permanently deletes this Pai, all topics, settings, connectors, schedules and long-term memory. Its messages and cached files will be cleared on all devices, including offline devices when they reconnect. Other Pais are unaffected."
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = linear.secondary

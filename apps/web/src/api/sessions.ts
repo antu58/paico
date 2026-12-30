@@ -97,15 +97,6 @@ export function sidebarSessions<
   return [...priority, ...history.filter(s => previews?.has(s.session_id) || ordinary.has(s))];
 }
 
-export function needsDeleteConfirmation(
-  s: Pick<Session, "status" | "unread_count" | "needs_you"> & Partial<Session>,
-  hasLocalDraft = false,
-): boolean {
-  // A workspace summary can arrive before the full conversation.
-  return hasLocalDraft || Boolean(s.messages?.length || s.last_message_preview || s.draft_attachments?.length) ||
-    sidebarSessionStatus(s) !== "complete-read";
-}
-
 export function sessionAttentionLabels(s: Pick<Session, "status" | "unread_count" | "needs_you">, lang: "zh" | "en"): string[] {
   return [
     ...(s.unread_count > 0 ? [lang === "zh" ? "有未读消息" : "Unread messages"] : []),
@@ -222,4 +213,9 @@ export function chatMessages(messages: readonly Message[], liveReply?: Message):
   }
   if (!moved.size) return rows;
   return rows.flatMap((row, index) => moved.has(row) ? [] : [...(before.get(index)?.reverse() ?? []), row]);
+}
+
+export function clearedHistory(session:Session,through:number):Session {
+  return {...session,revision:through,history_cleared_through:through,messages:[],historyFocus:undefined,
+    next_before_cursor:undefined,history_pending:false,draft_attachments:[],last_message_preview:"",unread_count:0,needs_you:false};
 }

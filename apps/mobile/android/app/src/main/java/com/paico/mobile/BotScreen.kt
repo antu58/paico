@@ -462,7 +462,6 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, wide:
             ConnectorSource(model, session)
         }
         SidebarIndicator(model, session, selected, state)
-        if (session.topicStatus != null) SessionActions(model, session)
     }
 }
 
@@ -541,7 +540,7 @@ internal fun ConversationRow(
                 )
             }
         }
-        SessionActions(model, session, details = true)
+        SessionActions(model, session)
     }
 }
 
@@ -749,7 +748,7 @@ private fun Chat(
                                 (card !is TopicCard.Context || conversation.isMain == false)) {
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TopicMessageCard(model, conversation, card, message.text)
-                                    MessageAttachments(model, conversation.id, message.attachments)
+                                    MessageAttachments(model, conversation.id, message.attachments, message)
                                     message.localFiles.forEach { DeviceFileChip(model, it) }
                                 }
                                 return@Box
@@ -834,7 +833,9 @@ private fun Chat(
                                             Box(Modifier.clickable(role = Role.Button, onClickLabel = model.t("回复", "Reply")) {
                                                 model.setReply(conversation.id, message)
                                             }.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-                                                MessageTypography(model) { SharedMarkdown(model, text, reply = message.role == "assistant") }
+                                                CompositionLocalProvider(LocalPictureMessage provides message) {
+                                                    MessageTypography(model) { SharedMarkdown(model, text, reply = message.role == "assistant") }
+                                                }
                                             }
                                         }
                                         else if (text != null && (text != message.resource?.title || message.resource.kind == "transfer"))
@@ -842,7 +843,7 @@ private fun Chat(
                                                 val links = remember(message, result) {
                                                     if (message.resourceLinks.isEmpty()) null else ResultLinks(message.results) { result.value = it }
                                                 }
-                                                CompositionLocalProvider(LocalResultLinks provides links) {
+                                                CompositionLocalProvider(LocalResultLinks provides links, LocalPictureMessage provides message) {
                                                     SharedMarkdown(model, text, reply = message.role == "assistant")
                                                 }
                                             }
@@ -851,7 +852,7 @@ private fun Chat(
                                                 MessageResourceCard(model, conversation.id, card) { result.value = it }
                                             }
                                         }
-                                        MessageAttachments(model, conversation.id, message.attachments)
+                                        MessageAttachments(model, conversation.id, message.attachments, message)
                                         message.localFiles.forEach { DeviceFileChip(model, it) }
                                         MessageStatusFooter(model, conversation, message, user = false)
                                         message.question_card?.takeUnless { message.isQuestion }?.let { card ->
@@ -1143,9 +1144,11 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                         }
                         quote?.let { QuoteLink(model, it, session = conversation) }
                         if (text != null) {
-                            if (message.source == null) UserMessageBody(model, text) else MessageTypography(model) { SharedMarkdown(model, text) }
+                            CompositionLocalProvider(LocalPictureMessage provides message) {
+                                if (message.source == null) UserMessageBody(model, text) else MessageTypography(model) { SharedMarkdown(model, text) }
+                            }
                         }
-                        MessageAttachments(model, conversation.id, message.attachments)
+                        MessageAttachments(model, conversation.id, message.attachments, message)
                         message.localFiles.forEach { DeviceFileChip(model, it) }
                         MessageStatusFooter(model, conversation, message, user = true)
                     }

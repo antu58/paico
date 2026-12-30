@@ -169,6 +169,7 @@ extension AppState {
         guard generation == draftGeneration, loadingHistory[id] == request,
               let index = conversations.firstIndex(where: { $0.id == id && $0.botID == old.botID }) else { return }
         var row = conversations[index]
+        guard row.sameHistory(as: old) else { return }
         if !latest && (target != nil || row.window != nil) {
             let window = target == nil ? row.window : nil
             let keep = window?.history.messages ?? []
@@ -279,7 +280,7 @@ extension AppState {
         sessionCleanup = nil
         await perform {
             try await endpoint.deleteConversation(self, c: c)
-            clearDrafts(sessionID: c.id)
+            forgetHistory(c.id)
             topics.invalidate(c.botID)
             conversations.removeAll { $0.id == c.id }
 

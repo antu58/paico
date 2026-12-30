@@ -54,33 +54,41 @@ it("keeps names but never fetches, downloads, reveals or starts a canvas for cle
   for(const action of [api.attachmentContent,client.current,client.files,reveal,onError])expect(action).not.toHaveBeenCalled();
 });
 
-it("clears Main from Pai info while a topic is selected, using the measured version",async()=>{
+it("opens the topic list from Pai info and never deletes Main",async()=>{
   const state=previewSeed(), bot=state.bots[0].bot_id;
-  const main={...emptySession("main",bot,"主会话"),is_main:true};
+  const main={...emptySession("main",bot,"主会话"),is_main:true,last_message_preview:"hi"};
   const topic={...emptySession("topic",bot,"设计"),is_main:false,topic_status:"active" as const,last_message_preview:"原文"};
-  const sessionCache={get:vi.fn(async()=>({size_bytes:2048,version:"one",estimated:false})),clear:vi.fn().mockRejectedValueOnce({code:"SESSION_CACHE_BUSY"}).mockResolvedValue({pending:true})};
-  const api={sessionCache,generateChatSessionTitle:vi.fn(),updateChatSession:vi.fn()},cleared=vi.fn(),mutate=vi.fn();
-  await act(async()=>root.render(<SessionTitles api={api} state={{...state,sessions:[main,topic]}} lang="zh" temporary={()=>false} saved={vi.fn()} cleared={cleared}>
+  const sessionHistory={get:vi.fn(async()=>"one"),clear:vi.fn().mockRejectedValueOnce({code:"TOPIC_BUSY"}).mockResolvedValue({pending:true,history_cleared_through:3})};
+  const api={sessionHistory,generateChatSessionTitle:vi.fn(),updateChatSession:vi.fn()},cleared=vi.fn(),mutate=vi.fn();
+  await act(async()=>root.render(<SessionTitles api={api} state={{...state,sessions:[topic,main]}} lang="zh" temporary={()=>false} saved={vi.fn()} cleared={cleared}>
     <BotPanel state={state} bot={state.bots[0]} sessions={[topic,main]} selectedSession={topic.session_id}
       mutate={mutate} close={vi.fn()} requestDeleteMember={vi.fn()}/>
     <AllSessions sessions={[topic]} select={vi.fn()} mutate={mutate}/>
   </SessionTitles>));
   await act(async()=>document.querySelector<HTMLButtonElement>('[aria-label="派派更多操作"]')!.click());
-  await click("清理会话缓存");
-  expect(sessionCache.get).toHaveBeenCalledWith(main);
-  expect(document.querySelector("dialog")?.textContent).toContain("2.0 KB");
-  await click("确认清理");
-  expect(document.querySelector("dialog")?.textContent).toContain("完成后再清理");
+  await click("管理聊天记录与文件");
+  expect(sessionHistory.get).not.toHaveBeenCalled();
+  const first=document.querySelector<HTMLButtonElement>(".storage-topic")!;
+  expect(first.textContent).toContain("主会话");
+  await act(async()=>first.click());
+  expect(document.querySelector(".storage-view")?.textContent).not.toContain("删除话题");
+  expect(document.querySelector(".storage-view")?.textContent).toContain("暂无缓存");
+  await act(async()=>document.querySelector<HTMLButtonElement>(".storage-danger")!.click());
+  expect(sessionHistory.get).toHaveBeenCalledWith(main);
+  expect(document.querySelector("dialog")?.textContent).toContain("离线设备");
+  expect(document.activeElement?.textContent).toBe("取消");
+  await click("清空记录");
+  expect(document.querySelector("dialog")?.textContent).toContain("完成后再试");
   expect(cleared).not.toHaveBeenCalled();
-  await click("确认清理");
-  expect(sessionCache.clear).toHaveBeenCalledWith(main,"one");
-  expect(cleared).toHaveBeenCalledWith(main,true);
+  await click("清空记录");
+  expect(sessionHistory.clear).toHaveBeenCalledWith(main,"one");
+  expect(cleared).toHaveBeenCalledWith(main,true,3);
   expect(document.querySelector("dialog")).toBeNull();
   await act(async()=>document.querySelector<HTMLButtonElement>(".topic-more")!.click());
   await click("删除话题");
   const dialog=document.querySelector("dialog")?.textContent;
-  expect(dialog).toContain("2.0 KB");
-  expect(dialog).toContain("项目代码");
+  expect(dialog).toContain("长期记忆");
+  expect(dialog).toContain("无法恢复");
   await click("取消");
   expect(mutate).not.toHaveBeenCalled();
 });

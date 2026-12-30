@@ -43,7 +43,7 @@ it("only offers an explicitly supported preview, refreshes a missing kind once",
     await render({...file,preview_kind} as ResourceFile);
     await click("Preview");
     expect(document.querySelector("dialog")?.textContent).toContain("Download to view this file");
-    expect(button("Download")).toBeTruthy();
+    expect(button("More")).toBeTruthy();
     await click("Back to chat");
   }
   expect(files).not.toHaveBeenCalled();
@@ -77,18 +77,18 @@ it.each(["html","svg","xml"])("forces %s to inert source despite mismatched meta
 });
 it("reveals only by exact local IDs, preserves preview and points to the original",async()=>{
   await render(file,"n");
-  expect(button("Download")).toBeNull();
+  expect(button("More")).toBeNull();
   Object.defineProperty(window,"skiffDesktop",{configurable:true,value:{isDesktop:true,revealResourceFile:reveal}});
   for(const id of [undefined,"","N"," n","other"]){
     await render(file,id);
     await click("Preview");
-    expect(button("Download")).toBeTruthy();
+    expect(button("More")).toBeTruthy();
     expect(button("Show in folder")).toBeNull();
     await click("Back to chat");
   }
   await render(file,"n");
   await click("Preview");
-  expect(button("Download")).toBeTruthy();
+  expect(button("More")).toBeTruthy();
   await click("Show in folder");
   expect(reveal).toHaveBeenCalledWith("c","f","n");
   expect(document.body.textContent).toContain("original");
@@ -207,7 +207,7 @@ it("binds only this answer's Markdown destinations, loads visible bitmaps once a
  expect(document.querySelector(".markdown img")?.getAttribute("src")).toBe("blob:image");
  await click("Preview photo");
  expect(document.querySelector("dialog img")?.getAttribute("src")).toBe("blob:image");
- expect(button("Download")).toBeTruthy();
+ expect(button("More")).toBeTruthy();
  expect(preview).toHaveBeenCalledOnce();
  await click("Back to chat");
  await click("Preview plan");
@@ -258,11 +258,14 @@ it("groups only adjacent pictures, captions them, and browses the current image 
   expect(host.querySelector(".reply-pair")?.textContent).not.toContain("Full capture");
   expect(preview).not.toHaveBeenCalled();
   await click("Preview last.png");
-  expect(button("Download last.png")).toBeTruthy();
+  expect(document.querySelector("dialog")?.getAttribute("aria-label")).toBe("last.png");
+  expect(button("More")).toBeTruthy();
   await click("Previous image");
-  expect(button("Download first.png")).toBeTruthy();
+  expect(document.querySelector("dialog")?.getAttribute("aria-label")).toBe("first.png");
+  expect(button("More")).toBeTruthy();
   await click("Next image");
-  expect(button("Download last.png")).toBeTruthy();
+  expect(document.querySelector("dialog")?.getAttribute("aria-label")).toBe("last.png");
+  expect(button("More")).toBeTruthy();
   expect(preview).toHaveBeenCalledTimes(2);
   await click("Back to chat");
   expect(document.querySelector("dialog")).toBeNull();
@@ -290,7 +293,8 @@ it("links the chart, readout, table, time jumps and playback without opening a w
   expect(preview).not.toHaveBeenCalled();
   expect(bytes).not.toHaveBeenCalled();
   await act(async()=>Array.from(host.querySelectorAll("button")).find(e=>e.textContent==="Current photo")!.click());
-  expect(button("Download first.png")).toBeTruthy();
+  expect(document.querySelector("dialog")?.getAttribute("aria-label")).toBe("first.png");
+  expect(button("More")).toBeTruthy();
 });
 it("falls back to a real link when timed metadata or referenced images are unavailable",async()=>{
   for(const points of [[],timeline.points.slice().reverse(),[{...timeline.points[0],image:"forged"},timeline.points[1]]]){
@@ -299,4 +303,22 @@ it("falls back to a real link when timed metadata or referenced images are unava
     expect(button("Preview power.html")).toBeTruthy();
     expect(preview).not.toHaveBeenCalled();
   }
+});
+
+it("keeps a large inline image in the full-screen preview only",async()=>{
+  const revoke=vi.fn(),observe=vi.fn();
+  vi.stubGlobal("IntersectionObserver",class {observe=observe;disconnect(){}});
+  vi.stubGlobal("URL",{createObjectURL:()=>"blob:large",revokeObjectURL:revoke});
+  preview.mockResolvedValueOnce({image:new Blob(["x"],{type:"image/png"}),truncated:false});
+  const item={...file,name:"large.png",preview_kind:"image" as const,mime_type:"image/png",size_bytes:3*1024**2};
+  const card:ResourceCard={schema:1,id:"r",rev:1,kind:"files",title:"plan",items:[item]};
+  await act(async()=>root.render(<MessageResource links={[card]} client={client} update={()=>{}} nodes={[]} zh={false}>
+     <Markdown reply content={"![图](/api/v1/message-resources/r/files/f)"}/></MessageResource>));
+  expect(observe).not.toHaveBeenCalled();
+  expect(preview).not.toHaveBeenCalled();
+  await click("Preview large");
+  expect(document.querySelector("dialog img")?.getAttribute("src")).toBe("blob:large");
+  await click("Back to chat");
+  expect(revoke).toHaveBeenCalledWith("blob:large");
+  expect(host.querySelector("img")).toBeNull();
 });

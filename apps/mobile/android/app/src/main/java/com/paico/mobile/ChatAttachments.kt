@@ -1,8 +1,6 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.paico.mobile
 
-import android.content.ClipData
-import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,9 +29,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -191,7 +190,14 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
             if (draft.error == null && draft.attachment?.deleting != true &&
                 (image != null || (draft.uploading && draft.sourceUri != null))) {
                 Box(Modifier.size(64.dp).clip(LinearTokens.md).background(linear.raised)) {
-                    if (image != null) AttachmentImage(model, sessionId, image, Modifier.fillMaxSize())
+                    if (image != null && image.size_bytes <= 2 shl 20) {
+                        val bitmap by produceState<ImageBitmap?>(null, image) {
+                            try { value = model.attachmentBytes(sessionId, image)?.let { decodeAttachmentBitmap(it, 240) } }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { value = null }
+                        }
+                        bitmap?.let { Image(it, image.filename, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                    }
                     else draft.sourceUri?.let { LocalDraftImage(it, Modifier.fillMaxSize()) }
                     remove(Modifier.align(Alignment.TopEnd).background(linear.raised, androidx.compose.foundation.shape.CircleShape))
                 }
@@ -316,7 +322,7 @@ private fun LocalDraftImage(uri: Uri, modifier: Modifier) {
     }
 }
 
-private fun decodeAttachmentBitmap(bytes: ByteArray, maxPixels: Int): ImageBitmap? {
+internal fun decodeAttachmentBitmap(bytes: ByteArray, maxPixels: Int): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -324,29 +330,96 @@ private fun decodeAttachmentBitmap(bytes: ByteArray, maxPixels: Int): ImageBitma
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, config)?.asImageBitmap()
 }
 
+internal val LocalPictureMessage = compositionLocalOf<Message?> { null }
+
 @Composable
-private fun AttachmentImage(model: AppModel, sessionId: String, attachment: Attachment, modifier: Modifier, viewport: ImageViewport? = null) {
-    val large = viewport != null
-    var failed by remember(attachment.id, large) { mutableStateOf(false) }
-    val bitmap by produceState<ImageBitmap?>(null, model.workspace.account?.user_id, sessionId, attachment.id, large) {
-        value = null
-        failed = false
-        try {
-            val bytes = model.attachmentBytes(sessionId, attachment)
-            value = bytes?.let { withContext(Dispatchers.IO) { decodeAttachmentBitmap(it, if (large) 2560 else 480) } }
-            failed = value == null
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { failed = true }
+internal fun InlinePicture(model: AppModel, ref: MediaRef, title: String, size: Long, tag: String,
+                           message: Message? = LocalPictureMessage.current, thumbnail: Boolean = false,
+                           open: () -> Unit, read: suspend () -> ByteArray) {
+    val media = model.media
+    key(ref, media.generation) {
+        var visible by remember { mutableStateOf(false) }
+        var manual by remember { mutableStateOf(media.manual(ref, message, size)) }
+        var failed by remember { mutableStateOf(false) }
+        var offline by remember { mutableStateOf(false) }
+        var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+        val image = bitmap
+        val description = model.t("预览图片 ", "Preview image ") + title
+        val modifier = Modifier.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
+        if (image != null) {
+            val display = when {
+                thumbnail -> Modifier.size(96.dp).clip(LinearTokens.md)
+                tag == "chat-markdown-image" -> Modifier.sizeIn(maxWidth = 320.dp, maxHeight = 144.dp)
+                else -> Modifier.widthIn(max = 540.dp).fillMaxWidth()
+            }
+            Image(image, if (thumbnail) description else title,
+                modifier.then(display).aspectRatio(image.width.toFloat() / image.height).testTag(tag)
+                    .clickable(onClick = open), contentScale = if (thumbnail) ContentScale.Crop else ContentScale.Fit)
+        } else {
+            if (!manual && visible) LaunchedEffect(Unit) {
+                try {
+                    val data = media.load(ref, read = read)
+                    bitmap = withContext(Dispatchers.Default) {
+                        require(isChatImage(data))
+                        requireNotNull(decodeAttachmentBitmap(data, if (thumbnail) 480 else 2048))
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    offline = !model.toolNetworkAvailable || e is java.io.IOException || e is ApiFailure &&
+                        (e.status >= 500 || e.body.str("code") in setOf("NODE_OFFLINE", "SOURCE_OFFLINE"))
+                    failed = true
+                    manual = true
+                }
+            }
+            val hold = if (thumbnail) Modifier.size(96.dp) else Modifier.widthIn(max = 260.dp).fillMaxWidth().heightIn(min = 113.dp)
+            Box(modifier.then(hold).clip(LinearTokens.md).background(linear.panel)
+                .testTag(if (manual) "picture-reload" else "picture-loading")
+                .clickable(enabled = manual) {
+                    if (size > 2 shl 20) open() else manual = false
+                }.padding(6.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (failed && manual) Text(if (offline) model.t("来源电脑离线，稍后再试", "Source offline. Try later.")
+                        else model.t("找不到原图", "Image unavailable"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
+                    Text(when {
+                        !manual -> model.t("正在加载…", "Loading…")
+                        failed -> model.t("重试", "Retry")
+                        size > 2 shl 20 -> model.t("点击查看大图", "View image")
+                        else -> model.t("点击重新加载", "Tap to reload")
+                    }, color = if (manual) linear.link else linear.secondary, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
     }
-    Box(modifier, contentAlignment = Alignment.Center) {
-        val decoded = bitmap
-        if (decoded != null && viewport != null) ZoomableImage(decoded, attachment.filename, viewport)
-        else if (decoded != null) Image(decoded, attachment.filename, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else if (failed) Text(
-            if (large) model.t("无法加载图片", "Unable to load image") else "▧",
-            color = linear.secondary, style = MaterialTheme.typography.bodySmall
-        )
-        else CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
+}
+
+@Composable
+private fun ChatPicture(model: AppModel, session: String, title: String, path: String, file: Attachment?, message: Message?,
+                        thumbnail: Boolean = false) {
+    val ref = remember(session, path, file) { MediaRef(session, file?.let { "a/" + it.id } ?: path) }
+    var selected by rememberSaveable(model.draftAccountScope, ref.key, model.media.generation) { mutableStateOf(false) }
+    suspend fun read(): ByteArray = if (file == null) requireNotNull(model.chatImageBytes(path))
+        else requireNotNull(model.attachmentBytes(session, file))
+    InlinePicture(model, ref, title, file?.size_bytes ?: 0, if (thumbnail) "attachment-picture" else "chat-markdown-image",
+        message, thumbnail, { selected = true }, ::read)
+    if (selected) {
+        val bytes by produceState<ByteArray?>(null, ref) {
+            value = try { model.media.load(ref, read = ::read) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { byteArrayOf() }
+        }
+        ResourceFullscreen(title, model.t("关闭图片", "Close image"), { selected = false }, actions = {
+            bytes?.takeIf { it.isNotEmpty() }?.let { data ->
+                AttachmentDownload(model, file?.filename ?: path.substringAfterLast('/')) { it.write(data) }
+            }
+        }) {
+            val bitmap by produceState<ImageBitmap?>(null, bytes) {
+                value = bytes?.let { withContext(Dispatchers.Default) { decodeAttachmentBitmap(it, 2560) } }
+            }
+            val image = bitmap
+            if (image != null) ZoomableImage(image, title, rememberImageViewport(ref.key))
+            else if (bytes?.isEmpty() == true) Text(model.t("无法加载图片", "Unable to load image"))
+            else FileLoading()
+        }
     }
 }
 
@@ -363,107 +436,27 @@ internal fun ChatMarkdownImage(model: AppModel, source: String, alt: String) {
         ?.asSequence()?.flatMap { it.attachments }?.firstOrNull {
             it.content_url == path && it.kind == "image" && !it.cleared && !it.deleting
         } ?: return Text(title) else null
-    key(model.accountSession, session, path, file) {
-        val bitmap by produceState<ImageBitmap?>(null) {
-            try {
-                val bytes = if (file == null) model.chatImageBytes(path) else model.attachmentBytes(session, file)
-                if (bytes != null && isChatImage(bytes)) {
-                    value = withContext(Dispatchers.IO) { decodeAttachmentBitmap(bytes, 2048) }
-                }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* Leave the alternative text visible. */ }
-        }
-        val image = bitmap
-        if (image == null) Text(title) else {
-            var selected by remember { mutableStateOf(false) }
-            Image(image, title, Modifier.sizeIn(maxWidth = 320.dp, maxHeight = 144.dp)
-                .aspectRatio(image.width.toFloat() / image.height).testTag("chat-markdown-image")
-                .clickable { selected = true })
-            if (selected) ResourceFullscreen(title, model.t("关闭图片", "Close image"), { selected = false }) {
-                ZoomableImage(image, title, rememberImageViewport(path))
-            }
-        }
-    }
+    ChatPicture(model, session, title, path, file, LocalPictureMessage.current)
 }
 
 @Composable
-internal fun MessageAttachments(model: AppModel, sessionId: String, attachments: List<Attachment>) {
+internal fun MessageAttachments(model: AppModel, sessionId: String, attachments: List<Attachment>, message: Message? = null) {
     if (attachments.isEmpty()) return
-
-    val context = LocalContext.current
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        attachments.forEach { attachment ->
-            if (attachment.cleared) ClearedFile(model, attachment.filename, attachment.kind == "image")
-            else if (attachment.kind == "image" && attachment.mime_type in setOf("image/png", "image/jpeg", "image/webp", "image/gif")) {
-                val owner = model.workspace.account?.user_id
-                var selected by rememberSaveable(owner, sessionId, attachment.id) { mutableStateOf(false) }
-                val viewport = rememberImageViewport(owner, sessionId, attachment.id)
-                Surface(
-                    shape = LinearTokens.md, color = linear.canvas, tonalElevation = 0.dp,
-                    modifier = Modifier.size(96.dp)
-                        .clickable { selected = true }
-                        .semantics { contentDescription = model.t("预览图片 ", "Preview image ") + attachment.filename }
-                ) {
-                    AttachmentImage(model, sessionId, attachment, Modifier.fillMaxSize())
-                }
-                if (selected) ResourceFullscreen(attachment.filename, model.t("关闭图片", "Close image"), { selected = false }) {
-                    AttachmentImage(model, sessionId, attachment, Modifier.fillMaxSize(), viewport)
-                }
+        attachments.forEach { file -> key(file.id) {
+            if (file.cleared || file.deleting || file.content_url == null) ClearedFile(model, file.filename, file.kind == "image")
+            else if (file.kind == "image" && file.mime_type in setOf("image/png", "image/jpeg", "image/webp", "image/gif")) {
+                ChatPicture(model, sessionId, file.filename, file.content_url, file, message, thumbnail = true)
             } else {
-                var selected by remember(sessionId, attachment.id) { mutableStateOf(false) }
-                Row(Modifier.widthIn(max = 260.dp).clickable { selected = true }
-                    .heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                var selected by remember(sessionId, file) { mutableStateOf(false) }
+                Row(Modifier.widthIn(max = 260.dp).clickable { selected = true }.heightIn(min = 48.dp).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FileGlyph()
-                    Text(attachment.filename, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, color = linear.link,
+                    Text(file.filename, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, color = linear.link,
                         textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
                 }
-                if (selected) {
-                    var file by remember { mutableStateOf<File?>(null) }
-                    var failed by remember { mutableStateOf(false) }
-                    LaunchedEffect(attachment) {
-                        try { file = model.downloadAttachment(sessionId, attachment) ?: error("Missing attachment") }
-                        catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { failed = true }
-                    }
-                    ResourceFullscreen(attachment.filename, model.t("关闭", "Close"), { selected = false }, actions = {
-                        file?.let { local ->
-                            LinearTextButton({
-                                val uri = FileProvider.getUriForFile(context, context.packageName + attachmentAuthoritySuffix, local)
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/octet-stream"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    clipData = ClipData.newRawUri(attachment.filename, uri)
-                                }
-                                context.startActivity(Intent.createChooser(intent, model.t("共享文件", "Share file")))
-                            }) { Text(model.t("共享", "Share")) }
-                        }
-                    }) {
-                        val local = file
-                        when {
-                            failed -> Text(model.t("读取失败", "Could not read file"))
-                            local == null -> FileLoading()
-                            attachment.filename.endsWith(".pdf", true) -> FilePdf(model, null, { failed = true }, local)
-                            else -> {
-                                val text by produceState<FileText?>(null, local) {
-                                    try {
-                                        value = withContext(Dispatchers.IO) {
-                                            local.inputStream().use { it.readFileText(local.length() > (1 shl 20)) }
-                                        }
-                                    } catch (e: CancellationException) { throw e }
-                                    catch (_: Exception) { failed = true }
-                                }
-                                text?.let {
-                                    val ext = attachment.filename.substringAfterLast('.').lowercase()
-                                    if ('\u0000' in it.text) Text(model.t("不支持此预览", "Preview unavailable"))
-                                    else FileDocument(model, it, ext == "md", ext in setOf("html", "htm") && !it.truncated)
-                                } ?: FileLoading()
-                            }
-                        }
-                    }
-                }
+                if (selected) AttachmentPage(model, sessionId, file) { selected = false }
             }
-        }
+        } }
     }
 }

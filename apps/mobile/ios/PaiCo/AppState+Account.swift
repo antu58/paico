@@ -225,6 +225,7 @@ extension AppState {
         initialTransferRefresh?.cancel(); initialTransferRefresh = nil
         pushRegistrationToken = nil
         pushScope = nil; pushClient = nil; pushRegistration?.cancel(); pushRegistration = nil; pushSigningOut = false
+        media.reset()
         clearAttachmentReferences()
         stopNotifications()
         lastNotificationEventID = nil

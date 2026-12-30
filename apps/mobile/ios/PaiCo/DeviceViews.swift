@@ -675,6 +675,8 @@ struct NodeDetail: View {
                         }
                     }
 
+                    if node.id == state.localNodeID && !node.isCloud && !node.isBrowser { StorageEntry() }
+
                     if node.owned == true, !node.isCloud, !node.isBrowser,
                        node.device_type == "desktop" || node.device_type == "server" {
                         DeviceStorage(node: node)

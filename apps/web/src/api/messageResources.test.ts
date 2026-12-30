@@ -124,3 +124,12 @@ it("merges authenticated SSE session deltas and reconnect snapshots by revision 
     }
   } finally { controller.abort(); }
 });
+
+it("keeps every retired artifact version when an earlier snapshot arrives late", () => {
+  const session = emptySession("s","bot");
+  const row = (count:number) => ({...session,messages:[{message_id:"c",role:"assistant" as const,content:"",created_at:session.updated_at,
+    resource_card:{...artifact,versions:artifact.versions.map(v=>v.version<=count?{...v,status:"cleared" as const}:v)}}]});
+  for(const [a,b] of [[0,1],[1,0],[1,2],[2,1]]) {
+    expect(reconcileResources([row(a)],[row(b)])[0]).toEqual(row(Math.max(a,b)));
+  }
+});

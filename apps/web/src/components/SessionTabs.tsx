@@ -5,7 +5,7 @@ import { memberDisplayName } from "../api/memberNames";
 import { sessionDisplayTitle } from "../api/sessions";
 import { Popover } from "./overlays";
 import { TopicStatusAction } from "./TopicStatusAction";
-import { ClearCacheAction, EditTitleAction, useTitleMenu } from "./SessionTitle";
+import { EditTitleAction, useTitleMenu } from "./SessionTitle";
 
 export function SessionTabs({lang, bot, tabs, activeId, select, close}: {
   lang: "zh" | "en";
@@ -61,7 +61,7 @@ export function SessionTabs({lang, bot, tabs, activeId, select, close}: {
   }, [tabIds]);
   function tab(session:Session, index:number) {
     const id=session.session_id, active=id===activeId;
-    const hasMenu=!session.is_main || (titleMenu?.cache && titleMenu.canOpen(session));
+    const hasMenu=!session.is_main;
     const title=sessionDisplayTitle(session,lang);
     const label=memberDisplayName(bot,lang)+" · "+title;
     return <div key={id} className={"session-tab"+(active?" active":"")} title={label}>
@@ -110,7 +110,6 @@ export function SessionTabs({lang, bot, tabs, activeId, select, close}: {
       <EditTitleAction session={menu} lang={lang} beforeEdit={hide}/>
       <TopicStatusAction session={menu} lang={lang} done={hide}/>
     </>}
-    <ClearCacheAction session={menu} lang={lang} done={hide}/>
     {!menu.is_main && <button type="button" className="edit-title-action session-tab-close" onClick={()=>dismiss(menu.session_id)}>
       <X size={15} aria-hidden/>{zh?"关闭标签":"Close tab"}
     </button>}

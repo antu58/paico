@@ -49,7 +49,13 @@ import UniformTypeIdentifiers
                 errors[item.key] = nil
                 do {
                     if folder == nil && item.size_bytes > 1_048_576 { throw SkiffError.http(413, "TOO_LARGE") }
-                    let data = try await state.auth.resource(card, item: item, active: active)
+                    let data: Data
+                    if item.status == .cleared { throw SkiffError.http(404, "NOT_FOUND") }
+                    if item.isHTML && folder == nil {
+                        data = try await state.media.load(MediaRef(sessionID, card, item), html: true) {
+                            try await state.auth.resource(card, item: item, active: active)
+                        }
+                    } else { data = try await state.auth.resource(card, item: item, active: active) }
                     guard active() else { return }
                     if let host = state.canvasHost as? CoreCanvasHost, let digest = host.digests[card.id],
                        item.version == card.versions?.last?.version, CanvasDocument.sha(data) != digest {
@@ -158,7 +164,7 @@ struct MessageResourceView: View {
                 if working { ProgressView().controlSize(.small) }
             } else if let versions = card.versions, let item = versions.first(where: { $0.version == controls.version }) ?? versions.last {
                 HStack {
-                    link(item)
+                    if item.status == .cleared { ClearedFile(name: item.name) } else { link(item) }
                     if versions.count > 1 { versionMenu(item, versions) }
                 }
             } else {
@@ -206,7 +212,7 @@ struct MessageResourceView: View {
             ForEach(versions.reversed(), id: \.key) { version in
                 Button("v" + version.key) {
                     controls.version = version.version
-                }
+                }.disabled(version.status == .cleared)
             }
         } label: {
             HStack(spacing: 4) {

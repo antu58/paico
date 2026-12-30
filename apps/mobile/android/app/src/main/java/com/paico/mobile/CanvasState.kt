@@ -94,7 +94,7 @@ internal fun CanvasKey.candidate(row: JsonObject, mode: String): Boolean {
         row.get("id") != JsonPrimitive(message) || !canvasRow(row)) return false
     val card = MessageResource.parse(row.obj("resource_card") ?: return false, message) ?: return false
     val item = card.items.last()
-    return card.kind == "artifact" && version in 1..50 && item.version == version && item.mime_type == "text/html" &&
+    return card.kind == "artifact" && item.status != "cleared" && version in 1..50 && item.version == version && item.mime_type == "text/html" &&
         (item.name.endsWith(".html", true) || item.name.endsWith(".htm", true)) &&
         item.size_bytes in 1..65536 && canvasMode(item.canvas) == mode
 }

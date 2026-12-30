@@ -320,6 +320,8 @@ interface Endpoint {
         throw UnsupportedOperationException("Attachment upload unavailable")
     suspend fun attachmentContent(path: String): ByteArray =
         throw UnsupportedOperationException("Attachment content unavailable")
+    suspend fun attachmentRange(path: String, size: Long, range: LongRange): ByteArray =
+        throw UnsupportedOperationException("Attachment ranges unavailable")
     suspend fun uploadUserAvatar(bytes: ByteArray, mimeType: String, filename: String = "avatar.png"): JsonObject =
         throw UnsupportedOperationException("User avatar upload unavailable")
     suspend fun userAvatarContent(path: String): ByteArray =
@@ -729,21 +731,30 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         return readAttachment(path)
     }
 
+    override suspend fun attachmentRange(path: String, size: Long, range: LongRange): ByteArray {
+        require(path.matches(Regex("/api/v1/attachments/[A-Za-z0-9_-]+/content")))
+        lateinit var bytes: ByteArray
+        loadFile(ownerGeneration, path, range) {
+            it.checkRange(size, range)
+            bytes = requireNotNull(it.body).bytes()
+        }
+        return bytes
+    }
+
     internal suspend fun chatImageContent(path: String): ByteArray {
         require(chatImagePath(path, gateway.canonical) == path && !path.endsWith("/content"))
         return readAttachment(path, image = true)
     }
 
     private suspend fun readAttachment(path: String, image: Boolean = false): ByteArray {
-        return authorized { token -> withContext(Dispatchers.IO) {
-            attachmentHttp.newCall(attachmentRequest(path, token).get().build()).execute().use { response ->
-                if (!response.isSuccessful) throw attachmentFailure(response)
-                val body = requireNotNull(response.body)
-                if (image) require(response.code == 200 && body.contentType()?.let { it.type == "image" &&
-                    it.subtype in setOf("png", "jpeg", "gif", "webp") } == true)
-                body.byteStream().use(::readBoundedAttachment)
-            }
-        } }
+        lateinit var bytes: ByteArray
+        loadFile(ownerGeneration, path, null) { response ->
+            val body = requireNotNull(response.body)
+            require(response.code == 200)
+            if (image) require(body.contentType()?.let { it.type == "image" && it.subtype in setOf("png", "jpeg", "gif", "webp") } == true)
+            bytes = body.byteStream().use(::readBoundedAttachment)
+        }
+        return bytes
     }
     override suspend fun uploadUserAvatar(bytes: ByteArray, mimeType: String, filename: String): JsonObject {
         require(bytes.size in 1..MAX_USER_AVATAR_UPLOAD_BYTES)
@@ -799,7 +810,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         }
 
         override suspend fun read(card: MessageResource, item: ResourceItem, receive: (InputStream) -> Unit) {
-            load(card.path(item), null) { response ->
+            loadFile(owner, card.path(item), null) { response ->
                 if (response.code != 200) throw ApiFailure(response.code, json("code" to "INTERRUPTED"))
                 val body = requireNotNull(response.body)
                 if (body.contentLength() >= 0 && body.contentLength() != item.size_bytes)
@@ -813,34 +824,34 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             val kind = requireNotNull(item.previewKind)
             require(card.kind == "files" && (range != null) == (kind == "video" || kind == "pdf"))
             if (range != null) require(range.first >= 0 && range.last in range.first until item.size_bytes)
-            load(card.path(item) + "?preview=1", range) { response ->
+            loadFile(owner, card.path(item) + "?preview=1", range) { response ->
                 response.checkPreview(kind, item.size_bytes, range)
                 receive(requireNotNull(response.body).byteStream(), response.header("X-Preview-Truncated").equals("true", true))
             }
         }
+    }
 
-        private suspend fun load(path: String, range: LongRange?, receive: (Response) -> Unit) {
-            authorized<Unit>(replay = true, owner = owner) { token ->
-                suspendCancellableCoroutine { continuation ->
-                    val request = attachmentRequest(path, token).header("Cache-Control", "no-store").apply {
-                        if (range != null) header("Range", "bytes=${range.first}-${range.last}")
-                    }.build()
-                    val call = resourceReadHttp.newCall(request)
-                    continuation.invokeOnCancellation { call.cancel() }
-                    call.enqueue(object : Callback {
-                        override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
-                        override fun onResponse(call: Call, response: Response) {
-                            continuation.resumeWith(runCatching {
-                                response.use {
-                                    if (!it.isSuccessful) throw attachmentFailure(it)
-                                    if (owner != ownerGeneration || !continuation.isActive) throw SessionExpired()
-                                    receive(it)
-                                    if (owner != ownerGeneration) throw SessionExpired()
-                                }
-                            })
-                        }
-                    })
-                }
+    private suspend fun loadFile(owner: Long, path: String, range: LongRange?, receive: (Response) -> Unit) {
+        authorized<Unit>(replay = true, owner = owner) { token ->
+            suspendCancellableCoroutine { continuation ->
+                val request = attachmentRequest(path, token).header("Cache-Control", "no-store").apply {
+                    if (range != null) header("Range", "bytes=${range.first}-${range.last}")
+                }.build()
+                val call = resourceReadHttp.newCall(request)
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+                    override fun onResponse(call: Call, response: Response) {
+                        continuation.resumeWith(runCatching {
+                            response.use {
+                                if (!it.isSuccessful) throw attachmentFailure(it)
+                                if (owner != ownerGeneration || !continuation.isActive) throw SessionExpired()
+                                receive(it)
+                                if (owner != ownerGeneration) throw SessionExpired()
+                            }
+                        })
+                    }
+                })
             }
         }
     }

@@ -39,6 +39,7 @@ extension AppState {
             let source = PreviewRepository()
             endpoint = source
             source.seed(self, includeWorkerDecisions: includeWorkerDecisions, includeActiveWorkers: includeActiveWorkers, includeCollaborations: includeCollaborations, emptyPanels: emptyPanels, includeChatQueue: includeChatQueue, includeFeedback: includeFeedback, includeGlobalSearch: includeGlobalSearch, includeStage2: includeStage2)
+            bindMedia()
         }
     }
 
@@ -368,6 +369,19 @@ extension PreviewRepository {
               "resource_card":{"id":"script","schema":1,"rev":2,"title":"脚本","kind":"files",
               "items":[{"id":"code","name":"build-page.py","mime_type":"text/plain","size_bytes":28,"node_id":"pc","device_name":"电脑","status":"cleared"}]}}]
             """#.utf8))
+            let sample = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 144)).pngData { context in
+                UIColor.systemIndigo.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 320, height: 144))
+                ("早春 · 沿河散步" as NSString).draw(at: CGPoint(x: 28, y: 52),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 25, weight: .medium), .foregroundColor: UIColor.white])
+            }
+            previewAttachmentBytes["before"] = sample
+            var picture = ChatMessage(user: true, content: "看看这张海报。")
+            picture.position = 7
+            picture.attachments = [Attachment(id: "before", filename: "早春.png", mime_type: "image/png", size_bytes: Int64(sample.count),
+                                                kind: "image", content_url: "/api/v1/attachments/before/content")]
+            main.revision = 7
+            main.messages.append(picture)
             state.conversations.upsert(main)
             if let i = state.conversations.firstIndex(where: { $0.id == "pattern-read" }) {
                 state.conversations[i].messages = main.messages

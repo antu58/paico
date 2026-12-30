@@ -30,12 +30,12 @@ import java.io.IOException
 import kotlin.math.roundToInt
 
 @Composable
-internal fun FilePdf(model: AppModel, ranges: PreviewRanges?, fail: (Exception) -> Unit, local: java.io.File? = null) {
+internal fun FilePdf(model: AppModel, ranges: PreviewRanges, fail: (Exception) -> Unit) {
     val storage = LocalContext.current.getSystemService(StorageManager::class.java)
     var pages by remember { mutableIntStateOf(0) }
     var index by remember { mutableIntStateOf(0) }
     var image by remember { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(ranges, local) {
+    LaunchedEffect(ranges) {
         try {
             withContext(Dispatchers.IO) {
                 suspend fun render(fd: ParcelFileDescriptor) {
@@ -55,11 +55,6 @@ internal fun FilePdf(model: AppModel, ranges: PreviewRanges?, fail: (Exception) 
                         }
                     }
                 }
-                if (local != null) {
-                    ParcelFileDescriptor.open(local, ParcelFileDescriptor.MODE_READ_ONLY).use { render(it) }
-                    return@withContext
-                }
-                requireNotNull(ranges)
                 val worker = HandlerThread("PdfReader").apply { start() }
                 try {
                     val callback = object : ProxyFileDescriptorCallback() {

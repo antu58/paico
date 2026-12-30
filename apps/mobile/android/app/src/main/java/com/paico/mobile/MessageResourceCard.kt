@@ -27,12 +27,10 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
         var active by remember(card) { mutableStateOf(card.items.last()) }
         val items = if (artifact) listOf(active) else card.items
         for (item in items) {
-            if (item.status == "cleared") {
-                ClearedFile(model, item.filename, item.mime_type.startsWith("image/"))
-                continue
-            }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(item.filename, Modifier.weight(1f, fill = false)
+                if (item.status == "cleared") Box(Modifier.weight(1f, fill = false)) {
+                    ClearedFile(model, item.filename, item.mime_type.startsWith("image/"))
+                } else Text(item.filename, Modifier.weight(1f, fill = false)
                     .testTag(if (artifact) "resource-open-${card.id}" else "preview-${item.id}")
                     .clickable { open(ChatResult(card, item)) }.padding(vertical = 12.dp),
                     color = linear.link, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
@@ -42,7 +40,8 @@ internal fun MessageResourceCard(model: AppModel, session: String, card: Message
                     LinearTextButton({ menu = true }, Modifier.testTag("resource-versions")) { Text("v${active.version}") }
                     LinearDropdownMenu(menu, { menu = false }) {
                         card.items.asReversed().forEach { version ->
-                            LinearDropdownItem("v${version.version}", { menu = false; active = version }, selected = version == active)
+                            LinearDropdownItem("v${version.version}", { menu = false; active = version },
+                                enabled = version.status != "cleared", selected = version == active)
                         }
                     }
                 }
@@ -62,9 +61,7 @@ internal fun ResourceDownload(model: AppModel, session: String, result: ChatResu
         return
     }
     val all = if (card.kind == "files") card.items.filter { it.status != "cleared" } else listOf(item)
-    var menu by remember { mutableStateOf(false) }
     fun download(items: List<ResourceItem>) {
-        menu = false
         failure = null
         model.resourceRequest(session, card, reply) { client ->
             val publisher = DownloadPublisher(context, model.storage)
@@ -91,12 +88,17 @@ internal fun ResourceDownload(model: AppModel, session: String, result: ChatResu
         }
     }
     failure?.let { Text(model.t(it.first, it.second), color = linear.danger, style = MaterialTheme.typography.labelSmall) }
-    val label = model.t("下载", "Download")
+    DownloadMenu(model, all.takeIf { it.size > 1 }?.let { { download(it) } }) { download(listOf(item)) }
+}
+
+@Composable
+internal fun DownloadMenu(model: AppModel, downloadAll: (() -> Unit)? = null, download: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
     Box {
-        LinearTextButton({ if (all.size > 1) menu = true else download(listOf(item)) }, Modifier.testTag("resource-download")) { Text(label) }
+        LinearIconAction("⋯", model.t("更多", "More"), Modifier.testTag("resource-download")) { menu = true }
         LinearDropdownMenu(menu, { menu = false }) {
-            LinearDropdownItem(label, { download(listOf(item)) })
-            LinearDropdownItem(model.t("全部下载", "Download all"), { download(all) })
+            LinearDropdownItem(model.t("下载", "Download"), { menu = false; download() }, Modifier.testTag("download-file"))
+            if (downloadAll != null) LinearDropdownItem(model.t("全部下载", "Download all"), { menu = false; downloadAll() })
         }
     }
 }

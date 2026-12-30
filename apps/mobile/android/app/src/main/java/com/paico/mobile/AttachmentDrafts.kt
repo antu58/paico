@@ -5,7 +5,6 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.UUID
 
 internal const val MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
@@ -31,29 +30,6 @@ internal fun isChatImage(bytes: ByteArray): Boolean {
         prefix(0xff, 0xd8, 0xff) || prefix(0x47, 0x49, 0x46, 0x38) ||
         (prefix(0x52, 0x49, 0x46, 0x46) && bytes.size >= 12 &&
             String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP")
-}
-
-/** Local opened-file cache only. Draft references are restored from the server. */
-internal class AttachmentDraftStore(private val storage: AppStorage) {
-    private val prefs = storage.draftPreferences()
-    private fun key(origin: String, subject: String) = sha256("$origin|$subject".byteInputStream())
-    fun clear(origin: String, subject: String) {
-        // Drop references left by older builds; the server retains the actual drafts.
-        prefs.edit().remove(key(origin, subject)).apply()
-        File(storage.attachments, key(origin, subject)).deleteRecursively()
-    }
-    private fun directory(origin: String, subject: String, sessionId: String) =
-        File(storage.attachments, "${key(origin, subject)}/${sha256(sessionId.byteInputStream())}")
-    fun clearSession(origin: String, subject: String, sessionId: String) {
-        directory(origin, subject, sessionId).deleteRecursively()
-    }
-    fun write(origin: String, subject: String, sessionId: String, attachment: Attachment, bytes: ByteArray): File {
-        val root = File(directory(origin, subject, sessionId), sha256(attachment.id.byteInputStream()))
-        root.mkdirs()
-        val filename = attachment.filename.substringAfterLast('/').substringAfterLast('\\')
-            .replace(Regex("[\\p{Cntrl}]"), "_").take(150).takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "attachment"
-        return File(root, filename).apply { writeBytes(bytes) }
-    }
 }
 
 internal suspend fun inspectAttachments(context: Context, uris: List<Uri>): List<IncomingAttachment> = withContext(Dispatchers.IO) {

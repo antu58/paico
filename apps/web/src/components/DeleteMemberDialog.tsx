@@ -52,7 +52,7 @@ export function DeleteMemberDialog({ name, lang, close, remove }: {
       <button type="button" className="danger" disabled={input.trim() !== phrase} onClick={() => void submit()}>{zh ? "删除" : "Delete"}</button>
     </> : phase === "done" ? <button type="button" className="secondary" onClick={() => setClosing(true)} disabled={closing}>{zh ? "完成" : "Done"}</button> : <span /> }>
     {phase === "confirm" ? <>
-      <p>{zh ? "该派派的会话、上传的附件、配置、连接器及由它执行的定时任务将一并删除。此操作不可撤销。" : "This will delete this Pai’s chats, uploaded attachments, settings, connectors and the scheduled tasks it runs. This action cannot be undone."}</p>
+      <p>{zh ? `将删除${name}和全部话题，销毁${name}的长期记忆，并清空所有设备上的对应聊天记录和缓存。配置、连接器和定时任务也会删除，无法恢复。离线设备下次上线时补清。其他派派不受影响。` : "This deletes this Pai, its long-term memory, topics, settings, connectors and schedules. Chats and caches are permanently removed from all devices, including offline devices when they reconnect. Other Pais are unaffected."}</p>
       <Field label={zh ? `请在下方输入「${phrase}」以确认删除` : `Type "${phrase}" below to confirm`}><input aria-label={zh ? "删除确认口令" : "Deletion confirmation phrase"} value={input} onChange={e => setInput(e.target.value)} autoComplete="off" /></Field>
     </> : <div className={`member-delete-status ${phase}`} role="status">
       {phase === "deleting" ? <LoaderCircle size={34} className="member-delete-spinner" strokeWidth={1.7} /> : <CircleCheck size={34} strokeWidth={1.7} />}

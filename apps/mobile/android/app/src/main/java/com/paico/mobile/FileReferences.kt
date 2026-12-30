@@ -1,10 +1,6 @@
 package com.paico.mobile
 
 import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import java.io.File
@@ -35,7 +30,7 @@ internal fun ResultPage(model: AppModel, session: String, result: ChatResult, cl
             var preview by remember { mutableStateOf<ResourcePreview?>(null) }
             var failure by remember { mutableStateOf<Pair<String, String>?>(null) }
             LaunchedEffect(result) {
-                try { preview = withContext(Dispatchers.IO) { client.preview(card, item) } }
+                try { preview = withContext(Dispatchers.IO) { client.preview(card, item, model.media, session) } }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { failure = resourceError(e) }
             }
@@ -48,7 +43,8 @@ internal fun ResultPage(model: AppModel, session: String, result: ChatResult, cl
             val node = model.workspace.nodes.find { it.node_id == item.node_id }
             val previous = remember { node }
             val blocked = filePreviewBlock(previous, node, model.toolNetworkAvailable && model.approvalsOnline)
-            FileReader(model, client, card, item, blocked)
+            val ref = remember(session, result) { MediaRef(session, card, item) }
+            FileReader(model, client, card, item, ref, blocked?.takeUnless { it == "NODE_OFFLINE" && model.media.contains(ref) })
         }
     }
 }
@@ -56,33 +52,34 @@ internal fun ResultPage(model: AppModel, session: String, result: ChatResult, cl
 @Composable
 internal fun ResultImage(model: AppModel, result: ChatResult, alt: String, open: () -> Unit) {
     val (card, item) = result
+    val session = model.viewedConversation
     val client = model.fileClient
-    val node = model.workspace.nodes.find { it.node_id == item.node_id }
-    val previous = remember(result) { node }
-    val online = model.foreground && model.toolNetworkAvailable && model.approvalsOnline
-    var visible by remember { mutableStateOf(false) }
-    val cache = LocalContext.current.cacheDir
     val title = alt.takeUnless { it == "\uFFFC" } ?: item.filename
-    Box(Modifier.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
-        .heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
-        var bitmap by remember(result, client, model.filePreviewEpoch) { mutableStateOf<android.graphics.Bitmap?>(null) }
-        val readable = filePreviewBlock(previous, node, online) == null && item.previewKind == "image" &&
-            item.mime_type in setOf("image/png", "image/jpeg", "image/gif", "image/webp")
-        if (visible && readable && bitmap == null && client != null) LaunchedEffect(result, client) {
-            try { bitmap = withContext(Dispatchers.IO) { client.previewBitmap(cache, card, item, 1536) } }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* The link still opens the detailed error or download. */ }
-        }
-        val image = bitmap
-        val action = Modifier.clickable(role = Role.Button, onClick = open)
-        if (image == null || !readable) Text(title, action, color = linear.link)
-        else Image(image.asImageBitmap(), title, action.widthIn(max = 540.dp).fillMaxWidth()
-            .aspectRatio(image.width.toFloat() / image.height).testTag("result-image-${item.id}"))
+    if (session.isEmpty() || client == null || item.previewKind != "image" ||
+        item.mime_type !in setOf("image/png", "image/jpeg", "image/gif", "image/webp")) {
+        LinearTextButton(open) { Text(title) }
+        return
+    }
+    val ref = remember(session, result) { MediaRef(session, card, item) }
+    InlinePicture(model, ref, title, item.size_bytes, "result-image-${item.id}", open = open) {
+        if (!model.foreground || !model.toolNetworkAvailable || !model.approvalsOnline ||
+            model.workspace.nodes.any { it.node_id == item.node_id && !it.online })
+            throw ApiFailure(503, json("code" to "NODE_OFFLINE"))
+        client.previewBytes(card, item)
     }
 }
 
+private suspend fun ResourceClient.previewBytes(card: MessageResource, file: ResourceItem): ByteArray {
+    val buffer = java.io.ByteArrayOutputStream()
+    readPreview(card, file, null) { input, truncated ->
+        require(!truncated)
+        copyResource(input, buffer, file.size_bytes)
+    }
+    return buffer.toByteArray()
+}
+
 @Composable
-private fun FileReader(model: AppModel, client: ResourceClient, original: MessageResource, item: ResourceItem, blocked: String?) {
+private fun FileReader(model: AppModel, client: ResourceClient, original: MessageResource, item: ResourceItem, ref: MediaRef, blocked: String?) {
     var refreshed by remember { mutableStateOf<MessageResource?>(null) }
     val card = refreshed ?: original
     val file = card.items.first { it.id == item.id }
@@ -123,19 +120,26 @@ private fun FileReader(model: AppModel, client: ResourceClient, original: Messag
         }
         "image" -> {
             val cache = LocalContext.current.cacheDir
-            var bitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+            var bitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
             LaunchedEffect(file) {
                 try {
-                    bitmap = withContext(Dispatchers.IO) { client.previewBitmap(cache, card, file) }
+                    bitmap = withContext(Dispatchers.IO) {
+                        if (file.size_bytes > 2 shl 20) client.previewBitmap(cache, card, file).asImageBitmap()
+                        else requireNotNull(decodeAttachmentBitmap(model.media.load(ref) { client.previewBytes(card, file) }, 4096))
+                    }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { fail(e) }
             }
-            bitmap?.let { ZoomableImage(it.asImageBitmap(), file.filename, remember { ImageViewport() }) } ?: FileLoading()
+            bitmap?.let { ZoomableImage(it, file.filename, remember { ImageViewport() }) } ?: FileLoading()
         }
         else -> {
             var content by remember { mutableStateOf<FileText?>(null) }
             LaunchedEffect(file) {
-                try { content = client.previewText(card, file) }
+                try {
+                    content = if (file.isHTML && file.size_bytes <= 1 shl 20)
+                        model.media.load(ref, true) { client.previewBytes(card, file) }.inputStream().readFileText(false)
+                    else client.previewText(card, file)
+                }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { fail(e) }
             }

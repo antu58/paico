@@ -297,7 +297,7 @@ extension AppState {
         }
     }
     func attachmentData(_ attachment: Attachment) async throws -> Data {
-        guard attachment.deleting != true else { throw SkiffError.invalidInput }
+        guard attachment.deleting != true, attachment.cleared != true else { throw SkiffError.invalidInput }
         return try await endpoint.attachmentData(self, attachment: attachment)
     }
 

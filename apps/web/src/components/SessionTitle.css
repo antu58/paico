@@ -66,8 +66,3 @@
   .compact-chat-heading:has(.session-more) .topbar-actions { gap: 0; }
   .compact-chat-heading:has(.session-more) { padding-inline: 3px; column-gap: 0; }
 }
-
-.session-cache-dialog .modal-body { overflow-wrap: anywhere; }
-.session-cache-dialog .cache-size { color: var(--muted); }
-.session-cache-dialog .cache-size strong { color: var(--text); font-size: 16px; margin-left: 4px; }
-.session-cache-dialog [role=alert] { color: var(--danger); }

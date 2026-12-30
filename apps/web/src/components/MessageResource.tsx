@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState, useReducer, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, useState, useReducer, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ResourceLinks } from "./ui";
 import { Zip, ZipPassThrough } from "fflate";
-import { Archive, ArrowRightLeft, ArrowUpRight, ChevronLeft, ChevronRight, CodeXml, Download, Eye, FolderOpen, Maximize2 } from "lucide-react";
+import { Archive, ArrowRightLeft, ArrowUpRight, ChevronLeft, ChevronRight, CodeXml, Eye, FolderOpen, Maximize2 } from "lucide-react";
 import { formatStorage } from "../api/storage";
 import { canvasSpec, type CanvasClient } from "../api/canvasHost";
 import { CanvasResource } from "./CanvasResource";
@@ -10,9 +10,10 @@ import type { Message, Node } from "../api/models";
 import { previewKind, type ResourceCard, type ResourceFile, type ResourceVersion, type TransferStatus } from "../api/messageResources";
 import { actions, previewLimit, type Action, type ResourceClient, type ResourceEntry } from "../api/resourceRequests";
 import { Modal } from "./overlays";
-import { Filename, ImagePreview, TextPreview, PreviewSurface } from "./PreviewSurface";
+import { DownloadMenu, Filename, ImagePreview, TextPreview, PreviewSurface } from "./PreviewSurface";
 import { useToast } from "./Toast";
-import { ClearedFile } from "./ChatAttachments";
+import {inlineImageLimit, mediaCache} from "../api/mediaCache";
+import { ClearedFile, MessageMedia, ReloadPicture } from "./ChatAttachments";
 import { FileMarkdown, FilePreview } from "./FilePreview";
 import { TimelinePart, TimelineControls, usePlayback, type Playback } from "./MediaTimeline";
 import "./MessageResource.css";
@@ -57,20 +58,22 @@ type Props={
 
 export function MessageResource(props:Props) {
   const {card,links,nodes}=props;
+  const epoch=useSyncExternalStore(mediaCache.subscribe,mediaCache.revision);
   if(card?.kind==="transfer")return <Transfer {...props} card={card}/>;
   const cards=card?[card]:links??[];
   const devices=new Set(cards.flatMap(c=>c.kind==="files"?c.items.map(f=>f.node_id):[]));
-  const key=JSON.stringify([cards,props.offline,props.localNodeId,
+  const key=JSON.stringify([epoch,cards,props.offline,props.localNodeId,
     nodes.filter(n=>devices.has(n.node_id)).map(n=>[n.node_id,n.online,n.owned])]);
   return <LinkedReply key={key} {...props} cards={cards}/>;
 }
 
-type Photo={card:ResourceCard;file:ResourceFile;offline?:boolean;src?:string;error?:string;load:()=>void};
+type Photo={card:ResourceCard;file:ResourceFile;offline?:boolean;src?:string;error?:string;load:(manual?:boolean)=>void};
 
 // All visible depictions of a frame share one authenticated read. URLs and
 // pending reads live only as long as this answer and its access to the device.
 function LinkedReply(props:Props & {cards:ResourceCard[]}) {
   const {card,cards,children,zh,client,canvas}=props;
+  const scope=useContext(MessageMedia);
   const playback=usePlayback(zh);
   const [,redraw]=useReducer(n=>n+1,0);
   const cache=useRef(new Map<string,{controller:AbortController;src?:string;error?:string}>());
@@ -87,19 +90,32 @@ function LinkedReply(props:Props & {cards:ResourceCard[]}) {
     const path="/api/v1/message-resources/"+c.id;
     if(c.kind==="files")for(const file of c.items){
       const node=props.nodes.find(n=>n.node_id===file.node_id);
-      const offline=props.offline || node?.online===false || node?.owned===false;
+      const key="f/"+c.id+"/"+file.id;
+      const missing=!!scope && mediaCache.manual(scope,key);
+      const revoked=node?.owned===false;
+      const offline=revoked || ((props.offline || node?.online===false) && !(scope && mediaCache.has(scope,key)));
       entries.set(path+"/files/"+file.id,{card:c,file,cleared:file.status==="cleared",offline});
-      if(file.status!=="cleared" && previewKind(file)==="image")photos.set(file.id,{
-        card:c,file,offline,...cache.current.get(file.id),load(){
-          if(offline || !client.current() || cache.current.has(file.id))return;
+      if(file.status!=="cleared" && file.size_bytes<=inlineImageLimit && previewKind(file)==="image")photos.set(file.id,{
+        card:c,file,offline,error:missing?"manual":undefined,...cache.current.get(file.id),load(manual=false){
+          const previous=cache.current.get(file.id);
+          if(!client.current() || previous && (!manual || !previous.error) || !manual && missing)return;
           const controller=new AbortController();
           const item:{controller:AbortController;src?:string;error?:string}={controller};
           cache.current.set(file.id,item);
           const {signal}=controller;
-          void client.preview(c.id,file,signal).then(data=>{
-            if(signal.aborted || !client.current())return;
+          const read=async()=>{
+            if(offline)throw Error(revoked?"ACCESS_REVOKED":"NODE_OFFLINE");
+            const data=await client.preview(c.id,file,signal);
+            signal.throwIfAborted();
             if(!data.image)throw Error("UNSUPPORTED");
-            item.src=URL.createObjectURL(data.image);
+            return data.image;
+          };
+          if(manual)redraw();
+          const load=scope?mediaCache.load(scope,key,read,manual,file.node_id):read();
+          void load.then(image=>{
+            if(signal.aborted || !client.current())return;
+            if(image)item.src=URL.createObjectURL(image);
+            else item.error="manual";
             redraw();
           }).catch(e=>{if(!signal.aborted && client.current()){item.error=e.message;redraw();}});
         }
@@ -107,7 +123,7 @@ function LinkedReply(props:Props & {cards:ResourceCard[]}) {
     }
     if(c.kind==="artifact"){
       const file=c.versions.at(-1)!;
-      entries.set(path+"/versions/"+file.version,{card:c,file,cleared:c.status==="cleared",offline:props.offline});
+      entries.set(path+"/versions/"+file.version,{card:c,file,cleared:c.status==="cleared"||file.status==="cleared",offline:props.offline});
     }
   }
   const gallery=Array.from(photos.values()).filter(p=>!p.offline);
@@ -116,7 +132,12 @@ function LinkedReply(props:Props & {cards:ResourceCard[]}) {
     const entry=entries.get(path);
     if(!entry)return <span>{label}</span>;
     const {file,card,cleared,offline}=entry;
-    if(cleared)return <ClearedFile key={url} name={file.name} mime={file.mime_type} zh={zh}/>;
+    if(cleared){
+      const previous=card.kind==="artifact"&&!card.status&&card.versions.filter(v=>!v.status).at(-1);
+      return <div key={url}><ClearedFile name={file.name} mime={file.mime_type} zh={zh}/>
+        {previous && <Reference {...props} card={card} entry={previous} gallery={gallery} offline={offline}
+          label={(zh?"查看 ":"View ")+"v"+previous.version}/>}</div>;
+    }
     const photo=image && "id" in file?photos.get(file.id):undefined;
     const series="version" in file && file.timeline && canvas && canvasSpec(canvas.message,card.id)?.mode==="standalone"
       ?playback(path,file.timeline,id=>photos.has(id)):undefined;
@@ -158,9 +179,9 @@ function Picture({photo,alt,zh}:{photo:Photo;alt:string;zh:boolean}){
     observer.observe(box.current);
     return ()=>observer.disconnect();
   },[photo.file.id]);
-  const error=photo.offline?"NODE_OFFLINE":failed?"UNSUPPORTED":photo.error;
+  const error=photo.error || (photo.offline?"NODE_OFFLINE":failed?"UNSUPPORTED":"");
   return <span className="media-picture" ref={box}>
-    {error?<small role="alert">{errors.get(error)?.[zh?0:1]??(zh?"无法查看图片":"Image unavailable")}</small>:
+    {error?<ReloadPicture zh={zh} error={error}/>:
       photo.src?<img src={photo.src} alt={alt} onError={()=>fail(true)}/>:<span aria-label={alt}/>}
   </span>;
 }
@@ -280,7 +301,7 @@ function Reference({entry,card:initialCard,client,canvas,zh,localNodeId,offline,
   const turn=(step:number)=>{
     if(busy || !current || gallery.length<2)return;
     const next=gallery[(gallery.indexOf(current)+step+gallery.length)%gallery.length];
-    next.load();
+    next.load(true);
     fail("");
     move(next.file.id);
   };
@@ -341,9 +362,10 @@ function Reference({entry,card:initialCard,client,canvas,zh,localNodeId,offline,
     data-resource-id={initialCard.id} data-version={"version" in file?file.version:undefined} aria-expanded={open}
     aria-label={t("预览 ","Preview ")+safeFilename(entry.name)} onClick={event=>{
       event.preventDefault();event.stopPropagation();
+      if(photo?.error || photo?.offline){photo.load(true);return;}
       if(offline||!client.current())return show(reason("NODE_OFFLINE"),{tone:"error"});
       onOpen?.();
-      photo?.load();
+      photo?.load(true);
       setOpen(true);
     }}>
     {photo&&!textLink?<><Picture photo={photo} zh={zh} alt={typeof label==="string"?label:name}/><Maximize2 size={16} aria-hidden/>
@@ -357,7 +379,7 @@ function Reference({entry,card:initialCard,client,canvas,zh,localNodeId,offline,
     {card.kind==="artifact" && card.versions.length>1 && "version" in file &&
       <select aria-label={t("版本","Version")} value={file.version} disabled={busy}
         onChange={e=>select(card.versions.find(v=>v.version===Number(e.target.value)))}>
-        {card.versions.map(v=><option key={v.version} value={v.version}>v{v.version}</option>)}
+        {card.versions.map(v=><option key={v.version} value={v.version} disabled={!!v.status}>v{v.version}{v.status?t(" · 已清理"," · Cleared"):""}</option>)}
       </select>}
     {local && "id" in file && <button type="button" aria-label={t("在文件夹中打开","Show in folder")} onClick={async()=>{
       if(!client.current())return;
@@ -369,10 +391,10 @@ function Reference({entry,card:initialCard,client,canvas,zh,localNodeId,offline,
           code==="INTERRUPTED" ? t("打开文件夹时中断","Opening the folder was interrupted") : reason(code),{tone:"error"});
       }
     }}><FolderOpen size={18}/></button>}
-    <button type="button" disabled={busy} aria-label={t("下载 ","Download ")+name} title={t("下载","Download")} onClick={()=>saveFiles([file])}>
-      {busy?"…":<Download size={18}/>}</button>
-    {files.length>1 && <button type="button" disabled={busy} aria-label={t("全部下载","Download all")}
-      title={t("全部下载","Download all")} onClick={()=>saveFiles(files)}><Archive size={18}/></button>}
+    <DownloadMenu zh={zh} busy={busy} onDownload={()=>void saveFiles([file])}>
+      {files.length>1 && <button type="button" onClick={()=>void saveFiles(files)}>
+        <Archive size={17}/>{t("全部下载","Download all")}</button>}
+    </DownloadMenu>
   </>;
   const surface={title:name,zh,close,actions};
   return <>{button}{createPortal("id" in file ? current
@@ -385,6 +407,7 @@ function Reference({entry,card:initialCard,client,canvas,zh,localNodeId,offline,
 function WorkPreview({id,version,client,canvas,reason,playback,...surface}:Pick<Props,"client"|"canvas"|"zh">&{
   id:string;version:ResourceVersion;playback?:Playback;reason:(code:string)=>string;title:string;close:()=>void;actions:ReactNode;
 }){
+  const scope=useContext(MessageMedia);
   const spec=canvas?.client&&canvasSpec(canvas.message,id);
   const interactive=spec?.version===version.version;
   const [source,setSource]=useState(false);
@@ -396,7 +419,10 @@ function WorkPreview({id,version,client,canvas,reason,playback,...surface}:Pick<
     const {signal}=controller;
     const load=async()=>{
       if(version.size_bytes>previewLimit)throw Error("TOO_LARGE");
-      const bytes=await client.bytes(id,version,signal);
+      const read=async()=>new Blob([await client.bytes(id,version,signal)],{type:version.mime_type});
+      const blob=version.mime_type==="text/html" && scope
+        ?await mediaCache.load(scope,"v/"+id+"/"+version.version,read,true):await read();
+      const bytes=await blob?.arrayBuffer();
       if(!signal.aborted && client.current())setText(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
     };
     void load().catch(e=>{if(!signal.aborted&&client.current())fail(e.message);});

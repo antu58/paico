@@ -1,3 +1,4 @@
+import {clearedHistory} from "./sessions";
 import { cleanWorkspace } from "./workspaceSync";
 import { previewDeviceTools } from "./deviceTools";
 import { previewSearch } from "./previewSearch";
@@ -826,12 +827,12 @@ export function createPreviewApi(
       throw new RemoteRequestError("附件暂时无法清理，请重试取消。",503);
     } finally {canceling.delete(message.message_id);}
   }
-  function previewCache(target:Session) {
+  function previewHistory(target:Session) {
     const state=load();
     const session=state.sessions.find(s=>s.session_id===target.session_id && s.bot_id===target.bot_id);
     if(!state.account || !session || (!session.is_main && !session.topic_status))throw Error("Invalid chat");
     const files=[...(session.draft_attachments??[]),...session.messages.flatMap(m=>m.attachments??[])].filter(a=>!a.cleared);
-    const version=JSON.stringify([state.account.user_id,...files.map(a=>a.id)]);
+    const version=JSON.stringify([state.account.user_id,session.updated_at,session.messages.map(m=>m.message_id),...files.map(a=>a.id)]);
     return {state,session,files,version};
   }
   const api:PreviewApi = {
@@ -842,19 +843,16 @@ export function createPreviewApi(
         resource_type:"node",resource_id:id,payload:{},occurred_at:now()}));
     }),
     mode: "preview",
-    sessionCache:{
-      async get(target){
-        const {files,version}=previewCache(target);
-        return {size_bytes:files.reduce((sum,a)=>sum+a.size_bytes,0),estimated:false,version};
-      },
+    sessionHistory:{
+      async get(target){return previewHistory(target).version;},
       async clear(target,expected){
-        const {state,session,files,version}=previewCache(target);
-        if(session.status==="running")throw new RemoteRequestError("SESSION_CACHE_BUSY",409,undefined,"SESSION_CACHE_BUSY");
-        if(version!==expected)throw new RemoteRequestError("SESSION_CACHE_CHANGED",409,undefined,"SESSION_CACHE_CHANGED");
-        const messages=session.messages.map(m=>({...m,attachments:m.attachments?.map(a=>({...a,cleared:true,content_url:undefined}))}));
-        publishSession(releasePreviewAttachments(state,{session_id:session.session_id}),{...session,messages,draft_attachments:[],updated_at:now()});
+        const {state,session,files,version}=previewHistory(target);
+        if(session.status==="running")throw new RemoteRequestError("TOPIC_BUSY",409,undefined,"TOPIC_BUSY");
+        if(version!==expected)throw new RemoteRequestError("SESSION_HISTORY_CHANGED",409,undefined,"SESSION_HISTORY_CHANGED");
+        const through=(session.revision??0)+1;
+        publishSession(releasePreviewAttachments(state,{session_id:session.session_id}),{...clearedHistory(session,through),updated_at:now()});
         await Promise.all(files.map(file=>blobs.delete(file.id)));
-        return {pending:false};
+        return {pending:false,history_cleared_through:through};
       },
     },
     topics:{
@@ -1211,12 +1209,12 @@ export function createPreviewApi(
       await blobs.delete(id);
       if(session)emit(session,"session.updated");
     },
-    async attachmentContent(id,signal) {
+    async attachmentContent(id,signal,range) {
       const s=load();if (!s.account || !previewAttachmentIds(s).has(id)) throw Error("附件不存在");
       const blob=await blobs.get(id);
       if(signal?.aborted)throw new DOMException("Aborted","AbortError");
       if(!blob)throw Error("无法读取附件");
-      return blob;
+      return range?blob.slice(range.start,range.end+1,blob.type):blob;
     },
     async updateRegion(patch) {
       const s = load();
