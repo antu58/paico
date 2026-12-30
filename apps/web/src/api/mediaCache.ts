@@ -67,9 +67,9 @@ export class MediaCache {
   }
   async bind(owner:string,sessions:Session[],server="",sources?:Set<string>){
     const name="paico.media."+bytesToHex(sha256(JSON.stringify([server,owner])));
-    if(!owner){this.reset();return;}
+    if(!owner)return this.forget();
     if(name!==this.name){
-      this.reset();
+      void this.forget();
       this.name=name;
       this.owner=owner;
       try {
@@ -148,6 +148,17 @@ export class MediaCache {
     this.mark(cutoff);
     this.channel?.postMessage(cutoff);
     return bytes;
+  }
+  // A desktop process can exit before logout finishes. Check the current
+  // owner again after enumeration so a concurrent sign-in keeps its store.
+  async forget(){
+    this.reset();
+    if(!this.persistent || !globalThis.indexedDB?.databases)return;
+    for(const {name} of await indexedDB.databases().catch(()=>[])){
+      if(!name || name===this.name || !/^paico\.media\.[a-f0-9]{64}$/.test(name))continue;
+      indexedDB.deleteDatabase(name);
+      try {this.storage?.removeItem(name);} catch { /* storage blocked */ }
+    }
   }
   reset(broadcast=true){
     if(!this.name)return;

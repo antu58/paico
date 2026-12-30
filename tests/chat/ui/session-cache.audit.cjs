@@ -226,11 +226,23 @@ async function check(platform,width,theme,chrome) {
       await page.bringToFront();
     }
     if(app){
+      // A previous process may have quit before finishing account cleanup.
+      const orphan="paico.media."+"f".repeat(64);
+      await page.evaluate(key=>new Promise((resolve,reject)=>{
+        localStorage.setItem(key,JSON.stringify({time:1,positions:[]}));
+        const request=indexedDB.open(key,1);
+        request.onupgradeneeded=()=>request.result.createObjectStore("copies").put(new Blob(["previous account"]),"old");
+        request.onsuccess=()=>{request.result.close();resolve();};
+        request.onerror=reject;
+      }),orphan);
+      assert.equal(await stores(),2);
       await page.reload();
       await loc(".host-onboarding").waitFor({state:"hidden"});
       await mainRow.locator(".sidebar-pai-main").click();
       await loc(".chat-scroll .attachment-image img").first().waitFor();
       assert.equal(before,1,"desktop reopening must use its authorized copy");
+      assert.equal(await stores(),1);
+      assert.equal(await page.evaluate(key=>localStorage.getItem(key),orphan),null);
       await button(page,"设备").first().click();
       await loc(".device-local").first().click();
       await loc(".node-detail-scroll .storage-entry").filter({hasText:"KB"}).waitFor();
@@ -376,6 +388,10 @@ async function check(platform,width,theme,chrome) {
     await view.locator(".storage-topic").first().click();
     await view.getByText("No chat history").waitFor();
     await shot("english");
+    if(app){
+      await page.evaluate(()=>window.skiffDesktop.clearAuthSession());
+      await page.waitForFunction(async()=>!(await indexedDB.databases()).some(db=>db.name.startsWith("paico.media.")));
+    }
     assert.deepEqual(unexpected,[]);
     console.log("PASS", name);
   } catch (error) {
