@@ -32,7 +32,7 @@ async function verify(browser, width, height, theme) {
       delete run.task_id;
       const session=seed.sessions.find(s=>s.session_id===run.session_id), created_at=session.updated_at;
       session.messages.splice(1,0,{message_id:run.worker_id,role:"assistant",content:"",created_at,task_card:{
-        id:run.worker_id,kind:"request",from_kind:"pai",to_kind:"device",to_name:"研发 Mac",
+        id:run.worker_id,activity_id:run.worker_id,kind:"request",from_kind:"pai",to_kind:"device",to_name:"研发 Mac",
         title:run.title,description:run.detail,status:run.status,created_seq:1,created_at,need_callback:true}});
       localStorage.setItem(key,JSON.stringify(seed));
     });

@@ -69,7 +69,7 @@ import {
 import { activeOutgoingCollaborations, chatMessages, isSystemNote, decisionRef, isActiveWorker } from "../api/sessions";
 import { DialogSurface, Popover } from "./overlays";
 
-import { CollaborationCard, durationLabel } from "./CollaborationCard";
+import { type ActivityTarget, CollaborationCard, durationLabel } from "./CollaborationCard";
 import { nodeDisplayName, nodeNameForId } from "../api/nodeNames";
 import { SystemNote } from "./MemoryUpdate";
 import { ActivityBar, type Activity } from "./ActivityBar";
@@ -438,7 +438,7 @@ export function BotView({
   removeAttachment,
   attachmentError,
   openList,
-  openRunning,
+  openRunning, openActivity, taskRevision,
   openPeer,
   messageJump,
   jumpToMessage,
@@ -484,7 +484,7 @@ export function BotView({
   retryLocal: (turn:LocalTurn)=>void;
   chatOperation: (action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) => Promise<boolean>;
   openPai?: (bot:Bot)=>void;
-  attachmentApi: Pick<SkiffApi,"paiPreview"|"canvas"|"attachmentContent"|"taskReport"|"taskCards">;
+  attachmentApi: Pick<SkiffApi,"paiPreview"|"canvas"|"attachmentContent"|"taskReport"|"taskCards"> & Partial<Pick<SkiffApi,"listWorkspaceTasks">>;
   resources?: ResourceClient;
   updateResource?: (card: ResourceCard) => void;
   connectorApi?: MemberConnectorApi;
@@ -497,6 +497,8 @@ export function BotView({
   attachmentError: (message:string)=>void;
   openList: () => void;
   openRunning?: (id:string,taskId?:string)=>void;
+  openActivity?: ActivityTarget["open"];
+  taskRevision?: number;
   openPeer?: (bot:string,session:string,message:string)=>void;
   messageJump?: {sessionId: string; messageId: string};
   jumpToMessage?: (id:string)=>void;
@@ -547,9 +549,9 @@ export function BotView({
   const tasks = state.tasks;
   const linkedTask = (id: string, taskId?: string | null) =>
     tasks.find(task => taskId ? task.id === taskId : task.activities.some(activity => activity.id === id));
-  const openWorker = (id: string, taskId?: string) => {
-    const task = taskId || linkedTask(id)?.id;
-    return task && openRunning ? () => openRunning(id, task) : undefined;
+  const activityTarget = (id?:string,taskId?:string):ActivityTarget|undefined => {
+    if (!openActivity || !id?.trim() || state.offline) return;
+    return {id,tasks,taskId,open:openActivity,load:attachmentApi.listWorkspaceTasks,revision:taskRevision};
   };
   const running =
     stream?.session_id === session?.session_id ? stream : undefined;
@@ -1045,7 +1047,7 @@ export function BotView({
                     {m.thinking?.trim() && <Thinking lang={lang} content={m.thinking} />}
                     {topic ? <TopicCard key={JSON.stringify([state.account?.user_id,session.session_id,m.message_id])}
                       message={m} session={session} lang={lang} bots={state.bots} offline={state.offline}/> : m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
-                      current={bot} bots={state.bots} openPeer={openPeer} openTask={openWorker(m.task_card.id,m.task_card.task_id)}
+                      current={bot} bots={state.bots} openPeer={openPeer} activity={activityTarget(m.task_card.activity_id,m.task_card.task_id)}
                       stop={readOnly ? undefined : m.task_card.to_kind==="device" ?
                         activeWorkers.some(w=>w.worker_id===m.task_card?.id) ?
                           id=>cancelWorker([activeWorkers.find(w=>w.worker_id===id)?.stop_id||id]) : undefined : cancelCollaboration}/>
@@ -1056,7 +1058,7 @@ export function BotView({
                       : approval ? <AgentApproval notificationsReady={notificationsReady} message={m} sessionId={readOnly ? "" : session.session_id} state={state} lang={lang} mutate={mutate}/> : collaboration
                       ? <CollaborationCard order={collaborationById.get(collaboration.id) ?? collaboration}
                           bot={state.bots.find(b => b.bot_id === collaboration.to_bot_id)}
-                          lang={lang} select={selectSession} openTask={openWorker(collaboration.id,collaboration.task_id)}/>
+                          lang={lang} select={selectSession} activity={activityTarget(collaboration.activity_id??collaboration.id,collaboration.task_id)}/>
                       : target?.kind==="question" && text
                         ? <button type="button" className="reply-question" onClick={()=>selectReply(m)}>{text}</button>
                         : m.resource_links?.length && resources && updateResource ? linked(markdown) : markdown}

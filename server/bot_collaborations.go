@@ -348,5 +348,5 @@ func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, su
  WHERE c.user_id=$1 AND c.reply_to_card_id=$2 AND c.origin_session_id IS NOT NULL`, user, key)
 	}
 	retireImages(ctx, t, user)
-	settleDispatch(ctx, t, user, task)
+	cancelDispatchTask(ctx, t, user, task)
 }

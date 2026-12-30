@@ -340,7 +340,12 @@ struct BotChat: View {
     @State private var photo: Photo?
     @State private var photoZoom = PreviewZoom()
     @State private var detailsSheet = false
-    @State private var runningTask: WorkspaceTask?
+    private struct ChatTask: Identifiable {
+        let task: WorkspaceTask
+        var activityID: String?
+        var id: String { task.id }
+    }
+    @State private var runningTask: ChatTask?
     @State private var questionCursor: String?
     @State private var searchHighlight: SearchMessageJump?
     @State private var showPhotos = false
@@ -498,7 +503,7 @@ struct BotChat: View {
             // The chat already lives inside the selected tab's navigation stack.
             // Keep this detail independent of changes to that tab's selection.
             NavigationStack {
-                TaskDetail(initial: task, source: selected)
+                TaskDetail(initial: task.task, source: selected, activityID: task.activityID)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
                             SkiffSheetButton(.close) { runningTask = nil }
@@ -972,11 +977,11 @@ struct BotChat: View {
                             .id([state.draftGeneration.uuidString, session.id, card.id, session.topic_status ?? ""])
                         }
                         if let card = message.task_card {
-                            HandoffRow(card: card, current: bot, openTask: { runningTask = $0 }) { id in
+                            HandoffRow(card: card, current: bot, openTask: { runningTask = ChatTask(task: $0, activityID: $1) }) { id in
                                 withAnimation { proxy.scrollTo(messages.first { $0.id == id }?.timelineKey ?? id, anchor: .center) }
                             }
                         } else if let embedded = message.question_card?.collaboration {
-                            CollaborationCard(collaboration: state.workspace.collaborations.first { $0.id == embedded.id } ?? embedded, openTask: { runningTask = $0 })
+                            CollaborationCard(collaboration: state.workspace.collaborations.first { $0.id == embedded.id } ?? embedded, openTask: { runningTask = ChatTask(task: $0, activityID: $1) })
                         } else if let card = message.question_card, message.isPaiProposal {
                             PaiProposalCard(sessionID: session.id, message: message, card: card).id(message.id)
                         } else if message.isApproval, let card = message.question_card {
@@ -1556,7 +1561,7 @@ struct BotChat: View {
         } else if let task = state.workspace.tasks.first(where: { task in
             taskID.map { task.id == $0 } ?? task.activities.contains { $0.id == id }
         }) {
-            runningTask = task
+            runningTask = ChatTask(task: task)
         } else if let message = current.realMessages.last(where: {
             $0.task_card?.id == id ||
             $0.workerDecision?.worker_id == id
@@ -1628,9 +1633,13 @@ enum ChatThinking {
     static func elapsed(_ duration: Duration, chinese: Bool, complete: Bool = false) -> String? {
         let seconds = duration.components.seconds
         guard seconds >= 3 else { return nil }
+        return (chinese ? "已思考 " : complete ? "Thought for " : "Thinking · ") + durationLabel(seconds, chinese: chinese)
+    }
+
+    static func durationLabel(_ seconds: Int64, chinese: Bool) -> String {
         let units = chinese ? [" 小时", " 分", " 秒"] : ["h", "m", "s"]
         let values = [seconds / 3600, seconds / 60 % 60, seconds % 60]
-        return (chinese ? "已思考 " : complete ? "Thought for " : "Thinking · ") + zip(values, units)
+        return zip(values, units)
             .compactMap { $0 > 0 ? "\($0)\($1)" : nil }.joined(separator: " ")
     }
 
@@ -2706,20 +2715,13 @@ private struct ActivityDisclosure<Detail: View>: View {
     var target: HandoffCard.Peer?
     var device = false
     var taskID: String?
-    var openTask: ((WorkspaceTask) -> Void)?
+    var activityID: String?
+    var locate: (() -> Void)?
+    var openTask: ((WorkspaceTask, String) -> Void)?
     var stop: (() -> Void)?
     @ViewBuilder let detail: () -> Detail
 
-    private func showTask(_ id: String) {
-        if let live = state.workspace.tasks.first(where: { $0.id == id }) { openTask?(live); return }
-        let chat = state.activeConversation
-        Task {
-            do {
-                let found = try await state.prepareSearchTarget(.task(id: id))
-                if state.activeConversation == chat, let found { openTask?(found) }
-            } catch { state.error = error }
-        }
-    }
+    @State private var historical: WorkspaceTask?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -2727,11 +2729,7 @@ private struct ActivityDisclosure<Detail: View>: View {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 6) {
-                    HStack(spacing: 3) {
-                        Image(systemName: line.incoming ? "arrow.down.left" : "arrow.up.right")
-                            .foregroundStyle(line.incoming ? SkiffTheme.accentText : SkiffTheme.muted)
-                        Text(line.verb)
-                    }.font(.caption).fixedSize()
+                    Text(line.verb).fixedSize()
                     if let peer, !line.system { MemberAvatar(bot: peer, size: 20) }
                     else { Image(systemName: line.system ? "network" : device ? "laptopcomputer" : "person.crop.circle") }
                     Text(line.name).fontWeight(.semibold).foregroundStyle(SkiffTheme.ink).layoutPriority(1)
@@ -2739,7 +2737,7 @@ private struct ActivityDisclosure<Detail: View>: View {
                     Image(systemName: "chevron.right").font(.caption2)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
-                .font(.footnote).lineLimit(1).foregroundStyle(SkiffTheme.muted)
+                .font(.subheadline).lineLimit(1).foregroundStyle(SkiffTheme.muted)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -2749,10 +2747,29 @@ private struct ActivityDisclosure<Detail: View>: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 7) {
                     detail()
-                    let linked = taskID ?? state.workspace.tasks.first { task in
-                        task.activities.contains { $0.id == id }
-                    }?.id
+                    let matches = state.workspace.tasks.filter { task in
+                        taskID.map { task.id == $0 } ?? (task.handoffActivity(activityID ?? "") != nil)
+                    }
+                    let live = matches.count == 1 ? matches.first : nil
                     MessageActions {
+                        if let locate {
+                            Button(action: locate) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "viewfinder").accessibilityHidden(true)
+                                    Text(p.text("定位原消息", "Locate original message"))
+                                }
+                            }
+                            .buttonStyle(MessageActionStyle(.ghost))
+                            .accessibilityIdentifier("activity-locate-" + id)
+                        }
+                        if let openTask, let activityID, let linked = live ?? historical, linked.handoffActivity(activityID) != nil {
+                            Button { openTask(linked, activityID) } label: {
+                                HStack(spacing: 6) {
+                                    Text(p.text("查看动态详情", "View activity details"))
+                                    Image(systemName: "chevron.right").font(.caption2).accessibilityHidden(true)
+                                }
+                            }.accessibilityIdentifier("activity-task-" + id)
+                        }
                         if let target, let peer, !line.system {
                             Button {
                                 Task {
@@ -2767,23 +2784,23 @@ private struct ActivityDisclosure<Detail: View>: View {
                             }
                             .accessibilityIdentifier("activity-peer-" + id)
                         }
-                        if openTask != nil, let linked {
-                            Button { showTask(linked) } label: {
-                                HStack(spacing: 6) {
-                                    Text(p.text("查看任务详情", "View task details"))
-                                    Image(systemName: "chevron.right").font(.caption2).accessibilityHidden(true)
-                                }
-                            }.accessibilityIdentifier("activity-task-" + id)
-                        }
                         if let stop {
                             Button(p.text("停止", "Stop"), action: stop)
                                 .disabled(state.busy).accessibilityIdentifier("activity-stop-" + id)
                         }
                     }.buttonStyle(MessageActionStyle(.accent))
+                    .task(id: state.taskRevision) {
+                        historical = nil
+                        guard openTask != nil, matches.isEmpty, let taskID, !taskID.isEmpty, let activityID, !activityID.isEmpty else { return }
+                        let source = state.activeConversation
+                        let found = try? await state.prepareSearchTarget(.task(id: taskID))
+                        guard !Task.isCancelled, source == state.activeConversation, found?.id == taskID else { return }
+                        historical = found
+                    }
+                    .onDisappear { historical = nil }
                 }
-                .font(.footnote).foregroundStyle(SkiffTheme.inkMuted)
+                .font(.subheadline).foregroundStyle(SkiffTheme.ink)
                 .padding(.leading, 14).overlay(alignment: .leading) { Rectangle().fill(SkiffTheme.muted.opacity(0.25)).frame(width: 1) }
-                .padding(.leading, 6)
                 .padding(.bottom, 10).transition(.opacity)
             }
         }
@@ -2794,13 +2811,13 @@ private struct CollaborationCard: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     let collaboration: BotCollaboration
-    let openTask: (WorkspaceTask) -> Void
+    let openTask: (WorkspaceTask, String) -> Void
     var body: some View {
         let target = state.workspace.bots.first { $0.id == collaboration.to_bot_id }
         let name = target?.displayName(chinese: p.chinese) ?? p.text("派派", "Pai")
         let title = NativeMarkdown.summary(collaboration.title)
         ActivityDisclosure(id: collaboration.id, line: HandoffLine("out", name, title, p.chinese),
-                           peer: target, taskID: collaboration.task_id, openTask: openTask) {
+                           peer: target, taskID: collaboration.task_id, activityID: collaboration.activity_id ?? collaboration.id, openTask: openTask) {
             Text(title)
             Button(p.text("查看协作会话", "View conversation")) {
                 state.navigationRequest = Destination(id: collaboration.to_bot_id, conversation: collaboration.target_session_id)
@@ -2814,7 +2831,7 @@ struct HandoffRow: View {
     @EnvironmentObject private var state: AppState
     let card: HandoffCard
     var current: Bot?
-    var openTask: ((WorkspaceTask) -> Void)?
+    var openTask: ((WorkspaceTask, String) -> Void)?
     var jump: ((String) -> Void)?
 
     var body: some View {
@@ -2826,17 +2843,13 @@ struct HandoffRow: View {
             let peer = device ? nil : state.workspace.bots.first { $0.id == peerID && $0.deleting_at == nil }
             let name = peer?.displayName(chinese: p.chinese) ?? raw ?? (device ? p.text("设备", "Device") : p.text("派派", "Pai"))
             let line = card.line(name: name, incoming: incoming, chinese: p.chinese)
+            let source = incoming && card.receipt ? card.reply_to_message_id : nil
             ActivityDisclosure(id: card.id, line: line, peer: peer, target: card.peer, device: device,
-                               taskID: card.task_id, openTask: openTask, stop: card.active && !incoming ? stop : nil) {
+                               taskID: card.task_id, activityID: card.activity_id, locate: source.map { message in { jump(message) } },
+                               openTask: openTask, stop: card.active && !incoming ? stop : nil) {
                 let me = current?.displayName(chinese: p.chinese)
                 let from = incoming ? line.name : me ?? sender
                 let to = incoming ? me ?? card.to_name ?? p.text("派派", "Pai") : line.name
-                let date = Conversation.parseDate(card.created_at)
-                let time = date == .distantPast ? "" : date.formatted(date: .abbreviated, time: .standard)
-                let duration = card.elapsed_ms.map { Duration.milliseconds($0).formatted(.time(pattern: .minuteSecond)) }
-                Text(["\(from) → \(to)", time, duration.map { p.text("用时 ", "Took ") + $0 }, card.executionLabel(chinese: p.chinese)]
-                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "   "))
-                    .font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.muted)
                 if !card.receipt, !card.description.isEmpty {
                     Text(NativeMarkdown.summary(card.description)).textSelection(.enabled)
                 }
@@ -2845,9 +2858,12 @@ struct HandoffRow: View {
                 } else {
                     HandoffFiles(card: card)
                 }
-                if incoming, card.receipt, let message = card.reply_to_message_id {
-                    Button(p.text("回应 ", "Reply to ") + (card.task_code ?? "")) { jump(message) }
-                }
+                let date = Conversation.parseDate(card.created_at)
+                let time = date == .distantPast ? nil : date.formatted(date: .omitted, time: .standard)
+                let duration = card.elapsed_ms.map { ChatThinking.durationLabel(max(1, $0 / 1000), chinese: p.chinese) }
+                Text(["\(from) → \(to)", time, duration.map { p.text("用时 ", "Took ") + $0 }, card.executionLabel(chinese: p.chinese)]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.muted)
             }
         } else {
             VStack(alignment: .leading, spacing: 7) {

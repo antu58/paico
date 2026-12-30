@@ -231,6 +231,10 @@ data class Task(val id: String,
         "canceled" -> cancel_reason
         else -> ""
     }.trim().takeIf { it.isNotEmpty() && it != summary.trim() }
+    fun handoffActivity(cardId: String): TaskActivity? = activities.singleOrNull { it.id == cardId }?.takeIf {
+        cardId.isNotBlank() && (it.activity_id ?: it.id) == cardId && (it.task_id ?: id) == id &&
+            it.activity_type in listOf("device_run", "collaboration", "receipt")
+    }
     val reviews get() = activities.filter { it.reviewable(this) }
     val group get() = when {
         activities.any { it.reviewable(this) } -> "needs-you"
@@ -400,13 +404,15 @@ data class WorkerDecision(val worker_id: String, val question_id: String, val ki
 data class BotCollaboration(val id: String, val title: String, val status: String, val to_bot_id: String,
                             val origin_session_id: String, val target_session_id: String,
                             val progress_note: String = "", val result_summary: String = "", val error_message: String = "",
-                            val expect_reply: Boolean = true, val task_id: String? = null, val from_bot_id: String = "") {
+                            val expect_reply: Boolean = true, val task_id: String? = null, val from_bot_id: String = "",
+                            val activity_id: String? = null) {
     val active get() = status in setOf("queued", "running", "waiting_user")
     fun affectsSession(id: String) = target_session_id == id || (origin_session_id == id && expect_reply)
     companion object {
         fun from(row: JsonObject) = BotCollaboration(row.str("id"), row.str("title"), row.str("status"), row.str("to_bot_id"),
             row.str("origin_session_id"), row.str("target_session_id"), row.str("progress_note"), row.str("result_summary"), row.str("error_message"),
-            row.get("expect_reply")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true, row.str("task_id").ifBlank { null }, row.str("from_bot_id"))
+            row.get("expect_reply")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true, row.str("task_id").ifBlank { null }, row.str("from_bot_id"),
+            row.str("activity_id").ifBlank { null })
     }
 }
 private fun JsonObject.plain(key: String) = get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString.orEmpty()
@@ -536,7 +542,7 @@ class HandoffLine(source: String?, peer: String, title: String?, english: Boolea
         else -> peer
     }
     val subject = listOfNotNull(peer.takeIf { system }, markdownSummary(title.orEmpty()).takeIf { it.isNotEmpty() }).joinToString(" · ")
-    val label get() = (if (incoming) "↙ " else "↗ ") + "$verb $name" + if (subject.isEmpty()) "" else " · $subject"
+    val label get() = "$verb $name" + if (subject.isEmpty()) "" else " · $subject"
 }
 
 data class HandoffCard(
@@ -548,7 +554,7 @@ data class HandoffCard(
     val reason: String? = null, val output_report_id: String? = null,
     val title: String? = null, val from_bot_id: String? = null, val to_bot_id: String? = null,
     val model: String? = null, val thinking: String? = null, val receipt_source: String? = null,
-    val peer: HandoffPeer? = null, val elapsed_ms: Long? = null
+    val peer: HandoffPeer? = null, val elapsed_ms: Long? = null, val activity_id: String? = null
 ) {
     fun incoming(current: String?, name: String? = null) =
         if (receipt) from_kind == "device" || current == null || from_bot_id != current

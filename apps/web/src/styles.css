@@ -1660,14 +1660,14 @@ code {
 .activity-card { display:block; overflow:clip; padding:0; margin:0; border:0; background:transparent; overflow-wrap:anywhere; }
 .activity-card .activity-toggle {
   display:flex; align-items:center; gap:7px; width:100%; min-height:34px; padding:4px 0; container-type:inline-size;
-  text-align:left; font-size:13.5px; line-height:1.5; color:var(--text-secondary); border-radius:7px;
+  text-align:left; font-size:14px; line-height:1.5; color:var(--text-secondary); border-radius:7px;
 }
 .activity-card .activity-toggle:focus-visible { outline-offset:-3px; }
-.activity-card .activity-toggle:hover { background:var(--surface-hover-soft); text-decoration:none; }
+.activity-card .activity-toggle:hover { text-decoration:none; }
+.activity-card .activity-toggle:active { background:var(--surface-hover-soft); }
 .activity-heading,.activity-direction,.activity-peer { display:flex; align-items:center; white-space:nowrap; }
 .activity-heading { min-width:0; gap:7px; }
-.activity-direction { gap:4px; font-size:12.5px; }
-.activity-heading[data-incoming=true] .activity-direction svg { color:var(--accent-text); }
+.activity-direction { color:var(--muted); }
 .activity-peer { gap:5px; min-width:0; flex:none; max-width:52cqi; }
 .activity-peer > :first-child,.activity-toggle > svg { flex:none; color:var(--muted); }
 .activity-peer strong,.activity-subject { overflow:hidden; text-overflow:ellipsis; }
@@ -1675,17 +1675,20 @@ code {
 .activity-subject { padding-inline-start:2px; color:var(--muted); }
 .activity-toggle[aria-expanded=true] > svg { transform:rotate(90deg); }
 .activity-content {
-  display:flex; flex-direction:column; align-items:flex-start; gap:5px; margin:3px 0 9px 8px; padding-inline-start:16px;
-  border-inline-start:1.5px solid var(--line); color:var(--text); font-size:13px; line-height:1.7; user-select:text;
+  display:flex; flex-direction:column; align-items:flex-start; gap:5px; margin:3px 0 9px; padding-inline-start:14px;
+  border-inline-start:1px solid var(--line); color:var(--text); font-size:14px; line-height:1.7; user-select:text;
 }
 .activity-route,.activity-actions { display:flex; flex-wrap:wrap; align-items:center; gap:5px 10px; max-width:100%; }
-.activity-route { color:var(--text-secondary); font-size:12px; font-variant-numeric:tabular-nums; }
-.activity-actions { gap:8px 15px; }
+.activity-route { gap:4px 6px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+.activity-route > * + *::before { content:"·"; margin-inline-end:6px; }
+.activity-actions { gap:8px 20px; }
+.activity-actions .activity-locate { color:var(--muted); font-weight:400; }
 .activity-content button {
   display:inline-flex; align-items:center; gap:5px; min-height:28px; color:var(--accent-text);
   text-align:left; font-size:12.5px; line-height:1.4; font-weight:500;
 }
 .activity-content button:hover { text-decoration:underline; background:var(--surface-hover-soft); }
+.activity-actions button { min-height:44px; font-size:13px; }
 .activity-content button:active { background:var(--line); }
 .activity-content svg { flex:none; }
 @media (pointer:coarse) {
@@ -4976,6 +4979,10 @@ button.structured-task-link:hover { background:var(--hover); }
 .task-timeline li { position:relative; --ring:color-mix(in srgb,var(--muted) 65%,transparent); }
 .task-timeline li:not(:last-child)::before { content:""; position:absolute; pointer-events:none; inset:31px auto -15px 9px; width:1px; background:var(--line); }
 .task-timeline li::after { content:""; position:absolute; pointer-events:none; left:4.5px; top:18px; width:10px; height:10px; border:1.5px solid var(--ring); border-radius:50%; }
+.task-detail:has(.timeline-detail) > header { position:sticky; top:0; background:var(--bg); z-index:1; }
+.task-timeline li:has(.timeline-detail) { background:var(--subtle-fill); border-radius:7px; scroll-margin-top:60px; }
+.task-timeline li:has(.timeline-detail) .timeline-action { white-space:normal; }
+.timeline-detail { padding:0 12px 12px 27px; color:var(--ink-muted); }
 .task-timeline strong { color:var(--text); font-weight:600; }
 .task-detail[data-status=done] .task-state { --ring:var(--success); }
 .task-timeline [data-tone=waiting] { --ring:var(--amber); }

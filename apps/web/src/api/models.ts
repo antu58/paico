@@ -143,6 +143,7 @@ export type Session = ChatDefaults & {
 };
 export type ReceiptSource = "dispatch"|"reply"|"unknown";
 export type HandoffCard = {
+  activity_id?:string;
   receipt_source?: ReceiptSource;
   id:string; task_id?:string; task_code?:string; kind:"request"|"receipt"|"decision";
   title?:string; from_bot_id?:string; to_bot_id?:string;

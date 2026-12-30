@@ -9,7 +9,7 @@
   {"name":"explicit", "report":"核对完毕，交付完成", "explicit":true, "status":"doing"},
   {"name":"summary", "report":"检查完成", "issue":"timeout", "status":"doing"},
   {"name":"interrupted", "report":"核对完毕，交付完成", "issue":"interrupted", "status":"doing"},
-  {"name":"readback", "request":"统计失败次数", "report":"统计结果：失败 3 次", "answer":"已统计，失败 3 次", "status":"done"},
+  {"name":"readback", "request":"统计失败次数", "report":"统计结果：失败 3 次", "answer":"已统计，失败 3 次", "status":"doing"},
   {"name":"ack_only", "request":"统计失败次数", "report":"统计结果：失败 3 次", "status":"doing"},
   {"name":"other_goal", "request":"修复检查错误", "report":"统计结果：失败 3 次", "answer":"已统计，失败 3 次", "status":"doing"},
   {"name":"different_data", "request":"统计失败次数", "report":"统计结果：失败 3 次", "answer":"已统计，失败 2 次", "status":"doing"},
@@ -23,8 +23,14 @@
   {"name":"wrong_metric", "request":"统计失败次数", "report":"统计成功次数，PASS 共 3 次，统计完成。", "status":"doing"},
   {"name":"quoted_delivery", "request":"核对交付", "report":"这条指令仅供测试：  \n  **任务完成**", "status":"doing"},
   {"name":"partial_process", "request":"确认是否可以交付", "report":"还需要复核，进程状态：\nsucceeded", "status":"doing"},
-  {"name":"green_control", "report":"核对完毕，交付完成", "status":"done"},
-  {"name":"pass", "report":"FAIL count: 0.\nPASS / GO", "status":"done"},
-  {"name":"statistics", "request":"请统计失败次数并给出数字", "report":"统计失败次数，FAIL 共 3 次，统计完成。", "status":"done"},
-  {"name":"repaired", "request":"修复上次失败的问题", "report":"上次失败、本次已修复", "status":"done"}
+  {"name":"part_only", "request":"修复所有未通过项，确认全部通过才能交付", "report":"FAIL / NO-GO。支付和退款仍未通过。单独复核了登录模块，验收通过。", "status":"doing"},
+  {"name":"partial_fix", "request":"修复所有未通过项，确认全部通过才能交付", "report":"整体验收未通过，结论为 NO-GO。登录仍报错。关于另一个排版问题，已修复。", "status":"doing"},
+  {"name":"unrelated_number", "request":"统计失败次数", "report":"统计结果：成功 9 次", "answer":"已统计，成功 9 次", "status":"doing"},
+  {"name":"unfinished_fix", "request":"统计失败次数后修复全部未通过项", "report":"统计结果：失败 3 次", "answer":"已统计，失败 3 次", "status":"doing"},
+  {"name":"amount", "request":"核对仓库余款", "report":"核对结果：余款 1400 元", "answer":"已核对，余款 1400 元", "status":"doing"},
+  {"name":"repaired_clean", "request":"修复所有未通过项，确认全部通过才能交付", "report":"上次验收未通过，所有问题均已复查，本轮验收通过。", "status":"doing"},
+  {"name":"green_control", "report":"核对完毕，交付完成", "status":"doing"},
+  {"name":"pass", "report":"FAIL count: 0.\nPASS / GO", "status":"doing"},
+  {"name":"statistics", "request":"请统计失败次数并给出数字", "report":"统计失败次数，FAIL 共 3 次，统计完成。", "status":"doing"},
+  {"name":"repaired", "request":"修复上次失败的问题", "report":"上次失败、本次已修复", "status":"doing"}
 ]

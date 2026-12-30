@@ -5,6 +5,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskCodesTest {
+    @Test fun handoffActivity() {
+        val first = TaskActivity("a", "device_run", "done", action_title = "same")
+        val second = first.copy(id = "b", activity_type = "receipt")
+        val task = Task("t", title = "same", activities = listOf(first, second))
+        val notice = json("id" to "a", "activity_id" to "b", "kind" to "receipt").decode<HandoffCard>()
+        assertEquals(second, task.handoffActivity(notice.activity_id.orEmpty()))
+        assertEquals(first, task.handoffActivity("a"))
+        assertNull(task.handoffActivity(""))
+        assertNull(task.handoffActivity("missing"))
+        for (wrong in listOf(first.copy(activity_id = "b"), first.copy(task_id = "other"), first.copy(activity_type = "needs_you"))) {
+            assertNull(task.copy(activities = listOf(wrong)).handoffActivity("a"))
+        }
+        assertNull(task.copy(activities = listOf(first, first)).handoffActivity("a"))
+    }
+
     @Test fun actionableHandoffs() {
         val question = TaskActivity("decision", "needs_you", "needs-you", bot_id = "b", session_id = "s", message_id = "card")
         val device = TaskActivity("run", "device_run", "waiting_user")

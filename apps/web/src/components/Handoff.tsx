@@ -3,7 +3,7 @@ import { thinkingLabel } from "../api/agentModels";
 import { useEffect, useState } from "react";
 import type { Bot, HandoffCard, SkiffApi } from "../api/models";
 import { markdownSummary } from "./markdownSummary";
-import { ActivityDisclosure, durationLabel, handoffPeer } from "./CollaborationCard";
+import { ActivityDisclosure, type ActivityTarget, durationLabel, handoffPeer } from "./CollaborationCard";
 
 type CardApi = Pick<SkiffApi,"attachmentContent"|"taskReport"|"taskCards">;
 type Props = {lang:"zh"|"en";api:CardApi};
@@ -82,8 +82,8 @@ function CardFiles({card,lang,api}:Props & {card:HandoffCard}) {
   </>;
 }
 
-export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTask,openPeer}:Props & {
-  card:HandoffCard;history?:boolean;current?:Bot;bots?:Bot[];openTask?:()=>void;stop?:(id:string)=>Promise<boolean>;
+export function Handoff({card,lang,api,stop,history=false,current,bots=[],activity,openPeer}:Props & {
+  card:HandoffCard;history?:boolean;current?:Bot;bots?:Bot[];activity?:ActivityTarget;stop?:(id:string)=>Promise<boolean>;
   openPeer?:(bot:string,session:string,message:string)=>void;
 }) {
   const zh = lang==="zh", receipt = card.kind==="receipt";
@@ -106,20 +106,19 @@ export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTa
     const date=new Date(card.created_at);
     return <ActivityDisclosure id={card.id} className="handoff-card" peer={peer}
       openPeer={openPeer && target && other && !peer.system ? ()=>openPeer(other,target.session_id,target.message_id) : undefined}
-      stopButton={!peer.incoming && stopButton} lang={lang} openTask={openTask}>
-      <div className="activity-route">
-        <span>{peer.incoming?peer.who:me||sender} → {peer.incoming?me||recipient:peer.who}</span>
-        {Number.isFinite(date.getTime()) && <time dateTime={card.created_at}>{date.toLocaleString(zh?"zh-CN":"en-US",
-          {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false})}</time>}
-        {card.elapsed_ms!=null && <span>{zh?"用时 ":"Took "}{durationLabel(Math.max(1,Math.round(card.elapsed_ms/1000)),zh)}</span>}
-        {card.model && <span>{card.model}{card.thinking && " · "+thinkingLabel(card.thinking,lang)}</span>}
-      </div>
+      locate={receipt && peer.incoming && card.reply_to_message_id ? ()=>{
+        const source=document.getElementById("message-"+card.reply_to_message_id);
+        source?.focus({preventScroll:true});source?.scrollIntoView({block:"center"});
+      } : undefined}
+      stopButton={!peer.incoming && stopButton} lang={lang} activity={activity}>
       {!receipt && card.description && <span>{markdownSummary(card.description)}</span>}
       {reference ? <ReferenceDetail {...{card,api,lang}}/> : <CardFiles {...{card,api,lang}}/>}
-      {receipt && peer.incoming && card.reply_to_message_id && <button onClick={()=>{
-        const target=document.getElementById("message-"+card.reply_to_message_id);
-        target?.focus({preventScroll:true});target?.scrollIntoView({block:"center"});
-      }}>{zh?"回应":"Reply to"} {card.task_code}</button>}
+      <div className="activity-route">
+        <span>{peer.incoming?peer.who:me||sender} → {peer.incoming?me||recipient:peer.who}</span>
+        {Number.isFinite(date.getTime()) && <time dateTime={card.created_at}>{date.toLocaleTimeString(zh?"zh-CN":"en-GB",{hour12:false})}</time>}
+        {card.elapsed_ms!=null && <span>{zh?"用时 ":"Took "}{durationLabel(Math.max(1,Math.floor(card.elapsed_ms/1000)),zh)}</span>}
+        {card.model && <span>{card.model}{card.thinking && " · "+thinkingLabel(card.thinking,lang)}</span>}
+      </div>
     </ActivityDisclosure>;
   }
   return <div className="collaboration-card handoff-card" data-card-id={card.id}>

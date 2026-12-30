@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Bot as BotIcon, ChevronRight, Laptop, Network } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeftRight, Bot as BotIcon, ChevronRight, Focus, Laptop, Network } from "lucide-react";
 import { memberDisplayName } from "../api/memberNames";
-import type { Bot, Collaboration, HandoffCard, ReceiptSource, Session } from "../api/models";
+import type { Bot, Collaboration, HandoffCard, ReceiptSource, Session, SkiffApi, Task } from "../api/models";
 import { sessionDisplayTitle } from "../api/sessions";
 import type { Lang } from "../preferences";
 import { Avatar } from "./ui";
@@ -22,7 +22,7 @@ function line(lang:Lang, direction:Direction, name:string, title?:string|null) {
     : direction==="unknown" ? zh?"反馈":"Feedback" : name;
   const verb=direction==="unknown" ? zh?"收到":"Received" : incoming ? zh?"来自":"From" : zh?"发给":"To";
   const summary=[system && name,markdownSummary(title)].filter(Boolean).join(" · ");
-  const heading=(incoming?"↙ ":"↗ ")+verb+" "+who+(summary?" · "+summary:"");
+  const heading=verb+" "+who+(summary?" · "+summary:"");
   return {incoming,system,verb,who,summary,heading};
 }
 
@@ -55,14 +55,42 @@ export function SessionPreview({session, bots, lang, compact}: {session:Session;
   return <small className="session-source" title={compact ? undefined : label}>{label}</small>;
 }
 
-export function ActivityDisclosure({peer,lang,children,openTask,openPeer,stopButton,className="",id}: {
+export type ActivityTarget = {
+  id:string; tasks: Task[]; taskId?: string; revision?: number;
+  load?: SkiffApi["listWorkspaceTasks"];
+  open: (task:Task,id:string)=>void;
+};
+
+// A dispatch notice can have a different message ID from the activity it describes.
+export function handoffActivity(task:Task,id:string) {
+  const matches=task.activities.filter(a=>a.id===id);
+  const a=matches[0];
+  return id.trim() && matches.length===1 && (a.activity_id??a.id)===id && (a.task_id??task.id)===task.id &&
+    ["device_run","collaboration","receipt"].includes(a.activity_type) ? a : undefined;
+}
+
+export function ActivityDisclosure({peer,lang,children,activity,locate,openPeer,stopButton,className="",id}: {
   peer: ReturnType<typeof line> & {bot?: Bot; device?: boolean}; lang: Lang; children: ReactNode;
-  openTask?: () => void; openPeer?: () => void; stopButton?: ReactNode; className?: string; id?: string;
+  activity?: ActivityTarget; locate?: () => void; openPeer?: () => void; stopButton?: ReactNode; className?: string; id?: string;
 }) {
-  const {incoming,verb,who,heading,summary}=peer;
-  const Arrow=incoming?ArrowDownLeft:ArrowUpRight;
+  const {verb,who,heading,summary}=peer;
   const Icon=peer.system?Network:peer.device?Laptop:BotIcon;
   const [expanded, setExpanded] = useState(false);
+  const [past,setPast]=useState<Task>();
+  const {id:activityId,tasks,taskId,load,revision}=activity??{};
+  const matches=expanded && tasks ? tasks.filter(t=>taskId?t.id===taskId:t.activities.some(a=>a.id===activityId)) : [];
+  const task=matches.length===1?matches[0]:undefined;
+  useEffect(()=>{
+    if (!expanded || matches.length || !taskId || !activityId?.trim() || !load) return;
+    const request=new AbortController();
+    void load(request.signal,taskId).then(({tasks})=>{
+      if (!request.signal.aborted) setPast(tasks.find(t=>t.id===taskId));
+    }).catch(()=>{if (!request.signal.aborted) setPast(undefined)});
+    return ()=>{request.abort();setPast(undefined)};
+  },[expanded,matches.length,taskId,activityId,load,revision]);
+  const target=matches.length?task:past?.id===taskId?past:undefined;
+  const openActivity=expanded && activity && target && handoffActivity(target,activity.id)
+    ? ()=>activity.open(target,activity.id) : undefined;
   const card = useRef<HTMLDivElement>(null);
   const before = useRef<number>(null);
   function toggle() {
@@ -80,8 +108,8 @@ export function ActivityDisclosure({peer,lang,children,openTask,openPeer,stopBut
   },[expanded]);
   return <div ref={card} className={"collaboration-card activity-card " + className} data-card-id={id}>
     <button type="button" className="activity-toggle" aria-expanded={expanded} aria-label={heading} onClick={toggle}>
-      <span className="activity-heading" title={heading} data-incoming={incoming}>
-        <span className="activity-direction"><Arrow size={16} aria-hidden/>{verb}</span>
+      <span className="activity-heading" title={heading}>
+        <span className="activity-direction">{verb}</span>
         <span className="activity-peer">
           {peer.bot && !peer.system ? <Avatar bot={peer.bot} size={20}/> : <Icon size={18} aria-hidden/>}
           <strong>{who}</strong>
@@ -92,12 +120,15 @@ export function ActivityDisclosure({peer,lang,children,openTask,openPeer,stopBut
     </button>
     {expanded && <div className="activity-content">
       {children}
-      {(openTask || openPeer || stopButton) && <div className="activity-actions">
+      {(locate || openActivity || openPeer || stopButton) && <div className="activity-actions">
+        {locate && <button type="button" className="activity-locate" onClick={locate}>
+          <Focus size={15} aria-hidden/>{lang==="zh"?"定位原消息":"Locate original message"}
+        </button>}
+        {openActivity && <button type="button" className="activity-task" onClick={openActivity}>
+          {lang==="zh"?"查看动态详情":"View activity details"}<ChevronRight size={14} aria-hidden/>
+        </button>}
         {openPeer && <button type="button" className="collaboration-open" onClick={openPeer}>
           {lang==="zh"?"切到"+who:"Switch to "+who}<ArrowLeftRight size={14} aria-hidden/>
-        </button>}
-        {openTask && <button type="button" className="activity-task" onClick={openTask}>
-          {lang==="zh"?"查看任务详情":"View task details"}<ChevronRight size={14} aria-hidden/>
         </button>}
         {stopButton}
       </div>}
@@ -105,17 +136,17 @@ export function ActivityDisclosure({peer,lang,children,openTask,openPeer,stopBut
   </div>;
 }
 
-export function CollaborationCard({order, bot, lang, select, openTask}: {
+export function CollaborationCard({order, bot, lang, select, activity}: {
   order: Collaboration;
   bot?: Bot;
   lang: Lang;
   select: (session: string) => void;
-  openTask?: () => void;
+  activity?: ActivityTarget;
 }) {
   const zh = lang === "zh";
   const name = bot ? memberDisplayName(bot, lang) : (zh ? "派派" : "Pai");
   return <ActivityDisclosure peer={{...line(lang,"out",name,order.title),bot}}
-    id={order.id} lang={lang} openTask={openTask} openPeer={()=>select(order.target_session_id)}>
+    id={order.id} lang={lang} activity={activity} openPeer={()=>select(order.target_session_id)}>
     {markdownSummary(order.title)}
   </ActivityDisclosure>;
 }

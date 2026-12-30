@@ -675,6 +675,7 @@ struct TaskDetail: View {
     @Environment(\.dismiss) private var dismiss
     let initial: WorkspaceTask
     var source: String? = nil
+    var activityID: String?
     var close: (() -> Void)?
     private var task: WorkspaceTask {
         guard let current = state.workspace.tasks.first(where: { $0.id == initial.id }),
@@ -682,9 +683,17 @@ struct TaskDetail: View {
         return current
     }
     var body: some View {
-        ScrollView {
-            TaskCardView(task: task, source: source, close: close)
-                .padding(.horizontal, 20).padding(.bottom, 20).frame(maxWidth: 740)
+        ScrollViewReader { proxy in
+            ScrollView {
+                TaskCardView(task: task, source: source, activityID: activityID, close: close)
+                    .padding(.horizontal, 20).padding(.bottom, 20).frame(maxWidth: 740)
+            }
+            .onAppear {
+                if let activityID { proxy.scrollTo(activityID, anchor: .center) }
+            }
+        }
+        .onChange(of: task.activities) {
+            if let activityID, task.handoffActivity(activityID) == nil { dismiss() }
         }
         .background(SkiffTheme.canvas)
         .navigationTitle(task.code)
@@ -704,6 +713,7 @@ private struct TaskTimeline: View {
     let task: WorkspaceTask
     let name: String
     let source: String?
+    let activityID: String?
 
     private func action(_ item: TaskActivity) -> String {
         let receipt = item.activity_type == "receipt"
@@ -747,7 +757,7 @@ private struct TaskTimeline: View {
             }
         }
         let row = HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: title).lineLimit(1)
+                Text(verbatim: title).lineLimit(item != nil && item?.id == activityID ? nil : 1)
                     .foregroundStyle(waiting ? SkiffTheme.amber : SkiffTheme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if jump != nil && waiting {
@@ -789,7 +799,21 @@ private struct TaskTimeline: View {
                 (Conversation.parseDate($0.created_at ?? $0.updated_at), $0.created_seq ?? 0, $0.reply_to_card_id == nil ? 0 : 1)
                     < (Conversation.parseDate($1.created_at ?? $1.updated_at), $1.created_seq ?? 0, $1.reply_to_card_id == nil ? 0 : 1)
             }
-            ForEach(rows, id: \.uniqueKey) { item in entry(item, last: rows.last == item) }
+            ForEach(rows, id: \.uniqueKey) { item in
+                if item.id == activityID {
+                    VStack(alignment: .leading, spacing: 0) {
+                        entry(item, last: rows.last == item)
+                        let summary = NativeMarkdown.summary(item.summary)
+                        let date = Conversation.parseDate(item.created_at ?? item.updated_at)
+                        Text(verbatim: summary.isEmpty ? date.formatted(date: .abbreviated, time: .standard) : summary)
+                            .font(.subheadline).foregroundStyle(SkiffTheme.inkMuted)
+                            .padding(.leading, 27).padding([.trailing, .bottom], 12)
+                            .accessibilityIdentifier("task-expanded-" + item.id)
+                    }
+                    .background(SkiffTheme.muted.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    .id(item.id)
+                } else { entry(item, last: rows.last == item) }
+            }
         }
     }
 }
@@ -873,6 +897,7 @@ struct TaskCardView: View {
     var compact = false
     private var detail: Bool { open == nil }
     var source: String? = nil
+    var activityID: String?
 
     var close: (() -> Void)?
     @State private var draftStatus: String?
@@ -1020,7 +1045,7 @@ struct TaskCardView: View {
                     Text((task.status == "done" ? p.text("完成说明：", "Completion note: ") : p.text("取消原因：", "Cancellation reason: ")) + note)
                 }
                 Divider().padding(.top, 8)
-                TaskTimeline(task: task, name: memberName.isEmpty ? p.text("你", "You") : memberName, source: source)
+                TaskTimeline(task: task, name: memberName.isEmpty ? p.text("你", "You") : memberName, source: source, activityID: activityID)
             }
 
             if !errorText.isEmpty {

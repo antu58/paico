@@ -2,7 +2,7 @@
 
 - [实拍复核] #1094d `topics.audit.cjs` 仅同步运行清单时显示设备工作数，未收到收发事件不得合成聊天行。
 
-- [自动] #1094d `npm --prefix apps/web test -- App.test.tsx -t "closed handoff task"`、`PaiCoUITests/PaiCoUITests/testFirstPersonCards` 和 `ReferenceReceiptUiTest#executionCardActions`。收发单行引用的任务已结项时，按编号点开历史详情，关闭仍留在原会话。切账号或切话题后迟到响应不能打开详情，历史任务不回填到活跃列表。
+- [自动] #1094d `npm --prefix apps/web test -- App.test.tsx -t "closed handoff task"`、`PaiCoUITests/PaiCoUITests/testFirstPersonCards` 和 `ReferenceReceiptUiTest#executionCardActions`。收发记录只在展开后核验历史任务，按任务与动态 ID 精确打开「查看动态详情 / View activity details」。无 ID、无权、任务或动态不可见时隐藏，不回退总览。切账号或切话题后迟到响应不能打开详情，历史任务不回填到活跃列表。
 - [自动] #1084 `TestSessionArtifact`、`TestCanvasInline`、`TestArtifactOnRunner`、`TestOwnerCanvasRevision`、`TestArtifactOrigin`。HTML、HTM、SVG、Markdown、TXT 新版本只写创作派派当时宿主的话题临时目录。重放不重复落盘，旧版本按原宿主和摘要读，断线、换机、撤权、跨租户、同名篡改、目录替换都不得回退到数据库，历史正文只读。
 - [自动] #1092c `TestMessageResourceTimeline`、`TestMessageResourceRelay`。用真实工具结果与最终派派消息串起原图、时间数据和 HTML。验证相邻双图与隔段单图、独立图注、按需读取、时间联动、跨派委托只读回传。普通 HTML、代码围栏、缺帧、伪造引用、过期或撤权不得执行脚本或追加授权。
 - [实拍复核] #1092c `tests/chat/ui/message-resource.audit.cjs chrome light live/timeline`、`CanvasWindowUiTest#replyTimeline` 与 `PaiCoTests/MessageResourceTests/testLoopbackTimeline`。两组不同内容，核对深浅色、手机和平板。播放暂停、拖动选时、读数小图、表格跳回、预览返回、图集缩放切换与保存须在同一条真实消息验证。图注紧跟原比例双图，读数小图按约定比例显示，不让留白撑高图行。另查窄屏大字、长图、流式代码、表格、竖滑、纯文字回复与滚动位置。
@@ -43,7 +43,7 @@
 - [自动] `TestConversationContextOrder`、`TestConversationSummary`、`TestInterruptedProgressBoundary`、`TestConversationOrder` 核对同时间、排队认领、同轮补发及延迟已读回执，旧响应不能清掉新未读。
 - [自动] `TestMessageWindow` 从 4800 条消息定位原卡，前后翻页不重复、不漏，跨话题、跨账号及不可见原件不泄露位置。
 - [自动] `node --test runtime/bot-runtime/host-pi.test.mjs apps/desktop/test/package-win.test.cjs` 链接、行内代码、英文引号开头的正文提前出字；隐藏消息及包装工具参数不得流出，Windows 清单须含公开流模块。
-- [自动] `TestDeviceHandoffIndependentCompletion` 同一主人会话中，设备快速回执不得吞掉同轮另一项有验收条件的任务结论。原会话只产生一条结项消息和一条提醒，重复提交不重发，设备成功不代替父任务结项；其他会话的结项和无验收条件的普通任务不能解除过时进度抑制。`TestDeviceHandoffReceiptHistory` 原轮超时或恢复后，成功回执自动结项时立即保存重要答复和唯一提醒，延迟队列不得重发。
+- [自动] `TestDeviceHandoffIndependentCompletion` 同一主人会话中，设备快速回执不得吞掉同轮另一项有验收条件的任务结论。原会话只产生一条结项消息和一条提醒，重复提交不重发，设备成功不代替父任务结项；其他会话的结项和无验收条件的普通任务不能解除过时进度抑制。`TestDeviceHandoffReceiptHistory` 原轮超时或恢复后，成功回执只产生一条普通答复，不自动结项或提醒。
 - [自动] `TestInterruptBlockedTool` 工具释放前历史接口已返回正式正文，新消息中止同轮回环工具连接，后继轮独立结算。
 - [自动] `TestRapidImageInterrupt` 真实附件上传和连续直发，两次按轮取消，最终宿主帧保留图片摘要、A/B 顺序并排除旧回复。
 - [自动] `TestOwnerStepReplay`、`TestPublicStepBeforeTool`、`TestReplyDeltas` 和 `node --test runtime/bot-runtime/host-pi.test.mjs` 校验旧步骤仅消费序号、断线回读仅有终答、增量合批、改写与发送失败后按完整正文恢复、重放幂等和隐藏字段隔离。

@@ -551,9 +551,6 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	important := false
 	if strings.TrimSpace(content) != "" && reply.historyAudience == "" {
 		important = exists(ctx, t, importantOutput, key, turn, p.UserID)
-		if reply.settleDevice != nil && reply.settleDevice() {
-			important = true
-		}
 		if reply.background && !reply.streamed && !important && exists(ctx, t, `SELECT FROM bot_sessions s WHERE s.id=$1 AND s.deleting_at IS NULL AND `+workbenchSession+`
  AND NOT EXISTS(SELECT FROM decisions WHERE session_id=$1 AND turn_id=$2 AND status='pending')
  AND NOT EXISTS(SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2 AND (grant_ref IS NOT NULL OR origin NOT IN ('owner_workbench','schedule')))`, key, turn) {

@@ -29,19 +29,20 @@ class ReferenceReceiptUiTest {
             "两端均能在断网后继续查看历史记录。", "已补充升级步骤和兼容性说明。", "文案校对完成，可以安排发布。").joinToString("\n")
         val request = HandoffCard("receive", "request", "T-137", "task", "艾拉", "开发派派", "pai", "pai", null,
             "### 交接要点\n- **说明** [文档](file:///fixture)\n\n| 平台 | 状态 |\n|---|---|\n| 桌面 | 通过 |\n\n" + summary,
-            null, "", 1, null, null, "running", null, null, true, title = "复核发布说明", from_bot_id = "secretary", to_bot_id = "bot-2")
-        val run = request.copy(id = "run", to_kind = "device", model = "gpt-6.3-astra", thinking = "max", to_bot_id = null, to_name = "MacBook Pro",
+            null, "", 1, null, null, "running", null, null, true, title = "复核发布说明", from_bot_id = "secretary", to_bot_id = "bot-2", activity_id = "receive")
+        val run = request.copy(id = "run", activity_id = "run", to_kind = "device", model = "gpt-6.3-astra", thinking = "max", to_bot_id = null, to_name = "MacBook Pro",
             title = "整理本周发布资料，复核各端安装包版本和更新说明并汇总测试结果", description = "正在核对更新记录，检查各端发布说明。")
         fun messages(vararg cards: HandoffCard) = cards.map {
             json("id" to it.id, "role" to "assistant", "content" to "", "task_card" to it, "created_at" to "2026-12-17T03:30:00Z")
         }
-        val outgoing = messages(run, request.copy(id = "send"), device, peer.copy(from_bot_id = "bot-2"),
-            device.copy(id = "reply-failed", task_id = "past", task_code = "T-138", status = "failed", receipt_source = "dispatch", created_seq = 4))
+        val outgoing = messages(run, request.copy(id = "send", activity_id = "send"), device, peer.copy(from_bot_id = "bot-2"),
+            device.copy(id = "reply-failed", activity_id = "receipt", task_id = "past", task_code = "T-138", status = "failed", receipt_source = "dispatch", created_seq = 4))
         val incoming = messages(request.copy(attachments = listOf(HandoffFile("file", "alias", "draft.png", 128, null, managed_copy = true))))
         val activity = TaskActivity(request.id, "collaboration", "running", summary, task_id = "task",
             bot_id = "bot-2", session_id = "s-2", message_id = request.id, target_bot_name = "艾拉", action_title = "复核发布说明", updated_at = "2026-12-17T03:30:00Z")
         val task = Task("task", bot_id = "bot-2", session_id = "s-2", title = "复核发布说明",
             status = "doing", activities = listOf(activity,
+                activity.copy(id = "run", activity_type = "device_run", summary = run.description),
                 activity.copy(id = "reply", activity_type = "receipt", status = "failed", channel_status = "returned", receipt_source = "reply", source_bot_name = "艾拉", summary = "FAIL / NO-GO"),
                 activity.copy(id = "lost", activity_type = "receipt", status = "failed", channel_status = "disconnected", receipt_source = "dispatch", node_name = "Mac", node_id = "lost")), code = "T-137", created_at = "2026-12-17T03:20:00Z")
         val cancel = CompletableDeferred<Unit>()
@@ -63,7 +64,8 @@ class ReferenceReceiptUiTest {
                 path.substringBefore('?') == "/api/v1/sessions/s-1/messages" -> json("items" to outgoing)
                 path.substringBefore('?') == "/api/v1/sessions/s-2/messages" -> json("items" to incoming)
                 path == "/api/v1/tasks?status=all&task_id=past" ->
-                    json("tasks" to listOf(task.copy(id = "past", code = "T-138", title = "校对下载地址", status = "done", activities = emptyList())))
+                    json("tasks" to listOf(task.copy(id = "past", code = "T-138", title = "校对下载地址", status = "done", activities = listOf(
+                        TaskActivity("receipt", "receipt", "failed", "已归档")))))
                 path == "/api/v1/tasks?task_id=task&before_card=0&card_id=peer" ->
                     json("cards" to listOf(peer.copy(description = "发布目录暂时无法读取，已完成其余条目的校对。")))
                 else -> preview.request(path, method, body)
@@ -82,12 +84,13 @@ class ReferenceReceiptUiTest {
             val scene = "cards-${language.name}-${appearance.name}"
             compose.runOnIdle { model.taskDetail = null; model.changeLanguage(language); model.changeAppearance(appearance) }
             open("secretary", "s-1")
-            toggle("run").assertTextContains(if (zh) "↗ 发给 MacBook Pro" else "↗ To MacBook Pro", substring = true)
+            toggle("run").assertTextContains(if (zh) "发给 MacBook Pro" else "To MacBook Pro", substring = true)
             if (actions) {
                 toggle("run").performClick()
                 compose.onNodeWithText(if (zh) "gpt-6.3-astra · 最大" else "gpt-6.3-astra · Max", substring = true)
                     .assertTextContains("→ MacBook Pro", substring = true).performScrollTo().assertIsDisplayed()
                 val details = compose.onNodeWithTag("activity-task-run").performScrollTo()
+                details.assertTextContains(if (zh) "查看动态详情" else "View activity details")
                 captureUxScreenshot("$scene-execution")
                 val stop = compose.onNodeWithTag("activity-stop-run").assertTouchTarget()
                 val a = details.assertTouchTarget().fetchSemanticsNode().touchBoundsInRoot
@@ -106,6 +109,8 @@ class ReferenceReceiptUiTest {
                     return
                 }
                 details.performClick()
+                compose.onNodeWithTag("task-expanded-run", useUnmergedTree = true).assertIsDisplayed()
+                compose.onNodeWithTag("task-expanded-receive").assertDoesNotExist()
                 compose.runOnIdle {
                     assertEquals(task.id, model.taskDetail?.id)
                     assertTrue(model.cancelingWorkers.isEmpty())
@@ -114,29 +119,38 @@ class ReferenceReceiptUiTest {
                 if (details.isDisplayed()) toggle("run").performClick()
                 continue
             }
-            toggle("send").assertTextContains(if (zh) "↗ 发给 开发派派" else "↗ To 开发派派", substring = true)
-            toggle("device").assertTextContains(if (zh) "↙ 来自 MacBook Pro" else "↙ From MacBook Pro", substring = true)
+            toggle("send").assertTextContains(if (zh) "发给 开发派派" else "To 开发派派", substring = true)
+            toggle("device").assertTextContains(if (zh) "来自 MacBook Pro" else "From MacBook Pro", substring = true)
             compose.onNodeWithText("### Evidence", substring = true).assertDoesNotExist()
             captureUxScreenshot("$scene-send")
-            toggle("reply-failed").assertTextContains(if (zh) "↙ 来自 调度系统" else "↙ From Dispatch", substring = true)
+            toggle("reply-failed").assertTextContains(if (zh) "来自 调度系统" else "From Dispatch", substring = true)
             toggle("reply-failed").performClick()
             compose.onNodeWithText(if (zh) "重新整理" else "try again", substring = true).assertDoesNotExist()
             captureUxScreenshot("$scene-reply-failed")
-            compose.onNodeWithTag("activity-task-reply-failed").performScrollTo().performClick()
+            val archived = compose.onNodeWithTag("activity-task-reply-failed")
+            compose.waitUntil(5000) { archived.isDisplayed() || compose.onAllNodesWithTag("activity-task-reply-failed").fetchSemanticsNodes().isNotEmpty() }
+            val position = archived.performScrollTo().fetchSemanticsNode().positionInRoot
+            archived.performClick()
             compose.waitUntil(5000) { model.taskDetail?.id == "past" }
+            compose.onNodeWithTag("task-expanded-receipt").assertIsDisplayed()
             compose.onNodeWithText("校对下载地址").assertIsDisplayed()
             compose.runOnIdle {
                 assertFalse(model.workspace.tasks.any { it.id == "past" })
                 model.taskDetail = null
             }
-            toggle("reply-failed").performClick()
+            assertEquals(position, archived.fetchSemanticsNode().positionInRoot)
+            compose.onNodeWithTag("activity-locate-reply-failed")
+                .assertTextContains(if (zh) "定位原消息" else "Locate original message").performClick()
+            compose.waitUntil(5000) { toggle("run").isDisplayed() }
+            toggle("reply-failed").performScrollTo().performClick()
             toggle("peer").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("发布目录暂时无法读取，已完成其余条目的校对。").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("发布目录暂时无法读取，已完成其余条目的校对。").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("activity-task-peer").assertDoesNotExist()
             captureUxScreenshot("$scene-receipt")
             toggle("peer").performClick()
             open("bot-2", "s-2")
-            toggle("receive").assertTextContains(if (zh) "↙ 来自 艾拉 · 复核发布说明" else "↙ From Ella · 复核发布说明", substring = true)
+            toggle("receive").assertTextContains(if (zh) "来自 艾拉 · 复核发布说明" else "From Ella · 复核发布说明", substring = true)
             compose.onNodeWithText("交接要点", substring = true).assertDoesNotExist()
             val details = compose.onNodeWithTag("activity-task-receive")
             details.assertDoesNotExist()
@@ -147,6 +161,7 @@ class ReferenceReceiptUiTest {
             compose.onNodeWithText("draft.png").assertHasNoClickAction()
             captureUxScreenshot("$scene-expanded")
             details.performClick()
+            compose.onNodeWithTag("task-expanded-receive", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithTag("task-activity-receipt-reply").assertTextContains(if (zh) "收到 艾拉 的回执" else "Reply from 艾拉", substring = true)
             compose.onNodeWithTag("task-activity-receipt-lost").assertTextContains(if (zh) "连接中断" else "Connection lost", substring = true)
             compose.onNodeWithText("FAIL / NO-GO", substring = true).assertDoesNotExist()

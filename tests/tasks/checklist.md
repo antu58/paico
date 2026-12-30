@@ -1,16 +1,17 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
-- [自动] #1084 `go test -race -count=1 ./server -run '^TestDispatchTaskReceipt$'`。按[回执样本](../fixtures/chat/dispatch-receipt.json)从真实派工回放。否决、尚无交付结论、仅确认收到和显式父单不自动结项或进待办。统计失败次数与已修复的明确交付可结项。核对、统计等数据交付若无终态结论，须由负责派派确认原委托动作且完整复述设备给出的数值结果。仅收到、动作不符或数值不符都不结项。修复任务复述剩余数量、复合委托只报第一个动作、统计对象不符、引用指令和进程状态也不能当作整单交付。保留 `TestTopicSplitDevice` 原输入和跨话题提醒断言。回执整理超时或中断保留真实回包，调度只追加一次，投影、顺序、会话预览和恢复一致。`TestReferenceReceiptProjection` 核对隐藏原回包不附加公开提示，设备名称为空时只展示通用设备名。`TestDeviceHandoffReceiptHistory` 对照同一段不可信文本有无交付结论，未证实不发完成提醒，派派可按原任务编号明确接手。
+- [自动] #1084 `go test -race -count=1 ./server -run '^TestDispatchTaskReceipt$'` 按[回执样本](../fixtures/chat/dispatch-receipt.json)经真实设备连接回放。显式建单、自动建单都由创建任务的派派显式 `tasks.update(done)` 结项。否决、部分修复、统计对象错误、复合委托未完成、完整交付和复述数值均只确认通信。`part_only`、`partial_fix`、`unrelated_number`、`unfinished_fix` 与正常回包均核两枚通信绿点，重复提交和恢复后仍 `doing`，无待办、系统结项或重要提醒。显式更新后只产生一次派派结项事件。整理超时或中断保留原回包，调度提示只追加一次。`TestReferenceReceiptProjection` 核对隐藏原回包不附加公开提示，设备名称为空时只展示通用设备名。
 - [自动] `TestDispatchTask/lost-summary` 复测失联后的调度代收口，整理再中断也不冒充设备回话。`TestReferenceReceiptProjection` 核原回包与英文调度说明分开，内部错误码不外发。
 
 - [自动] `TestPeerOriginalImage`、Web `Handoff`、iOS `testFirstPersonCards`、Android `deviceAndPeerReferences` 核对跨派和跨机托管图片仅在原位展开后显示文件名。临时副本不提供下载，不把副本代号交给聊天附件接口，普通附件与报告保持可点。
 - [自动] #1094d `Tasks.test.tsx` 同一次通信出错时去程和回程仍可区分。回执整理中断时设备正常执行的圆点保持绿色。`Test671FailureReceipt` 核对相同失败码有完整业务结论时标绿，含 Windows 无符号进程退出码时标记执行中断，动态列表仍可读。
 - [自动] #1094d `TestHandoffPerspectives`、`TestCollaborationTopicPreview`、`TestTopicRelay`。私聊双方沿同一次交接反向定位，有真实回包才写发送方的回执行。无回包、拒派、系统反馈、单向委托不冒充派派发言。原话仅按权展开，通知、未读、模型轮次不增加。任务详情只看通信级圆点。
-- [实拍复核] #1094d `first-person-cards.audit.cjs`、`testFirstPersonCards`、`BotCollaborationUiTest`。双方视角、窄屏、深浅主题核对发给或来自、头像或设备、单行主题、方向与原位收展，核对收发双方、时间、用时、附件、关联会话和详情。正常交付、工作中、离线、执行失败、缺文件、整理失败、派派未交付、权限确认均不刷内部状态或重复正文。
+- [实拍复核] #1094d `first-person-cards.audit.cjs`、`testFirstPersonCards`、`BotCollaborationUiTest`。按 PaiCo-Flow-Plain-e3a1 核双视角、窄屏、深浅主题。「发给 / 来自」前无箭头，仅行尾箭头随原位收展旋转，展开无选中底色或边框。左细线内原话、附件在上，双方和时间用时小字在下；中性定位图标和「定位原消息」与主题色「查看动态详情」同排，窄窗大字能换行。正常交付、工作中、离线、执行失败、缺文件、整理失败、派派未交付、权限确认均不刷内部状态或重复正文。
 
 - [自动] #1084 `TestDispatchTask`、`TestReferenceReceiptProjection`、`TestHostReceiptTask`、`TestWorkerRuntimeStop`。用合成的两台设备回放拒派、未送达、真实回包、并发、整理中断、同代重派和单台停止。失败保留证据，未结交回派派，过代与无可答原问题的受阻任务不计待办。选中项终止，其余继续。
 - [自动] #1084 `TestDeviceImageDispatch`、`TestTurnImages`。脱敏回放 T-246、T-248、T-251。同账号指定原图按接收与再派分别核权，跨机授权绑定原图、目标和用途。比对接收方实际像素与目标文件，拒绝猜号、跨号、陈旧引用和摘要不符，重试不重传，取消与离线可回收。
 - [自动] #1084 `Test671FailureReceipt`、`TestReferenceReceiptProjection`、`TestDispatchTask` 与 `Tasks.test.tsx`。真实返回 FAIL、device_blocked 或子派派明确回报业务未达成都标绿。断连、进程异常、超时标红。回执整理中断只标红回执，原执行仍绿。无依据的历史记录、取消和在途活动不推断结果。
+- [自动] #1084 `App.test.tsx`、`TaskCodesTests/testHandoffActivity`、`TaskCodesTest.handoffActivity`，以及 `first-person-cards.audit.cjs --activity`：同一任务同名请求和回执按 ID 只展开目标，滚入视口；关闭后聊天位置和展开态不变。过滤、拒读、错任务、缺失或冲突 ID 不显示入口。「定位原消息」仍按原消息 ID 只在聊天内跳转，任务页和设备面板照常打开任务。
 - [实拍复核] #1084 `tests/tasks/ui/task-handoffs.audit.cjs`、`TaskCodesTests/testTimelineStatesAndWrapping`、`TaskCodesUiTest`。聊天和侧栏纯中性，系统收尾只说调度反馈，真回包才标接收方。任务动态仅圆点表达服务器确认的通信结果，文字只写流转事实或通道异常，保留真实原文入口。
 
 - [自动] #1070 `TestReferenceReceiptProjection` 按序号和时间回读设备成功先于回执待处理，整理失败不改写设备成功事实。`Tasks.test.tsx` 回放同毫秒倒序、完全同刻和混排，Web 与 Electron 均先显示原请求。`Handoff.test.tsx`、`PaiCoTests`、`MarkdownSummaryTest` 同验中性回执与按需回读。
@@ -57,12 +58,12 @@
 - [自动] `TestDeviceImageDispatch`、`TestDeviceAttachments`、`TestTurnImages`：带图直发经工具续轮派工，核对当前消息、卡片、执行输入与原图字节，同机支持传图才默认附本轮原图，显式选择去重，空数组只派文字；跨机默认只派任务，显式索图须逐项核对授权，过期和越界引用拒绝。
 - [自动] `TestDispatchProgress`、`TestAsyncDeviceReport`、`TestDeviceHandoffPendingDecision`、`TestDeviceHandoffReceiptHistory`：派工后回读实际 task_code 与 queued/running 状态，状态未知仅确认提交，待决卡与快速终态保留。
 - [自动] `TestHostWorkerNative/blocked`、`TestDispatchTask/blocked`、`TestFailureConclusionPreservesEvidence`、`TestNativeReadReplay`、`Test671FailureReceipt`：设备显式受阻即使进程正常退出也按失败结算，安全短原因经脱敏进入任务与回执，无原因仍兼容；回执后自动建单仍未结，不自动转受阻，无完成事件。正文引述受阻协议不误判。
-- [自动] `TestDispatchTask/retry`、`TestDispatchTask/*-no-go`、`TestHostDispatchConflict`：自动建单超时或未交付后在回执轮或原代未结时重派，成功且回执处理完才结项并更新摘要。并行未交付、续跑失败、其他阻断与显式管理任务不误结。负责派派仍可按当代版本明确结项。
+- [自动] `TestDispatchTask/retry`、`TestDispatchTask/*-no-go`、`TestHostDispatchConflict`：重派成功不改任务摘要或状态。并行未交付、续跑失败、部分停止不误结。创建任务的派派仍可按当代版本明确结项。
 - [自动] `Test671FailureReceipt/timeout`、`TestSingleLineFailureReceipt`：失败设备回执首句在聊天摘要和按卡展开正文合计只出现一次，操作建议、历史原文与派派收到的错误码不丢失。
 - [自动] `TestHostDispatchConflict`：派派在自己的受阻任务上重新派工，无活跃执行且无待决卡时原代恢复进行中，版本和状态事件各更新一次；拒绝重复执行、计划中或已关闭任务，模型得到可操作原因和结项后新建提示，日志只记脱敏分类。
-- [自动] `TestDispatchTask/success`、`TestDispatchTask/explicit` 主人工作台自动派工无验收条件，最后一张成功设备回执使本代任务由系统结项时，同轮答复只保存一次并生成一条重要消息提醒。重复结算不重发，显式父任务未结项时即使同会话其他任务已完成也只展示普通进度。`TestDispatchTask/covered` 已由主人直答覆盖的回执照常结项，不重复展示或通知。
-- [自动] `TestDispatchTask`：回放普通聊天自动建单、设备成功或失败、派派只回复的链路；最后回执前不结项，成功发一次完成事件，失败显示真实摘要且不伪装取消，不发新确认卡。无回执、取消和异常中断也按同一规则收口。
-- [自动] `TestDispatchTask`：续派、等待、已领取的等待轮未清时不提前结束，同会话无关轮次不阻塞，显式建单、明确继续推进和重开后的新代次不被旧回执关闭。
+- [自动] `TestDispatchTask/success`、`TestDispatchTask/explicit`、`TestDeviceHandoffReceiptHistory`、`TestTopicSplitDevice`：普通答复只保存一次，同会话其他任务已完成、设备明确报告成功或拆分话题均不产生完成提醒。`TestDispatchTask/covered` 已汇报的回执不重复展示或通知。
+- [自动] `TestDispatchTask`：成功、失败、无回执、整理中断均不自动结项或转受阻。仅当代自动单的设备执行全部取消且原取消条件满足时随之取消，保留原因。
+- [自动] `TestDispatchTask`：续派、等待唤醒、同会话无关轮次和重开后的新代次均不被旧回执关闭。
 - [自动] `TestCardCanceledDependencyReleasesParkedParent`：正常返回、前台超时或宿主离线后，停等父卡清除轮次和租约，取消最后一个待回调子卡会同步取消父卡。
 
 - [自动] `tests/tasks/api/cases.py` 经 `python3 tests/run.py api --case T-1`、`--case T-2` 与 `--case T-3` 验证任务不丢单不复读、前后台互不阻塞，以及主动停止后残留进程数为零（需 `remaining_processes` 观测证据）。
@@ -91,7 +92,7 @@
 - [自动] `TestWorkerSteer`、`TestWorkerSteerPublicSession`、`TestDurableWorkerCommandAckAndQueuedReplay`、`TestDurableWorkerCancelBeforeStartAndRunning`：同卡同工作区同 `session_ref` 串行续跑，新结果须携带本次决定编号，迟到的无编号及旧版成功、失败、取消或提问不得改动当前状态、提前结算或吞掉报告，重复命令去重，断线交接保留原件；带设备密钥的执行不得复用可能留有凭据的会话。
 - [人工必核] 隔离 CLI 触发审批受阻，核设备、服务端和派派回执均分类为 `approval_required`，不暴露原始诊断或误判为普通失败；引导与取消竞态只产生一个终态，取消后运行标记消失。
 - [自动] [原生目录夹具](fixtures/native-917.md) `TestNative917`、`TestNativeHomeCancel`、`TestNativeBinding`、`TestLegacyReviewCannotWrite` #917：合成 ~/.orca/bots/bot-5 含根内绝对、相对软链，实体机原地读写且无重复授权卡或 workspace_unsafe；省略路径从真实家目录跨子目录搜索，显式 state/toolbox 和凭据根拒绝，取消不删原件；云容器绝对链接仍受控。
-- [实拍复核] [界面定点选测](../shared/environment.md#界面定点选测)的 `--actions` 示例、`testTaskTabs`、`WorkerTasksUiTest`：逐张核对运行小环和动态线为芒果橙（浅色 `#FFA000`、深色 `#FFBF37`），小字不染色；执行卡并排「查看任务详情」与「停止」，窄屏不裁切。Web/Electron 进度 65% 展开、收起均无底部 2px 线，真实下载与传输进度保留。
+- [实拍复核] [界面定点选测](../shared/environment.md#界面定点选测)的 `--actions` 示例、`testTaskTabs`、`WorkerTasksUiTest`：逐张核对运行小环和动态线为芒果橙（浅色 `#FFA000`、深色 `#FFBF37`），小字不染色；执行卡并排「查看动态详情」与「停止」，窄屏不裁切。Web/Electron 进度 65% 展开、收起均无底部 2px 线，真实下载与传输进度保留。
 - [人工必核] 在四端确认有值时显示验收标准与真实失败摘要，历史目录申请无操作，正常提问仍可回答。旧 review_only 请求明确拒绝且原件不变。
 - [自动] `TestAudit866Overview`、`TestAudit866OverviewScale`：只读概览跨派派和会话去重，活跃执行（含结项未停）、有效待决 ID 可重叠，拒绝越权；200 长任务全量超过 256 KiB 时概览首帧 ≤64 KiB，总数准确，稳定游标翻页无重漏。`runtime/bot-runtime/host-pi.test.mjs` 验按授权发现卡片与任务动作。
 

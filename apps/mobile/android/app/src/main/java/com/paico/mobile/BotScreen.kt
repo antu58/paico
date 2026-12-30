@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -1792,8 +1793,8 @@ private fun cardStatusText(model: AppModel, status: String?) = when (status) {
 
 @Composable
 private fun ActivityDisclosure(
-    model: AppModel, id: String, line: HandoffLine, taskId: String?, peer: Bot? = null,
-    target: HandoffPeer? = null, device: Boolean = false,
+    model: AppModel, id: String, line: HandoffLine, taskId: String?, activityId: String?, peer: Bot? = null,
+    target: HandoffPeer? = null, device: Boolean = false, locate: (() -> Unit)? = null,
     stop: (() -> Unit)? = null, enabled: Boolean = true, detail: @Composable ColumnScope.() -> Unit
 ) {
     var expanded by rememberSaveable(id) { mutableStateOf(false) }
@@ -1803,37 +1804,62 @@ private fun ActivityDisclosure(
                 expanded = !expanded
             }.heightIn(min = 48.dp).clearAndSetSemantics { text = AnnotatedString(line.label) },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(if (line.incoming) "↙" else "↗", color = if (line.incoming) linear.link else linear.secondary, fontSize = 16.sp)
-            Text(line.verb, color = linear.secondary, fontSize = 12.sp, maxLines = 1)
+            Text(line.verb, color = linear.secondary, fontSize = 14.sp, maxLines = 1)
             if (peer != null && !line.system) Avatar(model, peer, size = 20.dp)
             else DeviceIcon(if (line.system) "server" else if (device) "desktop" else "cloud", Modifier.size(18.dp), linear.secondary)
-            Text(line.name, Modifier.widthIn(max = 156.dp), color = linear.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            Text(line.name, Modifier.widthIn(max = 156.dp), color = linear.ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (line.subject.isNotEmpty()) Text(line.subject, Modifier.weight(1f, fill = false), maxLines = 1,
-                overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = linear.secondary)
+                overflow = TextOverflow.Ellipsis, fontSize = 14.sp, color = linear.secondary)
             Box(Modifier.rotate(if (expanded) 90f else 0f)) { LinearChevronRight(linear.secondary) }
         }
         AnimatedVisibility(expanded) {
             val rule = linear.border
-            Column(Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 8.dp)
+            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)
                 .drawBehind { drawLine(rule, Offset.Zero, Offset(0f, size.height), 1.dp.toPx()) }.padding(start = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                CompositionLocalProvider(LocalContentColor provides linear.secondary) {
-                    ProvideTextStyle(MaterialTheme.typography.bodySmall) { detail() }
+                CompositionLocalProvider(LocalContentColor provides linear.ink) {
+                    ProvideTextStyle(MaterialTheme.typography.bodyMedium) { detail() }
                 }
-                val linked = taskId ?: model.workspace.tasks.find { task -> task.activities.any { it.id == id } }?.id
+                val live = model.workspace.tasks.singleOrNull {
+                    if (taskId != null) it.id == taskId else it.handoffActivity(activityId.orEmpty()) != null
+                }
+                val revision = model.taskHistoryRevision
+                var past by remember(taskId, activityId, revision, live == null) { mutableStateOf<Task?>(null) }
+                if (live == null && !taskId.isNullOrBlank() && !activityId.isNullOrBlank()) {
+                    LaunchedEffect(taskId, activityId, revision) {
+                        past = try {
+                            model.loadTasks("all", taskId).singleOrNull { it.id == taskId }
+                        } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+                        catch (_: Exception) { null }
+                    }
+                }
+                val linked = live ?: past
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val link = ButtonDefaults.textButtonColors(contentColor = linear.link)
+                    if (locate != null) LinearTextButton(onClick = locate, modifier = Modifier.testTag("activity-locate-$id")) {
+                        val ink = LocalContentColor.current
+                        Canvas(Modifier.size(15.dp)) {
+                            val width = 1.4.dp.toPx()
+                            repeat(4) { rotate(90f * it) {
+                                drawLine(ink, Offset(2.dp.toPx(), 5.dp.toPx()), Offset(2.dp.toPx(), 2.dp.toPx()), width, StrokeCap.Round)
+                                drawLine(ink, Offset(2.dp.toPx(), 2.dp.toPx()), Offset(5.dp.toPx(), 2.dp.toPx()), width, StrokeCap.Round)
+                            } }
+                            drawCircle(ink, 2.dp.toPx(), style = Stroke(width))
+                        }
+                        Spacer(Modifier.width(5.dp))
+                        Text(model.t("定位原消息", "Locate original message"))
+                    }
+                    if (activityId != null && linked?.handoffActivity(activityId) != null) LinearTextButton(onClick = { model.openChatActivity(linked, activityId) },
+                        modifier = Modifier.testTag("activity-task-$id"), colors = link) {
+                        Text(model.t("查看动态详情", "View activity details"), Modifier.weight(1f, fill = false))
+                        Spacer(Modifier.width(6.dp))
+                        LinearChevronRight(LocalContentColor.current)
+                    }
                     if (target != null && peer != null && !line.system) LinearTextButton(
                         onClick = { model.openSourceConversation(peer.id, target.session_id, target.message_id) },
                         modifier = Modifier.testTag("activity-peer-$id"), colors = link) {
                         Text(model.t("切到", "Switch to ") + line.name + " ⇄")
-                    }
-                    if (linked != null) LinearTextButton(onClick = { model.openChatTask(linked) },
-                        modifier = Modifier.testTag("activity-task-$id"), colors = link) {
-                        Text(model.t("查看任务详情", "View task details"), Modifier.weight(1f, fill = false))
-                        Spacer(Modifier.width(6.dp))
-                        LinearChevronRight(LocalContentColor.current)
                     }
                     if (stop != null) LinearTextButton(onClick = stop, modifier = Modifier.testTag("activity-stop-$id"),
                         enabled = enabled, colors = link) {
@@ -1850,7 +1876,7 @@ internal fun CollaborationCard(model: AppModel, card: BotCollaboration) {
     val member = model.workspace.bots.find { it.id == card.to_bot_id }
     val name = member?.let(model::memberName) ?: model.t("派派", "Pai")
     val title = remember(card.title) { markdownSummary(card.title) }
-    ActivityDisclosure(model, card.id, HandoffLine("out", name, title, model.display.english()), card.task_id, member) {
+    ActivityDisclosure(model, card.id, HandoffLine("out", name, title, model.display.english()), card.task_id, card.activity_id ?: card.id, member) {
         Text(title)
         TextButton(onClick = { model.openChat(card.to_bot_id, card.target_session_id) },
             modifier = Modifier.testTag("collaboration-${card.id}")) { Text(model.t("查看协作会话", "View conversation")) }
@@ -1878,13 +1904,11 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
         val name = peer?.let(model::memberName) ?: raw ?: if (device) model.t("设备", "Device") else model.t("派派", "Pai")
         val english = model.display.english()
         val line = card.line(name, english, incoming)
-        ActivityDisclosure(model, card.id, line, card.task_id, peer, card.peer, device,
+        ActivityDisclosure(model, card.id, line, card.task_id, card.activity_id, peer, card.peer, device,
+            locate = if (incoming && card.receipt) card.reply_to_message_id?.let { message -> { jump(message) } } else null,
             stop = if (incoming) null else stop, enabled = if (attempt != null) attempt !in model.cancelingWorkers else !model.busy) {
             val local = me?.let(model::memberName) ?: (if (incoming) card.to_name else card.from_name) ?: model.t("派派", "Pai")
             val route = if (incoming) "${line.name} → $local" else "$local → ${line.name}"
-            val duration = card.elapsed_ms?.let { model.t("用时 ", "Took ") + android.text.format.DateUtils.formatElapsedTime(it / 1000) }
-            val time = messageTime(card.created_at, today = LocalDate.now(), english = english)
-            Text(listOfNotNull(route, time, duration, card.executionLabel(english)).joinToString("   "), fontSize = 12.sp)
             if (!card.receipt && card.description.isNotBlank()) {
                 Text(remember(card.description) { markdownSummary(card.description) }, color = linear.ink)
             }
@@ -1893,9 +1917,11 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
             } else {
                 HandoffFiles(model, card, sessionId)
             }
-            if (incoming && card.receipt && card.reply_to_message_id != null) {
-                TextButton(onClick = { jump(card.reply_to_message_id) }) { Text(model.t("回应 ", "Reply to ") + card.task_code.orEmpty()) }
+            val duration = card.elapsed_ms?.let { model.t("用时 ", "Took ") + durationLabel(maxOf(1L, it / 1000), english) }
+            val time = remember(card.created_at) {
+                runCatching { Instant.parse(card.created_at).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm:ss")) }.getOrNull()
             }
+            Text(listOfNotNull(route, time, duration, card.executionLabel(english)).joinToString(" · "), color = linear.secondary, fontSize = 12.sp)
         }
         return
     }
@@ -1903,7 +1929,7 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (card.receipt && jump != null && card.reply_to_message_id != null) {
-                    Text(model.t("回应 ", "Reply to ") + card.task_code.orEmpty(), color = linear.link,
+                    Text(model.t("定位原消息", "Locate original message"), color = linear.link,
                         modifier = Modifier.clickable { jump(card.reply_to_message_id) }, style = MaterialTheme.typography.labelMedium)
                 } else Text(card.task_code.orEmpty(), style = MaterialTheme.typography.labelMedium)
             }
@@ -1986,14 +2012,16 @@ private fun HandoffFiles(model: AppModel, card: HandoffCard, sessionId: String) 
     }
 }
 
+private fun durationLabel(seconds: Long, english: Boolean) = buildList {
+    if (seconds >= 3600) add("${seconds / 3600}" + if (english) "h" else " 小时")
+    if (seconds / 60 % 60 != 0L) add("${seconds / 60 % 60}" + if (english) "m" else " 分")
+    if (seconds % 60 != 0L) add("${seconds % 60}" + if (english) "s" else " 秒")
+}.joinToString(" ")
+
 internal fun thinkingLabel(elapsed: Long, english: Boolean, complete: Boolean = false): String? {
     val seconds = elapsed / 1000
     if (seconds < 3) return null
-    val time = buildList {
-        if (seconds >= 3600) add("${seconds / 3600}" + if (english) "h" else " 小时")
-        if (seconds / 60 % 60 != 0L) add("${seconds / 60 % 60}" + if (english) "m" else " 分")
-        if (seconds % 60 != 0L) add("${seconds % 60}" + if (english) "s" else " 秒")
-    }.joinToString(" ")
+    val time = durationLabel(seconds, english)
     return when {
         !english -> "已思考 $time"
         complete -> "Thought for $time"

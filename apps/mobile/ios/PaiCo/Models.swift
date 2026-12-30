@@ -991,6 +991,14 @@ struct WorkspaceTask: Codable, Identifiable, Equatable {
         return note
     }
     var isActive: Bool { status != "done" && status != "canceled" }
+    func handoffActivity(_ cardID: String) -> TaskActivity? {
+        let matches = activities.filter { $0.id == cardID }
+        guard !cardID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              matches.count == 1, let row = matches.first, (row.activity_id ?? row.id) == cardID,
+              (row.task_id ?? id) == id, ["device_run", "collaboration", "receipt"].contains(row.activity_type)
+        else { return nil }
+        return row
+    }
     var reviews: [TaskActivity] { activities.filter { $0.reviewable(in: self) } }
     var isPlanned: Bool { status == "planned" }
     var isInProgress: Bool { ["doing", "needs-you", "blocked"].contains(status) }
@@ -1159,6 +1167,7 @@ struct WorkerDecision: Codable, Equatable {
 }
 struct BotCollaboration: Codable, Identifiable, Equatable {
     var task_id: String? = nil
+    var activity_id: String?
     var id: String
     var kind: String
     var from_bot_id: String
@@ -1585,12 +1594,12 @@ struct DeviceFileRef: Codable, Equatable, Identifiable, Sendable {
 }
 
 struct HandoffLine {
-    let incoming, system: Bool
+    let system: Bool
     let verb, name, subject: String
-    var label: String { (incoming ? "↙ " : "↗ ") + verb + " " + name + (subject.isEmpty ? "" : " · " + subject) }
+    var label: String { verb + " " + name + (subject.isEmpty ? "" : " · " + subject) }
 
     init(_ source: String, _ peer: String, _ title: String?, _ zh: Bool) {
-        incoming = source != "out"
+        let incoming = source != "out"
         let dispatch = source == "dispatch", unknown = source == "unknown"
         system = dispatch || unknown
         verb = unknown ? (zh ? "收到" : "Received") : incoming ? (zh ? "来自" : "From") : (zh ? "发给" : "To")
@@ -1611,6 +1620,7 @@ struct HandoffCard: Codable, Identifiable, Equatable {
         var managed_copy: Bool?
     }
     var id: String; var kind: String; var task_code: String?; var task_id: String?
+    var activity_id: String?
     var created_at: String; var created_seq: Int64
     var from_name: String?; var to_name: String?; var from_kind: String; var to_kind: String
     var status: String; var outcome: String?; var phase: String?; var progress_note: String?

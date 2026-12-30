@@ -148,7 +148,7 @@ async function audit(browser,origin,v) {
     await openChat("origin");
     for(const status of states) {
       const item=card(status);await item.scrollIntoViewIfNeeded();await bounds(item);
-      assert.equal(await item.locator(".activity-toggle").getAttribute("aria-label"),t("↗ 发给 设计","↗ To Design")+" · "+state.collaborations[states.indexOf(status)].title);
+      assert.equal(await item.locator(".activity-toggle").getAttribute("aria-label"),t("发给 设计","To Design")+" · "+state.collaborations[states.indexOf(status)].title);
       assert.equal(await item.locator("[data-status],.status-dot").count(),0);
       await item.screenshot({path:join(out,prefix+"-card-"+status+".png"),animations:"disabled"});
     }

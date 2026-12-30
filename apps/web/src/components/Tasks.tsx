@@ -83,7 +83,11 @@ function TaskProgress({task,decisions,lang,openTask}:{task:Task;decisions:TaskAc
   </div>;
 }
 
-function Timeline({task,state,lang,openTask}:{task:Task;state:Workspace;lang:Lang;openTask:OpenTask}){
+function Timeline({task,state,lang,openTask,activityId}:{task:Task;state:Workspace;lang:Lang;openTask:OpenTask;activityId?:string}){
+  const selected=useRef<HTMLLIElement>(null);
+  useEffect(()=>{
+    selected.current?.scrollIntoView?.({block:"center",behavior:"instant"});
+  },[activityId]);
   const zh=lang==="zh";
   const name=memberName(state,task.bot_id,task.bot_name,lang)||(zh?"你":"You");
   return <section className="task-timeline">
@@ -118,9 +122,13 @@ function Timeline({task,state,lang,openTask}:{task:Task;state:Workspace;lang:Lan
             <time title={time}>{taskTime(time,lang,true)}</time>
             {link && <ChevronRight size={13} aria-hidden/>}
           </span></>;
-        return <li key={a.activity_type+a.id} data-tone={issue?"error":a.channel_status==="returned"?"success":waiting?"waiting":"neutral"}>
+        const expanded=a.id===activityId;
+        return <li key={a.activity_type+a.id} ref={expanded?selected:undefined} data-tone={issue?"error":a.channel_status==="returned"?"success":waiting?"waiting":"neutral"}>
           {link ? <button type="button" className="timeline-row" aria-description={zh?"查看原消息":"View original message"}
             onClick={()=>openTask(a.bot_id!,a.session_id!,a)}>{line}</button> : <div className="timeline-row">{line}</div>}
+          {expanded && <div className="timeline-detail" data-activity-id={a.id}>
+            {markdownSummary(a.summary) || new Date(time).toLocaleString(zh?"zh-CN":"en-US")}
+          </div>}
         </li>;
       })}
     </ol>
@@ -128,7 +136,7 @@ function Timeline({task,state,lang,openTask}:{task:Task;state:Workspace;lang:Lan
 }
 
 type TaskViewProps={showDetail?:(id:string)=>void;selected?:string;state:Workspace;lang:Lang;openTask:OpenTask;mutate:Mutate};
-export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,close}:TaskViewProps & {close?:()=>void;task:Task}){
+export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,close,activityId}:TaskViewProps & {close?:()=>void;task:Task;activityId?:string}){
   const zh=lang==="zh", status=statuses[task.status], Icon=status?.icon||Circle;
   const note=(task.status==="done"?task.completion_note:task.status==="canceled"?task.cancel_reason:undefined)?.trim();
   const anchor=useRef<HTMLButtonElement>(null),[menu,setMenu]=useState(false),[dialog,setDialog]=useState<"edit"|"cancel"|null>(null);
@@ -167,7 +175,7 @@ export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,cl
       {task.done_means?.trim()&&<p><strong>{zh?"完成标准：":"Done when: "}</strong>{task.done_means}</p>}
       {task.summary&&task.summary!==task.description&&<p>{task.summary}</p>}
       {note&&note!==task.summary?.trim()&&<p><strong>{task.status==="done"?(zh?"完成说明：":"Completion note: "):(zh?"取消原因：":"Cancellation reason: ")}</strong>{note}</p>}
-      <Timeline {...{task,state,lang,openTask}}/>
+      <Timeline {...{task,state,lang,openTask,activityId}}/>
     </article>:<li className="structured-task" data-task-id={task.id} data-task-code={task.code} data-status={task.status} aria-current={selected===task.id}>
       <div className="macro-row">
         <button className="structured-task-link structured-task-clickable" onClick={()=>showDetail?.(task.id)}>

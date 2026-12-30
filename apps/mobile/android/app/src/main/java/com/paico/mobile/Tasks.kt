@@ -5,6 +5,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -139,7 +141,7 @@ private fun TaskActivity.peer(model: AppModel): String {
 }
 
 @Composable
-private fun TaskTimeline(model: AppModel, task: Task, member: String) {
+private fun TaskTimeline(model: AppModel, task: Task, member: String, activityId: String?) {
     val rows = task.activities.sortedWith(compareBy(
         { runCatching { Instant.parse(it.created_at.ifBlank { it.updated_at }) }.getOrNull() },
         { it.created_seq }, { it.reply_to_card_id != null }))
@@ -179,14 +181,29 @@ private fun TaskTimeline(model: AppModel, task: Task, member: String) {
                         model.openActivity(item)
                     }
             } else Modifier
-            Row(Modifier.fillMaxWidth().then(source).heightIn(min = 48.dp).drawBehind {
+            val expanded = item != null && item.id == activityId
+            val focus = if (expanded) {
+                val target = remember { BringIntoViewRequester() }
+                LaunchedEffect(activityId) {
+                    withFrameNanos { }
+                    target.bringIntoView()
+                }
+                Modifier.bringIntoViewRequester(target).background(linear.workspaceSelection, LinearTokens.md)
+            } else Modifier
+            Row(Modifier.fillMaxWidth().then(focus).then(source).heightIn(min = 48.dp).drawBehind {
                 val center = Offset(9.dp.toPx(), size.height / 2)
                 val gap = 8.dp.toPx()
                 if (index != 0) drawLine(line, Offset(center.x, 0f), Offset(center.x, center.y - gap), 1.dp.toPx())
                 if (index != rows.size) drawLine(line, Offset(center.x, center.y + gap), Offset(center.x, size.height), 1.dp.toPx())
                 drawCircle(ring, 4.25.dp.toPx(), center, style = Stroke(1.5.dp.toPx()))
             }.padding(start = 27.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                if (expanded) {
+                    Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(title, style = MaterialTheme.typography.bodyMedium)
+                        Text(markdownSummary(item.summary).ifBlank { taskTime(model, item.created_at.ifBlank { item.updated_at }) },
+                            Modifier.testTag("task-expanded-${item.id}"), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                    }
+                } else Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, color = if (waiting) linear.warning else linear.secondary)
                 if (linked && waiting) Text(model.t("去处理", "Review"), style = MaterialTheme.typography.bodySmall, color = linear.warning)
                 Text(messageTime(item?.created_at?.ifBlank { item.updated_at } ?: task.created_at).orEmpty(),
@@ -209,6 +226,7 @@ internal fun TaskCard(
     task: Task,
     surfaceColor: Color,
     openSource: (String, String) -> Unit,
+    activityId: String? = null,
     close: (() -> Unit)? = null,
     open: (() -> Unit)? = null
 ) {
@@ -359,7 +377,7 @@ internal fun TaskCard(
                         }
                         HorizontalDivider(color = linear.border)
                     }
-                    TaskTimeline(model, task, member)
+                    TaskTimeline(model, task, member, activityId)
                 }
             } else {
                 Row {
@@ -528,16 +546,17 @@ internal fun NewPlanDialog(model: AppModel, close: () -> Unit) {
 }
 
 @Composable
-internal fun TaskDetail(model: AppModel, initial: Task, showHeader: Boolean, close: () -> Unit) {
+internal fun TaskDetail(model: AppModel, initial: Task, showHeader: Boolean, activityId: String? = null, close: () -> Unit) {
     val live = model.workspace.tasks.find { it.id == initial.id && (it.version ?: 0) >= (initial.version ?: 0) }
     if (showHeader) BackHandler { close() }
     var wasLive by remember(initial) { mutableStateOf(live != null) }
     LaunchedEffect(initial, live) {
-        if (wasLive && live == null || !initial.active && live != null) close()
+        if (wasLive && live == null || !initial.active && live != null ||
+            activityId != null && (live ?: initial).handoffActivity(activityId) == null) close()
         if (live != null) wasLive = true
     }
     Column(Modifier.fillMaxSize().navigationBarsPadding().testTag("task-detail")) {
-        TaskCard(model, live ?: initial, linear.canvas, model::openSourceConversation, close = close)
+        TaskCard(model, live ?: initial, linear.canvas, model::openSourceConversation, activityId = activityId, close = close)
     }
 }
 
@@ -716,7 +735,7 @@ internal fun AllTasksScreen(model: AppModel, wide: Boolean) {
             }
         }
     }, detail = {
-        selected?.let { task -> key(task.id) { TaskDetail(model, task, wide, close) } }
+        selected?.let { task -> key(task.id) { TaskDetail(model, task, wide, close = close) } }
     }, detailTitle = null, page = Page.Tasks, listTitle = { TaskTabs(model) }, actions = {
         if (wide || selected == null) {
             LinearIconAction("+", model.t("新建任务", "New task"), modifier = Modifier.testTag("new-task")) { creating = true }

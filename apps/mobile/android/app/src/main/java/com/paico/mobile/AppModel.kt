@@ -892,7 +892,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }
     }
-    internal var taskDetail by mutableStateOf<Task?>(null)
+    private var taskTarget by mutableStateOf<Pair<Task, String?>?>(null)
+    internal var taskDetail: Task?
+        get() = taskTarget?.first
+        set(value) { taskTarget = value?.let { it to null } }
+    internal val detailActivityId get() = taskTarget?.second
     private var activePage by mutableStateOf(Page.Bots)
     var page: Page
         get() = activePage
@@ -2744,13 +2748,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         return page
     }
 
-    internal fun openChatTask(id: String) {
-        workspace.tasks.find { it.id == id }?.let { taskDetail = it; return }
-        val origin = selection
-        launchAction {
-            val task = loadTasks("all", id).singleOrNull { it.id == id } ?: throw ApiFailure(404)
-            if (selection == origin && page == Page.Bots) taskDetail = task
-        }
+    internal fun openChatActivity(task: Task, id: String) {
+        if (task.handoffActivity(id) != null) taskTarget = task to id
     }
 
     internal suspend fun loadTasks(status: String, id: String? = null): List<Task> {

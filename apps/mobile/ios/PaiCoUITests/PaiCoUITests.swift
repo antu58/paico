@@ -1341,6 +1341,7 @@ final class PaiCoUITests: XCTestCase {
             toggle.tap()
             let detail = app.buttons["activity-task-run"]
             XCTAssertTrue(detail.waitForExistence(timeout: 3))
+            XCTAssertEqual(detail.label, lang == "zh" ? "查看动态详情" : "View activity details")
             XCTAssertTrue(app.staticTexts[lang == "zh" ? "gpt-6.3-astra · 最大" : "gpt-6.3-astra · Max"].exists)
             screenshot("execution-" + lang + "-" + theme)
             let stop = app.buttons["activity-stop-run"]
@@ -1353,7 +1354,8 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(stop.waitForNonExistence(timeout: 4))
             XCTAssertTrue(detail.isHittable)
             detail.tap()
-            XCTAssertTrue(app.buttons["task-source-receive"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["task-expanded-run"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.staticTexts["task-expanded-receive"].exists)
             app.terminate()
         }
     }
@@ -1379,10 +1381,10 @@ final class PaiCoUITests: XCTestCase {
             open("outgoing")
             let run = app.buttons["activity-toggle-run"]
             XCTAssertTrue(run.waitForExistence(timeout: 5))
-            XCTAssertTrue(run.label.contains("↗ 发给 MacBook Pro"))
-            XCTAssertTrue(app.buttons["activity-toggle-peer"].label.contains("↗ 发给 开发派派"))
-            XCTAssertTrue(app.buttons["activity-toggle-update"].label.contains("↙ 来自 MacBook Pro"))
-            XCTAssertTrue(app.buttons["activity-toggle-peer-update"].label.contains("↙ 来自 开发派派"))
+            XCTAssertTrue(run.label.contains("发给 MacBook Pro"))
+            XCTAssertTrue(app.buttons["activity-toggle-peer"].label.contains("发给 开发派派"))
+            XCTAssertTrue(app.buttons["activity-toggle-update"].label.contains("来自 MacBook Pro"))
+            XCTAssertTrue(app.buttons["activity-toggle-peer-update"].label.contains("来自 开发派派"))
             screenshot("cards-" + theme + "-send")
             let receipt = app.buttons["activity-toggle-update"]
             receipt.tap()
@@ -1390,19 +1392,29 @@ final class PaiCoUITests: XCTestCase {
             screenshot("cards-" + theme + "-receipt")
             let archived = app.buttons["activity-task-update"]
             XCTAssertTrue(archived.waitForExistence(timeout: 4))
+            let position = archived.frame.minY
             archived.tap()
+            XCTAssertTrue(app.staticTexts["task-expanded-receipt"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts["校对下载地址"].firstMatch.waitForExistence(timeout: 6))
             screenshot("cards-" + theme + "-past")
             app.navigationBars.buttons["关闭"].firstMatch.tap()
             XCTAssertTrue(archived.waitForExistence(timeout: 4))
+            XCTAssertEqual(archived.frame.minY, position, accuracy: 1)
+            let locate = app.buttons["activity-locate-update"]
+            XCTAssertEqual(locate.label, "定位原消息")
+            locate.tap()
+            XCTAssertTrue(run.waitForExistence(timeout: 4))
             receipt.tap()
+            app.buttons["activity-toggle-peer-update"].tap()
+            XCTAssertFalse(app.buttons["activity-task-peer-update"].exists)
+            app.buttons["activity-toggle-peer-update"].tap()
             run.tap()
             XCTAssertTrue(app.buttons["activity-task-run"].waitForExistence(timeout: 3))
             run.tap()
             open("incoming")
             let receive = app.buttons["activity-toggle-receive"]
             XCTAssertTrue(receive.waitForExistence(timeout: 5))
-            XCTAssertTrue(receive.label.contains("↙ 来自 艾拉"))
+            XCTAssertTrue(receive.label.contains("来自 艾拉"))
             XCTAssertTrue(receive.label.contains("复核发布说明"))
             XCTAssertFalse(receive.label.contains("交接要点"))
             let task = app.buttons["activity-task-receive"]
@@ -1415,6 +1427,7 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertFalse(app.buttons["draft.png"].exists)
             screenshot("cards-" + theme + "-expanded")
             task.tap()
+            XCTAssertTrue(app.staticTexts["task-expanded-receive"].waitForExistence(timeout: 5))
             let source = app.buttons["task-source-receive"]
             XCTAssertTrue(source.waitForExistence(timeout: 5))
             XCTAssertTrue(source.label.contains("复核发布说明"))

@@ -443,7 +443,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             messages = listOf(
                 Message("user", t("更新交付检查技能并同步任务状态。", "Update the review skill and sync task status."), id = "m-stage2-req"),
                 Message("assistant", "", "m-stage2-worker", task_card = SessionWorker(stage2WorkerId, "running", stage2RunActivity.summary,
-                    task_id = "task-preview-release").previewDevice()),
+                    task_id = "task-preview-release").previewDevice().copy(activity_id = stage2WorkerId)),
                 workspaceActionMessage("wa-preview-update", "update_skill", "skill-1",
                     "「${t("交付检查", "Review")}」", listOf(t("协调员", "Coordinator"), t("研究助手", "Researcher")))
             ),

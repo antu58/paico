@@ -3142,28 +3142,41 @@ describe("composer activity bookmark", () => {
   it("opens a closed handoff task by ID and returns to this chat without entering search or the active list",async()=>{
     const fixture:ReturnType<typeof previewStage2>=JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     const past=previewStage2("zh").task_history![0];
+    past.activities=["other","file"].map(id=>({id,activity_id:id,task_id:past.id,action_title:"校验插画",activity_type:"device_run",summary:id,status:"done",updated_at:past.updated_at}));
     fixture.task_history=[past];
     const chat=fixture.sessions.find(s=>s.session_id==="Secretary chat")!;
     chat.messages=[{message_id:"archive",role:"assistant",content:"",created_at:chat.updated_at,
-      task_card:{kind:"request",id:"file",task_id:past.id,from_kind:"pai",to_kind:"device",status:"done",
+      task_card:{kind:"request",id:"other",activity_id:"file",task_id:past.id,from_kind:"pai",to_kind:"device",status:"done",
         created_at:chat.updated_at,created_seq:1,description:"校验插画",need_callback:true}}];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(fixture));
     const read=vi.spyOn(api,"listWorkspaceTasks");
     await render();
-    await click(host.querySelector<HTMLButtonElement>(".activity-toggle")!);
     expect(read).not.toHaveBeenCalled();
+    const toggle=host.querySelector<HTMLButtonElement>(".activity-toggle")!;
+    await click(toggle);
     const link=host.querySelector<HTMLButtonElement>(".activity-task");
-    expect(link).not.toBeNull();
-    await click(link!);
+    expect(link?.textContent).toBe("查看动态详情");
     expect(read).toHaveBeenCalledWith(expect.any(AbortSignal),past.id);
+    await click(link!);
+    expect(document.querySelectorAll(".timeline-detail")).toHaveLength(1);
+    expect(document.querySelector(".timeline-detail")?.textContent).toContain("file");
     expect(document.querySelector(".task-detail h2")?.textContent).toBe(past.title);
     await click(document.querySelector<HTMLButtonElement>('.task-detail [aria-label="关闭"]')!);
     expect(selected()).toBe(chat.session_id);
     expect(host.querySelector(".activity-content")).toBeTruthy();
     expect(document.querySelector(".task-detail,.global-search")).toBeNull();
+    for(const result of [{tasks:[]},{tasks:[{...past,activities:past.activities.slice(0,1)}]},null]) {
+      await click(toggle);
+      if(result) read.mockResolvedValueOnce(result);
+      else read.mockRejectedValueOnce(new Error("403"));
+      await click(toggle);
+      expect(host.querySelector(".activity-task")).toBeNull();
+    }
+    await click(toggle);
     let finish!: (result:{tasks:Workspace["tasks"]})=>void;
     read.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));
-    await click(link!);
+    await click(toggle);
+    expect(host.querySelector(".activity-task")).toBeNull();
     await click(member("开发派派"));
     await act(async()=>finish({tasks:[past]}));
     expect(selected()).toBe("Dev main");

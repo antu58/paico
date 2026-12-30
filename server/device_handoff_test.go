@@ -187,16 +187,10 @@ func TestDeviceHandoffReceiptHistory(t *testing.T) {
 			call := a.calls[token]
 			a.authorizeTool(ctx, call, "propose_transfer")
 			finish("已汇总发布规范")
-			if mode == "unconfirmed" {
-				f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND NOT EXISTS(SELECT FROM notification_intents)", job.Task)
-			} else {
-				f.fact(`SELECT FROM session_messages m JOIN notification_intents n ON n.message_id=m.id AND n.visible_session_id=m.session_id
- WHERE m.session_id=$1 AND m.turn_id=$2 AND m.important AND m.content='已汇总发布规范'
- AND NOT EXISTS(SELECT FROM pending_outputs WHERE session_id=$1 AND turn_id=$2) HAVING count(*)=1`, f.origin, job.Turn)
-			}
+			f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND NOT EXISTS(SELECT FROM notification_intents) AND NOT EXISTS(SELECT FROM session_messages WHERE turn_id=$2 AND role='assistant')", job.Task, job.Turn)
 			expectMCPError(t, 403, func() { a.authorizeTool(ctx, call, "propose_transfer") })
 			f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Second))
-			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' AND content='已汇总发布规范' HAVING count(*)=1", f.origin, job.Turn)
+			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' AND NOT important AND content='已汇总发布规范' HAVING count(*)=1", f.origin, job.Turn)
 			f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done' AND reply_to_card_id=$2", job.ID, worker)
 		})
 	}

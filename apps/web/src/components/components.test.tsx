@@ -50,7 +50,7 @@ describe("core components", () => {
       React.ComponentProps<typeof CollaborationCard>["order"];
     const html = renderToStaticMarkup(<CollaborationCard order={order} lang="zh" select={() => {}}/>);
     expect(html).not.toContain("未知状态");
-    expect(html).toContain("↗ 发给 派派");
+    expect(html).toContain("发给 派派");
     expect(html).not.toContain("**进展**");
   });
   it.each([

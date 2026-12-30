@@ -328,7 +328,7 @@ final class ChatCardSummaryTests: XCTestCase {
         device.from_bot_id = "editor"
         XCTAssertTrue(device.incoming("editor"))
         device.title = "桌面版预览"
-        XCTAssertEqual(device.line(name: "MacBook Pro", chinese: true).label, "↙ 来自 MacBook Pro · 桌面版预览")
+        XCTAssertEqual(device.line(name: "MacBook Pro", chinese: true).label, "来自 MacBook Pro · 桌面版预览")
         var failed = device
         failed.status = "failed"
         failed.outcome = "failed"
@@ -339,7 +339,7 @@ final class ChatCardSummaryTests: XCTestCase {
         feedback.receipt_source = "dispatch"
         feedback.title = "回执整理"
         feedback.description = "设备已返回结果，整理回执超时。"
-        XCTAssertEqual(feedback.line(name: "MacBook Pro", chinese: true).label, "↙ 来自 调度系统 · MacBook Pro · 回执整理")
+        XCTAssertEqual(feedback.line(name: "MacBook Pro", chinese: true).label, "来自 调度系统 · MacBook Pro · 回执整理")
         XCTAssertEqual([failed, feedback].map(\.referenceBody), [raw, feedback.description])
         var peer = device
         peer.from_kind = "pai"
@@ -353,16 +353,16 @@ final class ChatCardSummaryTests: XCTestCase {
         let decoded = try JSONDecoder().decode(HandoffCard.self, from: JSONEncoder().encode(peer))
         XCTAssertEqual(decoded.peer?.message_id, "row")
         XCTAssertEqual(decoded.elapsed_ms, 65_100)
-        XCTAssertEqual(decoded.line(name: "Ella", incoming: decoded.incoming("artist"), chinese: false).label, "↗ To Ella · 桌面版预览")
-        XCTAssertEqual(peer.line(name: "Orange", chinese: false).label, "↙ From Orange · 桌面版预览")
+        XCTAssertEqual(decoded.line(name: "Ella", incoming: decoded.incoming("artist"), chinese: false).label, "To Ella · 桌面版预览")
+        XCTAssertEqual(peer.line(name: "Orange", chinese: false).label, "From Orange · 桌面版预览")
         var queued = peer
         queued.kind = "request"
         queued.status = "pending"
         queued.description = "请核对 token=QA1063CANARY 完成情况。"
         XCTAssertTrue(queued.incoming("editor"))
         XCTAssertFalse(queued.incoming("artist"))
-        XCTAssertEqual(queued.line(name: "橙子", chinese: true).label, "↗ 发给 橙子 · 桌面版预览")
-        XCTAssertEqual(queued.line(name: "橙子", incoming: true, chinese: true).label, "↙ 来自 橙子 · 桌面版预览")
+        XCTAssertEqual(queued.line(name: "橙子", chinese: true).label, "发给 橙子 · 桌面版预览")
+        XCTAssertEqual(queued.line(name: "橙子", incoming: true, chinese: true).label, "来自 橙子 · 桌面版预览")
         XCTAssertEqual(NativeMarkdown.summary("排队中 · [资料](file:///fixture)"), "排队中 · 资料")
         var stopped = device
         stopped.kind = "request"
@@ -372,7 +372,7 @@ final class ChatCardSummaryTests: XCTestCase {
         stopped.need_callback = true
         stopped.outcome = nil
         XCTAssertTrue(stopped.isReference)
-        XCTAssertEqual(stopped.line(name: "Mac", chinese: false).label, "↗ To Mac · 桌面版预览")
+        XCTAssertEqual(stopped.line(name: "Mac", chinese: false).label, "To Mac · 桌面版预览")
         var owner = device
         owner.from_kind = "owner"
         XCTAssertFalse(owner.isReference)
@@ -11602,6 +11602,27 @@ final class ApprovalContractTests: XCTestCase {
 }
 
 final class TaskCodesTests: XCTestCase {
+    func testHandoffActivity() throws {
+        let data = #"{"id":"a","activity_id":"b","kind":"receipt","created_at":"","created_seq":2,"from_kind":"device","to_kind":"pai","status":"done","description":"","need_callback":false,"receipt_source":"reply"}"#
+        let receipt = try JSONDecoder().decode(HandoffCard.self, from: Data(data.utf8))
+        XCTAssertEqual(receipt.line(name: "Mac", chinese: true).label, "来自 Mac")
+        let first = TaskActivity(id: "a", activity_type: "collaboration", status: "done", summary: "same")
+        var second = first
+        second.id = "b"
+        second.activity_type = "receipt"
+        var task = WorkspaceTask(id: "t", title: "same", status: "done", activities: [first, second])
+        XCTAssertEqual(task.handoffActivity(receipt.activity_id ?? ""), second)
+        XCTAssertEqual(task.handoffActivity("a"), first)
+        XCTAssertNil(task.handoffActivity("missing"))
+        XCTAssertNil(task.handoffActivity(""))
+        task.activities[1].task_id = "other"
+        XCTAssertNil(task.handoffActivity("b"))
+        task.activities[0].activity_id = "b"
+        XCTAssertNil(task.handoffActivity("a"))
+        task.activities = [first, first]
+        XCTAssertNil(task.handoffActivity("a"))
+    }
+
     func testActionableHandoffs() {
         var question = TaskActivity(id: "decision", activity_type: "needs_you", status: "needs-you", bot_id: "b", session_id: "s")
         question.message_id = "card"

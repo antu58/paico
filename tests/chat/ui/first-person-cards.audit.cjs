@@ -5,11 +5,12 @@ const {mkdirSync} = require("node:fs");
 const {join, resolve} = require("node:path");
 const {resolveDesktopTestUserData, assertDesktopUserData} = require("../../../apps/desktop/test/auth-session-harness.cjs");
 const actions=process.argv.includes("--actions");
+const activity=process.argv.includes("--activity");
 const out = process.env.SKIFF_QA_DIR;
 const url = process.env.SKIFF_QA_URL || "http://127.0.0.1:4257/";
 mkdirSync(out,{recursive:true});
 
-async function seed({theme,lang,actions,failed}) {
+async function seed({theme,lang,actions,failed,activity}) {
   const {previewSeed}=await import("/src/api/seed.ts");
   const {emptySession}=await import("/src/api/sessions.ts");
   const state=previewSeed(lang);
@@ -21,13 +22,13 @@ async function seed({theme,lang,actions,failed}) {
   const summary=zh?["核对本周更新与发布记录，确认安装包版本一致。","已复核桌面端和手机端的下载入口。","两端均能在断网后继续查看历史记录。","已补充升级步骤和兼容性说明。","文案校对完成，可以安排发布。"].join("\n"):
     "Compare the builds.\nCheck download links.\nConfirm offline use.\nReview upgrade steps.\nReady to publish.";
   const description="### 交接要点\n- **说明** [文档](file:///fixture)\n\n| 平台 | 状态 |\n|---|---|\n| 桌面 | 通过 |\n\n"+summary;
-  const request={id:"receive",kind:"request",task_id:"release",task_code:"T-137",from_kind:"pai",from_bot_id:ella,
+  const request={id:"receive",activity_id:"receive",kind:"request",task_id:"release",task_code:"T-137",from_kind:"pai",from_bot_id:ella,
     to_kind:"pai",to_bot_id:dev,status:"running",need_callback:true,title,description,created_at:now,created_seq:1};
-  const run={...request,id:"run",to_kind:"device",to_bot_id:null,to_name:"MacBook Pro",
+  const run={...request,id:"run",activity_id:"run",to_kind:"device",to_bot_id:null,to_name:"MacBook Pro",
     title:zh?"整理发布资料":"Prepare release files",description:"整理本周发布记录，汇总安装包版本和下载入口。"};
-  const update={...run,id:"update",kind:"receipt",receipt_source:"reply",from_bot_id:null,from_kind:"device",from_name:"MacBook Pro",to_kind:"pai",
+  const update={...run,id:"update",activity_id:"receipt",kind:"receipt",receipt_source:"reply",from_bot_id:null,from_kind:"device",from_name:"MacBook Pro",to_kind:"pai",
     to_bot_id:ella,outcome:"done",description:"**发布资料** 已归档，版本和下载地址均已核对。"};
-  const reply={...update,id:"reply",from_kind:"pai",from_bot_id:dev,outcome:"failed",description:"无法读取发布目录。"};
+  const reply={...update,id:"reply",activity_id:undefined,from_kind:"pai",from_bot_id:dev,outcome:"failed",description:"无法读取发布目录。"};
   if(failed){
     Object.assign(run,{status:"done",phase:"succeeded"});
     Object.assign(update,{status:"failed",outcome:"failed",phase:"succeeded",need_callback:false,reply_to_card_id:run.id});
@@ -41,7 +42,7 @@ async function seed({theme,lang,actions,failed}) {
     run.title=zh?"整理本周发布资料，复核各端安装包版本和更新说明并汇总测试结果":"Review release notes, compare desktop and mobile builds and summarize test results";
     run.description=zh?"正在核对更新记录，检查各端发布说明。":"Checking the release history and comparing versions.";
   }
-  const outgoing={...emptySession("outgoing",ella,"发布准备"),messages:(failed?[run,update,feedback]:[run,{...request,id:"send"},update,reply]).map(row)};
+  const outgoing={...emptySession("outgoing",ella,"发布准备"),messages:(failed?[run,update,feedback]:[run,{...request,id:"send",activity_id:"send"},update,reply]).map(row)};
   const incoming={...emptySession("incoming",dev,title),messages:[row(request)]};
   state.sessions=[outgoing,incoming];
   state.workers=failed?[]:[{worker_id:run.id,stop_id:run.id,bot_id:ella,session_id:"outgoing",status:"running",
@@ -49,6 +50,23 @@ async function seed({theme,lang,actions,failed}) {
   state.tasks=[{id:"release",code:"T-137",bot_id:dev,session_id:"incoming",title,description:"",created_at:now,updated_at:now,status:"doing",
     activities:[{id:"receive",activity_type:"collaboration",status:"running",action_title:title,summary,bot_id:dev,session_id:"incoming",message_id:"receive",
       task_id:"release",target_bot_id:ella,updated_at:now}]}];
+  const task=state.tasks[0];
+  const dispatch={...task.activities[0],id:"run",activity_type:"device_run",action_title:run.title,summary:run.description};
+  if (actions) task.activities.push(dispatch);
+  if (activity) {
+    const pair=[run,update];
+    update.reply_to_message_id=run.id;
+    update.elapsed_ms=1000;
+    for(const card of pair) card.title=title;
+    const filler=i=>({role:"assistant",content:"Review "+i,message_id:"note-"+i,created_at:now});
+    outgoing.messages=[...Array.from({length:18},(_,i)=>filler(i)), ...pair.map(row),row(reply),row({...reply,id:"filtered",activity_id:"hidden"}),
+      ...Array.from({length:18},(_,i)=>filler(i+18))];
+    task.activities=Array.from({length:40},(_,i)=>{
+      const id=i===12?"run":i===32?"receipt":i===13?"reply":i===14?"update":"step-"+i;
+      return {...dispatch,id,activity_id:id,action_title:title,created_seq:i,created_at:now,summary:"Detail "+id,
+        activity_type:id==="receipt"||id==="update"?"receipt":"device_run",receipt_source:"reply",message_id:id};
+    });
+  }
   localStorage.setItem("skiff.language",lang);
   localStorage.setItem("skiff.theme",theme);
   localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
@@ -58,13 +76,13 @@ async function check(page,platform,theme,lang) {
   page.setDefaultTimeout(6500);
   const zh=lang==="zh";
   const shot=async name=>{
-    if(process.env.SKIFF_QA_CASE!=="all"&&!["actions","receipt","expanded"].includes(name))return;
+    if(process.env.SKIFF_QA_CASE!=="all"&&!activity&&!["actions","receipt","expanded"].includes(name))return;
     await page.evaluate(()=>document.fonts.ready);
     await page.screenshot({path:join(out,[platform,lang,theme,name].join("-")+".png"),animations:"disabled"});
   };
   await page.locator("[data-auth-state=signed-in]").waitFor();
   const failed=process.argv.includes('--reply-failed');
-  await page.evaluate(seed,{theme,lang,actions,failed});
+  await page.evaluate(seed,{theme,lang,actions,failed,activity});
   await page.reload();
   await page.locator("[data-auth-state=signed-in]").waitFor();
   const enter=async title=>{
@@ -87,9 +105,66 @@ async function check(page,platform,theme,lang) {
   };
   await enter("发布准备");
   await toggle("run").waitFor();
+  if(activity){
+    const chat=page.locator(".chat-scroll");
+    await toggle("run").evaluate(el=>el.scrollIntoView({block:"center"}));
+    await shot("collapsed");
+    for(const id of ["run","update","reply","filtered"]) {
+      const target=id==="update"?"receipt":id;
+      await toggle(id).click();
+      const card=page.locator('[data-card-id="'+id+'"]');
+      await card.locator(".activity-content").waitFor();
+      const details=card.locator(".activity-task");
+      assert.doesNotMatch(await card.innerText(),/查看任务详情|View task details|回应 T-|Reply to T-/);
+      assert.equal(await card.locator(".activity-direction svg").count(),0);
+      assert.ok(await card.locator(".activity-toggle").evaluate(el=>getComputedStyle(el).backgroundColor==="rgba(0, 0, 0, 0)"));
+      assert.ok(await card.locator(".activity-content").evaluate(el=>el.firstElementChild.matches(".reference-detail,span") &&
+        getComputedStyle(el).borderInlineStartWidth==="1px"));
+      if(id==="update"){
+        assert.equal(await card.locator(".activity-locate svg").count(),1);
+        assert.ok(await card.locator(".activity-actions").evaluate(el=>{
+          const [locate,details]=el.querySelectorAll("button");
+          const a=locate.getBoundingClientRect(), b=details.getBoundingClientRect();
+          return a.height>=44 && b.height>=44 && a.y===b.y && a.right<b.x && getComputedStyle(locate).color!==getComputedStyle(details).color;
+        }));
+        await page.mouse.move(0,0);
+        await shot("actions");
+      }
+      if(id==="reply" || id==="filtered"){
+        assert.equal(await details.count(),0);
+        continue;
+      }
+      assert.equal(await details.textContent(),zh?"查看动态详情":"View activity details");
+      await page.evaluate(()=>document.getAnimations().filter(a=>a.effect?.target?.closest(".activity-card")).forEach(a=>a.finish()));
+      await details.evaluate(el=>el.scrollIntoView({block:"center"}));
+      const top=await chat.evaluate(el=>el.scrollTop);
+      assert.ok(top>0);
+      await details.click();
+      const detail=page.locator(".timeline-detail");
+      await detail.waitFor();
+      assert.equal(await detail.count(),1);
+      assert.equal(await detail.getAttribute("data-activity-id"),target);
+      assert.equal(await detail.textContent(),"Detail "+target);
+      await page.waitForFunction(()=>{
+        const el=document.querySelector(".timeline-detail");
+        const rect=el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(rect.x+12,rect.y+5));
+      });
+      await shot("detail-"+id);
+      await page.locator(".task-detail header .icon-button").last().click();
+      await detail.waitFor({state:"detached"});
+      assert.equal(await toggle(id).getAttribute("aria-expanded"),"true");
+      assert.equal(await chat.evaluate(el=>el.scrollTop),top);
+    }
+    await shot("return");
+    await page.getByRole("button",{name:zh?"定位原消息":"Locate original message"}).click();
+    assert.ok(await page.locator("#message-run").evaluate(el=>document.activeElement===el));
+    console.log(platform,theme,lang,"activity passed");
+    return;
+  }
   if(failed){
-    await verify(zh?"艾拉":"Ella",zh?["↗ 发给 MacBook Pro","↙ 来自 MacBook Pro","↙ 来自 调度系统 · MacBook Pro · 回执整理"]:
-      ["↗ To MacBook Pro","↙ From MacBook Pro","↙ From Dispatch · MacBook Pro · Reply processing"]);
+    await verify(zh?"艾拉":"Ella",zh?["发给 MacBook Pro","来自 MacBook Pro","来自 调度系统 · MacBook Pro · 回执整理"]:
+      ["To MacBook Pro","From MacBook Pro","From Dispatch · MacBook Pro · Reply processing"]);
     assert.doesNotMatch(await page.locator(".chat-inner").innerText(),/失败|已完成|超时|failed|finished|timed out|✓|!/i);
     await shot("receipt-folded");
     await toggle("update").click();
@@ -158,8 +233,8 @@ async function check(page,platform,theme,lang) {
     console.log(platform,theme,lang,"actions passed",a,b);
     return;
   }
-  await verify(zh?"艾拉":"Ella",zh?["↗ 发给 MacBook Pro","↗ 发给 开发派派","↙ 来自 MacBook Pro","↙ 来自 开发派派"]:
-    ["↗ To MacBook Pro","↗ To Dev Pai","↙ From MacBook Pro","↙ From Dev Pai"]);
+  await verify(zh?"艾拉":"Ella",zh?["发给 MacBook Pro","发给 开发派派","来自 MacBook Pro","来自 开发派派"]:
+    ["To MacBook Pro","To Dev Pai","From MacBook Pro","From Dev Pai"]);
   await shot("send");
   await toggle("update").click();
   await page.locator(".reference-text").waitFor();
@@ -167,7 +242,7 @@ async function check(page,platform,theme,lang) {
   await toggle("update").click();
   await enter(zh?"复核发布说明":"Review release notes");
   await toggle("receive").waitFor();
-  await verify(zh?"开发派派":"Dev Pai",[zh?"↙ 来自 艾拉":"↙ From Ella"]);
+  await verify(zh?"开发派派":"Dev Pai",[zh?"来自 艾拉":"From Ella"]);
   await shot("receive");
   await toggle("receive").click();
   const content=page.locator(".activity-content");

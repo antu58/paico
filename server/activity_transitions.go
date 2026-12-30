@@ -30,8 +30,6 @@ func syncWorker(ctx context.Context, t *sql.Tx, user, worker string) {
 	syncWorkerActivity(ctx, t, user, worker, session, status, task, false)
 }
 
-// A callback creates a pending receipt in the same transaction; only a
-// terminal execution without a remaining activity can settle its own task.
 func syncWorkerActivity(ctx context.Context, t *sql.Tx, user, worker, session, status, task string, reportUnavailable bool) {
 	terminal := status == "succeeded" || status == "failed" || status == "canceled"
 	if terminal {
@@ -41,7 +39,9 @@ func syncWorkerActivity(ctx context.Context, t *sql.Tx, user, worker, session, s
 			placeDeviceReceipt(ctx, t, user, worker, session)
 		}
 		exec(ctx, t, `DELETE FROM worker_commands WHERE user_id=$1 AND worker_id=$2 AND (delivered_at IS NOT NULL OR command_type='worker_resume')`, user, worker)
-		settleDispatch(ctx, t, user, task)
+		if status == "canceled" {
+			cancelDispatchTask(ctx, t, user, task)
+		}
 	}
 	if session == "" {
 		return

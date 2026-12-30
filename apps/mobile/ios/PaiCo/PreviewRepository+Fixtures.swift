@@ -673,6 +673,7 @@ extension PreviewRepository {
         var reqMsg = ChatMessage(id: "workspace-stage2-request", user: true,
                                  content: t("更新会议纪要技能并推进发布验收。", "Update the meeting notes skill and advance release review."))
         reqMsg.task_card = .previewDevice(runActivity.id, task: runActivity.summary, status: "running")
+        reqMsg.task_card?.activity_id = runActivity.id
         let updateCard = makeWorkspaceCardMessage(
             id: "workspace-stage2-update", action: "update_skill", targetID: "preview-skill",
             label: state.workspace.skills.first(where: { $0.id == "preview-skill" })?.name ?? t("会议纪要", "Meeting notes"),
@@ -727,17 +728,18 @@ extension PreviewRepository {
                                created_seq: 1, from_name: ella.name, to_name: dev.name, from_kind: "pai", to_kind: "pai",
                                status: "running", description: raw, need_callback: true, title: title, from_bot_id: ella.id, to_bot_id: dev.id)
         var run = send
-        run.id = "run"; run.to_kind = "device"; run.to_bot_id = nil; run.to_name = "MacBook Pro"
+        run.id = "run"; run.activity_id = run.id; run.to_kind = "device"; run.to_bot_id = nil; run.to_name = "MacBook Pro"
         run.title = t("整理本周发布资料，复核各端安装包版本和更新说明并汇总测试结果", "Review release notes, compare desktop and mobile builds and summarize test results")
         run.description = t("正在核对更新记录，检查各端发布说明。", "Checking the release history and comparing versions.")
         var reply = run
-        reply.id = "update"; reply.kind = "receipt"; reply.from_kind = "device"; reply.from_name = run.to_name
+        reply.id = "update"; reply.activity_id = "receipt"; reply.kind = "receipt"; reply.from_kind = "device"; reply.from_name = run.to_name
         reply.to_kind = "pai"; reply.to_bot_id = ella.id; reply.to_name = ella.name; reply.outcome = "done"
         reply.receipt_source = "reply"
+        reply.reply_to_message_id = run.id
         reply.task_id = "past"
         reply.task_code = "T-138"
         history.append(WorkspaceTask(id: "past", bot_id: ella.id, title: "校对下载地址", status: "done",
-                                     created_at: now, updated_at: now, activities: [], code: "T-138"))
+                                     created_at: now, updated_at: now, activities: [TaskActivity(id: "receipt", activity_type: "receipt", status: "done", summary: "已归档", updated_at: now)], code: "T-138"))
         reply.description = "发布资料已归档，版本和下载地址均已核对。"
         var original = Conversation(id: "outgoing", botID: ella.id, title: "发布准备")
         var received = Conversation(id: "incoming", botID: dev.id, title: title)
@@ -749,11 +751,13 @@ extension PreviewRepository {
         var peerReply = reply
         run.model = "gpt-6.3-astra"; run.thinking = "max"
         reply.model = run.model; reply.thinking = run.thinking
-        peerReply.id = "peer-update"; peerReply.from_name = dev.name; peerReply.from_bot_id = dev.id
+        peerReply.id = "peer-update"; peerReply.activity_id = nil; peerReply.from_name = dev.name; peerReply.from_bot_id = dev.id
         peerReply.from_kind = "pai"; peerReply.title = title; peerReply.outcome = "failed"
+        peerReply.reply_to_message_id = send.id
         peerReply.description = "没有访问权限"
         original.messages = [message(run), message(send), message(reply), message(peerReply)]
         send.id = "receive"
+        send.activity_id = send.id
         send.attachments = [.init(kind: "file", ref: "alias", display_name: "draft.png", size: 128, managed_copy: true)]
         received.messages = [message(send)]
         state.conversations = [original, received]
@@ -764,7 +768,7 @@ extension PreviewRepository {
         activity.message_id = send.id
         activity.action_title = title
         state.workspace.tasks = [WorkspaceTask(id: "release", bot_id: dev.id, session_id: received.id,
-                                             title: title, status: "doing", created_at: now, updated_at: now, activities: [activity], code: "T-137")]
+                                             title: title, status: "doing", created_at: now, updated_at: now, activities: [activity, TaskActivity(id: run.id, activity_type: "device_run", status: run.status, summary: run.description, updated_at: now)], code: "T-137")]
     }
 
     private func seedActivityControls(_ state: AppState) {
