@@ -3139,6 +3139,39 @@ describe("composer activity bookmark", () => {
     expect(popover()).toBeNull();
   });
 
+  it.each(["loaded","paged","403","404","switch"])("locates the receipt's original message in its own session: %s",async mode=>{
+    const fixture:Workspace=JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    const chat=fixture.sessions.find(s=>s.session_id==="Secretary chat")!;
+    const original={message_id:"original",role:"assistant" as const,content:"原派发",created_at:chat.updated_at};
+    chat.messages=[{message_id:"reply",role:"assistant",content:"",created_at:chat.updated_at,
+      task_card:{kind:"receipt",id:"receipt",from_kind:"device",to_kind:"pai",status:"done",receipt_source:"reply",
+        reply_to_message_id:original.message_id,created_at:chat.updated_at,created_seq:2,description:"核对结果",need_callback:false}}];
+    if(mode==="loaded") chat.messages.unshift(original);
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(fixture));
+    const sync=vi.fn<NonNullable<SkiffApi["sync"]>>();
+    bridge.apiOverride={...createPreviewApi(storage),sync};
+    await render();
+    const page={...fixture,sessions:fixture.sessions.map(s=>s===chat?{...s,historyFocus:{messages:[original],before:"",after:"p"}}:s)};
+    let finish!: (next:Workspace)=>void;
+    if(mode==="switch") sync.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));
+    else if(mode==="403" || mode==="404") sync.mockRejectedValueOnce(new RemoteRequestError("Message unavailable",Number(mode)));
+    else sync.mockResolvedValueOnce(page);
+    await click(host.querySelector<HTMLButtonElement>(".activity-toggle")!);
+    await click(host.querySelector<HTMLButtonElement>(".activity-locate")!);
+    if(mode==="loaded") expect(sync).not.toHaveBeenCalled();
+    else expect(sync).toHaveBeenCalledWith(expect.objectContaining({history:{id:chat.session_id,through:"original"}}));
+    if(mode==="switch"){
+      await click(member("开发派派"));
+      expect(sync.mock.calls[0][0]?.signal?.aborted).toBe(true);
+      await act(async()=>finish(page));
+      expect(selected()).toBe("Dev main");
+      expect(host.querySelector(".search-message-highlight")).toBeNull();
+    } else if(mode==="403" || mode==="404"){
+      expect(document.querySelector(".toast [role=alert]")?.textContent).toContain("找不到这条消息");
+      expect(host.querySelector(".activity-content")).toBeTruthy();
+    } else expect(document.activeElement).toBe(host.querySelector("#message-original.search-message-highlight"));
+  });
+
   it("opens a closed handoff task by ID and returns to this chat without entering search or the active list",async()=>{
     const fixture:ReturnType<typeof previewStage2>=JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     const past=previewStage2("zh").task_history![0];

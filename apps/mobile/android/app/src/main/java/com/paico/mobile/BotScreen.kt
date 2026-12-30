@@ -781,16 +781,7 @@ private fun Chat(
                                         copyText = text.takeIf { message.id != live?.id && message.id != waiting?.id && message.isSettled }) {
                                         if (message.isQuestion && message.card_status == "confirmed") ReplyBadge(model, message, answers[message.id])
                                         message.task_card?.let { card ->
-                                            HandoffRow(model, card, conversation.id) { id ->
-                                                val index = messages.indexOfFirst { it.id == id }
-                                                if (index >= 0) scope.launch {
-                                                    followBottom = false
-                                                    list.animateScrollToItem(index)
-                                                    highlighted = id
-                                                    delay(1400)
-                                                    if (highlighted == id) highlighted = null
-                                                }
-                                            }
+                                            HandoffRow(model, card, conversation.id, model::locateMessage)
                                             return@AssistantMessageContent
                                         }
                                         message.question_card?.collaboration?.let { embedded ->
@@ -1905,7 +1896,7 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
         val english = model.display.english()
         val line = card.line(name, english, incoming)
         ActivityDisclosure(model, card.id, line, card.task_id, card.activity_id, peer, card.peer, device,
-            locate = if (incoming && card.receipt) card.reply_to_message_id?.let { message -> { jump(message) } } else null,
+            locate = if (incoming && card.receipt && !line.system) card.reply_to_message_id?.let { message -> { jump(message) } } else null,
             stop = if (incoming) null else stop, enabled = if (attempt != null) attempt !in model.cancelingWorkers else !model.busy) {
             val local = me?.let(model::memberName) ?: (if (incoming) card.to_name else card.from_name) ?: model.t("派派", "Pai")
             val route = if (incoming) "${line.name} → $local" else "$local → ${line.name}"
@@ -1928,7 +1919,7 @@ internal fun HandoffRow(model: AppModel, card: HandoffCard, sessionId: String, j
     Surface(shape = LinearTokens.md, border = BorderStroke(1.dp, linear.border), color = Color.Transparent) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (card.receipt && jump != null && card.reply_to_message_id != null) {
+                if (card.receipt && card.receipt_source == "reply" && jump != null && card.reply_to_message_id != null) {
                     Text(model.t("定位原消息", "Locate original message"), color = linear.link,
                         modifier = Modifier.clickable { jump(card.reply_to_message_id) }, style = MaterialTheme.typography.labelMedium)
                 } else Text(card.task_code.orEmpty(), style = MaterialTheme.typography.labelMedium)

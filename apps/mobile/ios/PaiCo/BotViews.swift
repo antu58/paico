@@ -768,21 +768,30 @@ struct BotChat: View {
         }
     }
 
+    private func locateMessage(_ id: String, in session: Conversation) {
+        Task {
+            if session.visibleHistory.byID[id] == nil {
+                do { try await state.loadHistory(session.id, through: id) }
+                catch is CancellationError { return }
+                catch {
+                    guard state.activeConversation == session.id else { return }
+                    state.showLocalToast(zh: "暂时无法查看原消息", en: "Original message unavailable",
+                                         resourceType: "message", resourceID: id, error: true)
+                    return
+                }
+            }
+            guard state.activeConversation == session.id,
+                  state.chatConversation(session.id)?.visibleHistory.byID[id] != nil else { return }
+            state.searchMessageJump = .init(sessionID: session.id, messageID: id)
+        }
+    }
+
     private func quoteLine(_ quote: MessageQuote, session: Conversation, editing: Bool = false) -> some View {
         let author = quote.role == "user" ? p.text("我", "Me") : bot.displayName(chinese: p.chinese)
         let jump = quote.available && (session.visibleHistory.byID[quote.message_id] != nil || !state.preview)
         return HStack(spacing: 0) {
             Button {
-                Task {
-                    if session.visibleHistory.byID[quote.message_id] == nil {
-                        do { try await state.loadHistory(session.id, through: quote.message_id) }
-                        catch is CancellationError { return }
-                        catch { state.error = error; return }
-                    }
-                    guard state.activeConversation == session.id,
-                          state.chatConversation(session.id)?.visibleHistory.byID[quote.message_id] != nil else { return }
-                    state.searchMessageJump = .init(sessionID: session.id, messageID: quote.message_id)
-                }
+                locateMessage(quote.message_id, in: session)
             } label: {
                 HStack(spacing: 6) {
                     if editing {
@@ -978,7 +987,7 @@ struct BotChat: View {
                         }
                         if let card = message.task_card {
                             HandoffRow(card: card, current: bot, openTask: { runningTask = ChatTask(task: $0, activityID: $1) }) { id in
-                                withAnimation { proxy.scrollTo(messages.first { $0.id == id }?.timelineKey ?? id, anchor: .center) }
+                                locateMessage(id, in: session)
                             }
                         } else if let embedded = message.question_card?.collaboration {
                             CollaborationCard(collaboration: state.workspace.collaborations.first { $0.id == embedded.id } ?? embedded, openTask: { runningTask = ChatTask(task: $0, activityID: $1) })
@@ -2843,7 +2852,7 @@ struct HandoffRow: View {
             let peer = device ? nil : state.workspace.bots.first { $0.id == peerID && $0.deleting_at == nil }
             let name = peer?.displayName(chinese: p.chinese) ?? raw ?? (device ? p.text("设备", "Device") : p.text("派派", "Pai"))
             let line = card.line(name: name, incoming: incoming, chinese: p.chinese)
-            let source = incoming && card.receipt ? card.reply_to_message_id : nil
+            let source = incoming && card.receipt && !line.system ? card.reply_to_message_id : nil
             ActivityDisclosure(id: card.id, line: line, peer: peer, target: card.peer, device: device,
                                taskID: card.task_id, activityID: card.activity_id, locate: source.map { message in { jump(message) } },
                                openTask: openTask, stop: card.active && !incoming ? stop : nil) {

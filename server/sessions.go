@@ -39,10 +39,10 @@ const sessionLocale = `(SELECT lower(split_part(coalesce(preferred_locale,'zh'),
 // Identity determines direction on both anchors. Never quote an outcome.
 var sessionPreview = `coalesce((
  SELECT concat_ws(' · ', CASE ` + receiptSource + `
-   WHEN 'dispatch' THEN CASE WHEN zh THEN '↙ 来自 调度系统 · ' ELSE '↙ From Dispatch · ' END
-   WHEN 'unknown' THEN CASE WHEN zh THEN '↙ 收到 反馈 · ' ELSE '↙ Received Feedback · ' END
-   ELSE CASE WHEN c.to_bot_id=bot_sessions.bot_id THEN CASE WHEN zh THEN '↙ 来自 ' ELSE '↙ From ' END
-             ELSE CASE WHEN zh THEN '↗ 发给 ' ELSE '↗ To ' END END
+   WHEN 'dispatch' THEN CASE WHEN zh THEN '来自 调度系统 · ' ELSE 'From Dispatch · ' END
+   WHEN 'unknown' THEN CASE WHEN zh THEN '收到 反馈 · ' ELSE 'Received Feedback · ' END
+   ELSE CASE WHEN c.to_bot_id=bot_sessions.bot_id THEN CASE WHEN zh THEN '来自 ' ELSE 'From ' END
+             ELSE CASE WHEN zh THEN '发给 ' ELSE 'To ' END END
    END||peer.name,
    nullif(left(` + plainPreviewSQL("c.title") + `,120),''))
  FROM (SELECT id,role,content,queue_input->>'card_id' AS card_id FROM ` + visibleMessages + `

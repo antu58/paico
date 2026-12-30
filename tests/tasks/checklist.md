@@ -11,7 +11,7 @@
 - [自动] #1084 `TestDispatchTask`、`TestReferenceReceiptProjection`、`TestHostReceiptTask`、`TestWorkerRuntimeStop`。用合成的两台设备回放拒派、未送达、真实回包、并发、整理中断、同代重派和单台停止。失败保留证据，未结交回派派，过代与无可答原问题的受阻任务不计待办。选中项终止，其余继续。
 - [自动] #1084 `TestDeviceImageDispatch`、`TestTurnImages`。脱敏回放 T-246、T-248、T-251。同账号指定原图按接收与再派分别核权，跨机授权绑定原图、目标和用途。比对接收方实际像素与目标文件，拒绝猜号、跨号、陈旧引用和摘要不符，重试不重传，取消与离线可回收。
 - [自动] #1084 `Test671FailureReceipt`、`TestReferenceReceiptProjection`、`TestDispatchTask` 与 `Tasks.test.tsx`。真实返回 FAIL、device_blocked 或子派派明确回报业务未达成都标绿。断连、进程异常、超时标红。回执整理中断只标红回执，原执行仍绿。无依据的历史记录、取消和在途活动不推断结果。
-- [自动] #1084 `App.test.tsx`、`TaskCodesTests/testHandoffActivity`、`TaskCodesTest.handoffActivity`，以及 `first-person-cards.audit.cjs --activity`：同一任务同名请求和回执按 ID 只展开目标，滚入视口；关闭后聊天位置和展开态不变。过滤、拒读、错任务、缺失或冲突 ID 不显示入口。「定位原消息」仍按原消息 ID 只在聊天内跳转，任务页和设备面板照常打开任务。
+- [自动] #1084 `App.test.tsx`、`TaskCodesTests/testHandoffActivity`、`TaskCodesTest.handoffActivity`，以及 `first-person-cards.audit.cjs --activity`：同一任务同名请求和回执按 ID 只展开目标，滚入视口；关闭后聊天位置和展开态不变。过滤、拒读、错任务、缺失或冲突 ID 不显示入口。正常回执按会话和原消息 ID 定位，覆盖已加载、跨页、切会话和不可读提示；调度反馈不显示定位。任务页和设备面板照常打开任务。
 - [实拍复核] #1084 `tests/tasks/ui/task-handoffs.audit.cjs`、`TaskCodesTests/testTimelineStatesAndWrapping`、`TaskCodesUiTest`。聊天和侧栏纯中性，系统收尾只说调度反馈，真回包才标接收方。任务动态仅圆点表达服务器确认的通信结果，文字只写流转事实或通道异常，保留真实原文入口。
 
 - [自动] #1070 `TestReferenceReceiptProjection` 按序号和时间回读设备成功先于回执待处理，整理失败不改写设备成功事实。`Tasks.test.tsx` 回放同毫秒倒序、完全同刻和混排，Web 与 Electron 均先显示原请求。`Handoff.test.tsx`、`PaiCoTests`、`MarkdownSummaryTest` 同验中性回执与按需回读。
@@ -112,7 +112,7 @@
 
 ## 协作话题
 
-- [自动] #1063 `TestCollaborationTopicPreview`、`TestWorkspaceDeltaCollaborationAttention` 真实派工、接单、万字回执，主对主零建题，同源话题回读双端预览和空正文锚点，进度增量刷新双方，普通消息接管后不再引用旧卡。`TestCollaborationPreviewPrivacy`、Web `Handoff.test.tsx`、Android `MarkdownSummaryTest`、Apple `PaiCoTests` 核对委托脱敏、无安全摘要的旧卡、文件链接跨截断边界和按需展开。`TestCollaborationTopicLinks` 同源派工沿用原话题标题，旧协作话题回放仍核对列表与搜索不残留路径、文件名，纯链接有本地化标题；Android `TopicsTest.emptyCollaborationTitle` 回放同页旧协作空标题。
+- [自动] #1063 `TestCollaborationTopicPreview`、`TestWorkspaceDeltaCollaborationAttention` 真实派工、接单、万字回执，主对主零建题，同源话题回读双端预览和空正文锚点，会话与搜索摘要均无行首箭头，进度增量刷新双方，普通消息接管后不再引用旧卡。`TestCollaborationPreviewPrivacy`、Web `Handoff.test.tsx`、Android `MarkdownSummaryTest`、Apple `PaiCoTests` 核对委托脱敏、无安全摘要的旧卡、文件链接跨截断边界和按需展开。`TestCollaborationTopicLinks` 同源派工沿用原话题标题，旧协作话题回放仍核对列表与搜索不残留路径、文件名，纯链接有本地化标题；Android `TopicsTest.emptyCollaborationTitle` 回放同页旧协作空标题。
 - [实拍复核] #1063 `first-person-cards.audit.cjs`、`testFirstPersonCards`、`deviceAndPeerReferences` 与四端深浅色（含 iPad 竖屏收起侧栏）：协作话题在对话栏和话题列表显示单行预览，草稿优先；收起时只显示方向、对方和短标题，展开仍可查原文和任务。
 - [自动] #1064 `TestTopicLateReceipt` 归档发起话题，两份回执之间由主人改名。第二份仍进同一新副本，保留新标题，原归档不变。
 

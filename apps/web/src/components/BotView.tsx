@@ -1047,7 +1047,7 @@ export function BotView({
                     {m.thinking?.trim() && <Thinking lang={lang} content={m.thinking} />}
                     {topic ? <TopicCard key={JSON.stringify([state.account?.user_id,session.session_id,m.message_id])}
                       message={m} session={session} lang={lang} bots={state.bots} offline={state.offline}/> : m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
-                      current={bot} bots={state.bots} openPeer={openPeer} activity={activityTarget(m.task_card.activity_id,m.task_card.task_id)}
+                      current={bot} bots={state.bots} openPeer={openPeer} jumpToMessage={jumpToMessage} activity={activityTarget(m.task_card.activity_id,m.task_card.task_id)}
                       stop={readOnly ? undefined : m.task_card.to_kind==="device" ?
                         activeWorkers.some(w=>w.worker_id===m.task_card?.id) ?
                           id=>cancelWorker([activeWorkers.find(w=>w.worker_id===id)?.stop_id||id]) : undefined : cancelCollaboration}/>

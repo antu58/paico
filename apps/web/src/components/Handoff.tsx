@@ -82,9 +82,10 @@ function CardFiles({card,lang,api}:Props & {card:HandoffCard}) {
   </>;
 }
 
-export function Handoff({card,lang,api,stop,history=false,current,bots=[],activity,openPeer}:Props & {
+export function Handoff({card,lang,api,stop,history=false,current,bots=[],activity,openPeer,jumpToMessage}:Props & {
   card:HandoffCard;history?:boolean;current?:Bot;bots?:Bot[];activity?:ActivityTarget;stop?:(id:string)=>Promise<boolean>;
   openPeer?:(bot:string,session:string,message:string)=>void;
+  jumpToMessage?:(id:string)=>void;
 }) {
   const zh = lang==="zh", receipt = card.kind==="receipt";
   const terminalRequest = card.kind==="request" && card.from_kind==="pai" && ["device","pai"].includes(card.to_kind)
@@ -102,14 +103,12 @@ export function Handoff({card,lang,api,stop,history=false,current,bots=[],activi
   if (!history && ["device","pai"].includes(card.from_kind)) {
     const peer=handoffPeer(card,lang,bots,current?.bot_id);
     const target=card.peer, other=peer.bot?.bot_id;
+    const source=receipt && peer.incoming && !peer.system && card.reply_to_message_id;
     const me=current && memberDisplayName(current,lang);
     const date=new Date(card.created_at);
     return <ActivityDisclosure id={card.id} className="handoff-card" peer={peer}
       openPeer={openPeer && target && other && !peer.system ? ()=>openPeer(other,target.session_id,target.message_id) : undefined}
-      locate={receipt && peer.incoming && card.reply_to_message_id ? ()=>{
-        const source=document.getElementById("message-"+card.reply_to_message_id);
-        source?.focus({preventScroll:true});source?.scrollIntoView({block:"center"});
-      } : undefined}
+      locate={source && jumpToMessage ? ()=>jumpToMessage(source) : undefined}
       stopButton={!peer.incoming && stopButton} lang={lang} activity={activity}>
       {!receipt && card.description && <span>{markdownSummary(card.description)}</span>}
       {reference ? <ReferenceDetail {...{card,api,lang}}/> : <CardFiles {...{card,api,lang}}/>}

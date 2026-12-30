@@ -756,7 +756,7 @@ async function verify(page,shot) {
     workers.push({id:"device",session_id:"chat",bot_id:chat.bot_id,node_id:workspace.nodes[0].node_id,task:mine.content,status:"running",engine:"codex"});
     messages.push(card);
     emit("message.created",{operation:"insert"},card);
-    await msg("device").getByRole("button",{name:t("↗ 发给 MacBook Pro","↗ To MacBook Pro")}).waitFor();
+    await msg("device").getByRole("button",{name:t("发给 MacBook Pro","To MacBook Pro")}).waitFor();
     await header();
     assert.deepEqual(await loc(".chat-inner > .chat-page > [data-message-id]").evaluateAll(rows=>rows.slice(-3).map(r=>r.dataset.messageId)),
       ["mine","transition","device"]);
@@ -839,7 +839,7 @@ async function verify(page,shot) {
       messages[index+1].task_card.status=index?"done":"canceled";
       emit("worker.updated");
     }
-    const title=t("↗ 发给 "+name,"↗ To "+name)+" · "+mine.content;
+    const title=t("发给 "+name,"To "+name)+" · "+mine.content;
     assert.deepEqual(await loc(".handoff-card .activity-toggle").evaluateAll(rows=>rows.map(item=>item.getAttribute("aria-label"))),[title,title]);
     const note=t("已追加引导","Guidance added");
     messages[2].task_card.progress_note=note;
@@ -875,7 +875,7 @@ async function verify(page,shot) {
     finish(1);
     await work.waitFor({state:"detached"});
     await msg("receipt").waitFor();
-    assert.equal(await msg("receipt").locator(".activity-toggle").getAttribute("aria-label"),t("↙ 来自 "+name,"↙ From "+name));
+    assert.equal(await msg("receipt").locator(".activity-toggle").getAttribute("aria-label"),t("来自 "+name,"From "+name));
     assert.equal(await bubble.count(),0);
     assert.ok(await msg("receipt").locator(".activity-peer strong").evaluate(el=>el.scrollWidth<=el.clientWidth),
       "a short device name must fit even without a subject");
@@ -912,7 +912,7 @@ async function verify(page,shot) {
       emit("message.created");
       const line=msg(kind).locator(".handoff-card .activity-toggle");
       await line.waitFor();
-      assert.equal(await line.getAttribute("aria-label"),receipt?t("↙ 来自 调度系统 · Mac","↙ From Dispatch · Mac"):t("↗ 发给 Mac","↗ To Mac"));
+      assert.equal(await line.getAttribute("aria-label"),receipt?t("来自 调度系统 · Mac","From Dispatch · Mac"):t("发给 Mac","To Mac"));
     }
     emit("chat.stream.end",{seq:2,status:"completed"});
     chat.active_turn_id=null;

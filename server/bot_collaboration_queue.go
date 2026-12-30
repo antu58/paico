@@ -624,7 +624,7 @@ func receiptFeedback(ctx context.Context, t *sql.Tx, user, key, session string, 
  WHERE c.user_id=$1 AND c.id=$2 AND c.from_kind='device' AND c.origin='owner_workbench'
  AND c.grant_ref IS NULL AND `+workerReceiptSource+`='reply'
  RETURNING concat_ws(' · ',$7::text,queue_input#>>'{receipt_feedback,from_name}',$5)`, user, key, session, id(),
-		localized(lang, "回执整理", "Reply processing"), text, localized(lang, "↙ 来自 调度系统", "↙ From Dispatch"), localized(lang, "设备", "Device")).Scan(&preview)
+		localized(lang, "回执整理", "Reply processing"), text, localized(lang, "来自 调度系统", "From Dispatch"), localized(lang, "设备", "Device")).Scan(&preview)
 	mustUnlessNoRows(err)
 	if err == nil {
 		changed(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=clock_timestamp(),

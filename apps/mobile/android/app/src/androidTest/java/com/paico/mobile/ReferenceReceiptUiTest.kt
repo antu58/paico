@@ -139,16 +139,17 @@ class ReferenceReceiptUiTest {
                 model.taskDetail = null
             }
             assertEquals(position, archived.fetchSemanticsNode().positionInRoot)
-            compose.onNodeWithTag("activity-locate-reply-failed")
-                .assertTextContains(if (zh) "定位原消息" else "Locate original message").performClick()
-            compose.waitUntil(5000) { toggle("run").isDisplayed() }
+            compose.onNodeWithTag("activity-locate-reply-failed").assertDoesNotExist()
             toggle("reply-failed").performScrollTo().performClick()
             toggle("peer").performClick()
             compose.waitUntil(5000) { compose.onAllNodesWithText("发布目录暂时无法读取，已完成其余条目的校对。").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("发布目录暂时无法读取，已完成其余条目的校对。").performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("activity-task-peer").assertDoesNotExist()
             captureUxScreenshot("$scene-receipt")
-            toggle("peer").performClick()
+            compose.onNodeWithTag("activity-locate-peer").performScrollTo()
+                .assertTextContains(if (zh) "定位原消息" else "Locate original message").performClick()
+            compose.waitUntil(5000) { toggle("send").isDisplayed() }
+            toggle("peer").performScrollTo().performClick()
             open("bot-2", "s-2")
             toggle("receive").assertTextContains(if (zh) "来自 艾拉 · 复核发布说明" else "From Ella · 复核发布说明", substring = true)
             compose.onNodeWithText("交接要点", substring = true).assertDoesNotExist()

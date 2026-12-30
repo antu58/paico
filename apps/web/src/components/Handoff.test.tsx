@@ -157,7 +157,7 @@ it("omits unavailable actions and never shows stop on an incoming request",async
 });
 
 it("stops only the request, anchors the separate receipt and pages the referenced report", async()=>{
-  const stop=vi.fn(async()=>true);
+  const stop=vi.fn(async()=>true), jumpToMessage=vi.fn();
   const api={
     attachmentContent:vi.fn(),
     taskReport:vi.fn(async(_task:string,_id:string,offset:number)=>({
@@ -165,13 +165,13 @@ it("stops only the request, anchors the separate receipt and pages the reference
     })),
   };
   const receipt:HandoffCard={
-    ...card,id:"b",kind:"receipt",reply_to_message_id:"source",created_seq:2,
+    ...card,id:"b",kind:"receipt",receipt_source:"reply",reply_to_message_id:"source",created_seq:2,
     need_callback:false,outcome:"failed",description:"Build failed",from_kind:"device",to_kind:"pai",
     from_name:"Mac",to_name:"A",attachments:[{kind:"report",ref:"r",task_id:"shared",display_name:"Result"}],
   };
   const render=(status:string)=>act(()=>root.render(<>
-    <div tabIndex={-1} id="message-source"><Handoff card={{...card,status}} lang="en" api={api} stop={stop}/></div>
-    <Handoff card={receipt} lang="en" api={api} stop={stop}/>
+    <Handoff card={{...card,status}} lang="en" api={api} stop={stop}/>
+    <Handoff card={receipt} lang="en" api={api} stop={stop} jumpToMessage={jumpToMessage}/>
   </>));
   render("running");
   await toggle();
@@ -179,15 +179,12 @@ it("stops only the request, anchors the separate receipt and pages the reference
   expect(stop).toHaveBeenCalledExactlyOnceWith("a");
   render("failed");
   expect(host.textContent).not.toContain("Stop");
-  const anchor=host.querySelector<HTMLElement>("#message-source")!;
-  anchor.scrollIntoView=vi.fn();
   await toggle("b");
   const locate=host.querySelector(".activity-actions .activity-locate");
   expect(locate?.querySelector("svg")).toBeTruthy();
   expect(locate?.closest(".activity-content")?.firstElementChild?.textContent).toContain("Build failed");
   await click("Locate original message");
-  expect(document.activeElement).toBe(anchor);
-  expect(anchor.scrollIntoView).toHaveBeenCalledOnce();
+  expect(jumpToMessage).toHaveBeenCalledExactlyOnceWith("source");
   expect(api.taskReport).not.toHaveBeenCalled();
   expect(host.textContent).toContain("Build failed");
   expect(host.textContent).toContain("Result");
@@ -212,14 +209,15 @@ it.each([{outcome:"done"},{outcome:"failed",phase:"succeeded"}])("keeps the hand
 
 it("keeps the returned report and dispatch notice independently readable",async()=>{
   const receipt:HandoffCard={...card,kind:"receipt",from_kind:"device",from_name:"Mac",to_kind:"pai",to_name:"A",status:"failed",receipt_source:"reply",description:"",need_callback:false};
-  const notice:HandoffCard={...receipt,id:"notice",receipt_source:"dispatch",title:"回执整理",description:"设备已返回结果，整理回执超时。"};
+  const notice:HandoffCard={...receipt,id:"notice",reply_to_message_id:receipt.id,receipt_source:"dispatch",title:"回执整理",description:"设备已返回结果，整理回执超时。"};
   const taskCards=vi.fn(async()=>({cards:[{...receipt,description:"原始报告"}]}));
   const api={attachmentContent:vi.fn(),taskCards};
-  act(()=>root.render(<>{[receipt,notice].map(row=><Handoff key={row.id} card={row} lang="zh" api={api}/>)}</>));
+  act(()=>root.render(<>{[receipt,notice].map(row=><Handoff key={row.id} card={row} lang="zh" api={api} jumpToMessage={vi.fn()}/>)}</>));
   expect(Array.from(host.querySelectorAll(".activity-toggle"),e=>e.getAttribute("aria-label"))).toEqual(["来自 Mac","来自 调度系统 · Mac · 回执整理"]);
   expect(host.textContent).not.toMatch(/超时|失败|已完成|原始报告|[!✓]/);
   await toggle("notice");
   expect(host.textContent).toContain(notice.description);
+  expect(host.querySelector(".activity-locate")).toBeNull();
   expect(taskCards).not.toHaveBeenCalled();
   await toggle();
   expect(Array.from(host.querySelectorAll(".reference-text"),e=>e.textContent)).toEqual(["原始报告",notice.description]);

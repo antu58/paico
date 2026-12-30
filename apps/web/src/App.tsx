@@ -1159,25 +1159,32 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     ? {...tail,messages:tail.historyFocus.messages,next_before_cursor:tail.historyFocus.before,history_pending:false}
     : tail;
   const inHistory = !!session && (!!session.historyFocus || session.history_pending || readingEarlier===session.session_id);
-  const loadHistory = async (history:NonNullable<import("./api/models").WorkspaceSyncOptions["history"]>) => {
+  const loadHistory = async (history:NonNullable<import("./api/models").WorkspaceSyncOptions["history"]>,signal?:AbortSignal) => {
     if(history.latest)setMessageJump(undefined);
-    if(!api.sync)return;
     const epoch=authEpoch.current;
     try {
-      const next=await api.sync({history});
-      if(epoch===authEpoch.current)setState(prev=>reconcileWorkspace(prev,next));
+      if(!api.sync){
+        if(history.through)throw new RemoteRequestError("Message unavailable",404);
+        return;
+      }
+      const next=await api.sync({history,signal});
+      if(epoch===authEpoch.current && !signal?.aborted)setState(prev=>reconcileWorkspace(prev,next));
     } catch(error) {
-      if(epoch!==authEpoch.current)return;
+      if(epoch!==authEpoch.current || signal?.aborted)return;
       if(history.through)setMessageJump(current=>current?.sessionId===history.id && current.messageId===history.through ? undefined : current);
-      noticeError(cleanClientError(error,lang));
+      noticeError(history.through && error instanceof RemoteRequestError && [403,404].includes(error.status)
+        ? lang==="zh"?"找不到这条消息":"Message unavailable" : cleanClientError(error,lang));
     }
   };
   useEffect(()=>{
     if(page!=="bots" || !session)return;
     const id=session.session_id;
-    if(messageJump?.sessionId===id && !session.messages.some(m=>m.message_id===messageJump.messageId))
-      void loadHistory({id,through:messageJump.messageId});
-    else if(session.history_pending)void loadHistory({id});
+    if(messageJump?.sessionId===id && !session.messages.some(m=>m.message_id===messageJump.messageId)){
+      const request=new AbortController();
+      void loadHistory({id,through:messageJump.messageId},request.signal);
+      return ()=>request.abort();
+    }
+    if(session.history_pending)void loadHistory({id});
   },[page,session?.session_id,session?.history_pending,messageJump]);
   useEffect(()=>{
     if(composerFocus && (page!=="bots" || draftSession?.session_id!==composerFocus.targetSessionID))

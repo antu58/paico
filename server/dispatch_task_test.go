@@ -87,7 +87,7 @@ func TestDispatchTask(t *testing.T) {
 				f.fact("SELECT FROM ("+taskActivities+") c WHERE task_id=$2 AND channel_status='disconnected' GROUP BY task_id HAVING count(*)=2", user, task)
 				f.fact("SELECT FROM bot_sessions WHERE id=$1 AND last_message_preview IN ('收到调度反馈','Dispatch feedback')", f.origin)
 				f.fact(`SELECT FROM (SELECT `+sessionPreview+` FROM bot_sessions WHERE id=$1) v
- WHERE last_message_preview LIKE '↙ 来自 调度系统 · My laptop%' OR last_message_preview LIKE '↙ From Dispatch · My laptop%'`, f.origin)
+ WHERE last_message_preview LIKE '来自 调度系统 · My laptop%' OR last_message_preview LIKE 'From Dispatch · My laptop%'`, f.origin)
 			} else {
 				finish(worker, result)
 			}
@@ -295,7 +295,7 @@ func TestDispatchTaskReceipt(t *testing.T) {
  AND m.task_card->>'output_report_id' IS NULL AND m.task_card->'attachments' IS NULL
  AND (SELECT count(*) FROM msgs WHERE task_card->>'receipt_source'='dispatch')=1
  AND NOT EXISTS(SELECT FROM msgs WHERE status='failed' OR coalesce(error,'')<>'')`, user, f.origin, j.ID, detail)
-			f.fact("SELECT FROM ("+chatSessionSelect+" WHERE id=$1) v WHERE last_message_preview='↙ 来自 调度系统 · My laptop · 回执整理'", f.origin)
+			f.fact("SELECT FROM ("+chatSessionSelect+" WHERE id=$1) v WHERE last_message_preview='来自 调度系统 · My laptop · 回执整理'", f.origin)
 			f.fact("SELECT FROM task_cards WHERE task_id=$1 HAVING count(*)=2", task)
 		})
 	}

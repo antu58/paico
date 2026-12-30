@@ -1942,7 +1942,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         catch (e: SessionExpired) { if (repository === repo) resetWorkspace() }
         catch (e: Exception) {
             if (repository === repo && historyRequests[id] === request && viewedConversation == id) {
-                if (target != null && searchMessageTarget?.messageId == target) searchMessageTarget = null
+                if (target != null && searchMessageTarget?.messageId == target) {
+                    searchMessageTarget = null
+                    if (e is ApiFailure && (e.status == 403 || e.status == 404)) {
+                        showOperationToast("找不到这条消息", "Message unavailable", error = true)
+                        return
+                    }
+                }
                 error = e
             }
         } finally {
