@@ -15,7 +15,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -146,7 +147,8 @@ internal fun SessionTabStrip(model: AppModel, onSelect: (Selection) -> Unit) {
     val fontScale = LocalDensity.current.fontScale
     @Composable fun tab(tab: Selection, row: Conversation, modifier: Modifier) {
         val active = tab == tabs.active
-        val tint = if (active) linear.selectionBg else linear.panel
+        val dark = linear.dark
+        val tint = if (active) linear.tabSelected else linear.tabTint
         val title = sessionTitle(model, row)
         val pinned = row.isMain == true
         var menu by remember(tab) { mutableStateOf(false) }
@@ -156,11 +158,21 @@ internal fun SessionTabStrip(model: AppModel, onSelect: (Selection) -> Unit) {
                 selected = active
                 if (!pinned) customActions = listOf(CustomAccessibilityAction(close) { model.closeSessionTab(tab); true })
             }
-            .drawBehind {
-                // The moving backdrop is already blurred by chatTopEdge.
+            .drawWithCache {
+                // Share the moving backdrop from chatTopEdge. Only the tab face is local.
                 val height = 32.dp.toPx() * fontScale.coerceIn(1f, 1.35f)
-                drawRoundRect(tint, Offset(0f, (size.height - height) / 2 - 2.dp.toPx()),
-                    Size(size.width, height), CornerRadius(height / 2), alpha = .86f)
+                val top = (size.height - height) / 2 - 2.dp.toPx()
+                val radius = CornerRadius(7.dp.toPx())
+                val edge = 1.dp.toPx()
+                val highlight = Color.White.copy(alpha = if (dark) .14f else .65f)
+                val rim = Brush.linearGradient(listOf(highlight, Color.Black.copy(alpha = .06f), highlight.copy(alpha = highlight.alpha * .35f)))
+                val stroke = Stroke(edge)
+                onDrawBehind {
+                    drawRoundRect(Color.Black.copy(alpha = .06f), Offset(0f, top + edge), Size(size.width, height), radius, style = stroke)
+                    drawRoundRect(tint, Offset(0f, top), Size(size.width, height), radius)
+                    drawRoundRect(rim, Offset(edge / 2, top + edge / 2), Size(size.width - edge, height - edge),
+                        CornerRadius(radius.x - edge / 2), style = stroke)
+                }
             }
             .combinedClickable(role = Role.Tab, onClick = { onSelect(tab) },
                 onLongClickLabel = model.t("会话操作", "Conversation actions"),
@@ -168,7 +180,7 @@ internal fun SessionTabStrip(model: AppModel, onSelect: (Selection) -> Unit) {
             .padding(start = 10.dp, end = 10.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 fontSize = 13.sp, lineHeight = 18.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (active) linear.ink else linear.secondary)
+                color = if (active) linear.tabInk else linear.secondary)
             if (menu) LinearDropdownMenu(true, { menu = false }) {
                 LinearDropdownItem(close, { menu = false; model.closeSessionTab(tab) },
                     Modifier.testTag("session-tab-close-${row.id}"))

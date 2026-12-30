@@ -106,6 +106,9 @@ internal data class LinearPalette(
     val workspaceSelection: Color get() = if (dark) Color(0xFF1D2026) else Color(0xFFEEF0F4)
     val inspectorLine: Color get() = if (dark) Color(0xFF202329) else Color(0xFFE8EBEF)
     val composerControlBg: Color get() = if (dark) Color(0xFF1E212A) else Color(0xFFF1F2F6)
+    val tabTint: Color get() = if (dark) Color(0x63272932) else Color(0x47FFFFFF)
+    val tabSelected: Color get() = if (dark) Color(0x4D525EA4) else Color(0xA1E5EBFF)
+    val tabInk: Color get() = if (dark) Color(0xFFC3CCFF) else Color(0xFF3F4CB9)
     val userBubble: Color get() = if (dark) Color(0xFF17181C) else Color(0xFFF2F3F6)
     val draftPrefix: Color get() = if (dark) Color(0xFFEA7E83) else Color(0xFFC44249)
     val paiAvatar: Color get() = composerControlBg
