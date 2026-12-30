@@ -362,8 +362,12 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         try await state.reload()
     }
 
-    func cancelWorker(_ state: AppState, workerID: String) async throws {
-        do { try await state.repository.cancelWorker(workerID: workerID) }
+    func cancelWorkers(_ state: AppState, sessionID: String, activities: [String]) async throws -> Int {
+        struct Result: Decodable { let canceled_workers: Int }
+        do {
+            let result: Result = try await state.repository.write(state.sessionPath(sessionID, suffix: "/workers/cancel"), "POST", ["activities": activities])
+            return result.canceled_workers
+        }
         catch { try? await state.reload(); throw error }
     }
 

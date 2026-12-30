@@ -30,25 +30,12 @@ private struct ToolStepRow: View, Equatable {
 
     private var running: Bool { active && steps.last?.status == .running }
 
-    private func title(_ step: ToolStep) -> String {
-        let action = chinese ? step.label : step.label_en
-        let state: String
-        switch step.status {
-        case .running where active: return chinese ? "正在\(action)…" : "\(action)…"
-        case .succeeded: state = chinese ? "已完成" : "Completed"
-        case .failed: state = chinese ? "失败" : "Failed"
-        case .canceled, .running: state = chinese ? "已取消" : "Canceled"
-        }
-        return state + " · " + action
-    }
+    private func title(_ step: ToolStep) -> String { chinese ? step.label : step.label_en }
 
     private var summary: String {
         guard let last = steps.last else { return "" }
         if running || steps.count == 1 { return title(last) }
-        if steps.allSatisfy({ $0.status == .succeeded }) {
-            return chinese ? "已完成 \(steps.count) 步" : "\(steps.count) steps completed"
-        }
-        return chinese ? "共 \(steps.count) 步 · 部分未完成" : "\(steps.count) steps · Some incomplete"
+        return chinese ? "共 \(steps.count) 步" : "\(steps.count) steps"
     }
 
     private var heading: some View {
@@ -213,6 +200,7 @@ final class TabletChatWindow {
 extension EnvironmentValues {
     @Entry var tabletChatWindow: TabletChatWindow?
     @Entry fileprivate var chatPhoto: Binding<BotChat.Photo?>?
+    @Entry var chatResults: ChatResults?
 }
 
 @MainActor
@@ -954,8 +942,8 @@ struct BotChat: View {
             } else {
                 let local = outbox.first { $0.message.id == message.id }
                 let topic = message.topicCard(in: session)
-                let canvasTitle = message.canvasCandidate?.canvas?.mode == "standalone" && message.content == message.resource?.title
-                let text = topic == nil && !canvasTitle ? message.transcriptText : nil
+                let title = message.resource.map { $0.kind != .transfer && message.content == $0.title } == true
+                let text = topic == nil && !title ? message.transcriptText : nil
                 HStack(alignment: .top, spacing: 0) {
                     if message.user { Spacer(minLength: 28) }
                     VStack(alignment: .leading, spacing: 7) {
@@ -1007,6 +995,12 @@ struct BotChat: View {
                                 UserMessageBody(content: text)
                             } else {
                                 MarkdownText(content: text, reply: message.role == "assistant")
+                                    .environment(\.chatResults, message.resource_links.map { _ in
+                                        ChatResults(links: message.results, session: session.id, owner: state.draftGeneration, reply: message.id) {
+                                            bottomScroll.pause(session.id)
+                                            resource = $0
+                                        }
+                                    })
                                     .font(.callout)
                                     .foregroundStyle(SkiffTheme.ink)
                             }
@@ -1740,7 +1734,16 @@ enum ChatActivity: Identifiable {
         case .collaboration: .collaboration
         }
     }
-    case device(SessionWorker), collaboration(BotCollaboration)
+    struct Device {
+        let id: String
+        let workers: [SessionWorker]
+        var activities: [String] { workers.map { $0.stop_id ?? $0.id } }
+        var start: Date? {
+            workers.filter { $0.status == "running" }.map { Conversation.parseDate($0.started_at) }
+                .filter { $0 != .distantPast }.min()
+        }
+    }
+    case device(Device), collaboration(BotCollaboration)
     var id: String {
         switch self {
         case .device(let worker): "device-" + worker.id
@@ -1748,7 +1751,9 @@ enum ChatActivity: Identifiable {
         }
     }
     static func rows(work: ConversationBackgroundWork) -> [Self] {
-        work.workers.map(Self.device) + work.collaborations.map(Self.collaboration)
+        let groups = Dictionary(grouping: work.workers.filter(\.executing)) { $0.node_id ?? $0.id }
+        return groups.map { Self.device(Device(id: $0.key, workers: $0.value)) }.sorted { $0.id < $1.id }
+            + work.collaborations.map(Self.collaboration)
     }
 }
 
@@ -1781,26 +1786,46 @@ private struct ChatActivityBar: View {
     let locate: ([ChatMessage]) -> Void
     private let idle = LinearStyle.adaptive(dark: 0x1C2029, light: 0xF1F2F6)
 
-    private func description(_ item: ChatActivity) -> (name: String, title: String) {
-        switch item {
-        case .device(let worker):
-            let record = state.workspace.workers.first { $0.id == worker.id }
-            let device = state.deviceWorkspace.nodes.first { $0.id == record?.node_id }
-            let name = device?.localizedDisplayName(chinese: p.chinese) ?? p.text("设备", "Device")
-            let task = state.workspace.tasks.first { task in
-                worker.task_id.map { task.id == $0 } ?? task.activities.contains { $0.id == worker.id }
+    private func deviceTitle(_ count: Int) -> String {
+        p.text("\(count) 台设备在工作", "\(count) \(count == 1 ? "device" : "devices") at work")
+    }
+
+    private func deviceSheet(_ items: [ChatActivity]) -> some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text(deviceTitle(items.count)).font(.headline)
+                Spacer()
+                Button { active = nil } label: {
+                    Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel(p.text("关闭", "Close")).accessibilityIdentifier("device-sheet-close")
             }
-            let title = task?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !title.isEmpty { return (name, title) }
-            let summary = NativeMarkdown.summary(worker.summary ?? "")
-            if !summary.isEmpty && summary != worker.status { return (name, summary) }
-            let body = record?.task.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return (name, body.isEmpty ? p.text("设备任务", "Device task") : body)
-        case .collaboration(let order):
-            let peer = state.workspace.bots.first { $0.id == order.to_bot_id }
-            let name = peer?.displayName(chinese: p.chinese) ?? p.text("派派", "Pai")
-            return (name, order.title)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(items) { item in
+                        if case .device(let group) = item {
+                            let node = state.deviceWorkspace.nodes.first { $0.id == group.id }
+                            let name = node?.localizedDisplayName(chinese: p.chinese) ?? group.id
+                            HStack(spacing: 12) {
+                                Image(systemName: "desktopcomputer").foregroundStyle(SkiffTheme.muted)
+                                Text(name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                                    .accessibilityIdentifier("skiff-activity-" + item.id)
+                                Group {
+                                    if let date = group.start { Text(date, style: .timer).monospacedDigit() }
+                                    else if group.workers.allSatisfy({ $0.status == "queued" }) {
+                                        Text(p.text("排队中", "Queued"))
+                                    }
+                                }.font(.subheadline).foregroundStyle(SkiffTheme.muted)
+                                stop(item, name: name)
+                            }.frame(height: 56)
+                        }
+                    }
+                }
+            }.scrollBounceBehavior(.basedOnSize)
         }
+        .padding(.leading, 20).padding(.trailing, 10).padding(.top, 14)
+        .foregroundStyle(SkiffTheme.ink).background(SkiffTheme.canvas)
+        .presentationDetents([.height(CGFloat(82 + 56 * min(6, items.count))), .large])
+        .presentationDragIndicator(.visible)
     }
 
     private func stop(_ item: ChatActivity, name: String) -> some View {
@@ -1812,7 +1837,7 @@ private struct ChatActivityBar: View {
         return Button {
             Task {
                 switch item {
-                case .device(let worker): _ = await state.cancelWorker(workerID: worker.id)
+                case .device(let group): await state.cancelWorkers(sessionID: session.id, activities: group.activities)
                 case .collaboration(let order): await state.cancelCollaboration(order)
                 }
             }
@@ -1824,23 +1849,18 @@ private struct ChatActivityBar: View {
         .help(label).accessibilityLabel(label).accessibilityIdentifier("skiff-stop-" + item.id)
     }
 
-    private func control(_ item: ChatActivity) -> some View {
-        let details = description(item)
-        return HStack(spacing: 6) {
-            ProgressView().controlSize(.mini).tint(SkiffTheme.statusRunning)
-            Button { open(item) } label: {
-                Text("\(Text(details.name).bold()) · \(details.title)").lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+    @ViewBuilder private func control(_ item: ChatActivity) -> some View {
+        if case .collaboration(let order) = item {
+            let peer = state.workspace.bots.first { $0.id == order.to_bot_id }
+            let name = peer?.displayName(chinese: p.chinese) ?? p.text("派派", "Pai")
+            HStack(spacing: 6) {
+                Button { select(order.id, nil) } label: {
+                    Text("\(Text(name).bold()) · \(order.title)").lineLimit(1)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("skiff-activity-" + item.id)
+                stop(item, name: name)
             }
-            .accessibilityIdentifier("skiff-activity-" + item.id)
-            stop(item, name: details.name)
-        }
-    }
-
-    private func open(_ item: ChatActivity) {
-        switch item {
-        case .device(let worker): select(worker.id, worker.task_id)
-        case .collaboration(let order): select(order.id, nil)
         }
     }
 
@@ -1873,7 +1893,7 @@ private struct ChatActivityBar: View {
         let selected = active == kind
         let title = switch kind {
         case .queue: p.text("排队中", "Queued")
-        case .device: p.text("设备运行中", "Devices running")
+        case .device: deviceTitle(count)
         case .collaboration: p.text("协作中", "Collaborating")
         }
         let tint = kind == .device ? SkiffTheme.amber : kind == .collaboration ? SkiffTheme.accentText : SkiffTheme.ink
@@ -1886,9 +1906,8 @@ private struct ChatActivityBar: View {
             active = selected ? nil : kind
         } label: {
             HStack(spacing: compact ? 2 : 5) {
-                if kind != .queue { ProgressView().controlSize(.mini).tint(SkiffTheme.statusRunning) }
-                Text("\(title) · \(count)").lineLimit(1)
-                Image(systemName: selected ? "chevron.up" : "chevron.down").font(.system(size: 9)).opacity(0.7)
+                Text(kind == .device ? title : "\(title) · \(count)").lineLimit(1)
+                Image(systemName: kind == .device ? "chevron.right" : selected ? "chevron.up" : "chevron.down").font(.system(size: 9)).opacity(0.7)
             }.foregroundStyle(selected ? tint : SkiffTheme.inkMuted)
                 .padding(.horizontal, compact ? 4 : 8).frame(height: 28)
                 .background { ChatFloatingSurface(tab: selected ? fill : idle) }
@@ -1904,7 +1923,7 @@ private struct ChatActivityBar: View {
             kind == .queue ? !queue.isEmpty : rows.contains { $0.kind == kind }
         }
         let compact = kinds.count == 3 && horizontalSizeClass == .compact
-        let visible = rows.filter { $0.kind == active }
+        let visible = rows.filter { $0.kind == .collaboration && active == .collaboration }
         let entries = active == .queue ? queue : []
         let ids = visible.map(\.id) + entries.map(\.id)
         let questions = session.history.questions
@@ -1946,8 +1965,11 @@ private struct ChatActivityBar: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .sheet(isPresented: Binding(get: { active == .device }, set: { if !$0 { active = nil } })) {
+            deviceSheet(rows.filter { $0.kind == .device })
+        }
         .onChange(of: Set(queue.map(\.id)), initial: true) { old, next in
-            if !next.isEmpty && (old == next || !next.isSubset(of: old)) { active = .queue }
+            if active != .device && !next.isEmpty && (old == next || !next.isSubset(of: old)) { active = .queue }
         }
         .onChange(of: kinds) { _, next in
             if let current = active, !next.contains(current) { active = nil }
@@ -2751,10 +2773,6 @@ private struct ActivityDisclosure<Detail: View>: View {
     @State private var expanded = false
     let id: String
     let heading: String
-    let status: String
-    var subject = ""
-    var summary = ""
-    var device = false
     var peer: Bot?
     var taskID: String?
     var openTask: ((WorkspaceTask) -> Void)?
@@ -2768,22 +2786,12 @@ private struct ActivityDisclosure<Detail: View>: View {
             } label: {
                 HStack(spacing: 6) {
                     if let peer { MemberAvatar(bot: peer, size: 16) }
-                    else { Image(systemName: device ? "desktopcomputer" : "person.2").foregroundStyle(SkiffTheme.muted) }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(heading).lineLimit(device ? 2 : 1)
-                        if !subject.isEmpty { Text(subject).lineLimit(1) }
-                        if !expanded && !summary.isEmpty {
-                            Text(summary).font(.footnote).foregroundStyle(SkiffTheme.muted).lineLimit(2)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, subject.isEmpty && summary.isEmpty ? 0 : 9)
-                    TaskStatusBadge(status: status, review: !device)
+                    Text(heading).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.down").font(.caption2).foregroundStyle(SkiffTheme.muted)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                 }
                 .font(.system(size: 13, weight: .medium))
-                .frame(minHeight: device ? 52 : 44).contentShape(Rectangle())
+                .foregroundStyle(SkiffTheme.muted).frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("activity-toggle-" + id)
@@ -2824,7 +2832,6 @@ private struct ActivityDisclosure<Detail: View>: View {
                 .padding(.bottom, 10).transition(.opacity)
             }
         }
-        .padding(.horizontal, 11).linearPanel(SkiffTheme.card, radius: 10, border: device ? .clear : SkiffTheme.line)
     }
 }
 
@@ -2837,8 +2844,8 @@ private struct CollaborationCard: View {
         let target = state.workspace.bots.first { $0.id == collaboration.to_bot_id }
         let name = target?.displayName(chinese: p.chinese) ?? p.text("派派", "Pai")
         let title = NativeMarkdown.summary(collaboration.title)
-        ActivityDisclosure(id: collaboration.id, heading: p.text("交办给 ", "Delegated to ") + name + " · " + title,
-                           status: collaboration.status, peer: target, taskID: collaboration.task_id, openTask: openTask) {
+        ActivityDisclosure(id: collaboration.id, heading: HandoffCard.flow("out", name, title, p.chinese),
+                           peer: target, taskID: collaboration.task_id, openTask: openTask) {
             Text(title)
             if let summary = collaboration.summary { Text(NativeMarkdown.summary(summary)) }
             Button(p.text("查看协作会话", "View conversation")) {
@@ -2867,23 +2874,16 @@ struct HandoffRow: View {
             let peer = device ? nil : state.workspace.bots.first { bot in peerID.map { bot.id == $0 } ?? (bot.name == raw) }
             let name = peer?.displayName(chinese: p.chinese) ?? raw ?? (device ? p.text("设备", "Device") : p.text("派派", "Pai"))
             let title = NativeMarkdown.summary(card.title ?? "")
-            let local = current?.displayName(chinese: p.chinese) ?? (source ? card.to_name : card.from_name) ?? p.text("派派", "Pai")
-            let action = card.replyFailed ? p.text("设备已完成，但派派整理回复失败", "Device finished, but Pai couldn’t prepare a reply") :
-                device ? (card.receipt ? p.text("收到 " + name + " 回执", "Update from " + name) : p.text("调用 ", "Using ") + name)
-                : (source ? name + " → " + local : local + " → " + name)
-            let suffix = !device || source ? card.task_code ?? "" : card.active && title.isEmpty ? card.progress_note ?? "" : title
-            ActivityDisclosure(id: card.id, heading: action + (suffix.isEmpty ? "" : " · " + suffix),
-                               status: card.displayStatus, subject: device ? "" : title, summary: device ? "" : card.foldedSummary,
-                               device: device, peer: peer, taskID: card.task_id, openTask: openTask,
+            ActivityDisclosure(id: card.id, heading: card.flowText(name: name, incoming: incoming, chinese: p.chinese),
+                               peer: peer, taskID: card.task_id, openTask: openTask,
                                stop: card.active && !incoming ? stop : nil) {
                 if device && !title.isEmpty { Text(title).fontWeight(.medium) }
                 if let label = card.executionLabel(chinese: p.chinese) { Text(label) }
                 if !card.receipt {
                     Text(NativeMarkdown.summary(card.description)).textSelection(.enabled)
-                    if let note = card.progress_note, !note.isEmpty, note != suffix { Text(NativeMarkdown.summary(note)) }
+                    if let note = card.progress_note, !note.isEmpty { Text(NativeMarkdown.summary(note)) }
                 }
                 if card.isReference {
-                    Text(card.referenceHint(chinese: p.chinese))
                     ReferenceDetail(card: card)
                 } else {
                     if let result = card.result_summary, !result.isEmpty { Text(NativeMarkdown.summary(result)) }
@@ -2925,7 +2925,9 @@ struct HandoffRow: View {
 
     private var stop: (() -> Void)? {
         if card.to_kind == "device" {
-            return { Task { _ = await state.cancelWorker(workerID: card.id) } }
+            guard let row = state.workspace.workers.first(where: { $0.id == card.id }),
+                  let session = row.session_id, row.status == "running" || row.status == "queued" else { return nil }
+            return { Task { await state.cancelWorkers(sessionID: session, activities: [row.stop_id ?? row.id]) } }
         }
         guard let order = state.workspace.collaborations.first(where: { $0.id == card.id }) else { return nil }
         return { Task { await state.cancelCollaboration(order) } }
@@ -3219,12 +3221,11 @@ struct SessionWorkerCard: View {
         let node = state.deviceWorkspace.nodes.first { $0.id == task?.node_id }
         let title = NativeMarkdown.summary(task?.task ?? "")
         let name = node?.localizedDisplayName(chinese: p.chinese) ?? p.text("设备", "Device")
-        ActivityDisclosure(id: worker.id, heading: p.text("调用 ", "Using ") + name + (title.isEmpty ? "" : " · " + title),
-                           status: worker.status, device: true, taskID: worker.task_id ?? task?.task_id, openTask: openTask) {
+        ActivityDisclosure(id: worker.id, heading: HandoffCard.flow("out", name, title, p.chinese), taskID: worker.task_id ?? task?.task_id, openTask: openTask) {
             if !title.isEmpty { Text(title) }
             if let note = [worker.error, worker.summary, task?.log_summary].compactMap({ $0 }).first(where: { !$0.isEmpty }) {
                 Text(NativeMarkdown.summary(note))
-            } else if title.isEmpty { Text(p.status(worker.status)) }
+            }
         }
     }
 }
@@ -3395,7 +3396,7 @@ private struct PendingTaskCard: View {
 }
 
 // Parse blocks locally, never load HTML or remote images. Inline formatting
-// is handled by Foundation; only explicit HTTP(S) links are interactive.
+// is handled by Foundation. Local results must match this reply's manifest.
 enum MarkdownBlock: Equatable {
     case paragraph(String), heading(Int, String), listItem(String, String, indent: Int = 0), quote(String), code(String), table([[String]])
 
@@ -3455,13 +3456,14 @@ enum NativeMarkdown {
 
     static func imagePath(_ source: String, origin: String) -> String? {
         let path = source.hasPrefix(origin + "/") ? String(source.dropFirst(origin.count)) : source
+        guard !path.hasPrefix("/api/v1/message-resources/") else { return nil }
         return path.wholeMatch(of: #/\/api\/(?:v1\/attachments\/[a-zA-Z0-9_-]+\/content|(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:png|jpe?g|gif|webp))/#) == nil ? nil : path
     }
 
-    static func inline(_ source: String) -> AttributedString {
+    static func inline(_ source: String, results: [String: MessageResult] = [:]) -> AttributedString {
         var value = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(source)
         for run in value.runs {
-            if let link = run.link, !safeLink(link) { value[run.range].link = nil }
+            if let link = run.link, !safeLink(link), results[link.absoluteString] == nil { value[run.range].link = nil }
         }
         return value
     }
@@ -3667,7 +3669,56 @@ private struct ReplyStyle: Equatable {
     }
 }
 
+struct ChatResults {
+    let links: [String: MessageResult]
+    let session: String
+    let owner: UUID
+    let reply: String
+    let present: (ResourceRoute) -> Void
+
+    func route(_ url: URL) -> ResourceRoute? {
+        guard let result = links[url.absoluteString] else { return nil }
+        return ResourceRoute(sessionID: session, card: result.card, item: result.item, owner: owner,
+                             kind: result.item.previewKind(), replyID: reply)
+    }
+}
+
+private struct ResultImage: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    let route: ResourceRoute
+    let open: () -> Void
+    @State private var visible = false
+    @State private var controls = MessageResourceControls()
+
+    var body: some View {
+        Button(action: open) {
+            if case .image(let image) = controls.filePreview?.content {
+                Image(decorative: image, scale: 1).resizable().scaledToFit()
+                    .frame(maxWidth: 480, maxHeight: 360, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            } else {
+                Label(route.item.name, systemImage: "photo").frame(minHeight: 44)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(route.item.name)
+        .accessibilityIdentifier("chat-result-image")
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.bounds(of: .scrollView)?.intersects(proxy.frame(in: .local)) == true
+        } action: { visible = $0 }
+        .onChange(of: visible && state.activeConversation == route.sessionID && state.networkAvailable != false, initial: true) { _, active in
+            if active {
+                controls.openFile(route.item, card: route.card, state: state, sessionID: route.sessionID, owner: route.owner)
+            } else { controls.stop() }
+        }
+        .onChange(of: controls.filePreview?.issue) { _, issue in if let issue { controls.filePreview?.stop(issue) } }
+        .onDisappear { controls.stop() }
+    }
+}
+
 private struct ChatMarkdownImage: View {
+    @Environment(\.chatResults) private var results
     @Environment(\.chatPhoto) private var photo
     @EnvironmentObject private var state: AppState
     let url: URL
@@ -3675,7 +3726,9 @@ private struct ChatMarkdownImage: View {
     @State private var image: CGImage?
 
     var body: some View {
-        if let photo, let path = NativeMarkdown.imagePath(url.absoluteString, origin: state.gateway.origin),
+        if let results, let route = results.route(url), route.kind == .image {
+            ResultImage(route: route) { results.present(route) }.id(url)
+        } else if let photo, let path = NativeMarkdown.imagePath(url.absoluteString, origin: state.gateway.origin),
            let session = state.conversations.first(where: { $0.id == state.activeConversation }) {
             let file = path.hasSuffix("/content") ? session.visibleHistory.messages.lazy.flatMap { $0.attachments ?? [] }.first {
                 $0.content_url == path && $0.isImage && $0.deleting != true && $0.cleared != true
@@ -3708,7 +3761,8 @@ private struct ChatMarkdownImage: View {
     }
 }
 
-private struct MarkdownInline: View, Equatable {
+private struct MarkdownInline: View {
+    @Environment(\.chatResults) private var results
     let source: String
     let reply: ReplyStyle?
     let tail: Bool
@@ -3743,7 +3797,7 @@ private struct MarkdownInline: View, Equatable {
     }
 
     var body: some View {
-        let value = NativeMarkdown.inline(source)
+        let value = NativeMarkdown.inline(source, results: results?.links ?? [:])
         let tint = reply != nil && source.contains("`")
         if value.runs.contains(where: { $0.imageURL != nil }) {
             VStack(alignment: .leading, spacing: 4) {
@@ -3936,7 +3990,7 @@ private struct MarkdownGrid: View {
                             MarkdownCell(maximum: reply != nil && index == 0 ? .infinity : large ? 420 : 280, numeric: number) {
                                 Group {
                                     if let reply {
-                                        MarkdownInline(source: cell, reply: reply, tail: tail).equatable()
+                                        MarkdownInline(source: cell, reply: reply, tail: tail)
                                             .foregroundStyle(index == 0 ? SkiffTheme.muted : SkiffTheme.replyInk)
                                     } else {
                                         StreamingText(text: Text(NativeMarkdown.inline(cell)), streaming: tail)
@@ -4047,6 +4101,7 @@ struct UserMessageBody: View {
 }
 
 struct MarkdownText: View {
+    @Environment(\.chatResults) private var results
     @EnvironmentObject private var p: Preferences
     @ScaledMetric(relativeTo: .callout) private var bodySize: CGFloat = 16
     let content: String
@@ -4093,7 +4148,13 @@ struct MarkdownText: View {
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             paused = true
         }
-        .environment(\.openURL, OpenURLAction { NativeMarkdown.safeLink($0) ? .systemAction : .discarded })
+        .environment(\.openURL, OpenURLAction { url in
+            if let results, let route = results.route(url) {
+                results.present(route)
+                return .handled
+            }
+            return NativeMarkdown.safeLink(url) ? .systemAction : .discarded
+        })
     }
 }
 

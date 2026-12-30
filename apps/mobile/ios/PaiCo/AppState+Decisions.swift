@@ -137,22 +137,24 @@ extension AppState {
             try await endpoint.cancelCollaboration(self, collaboration: collaboration)
         }
     }
-    func cancelWorker(workerID: String) async -> Bool {
-        var committed = false
-        let success = await perform {
-            let worker = workspace.workers.first { $0.id == workerID }
-            let active = worker?.active ?? conversations.contains { conversation in
-                conversation.messages.contains { $0.pendingCard && $0.workerDecision?.worker_id == workerID }
+    @discardableResult
+    func cancelWorkers(sessionID: String, activities: [String]) async -> Bool {
+        func selected(_ row: Worker) -> Bool {
+            row.session_id == sessionID && (row.status == "queued" || row.status == "running") && activities.contains(row.stop_id ?? row.id)
+        }
+        guard workspace.workers.contains(where: selected) else { return false }
+        var canceled = 0
+        _ = await perform {
+            canceled = try await endpoint.cancelWorkers(self, sessionID: sessionID, activities: activities)
+            // A partial match can include a finished or resumed attempt. Only the server knows which.
+            if canceled == activities.count {
+                for row in workspace.workers.filter(selected) {
+                    applyWorkerCancellation(workerID: row.id, sessionID: sessionID)
+                }
             }
-            guard active else { throw SkiffError.invalidInput }
-            try await endpoint.cancelWorker(self, workerID: workerID)
-            committed = true
-            // The cancellation is committed. Close the matching decision and
-            // status cards even if the follow-up snapshot is temporarily unavailable.
-            applyWorkerCancellation(workerID: workerID, sessionID: worker?.session_id)
             try await reload()
         }
-        return success || committed
+        return canceled > 0
     }
 
     func applyWorkerCancellation(workerID: String, sessionID: String?) {

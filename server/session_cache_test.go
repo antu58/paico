@@ -38,7 +38,7 @@ func TestSessionCache(t *testing.T) {
 	a.calls[f.sender] = c
 	rf := resourceFixture{collaborationFixture: f.collaborationFixture}
 	const body = "<main>临时网页</main>"
-	artifact := rf.action("artifact", canvasArgs(body, "snapshot"), 200)
+	artifact := rf.legacyCanvas(canvasArgs(body, "snapshot"))
 	card := resourceRecord{Card: resourceCard{Schema: 1, ID: id(), Kind: "files", Title: "Scripts", Rev: 1}}
 	for _, file := range files {
 		card.Card.Items = append(card.Card.Items, resourceItem{ID: id(), Node: file.NodeID, resourceFile: resourceFile{Name: file.Name}})

@@ -2,6 +2,17 @@ import SwiftUI
 import ImageIO
 import UniformTypeIdentifiers
 
+extension MessageResource.Item {
+    func previewKind(fallback: String? = nil) -> FilePreview.Kind? {
+        guard let kind = FilePreview.Kind(rawValue: preview_kind ?? fallback ?? "") else { return nil }
+        let ext = (name as NSString).pathExtension.lowercased()
+        let type = mime_type.lowercased().split(separator: ";").first?.trimmingCharacters(in: .whitespaces) ?? ""
+        if ["html", "htm", "xhtml", "xml", "svg", "svgz"].contains(ext)
+            || type == "text/html" || type.hasSuffix("xml") { return .text }
+        return kind
+    }
+}
+
 extension MessageResourceControls {
     func refreshFiles(_ card: MessageResource, state: AppState, sessionID: String, owner: UUID) async {
         guard card.kind == .files, card.visibleItems.contains(where: { $0.preview_kind == nil }),
@@ -31,12 +42,7 @@ extension MessageResourceControls {
     }
 
     func fileKind(_ item: MessageResource.Item) -> FilePreview.Kind? {
-        guard let kind = FilePreview.Kind(rawValue: item.preview_kind ?? fileTypes?[item.key] ?? "") else { return nil }
-        let ext = (item.name as NSString).pathExtension.lowercased()
-        let type = item.mime_type.lowercased().split(separator: ";").first?.trimmingCharacters(in: .whitespaces) ?? ""
-        if ["html", "htm", "xhtml", "xml", "svg", "svgz"].contains(ext)
-            || type == "text/html" || type.hasSuffix("xml") { return .text }
-        return kind
+        item.previewKind(fallback: fileTypes?[item.key])
     }
 
     func openFile(_ item: MessageResource.Item, card: MessageResource, state: AppState, sessionID: String, owner: UUID, kind: FilePreview.Kind? = nil) {

@@ -87,12 +87,32 @@ struct MessageResource: Codable, Equatable {
 
 // A malformed optional card must not reject its message or the enclosing workspace.
 extension KeyedDecodingContainer {
+    func decodeIfPresent(_ type: [MessageResource].Type, forKey key: Key) -> [MessageResource]? {
+        try? decode(type, forKey: key)
+    }
+
     func decodeIfPresent(_ type: MessageResource.Type, forKey key: Key) -> MessageResource? {
         try? decode(type, forKey: key)
     }
 }
 
+struct MessageResult {
+    let card: MessageResource
+    let item: MessageResource.Item
+}
+
 extension ChatMessage {
+    var results: [String: MessageResult] {
+        guard role == "assistant", status == "sent", interrupted != true, let resource_links else { return [:] }
+        var links = [String: MessageResult]()
+        for card in resource_links where card.kind != .transfer && card.valid(for: card.id) && card.status != .cleared {
+            for item in card.versions?.suffix(1).map({ $0 }) ?? card.visibleItems {
+                links[card.path + item.suffix] = MessageResult(card: card, item: item)
+            }
+        }
+        return links
+    }
+
     var resource: MessageResource? {
         guard role == "assistant", let card = resource_card, card.valid(for: id) else { return nil }
         return card

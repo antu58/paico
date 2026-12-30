@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor @Observable final class MessageResourceControls {
+    var replyID: String?
     var surface: CanvasSurface?
     var readCanvas: Task<Void, Never>?
     var conflict = false
@@ -87,7 +88,10 @@ import UniformTypeIdentifiers
 extension AppState {
     func isCurrent(_ card: MessageResource, _ sessionID: String, _ owner: UUID) -> Bool {
         guard !preview, session != nil, draftGeneration == owner,
-              let row = chatConversation(sessionID)?.messages.first(where: { $0.id == card.id })?.resource else { return false }
+              let messages = chatConversation(sessionID)?.messages else { return false }
+        guard let row = messages.first(where: { $0.id == card.id })?.resource else {
+            return messages.contains { $0.results.values.contains { $0.card == card } }
+        }
         // A refreshed canvas marker is metadata, not a different artifact revision.
         return card.kind == .artifact ? row.kind == .artifact && row.rev == card.rev && row.status != .cleared : row == card
     }

@@ -81,16 +81,30 @@ func (a *app) connectTestHost(t *testing.T, p actor) {
 
 func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 	t.Helper()
+	a.connectHostPeer(t, p, node, false)
+}
+func (a *app) connectHostPeer(t *testing.T, p actor, node string, managed bool) {
+	t.Helper()
 	if a.nodes == nil {
 		a.nodes = map[string]*nodeConn{}
 	}
 	done := make(chan struct{})
 	srv := httptest.NewServer(recoverHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(done)
+		if managed {
+			a.managedHost(fixtureUpgrade{w}, r)
+			return
+		}
 		a.nodeSocket(fixtureUpgrade{w}, r.WithContext(context.WithValue(r.Context(), contextKey{}, p)))
 	})))
 	t.Cleanup(srv.Close)
-	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1)+"/ws/node", nil)
+	headers := http.Header{}
+	if managed {
+		key := id()
+		t.Setenv("PAICO_TRUSTED_MANAGED_HOST_SECRET", key)
+		headers.Set(managedHeader, signedHost(key, p, node, "", time.Now().Add(time.Minute).Unix()))
+	}
+	ws, _, err := websocket.DefaultDialer.Dial(strings.Replace(srv.URL, "http", "ws", 1)+"/ws/node", headers)
 	must(err)
 	t.Cleanup(func() { ws.Close(); <-done })
 	probes := []protocol.AgentProbeStatus{{Engine: "claude", Managed: true, Found: true, Runnable: true, Available: true, SupportsChat: true, Status: "ready", Version: "2.1.1"}}
@@ -98,7 +112,13 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 	probes[0].PopulateModels()
 	store, err := devicesecrets.New(t.TempDir(), "test", p.UserID, node)
 	must(err)
-	must(ws.WriteJSON(protocol.Message{Type: "register", NativeExecution: true, DeviceSecretKey: store.PublicKey(), UserID: p.UserID, NodeID: node, Name: "Test host", WorkerImages: true, ChatUploads: true, SessionCache: true, HostProtocol: 1, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}))
+	reg := protocol.Message{Type: "register", NativeExecution: true, DeviceSecretKey: store.PublicKey(), UserID: p.UserID, NodeID: node, Name: "Test host", WorkerImages: true, ChatUploads: true, SessionCache: true, HostProtocol: 1, NodeVersion: currentTestNode, AgentProbes: &probes, Capabilities: &protocol.DeviceCapabilities{DeviceType: "server", SupportsAgents: true, MCPCapabilities: json.RawMessage(`[]`)}}
+	if managed {
+		reg = managedRegister(p.UserID, node)
+		reg.ManagedModels, reg.ResolveModels = true, true
+		reg.ChatUploads, reg.SessionCache, reg.WorkerImages = true, true, true
+	}
+	must(ws.WriteJSON(reg))
 	if readAgentProbeFrame(t, ws).Type != "registered" {
 		t.Fatal("host registration failed")
 	}
@@ -161,6 +181,8 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 				tr := m.Transfer
 				tr.SavedPath = "/managed/" + tr.ChatBotID + "/sessions/" + tr.ChatSessionID + "/" + tr.ChatCacheID + "/" + tr.ID + "/" + tr.FileName
 				reply = protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID, Transfer: m.Transfer, Resource: &protocol.ResourceRPC{Offset: m.Resource.Offset + int64(len(m.Data))}}
+			case protocol.ResolveModel:
+				reply = hostEnvelope(protocol.ModelResolved, m, map[string]any{"source": "platform", "provider": "pool-a", "model": "vision", "thinking": "medium", "speed": "standard", "selection_revision": digest("managed-fixture")})
 			case protocol.HostSync:
 				var sync protocol.HostSyncPayload
 				if json.Unmarshal(m.Payload, &sync) != nil {

@@ -902,10 +902,14 @@ struct TaskActivity: Codable, Identifiable, Equatable {
     var source_bot_id: String?
     var source_bot_name: String?
     var reply_to_card_id: String?
+    var receipt_source: String?
+    var created_at: String?
+    var created_seq: Int64?
 
     func current(in task: WorkspaceTask) -> Bool { task_epoch == nil || task_epoch == task.epoch }
     func reviewable(in task: WorkspaceTask) -> Bool {
-        current(in: task) && activity_type == "needs_you" && status == "needs-you" &&
+        task.isActive && current(in: task) && activity_type == "needs_you" && status == "needs-you" &&
+            (expires_at == nil || Conversation.parseDate(expires_at) > Date()) &&
             !(bot_id ?? "").isEmpty && !(session_id ?? "").isEmpty && id != task.id
     }
     var uniqueKey: String { activity_type + ":" + (activity_id ?? id) }
@@ -930,6 +934,9 @@ struct TaskActivity: Codable, Identifiable, Equatable {
         source_bot_id = try c.decodeIfPresent(String.self, forKey: .source_bot_id)
         source_bot_name = try c.decodeIfPresent(String.self, forKey: .source_bot_name)
         reply_to_card_id = try c.decodeIfPresent(String.self, forKey: .reply_to_card_id)
+        receipt_source = try c.decodeIfPresent(String.self, forKey: .receipt_source)
+        created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
+        created_seq = try c.decodeIfPresent(Int64.self, forKey: .created_seq)
         activity_type = try c.decode(String.self, forKey: .activity_type)
         activity_id = try c.decodeIfPresent(String.self, forKey: .activity_id)
         decision_kind = try c.decodeIfPresent(String.self, forKey: .decision_kind)
@@ -1035,9 +1042,8 @@ enum TaskFilter: String, CaseIterable, Identifiable {
 
     func includes(_ task: WorkspaceTask) -> Bool {
         if self == .open { return task.isActive }
-        if task.status == "blocked" || (task.isActive && task.activities.contains { $0.reviewable(in: task) }) {
-            return self == .needsYou
-        }
+        if !task.reviews.isEmpty { return self == .needsYou }
+        if task.status == "blocked" || task.status == "needs-you" { return self == .doing }
         return task.status == rawValue
     }
 
@@ -1181,7 +1187,8 @@ extension Conversation {
     func backgroundWork(workspaceWorkers: [Worker], collaborations: [BotCollaboration]) -> ConversationBackgroundWork {
         let linked = Set(messages.compactMap { $0.task_card?.id ?? $0.workerDecision?.worker_id })
         let rows = workspaceWorkers.filter { $0.session_id == id || ($0.session_id == nil && linked.contains($0.id)) }
-            .map { SessionWorker(task_id: $0.task_id, id: $0.id, status: $0.status, summary: $0.log_summary) }
+            .map { SessionWorker(task_id: $0.task_id, id: $0.id, status: $0.status, summary: $0.log_summary,
+                                 node_id: $0.node_id, stop_id: $0.stop_id, started_at: $0.started_at) }
         return ConversationBackgroundWork(
             workers: rows.filter(\.executing).sorted { $0.id < $1.id },
             collaborations: collaborations.filter { $0.origin_session_id == id && $0.expectsReply && $0.executing }
@@ -1273,11 +1280,13 @@ struct Worker: Codable, Identifiable, Equatable {
     var session_id: String? = nil
     var model: String? = nil
     var thinking: String? = nil
+    var stop_id, started_at: String?
     var active: Bool { SessionWorker.isActive(status) }
 }
 struct SessionWorker: Codable, Identifiable, Equatable {
     var task_id: String? = nil
     var id: String; var status: String; var summary: String?; var error: String?; var updated_at: String?
+    var node_id, stop_id, started_at: String?
     static func isActive(_ status: String) -> Bool { ["queued", "running", "waiting_user"].contains(status) }
     var active: Bool { Self.isActive(status) }
     var executing: Bool { status == "queued" || status == "running" }
@@ -1600,30 +1609,23 @@ struct HandoffCard: Codable, Identifiable, Equatable {
         return kind == "request" && from_kind == "pai" && ["device", "pai"].contains(to_kind)
             && (status == "canceled" || (!need_callback && ["done", "failed"].contains(status)))
     }
-    var request_preview, reply_preview: String?
-    var foldedSummary: String {
-        let text = [reply_preview, reason, active ? progress_note : nil, request_preview]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? ""
-        let line = text.prefix { !$0.isNewline }
-        return NativeMarkdown.summary(String(line.prefix(120))) + (line.count > 120 ? "…" : "")
-    }
+    var receipt_source: String?
     var referenceBody: String { receipt ? description : result_summary ?? "" }
 
-    var replyFailed: Bool { receipt && from_kind == "device" && status == "failed" && (phase == "succeeded" || outcome == "done") }
+    func flowText(name: String, incoming: Bool = false, chinese: Bool) -> String {
+        Self.flow(receipt ? receipt_source ?? "unknown" : incoming ? "in" : "out", name, title, chinese)
+    }
 
-    func referenceHint(chinese: Bool) -> String {
-        if replyFailed { return chinese ? "请让派派根据设备结果重新整理回复。" : "Ask Pai to try again using the device results." }
-        guard ["failed", "canceled", "cancelled"].contains(displayStatus) else {
-            if !receipt { return chinese ? "结果已返回" : "Results available" }
-            return chinese ? "资料已交给派派整理" : "Results sent to Pai for review"
+    static func flow(_ source: String, _ name: String, _ title: String?, _ zh: Bool) -> String {
+        let action = switch source {
+        case "out": zh ? "→ 向 \(name) 发起请求" : "→ Request to \(name)"
+        case "in": zh ? "← 收到 \(name) 的请求" : "← Request from \(name)"
+        case "reply": zh ? "← 收到 \(name) 的回执" : "← Reply from \(name)"
+        case "dispatch": zh ? "← 收到调度反馈 · \(name)" : "← Dispatch feedback · \(name)"
+        default: zh ? "← 收到反馈 · \(name)" : "← Feedback · \(name)"
         }
-        let line = (reason ?? referenceBody).prefix { !$0.isNewline }.trimmingCharacters(in: .whitespaces)
-        if !["failed", "canceled", "cancelled"].contains(line.lowercased()),
-           line.range(of: #"^[\p{L}\p{N}][\p{L}\p{N} ，。！？：、,.!?:;-]{0,71}$"#, options: .regularExpression) != nil {
-            return line
-        }
-        if displayStatus == "failed" { return chinese ? "未能完成任务" : "Work could not be completed" }
-        return chinese ? "执行已停止" : "Work stopped"
+        let subject = NativeMarkdown.summary(title ?? "")
+        return subject.isEmpty ? action : action + " · " + subject
     }
     var active: Bool { !receipt && ["pending", "running"].contains(status) }
     var displayStatus: String {
@@ -1767,6 +1769,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     }
 
     var resource_card: MessageResource? = nil
+    var resource_links: [MessageResource]?
     var secret_export_card: LegacyHandoffMarker? = nil
     var task_card: HandoffCard? = nil
     var id = UUID().uuidString

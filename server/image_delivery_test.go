@@ -201,7 +201,10 @@ func TestPeerOriginalImage(t *testing.T) {
 	f.fact(`SELECT FROM task_cards WHERE id=$1 AND attachments::text NOT LIKE '%path%'`, job.ID)
 	f.fact(`SELECT FROM session_attachments HAVING count(*)=1 AND bool_and(id=$1)`, f.source)
 	f.a.cancelCollaboration(f.ctx, f.p, nil, job.ID)
-	queueEventually(t, func() bool { _, err := os.Stat(images[0].Path); return os.IsNotExist(err) })
+	queueEventually(t, func() bool {
+		_, err := os.Stat(images[0].Path)
+		return os.IsNotExist(err) && !exists(f.ctx, f.a.db, "SELECT FROM chat_uploads WHERE id=$1", file.ID)
+	})
 	f.fact(`SELECT FROM chat_uploads HAVING count(*)=1 AND bool_and(id=$1 AND NOT deleting)`, f.source)
 }
 
@@ -292,52 +295,77 @@ func (f *imageTurn) answer(session, key, task, option string) {
 	submit("", 409)
 }
 func TestImageRelayAcrossHosts(t *testing.T) {
-	f := startImageTurn(t, true)
-	ctx, a := f.ctx, f.a
-	target := f.bots[1]
-	exec(ctx, a.db, "UPDATE bots SET host_node_id='macbook',host_epoch=host_epoch+1 WHERE id=$1", target)
-	a.syncHosts(f.p)
-	queueEventually(t, func() bool {
-		return a.hosts(ctx, a.db, f.p)["macbook"].storage(target, f.packet.HostEpoch+1) == "ready"
-	})
-	args := map[string]any{"to": "pai:" + target, "description": "核对配色", "attachments": []string{f.source}}
-	if r := f.invoke(digest(id()), "send_to_bot", args); !r.OK || !strings.Contains(string(r.Result), "image_approval_required") {
-		t.Fatal("no consent", r.Code)
+	for _, device := range []string{"macbook", "pc-" + id()} {
+		t.Run(device, func(t *testing.T) {
+			f := startImageTurn(t, true)
+			if device != "macbook" {
+				f.a.connectHostPeer(t, f.p, device, true)
+			}
+			ctx, a := f.ctx, f.a
+			target := f.bots[1]
+			exec(ctx, a.db, "UPDATE bots SET host_node_id=$2,host_epoch=host_epoch+1 WHERE id=$1", target, device)
+			a.syncHosts(f.p)
+			queueEventually(t, func() bool {
+				return a.hosts(ctx, a.db, f.p)[device].storage(target, f.packet.HostEpoch+1) == "ready"
+			})
+			args := map[string]any{"to": "pai:" + target, "description": "核对配色", "attachments": []string{f.source}}
+			if r := f.invoke(digest(id()), "send_to_bot", args); !r.OK || !strings.Contains(string(r.Result), "image_approval_required") {
+				t.Fatal("no consent", r.Code)
+			}
+			f.finish()
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE kind='request' AND to_bot_id=$1)", target)
+			f.allow(f.origin)
+			job, _ := f.claim()
+			if job.From != "pai" || job.Bot != target {
+				t.Fatal("wrong destination")
+			}
+			// Transfer can outlast a 3s model offer; it may not extend the underlying turn.
+			job.hostJob.host.offer.Deadline = time.Now().Add(-time.Second)
+			data, token, finish := a.startTestCard(t, job)
+			f.next(protocol.TurnStart)
+			data.SessionID, data.BotID = job.Session, job.Bot
+			img, err := f.peer.store(device).TurnImages(data)
+			if err != nil || len(img) != 1 || !bytes.Equal(img[0].Data, f.picture) {
+				t.Fatal("relay did not reach recipient", err)
+			}
+			var ref struct{ ID string }
+			must(json.Unmarshal(data.Resources[0], &ref))
+			if ref.ID == f.source || ref.ID == "" {
+				t.Fatal("missing distinct grant")
+			}
+			// Receiving permission alone cannot forward an image back to a different device.
+			send := map[string]any{"to": "device:fixture-host", "description": "仅核对本轮颜色", "attachments": []string{ref.ID}}
+			out := f.action(token, "cards.send", send, 202)
+			if out["status"] != "image_approval_required" {
+				t.Fatal("missing second authorization", out)
+			}
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM workers)")
+			finish("请确认")
+			f.next(protocol.TurnCommitted)
+			f.allow(job.Session)
+			worker := f.next("dispatch").Job
+			f.verifyJob(worker)
+			f.fact("SELECT FROM workers WHERE id=$1 AND node_id='fixture-host' AND bot_id=$2", worker.ID, target)
+		})
+	}
+}
+func TestManagedImageDelivery(t *testing.T) {
+	f := startImageTurn(t)
+	cloud := "pc-" + id()
+	f.a.connectHostPeer(t, f.p, cloud, true)
+	if r := f.invoke(digest(id()), "dispatch_worker", map[string]any{"to": "device:" + cloud, "description": "核对配色", "attachments": []string{f.source}}); !r.OK || !strings.Contains(string(r.Result), "image_approval_required") {
+		t.Fatal("missing cloud image approval", r.Code)
 	}
 	f.finish()
-	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE kind='request' AND to_bot_id=$1)", target)
 	f.allow(f.origin)
-	job, _ := f.claim()
-	if job.From != "pai" || job.Bot != target {
-		t.Fatal("wrong destination")
-	}
-	// Transfer can outlast a 3s model offer; it may not extend the underlying turn.
-	job.hostJob.host.offer.Deadline = time.Now().Add(-time.Second)
-	data, token, finish := a.startTestCard(t, job)
-	f.next(protocol.TurnStart)
-	data.SessionID, data.BotID = job.Session, job.Bot
-	img, err := f.peer.store("macbook").TurnImages(data)
-	if err != nil || len(img) != 1 || !bytes.Equal(img[0].Data, f.picture) {
-		t.Fatal("relay did not reach recipient", err)
-	}
-	var ref struct{ ID string }
-	must(json.Unmarshal(data.Resources[0], &ref))
-	if ref.ID == f.source || ref.ID == "" {
-		t.Fatal("missing distinct grant")
-	}
-	// Receiving permission alone cannot forward an image back to a different device.
-	send := map[string]any{"to": "device:fixture-host", "description": "仅核对本轮颜色", "attachments": []string{ref.ID}}
-	out := f.action(token, "cards.send", send, 202)
-	if out["status"] != "image_approval_required" {
-		t.Fatal("missing second authorization", out)
-	}
-	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM workers)")
-	finish("请确认")
-	f.next(protocol.TurnCommitted)
-	f.allow(job.Session)
 	worker := f.next("dispatch").Job
-	f.verifyJob(worker)
-	f.fact("SELECT FROM workers WHERE id=$1 AND node_id='fixture-host' AND bot_id=$2", worker.ID, target)
+	if worker.Engine != protocol.ManagedEngine || worker.NodeID != cloud || worker.SelectionRevision != digest("managed-fixture") {
+		t.Fatal("missing managed model binding")
+	}
+	images, err := f.peer.store(cloud).TurnImages(protocol.TurnStartPayload{BotID: worker.BotID, CacheID: worker.CacheID, SessionID: worker.SessionID, Resources: worker.Images})
+	if err != nil || len(images) != 1 || !bytes.Equal(images[0].Data, f.picture) {
+		t.Fatal("missing cloud original", err)
+	}
 }
 func (f *imageTurn) allow(session string) {
 	f.t.Helper()

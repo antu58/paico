@@ -20,9 +20,9 @@ func TestOwnerCanvasRevision(t *testing.T) {
 				next(protocol.TurnCommitted)
 			}
 			body := "<button id='paperboat-flax'>" + strings.Repeat("云", 4100) + "</button>"
-			args := map[string]any{"title": "借阅卡", "name": "card.html", "content": body, "mime_type": "text/html"}
+			args := map[string]any{"name": "card.html", "content": body}
 			if mode == "text" {
-				args["name"], args["mime_type"] = "card.txt", "text/plain"
+				args["name"] = "card.txt"
 			}
 			key := rf.action("artifact", args, 200)
 			if mode == "sensitive" {

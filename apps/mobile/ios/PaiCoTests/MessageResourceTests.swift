@@ -181,6 +181,37 @@ final class MessageResourceTests: XCTestCase {
         }
     }
 
+    func testReplyResults() async throws {
+        let (state, _) = try await fixture(files)
+        let path = "/api/v1/message-resources/a/files/f"
+        let version = "/api/v1/message-resources/c/versions/"
+        var row = try JSONDecoder().decode(ChatMessage.self, from: Data("""
+        {"id":"answer","role":"assistant","status":"sent","content":"[报告](\(path))","resource_links":[\(files),\(artifact),\(transfer)]}
+        """.utf8))
+        let selected = try XCTUnwrap(row.results[path])
+        XCTAssertEqual(row.results.count, 2)
+        XCTAssertEqual(row.results[version+"2"]?.item.name, "design.html")
+        XCTAssertNil(row.results[version+"1"])
+        XCTAssertNil(row.results[path+"?other=1"])
+        XCTAssertNil(row.results["https://fixture.invalid"+path])
+        XCTAssertNil(row.results[path+"/../f"])
+        XCTAssertNil(row.resource)
+        XCTAssertNil(NativeMarkdown.inline(row.content).runs.first?.link)
+        XCTAssertEqual(NativeMarkdown.inline(row.content, results: row.results).runs.first?.link?.absoluteString, path)
+        state.conversations[0].messages = [row]
+        XCTAssertTrue(state.isCurrent(selected.card, "s", state.draftGeneration))
+        row.role = "user"
+        state.conversations[0].messages = [row]
+        XCTAssertTrue(row.results.isEmpty)
+        XCTAssertFalse(state.isCurrent(selected.card, "s", state.draftGeneration))
+        row.role = "assistant"
+        row.interrupted = true
+        XCTAssertTrue(row.results.isEmpty)
+        let bad = try JSONDecoder().decode(ChatMessage.self, from: Data(#"{"id":"r","role":"assistant","status":"sent","content":"保留","resource_links":[{}]}"#.utf8))
+        XCTAssertEqual(bad.content, "保留")
+        XCTAssertTrue(bad.results.isEmpty)
+    }
+
     func testMessageContract() throws {
         XCTAssertEqual(try message(files).resource?.kind, .files)
         XCTAssertEqual(try message(transfer, id: "b").resource?.actions, [.cancel])
@@ -313,6 +344,40 @@ final class MessageResourceTests: XCTestCase {
             }
             controls.stop()
         }
+    }
+
+    func testReplyRaster() async throws {
+        let bytes = UIGraphicsImageRenderer(size: .init(width: 320, height: 156)).pngData { ctx in
+            UIColor.systemIndigo.setFill()
+            ctx.fill(.init(x: 0, y: 0, width: 320, height: 156))
+            "PaiCo".draw(at: CGPoint(x: 26, y: 52), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 40), .foregroundColor: UIColor.white])
+        }
+        let raw = fileCard("cover.png", "image", bytes.count).replacingOccurrences(of: "application/pdf", with: "image/png")
+        let (app, card) = try await fixture(raw)
+        let page = try XCTUnwrap(message(artifact, id: "c").resource)
+        let path = card.path + card.visibleItems[0].suffix
+        var row = ChatMessage(id: "answer", user: false, content: """
+        首页的主图和[网页预览](/api/v1/message-resources/c/versions/2)都在这里。
+
+        ![封面](\(path))
+
+        [查看原图](\(path))
+        """)
+        row.status = "sent"
+        row.resource_links = [card, page]
+        app.conversations[0].messages = [row]
+        app.activeConversation = "s"
+        let request = expectation(description: "Only the displayed raster is requested")
+        MockProtocol.responseHeaders = ["Content-Type":"image/png", "Content-Length":String(bytes.count)]
+        MockProtocol.respond = { req in
+            XCTAssertEqual(req.url?.path, path)
+            XCTAssertEqual(req.url?.query, "preview=1")
+            XCTAssertNotNil(req.value(forHTTPHeaderField: "Authorization"))
+            request.fulfill()
+            return (200, bytes)
+        }
+        try await render("markdown-image-and-link", app, card, .init(), thread: true)
+        await fulfillment(of: [request], timeout: 1)
     }
 
     func testChatImageSources() throws {
@@ -1474,8 +1539,18 @@ extension MessageResourceTests {
                 "surface": [], "html": source
             ]
             let response = try JSONSerialization.data(withJSONObject: grant)
+            if dark {
+                var row = ChatMessage(id: "answer", user: false, content: "[网页](/api/v1/message-resources/c/versions/1)")
+                row.status = "sent"
+                row.resource_links = [card]
+                app.conversations[0].messages = [row]
+            }
             MockProtocol.respond = { request in
-                (200, request.url?.path.hasSuffix("/canvas") == true ? response : Data(source.utf8))
+                if request.url?.path.hasSuffix("/canvas") == true {
+                    XCTAssertEqual(request.url?.query, dark ? "reply_id=answer" : nil)
+                    return (200, response)
+                }
+                return (200, Data(source.utf8))
             }
             let controls = MessageResourceControls()
             let previous = scene.windows.first { $0.isKeyWindow }
@@ -1484,8 +1559,8 @@ extension MessageResourceTests {
             window.overrideUserInterfaceStyle = dark ? .dark : .light
             window.rootViewController = UIHostingController(rootView:
                 ResourcePage(route: .init(sessionID: "s", card: card, item: try XCTUnwrap(card.versions?.last),
-                                         owner: app.draftGeneration, kind: nil), controls: controls)
-                .padding().environmentObject(app).environmentObject(app.preferences))
+                                         owner: app.draftGeneration, kind: nil, replyID: dark ? "answer" : nil), controls: controls)
+                .environmentObject(app).environmentObject(app.preferences))
             window.makeKeyAndVisible()
             for _ in 0..<100 {
                 if let web = find(WKWebView.self, in: window),

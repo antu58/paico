@@ -35,6 +35,7 @@ struct ResourceRoute: Identifiable {
     let item: MessageResource.Item
     let owner: UUID
     let kind: FilePreview.Kind?
+    var replyID: String?
     var id: String { card.id }
 }
 
@@ -78,14 +79,18 @@ struct ResourcePage: View {
             let item = route.item
             if let kind = route.kind {
                 controls.openFile(item, card: route.card, state: state, sessionID: route.sessionID, owner: route.owner, kind: kind)
-            } else if controls.preview == nil, let host = state.canvasHost, let row = state.chatConversation(route.sessionID)?.messages.first(where: { $0.id == route.id }),
-                      row.canvasCandidate?.version == item.version {
-                if let core = host as? CoreCanvasHost {
+            } else if route.card.kind == .artifact, controls.preview == nil, let host = state.canvasHost {
+                if let core = host as? CoreCanvasHost, core.row(route.id, replyID: route.replyID)?.canvasCandidate?.version == item.version {
+                    controls.replyID = route.replyID
                     core.load(route.id, controls)
                     await controls.readCanvas?.value
-                } else { controls.surface = host.attach(row) }
+                } else if route.replyID == nil,
+                          let row = state.chatConversation(route.sessionID)?.messages.first(where: { $0.id == route.id }),
+                          row.canvasCandidate?.version == item.version {
+                    controls.surface = host.attach(row)
+                }
                 if !Task.isCancelled && controls.surface == nil { read() }
-            } else if controls.preview == nil { read() }
+            } else if route.card.kind == .artifact, controls.preview == nil { read() }
         }
         .onChange(of: source) { _, showing in if showing && controls.preview == nil && controls.work == nil { read() } }
         .onChange(of: state.isCurrent(route.card, route.sessionID, route.owner), initial: true) { _, valid in
