@@ -1522,15 +1522,31 @@ code {
 .reply-markdown {
   --reply-ink: light-dark(#363b45, #c8cfd9);
   --reply-line: light-dark(#eceef2, #1c1e23);
+  --reply-link: light-dark(#535bc3,#adb2ff);
+  --caption: calc(12px * var(--message-scale,1));
+  --reply-size: 15px;
   color: light-dark(#1f2329, #e6e8ec);
-  font-size: calc(13.5px * var(--message-scale,1));
+  font-size: calc(var(--reply-size) * var(--message-scale,1));
 }
-.reply-markdown p { margin-bottom: 8px; }
+.markdown.reply-markdown { line-height: 1.78; }
+.reply-markdown p { margin-bottom: 13px; }
 .reply-markdown :is(h1,h2,h3,strong) { color: var(--text); font-weight: 600; }
-.reply-markdown :is(h1,h2) { margin: 18px 0 7px; font-weight: 700; }
-.reply-markdown h2 { font-size: calc(14px * var(--message-scale,1)); letter-spacing: .01em; }
-.reply-markdown h2:not(:first-child) { border-top: 1px solid var(--reply-line); padding-top: 12px; }
-.reply-markdown h3 { margin: 10px 0 5px; font-size: calc(13.5px * var(--message-scale,1)); letter-spacing: normal; }
+.reply-markdown h1 { margin: 18px 0 7px; }
+.reply-markdown :is(h2,h3) {
+  display: flex; align-items: center; gap: 8px; margin: 23px 0 8px;
+  font-size: calc((var(--reply-size) + 1px) * var(--message-scale,1)); letter-spacing: normal;
+}
+.reply-markdown :is(h2,h3) > svg { flex: none; color: var(--muted); }
+.reply-markdown :is(a,.inline-result-link) {
+  color: var(--reply-link); text-decoration: underline; text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent); text-underline-offset: 3px;
+}
+.reply-markdown a[href]::after { content: " ↗"; font-size: .9em; }
+.reply-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; align-items: start; }
+@media (max-width: 767px) {
+  .reply-markdown { --reply-size: 14px; --caption: calc(11px * var(--message-scale,1)); }
+  .reply-pair { gap: 8px; }
+}
 .reply-markdown h2 + h3 { margin-top: 0; }
 .reply-markdown :is(ul,ol) { margin: 5px 0 10px; padding-inline-start: 16px; }
 .reply-markdown li { color: var(--reply-ink); }
@@ -1553,12 +1569,12 @@ code {
   color: light-dark(#6b4819, #e7c996);
 }
 .reply-markdown blockquote {
-  margin-block: 8px;
-  padding: 4px 10px;
-  border-left-color: var(--rail-active-fg);
-  background: var(--surface);
-  color: var(--reply-ink);
-  font-size: calc(12.5px * var(--message-scale,1));
+  margin-block: 16px;
+  padding: 0 12px;
+  border-left: 2px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: .94em;
 }
 .reply-markdown .code-block { margin-block: 8px; border-radius: 7px; background: var(--surface); }
 .code-head {

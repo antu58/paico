@@ -216,3 +216,87 @@ it("binds only this answer's Markdown destinations, loads visible bitmaps once a
  await act(async()=>root.render(null));
  expect(revoke).toHaveBeenCalledWith("blob:image");
 });
+
+const origin="/api/v1/message-resources/";
+const page=origin+"w/versions/2";
+const photos:ResourceCard={schema:1,kind:"files",id:"pics",rev:1,title:"",items:["first","last","tall"].map(id=>
+  ({...file,id,name:id+".png",mime_type:"image/png",preview_kind:"image"}))};
+const timeline={initial:510,unit:"kW",points:[
+  {minute:480,value:2,image:"first",label:"Start"},{minute:540,value:6,image:"last",label:"End"}]};
+const work={version:2,mime_type:"text/html",name:"power.html",size_bytes:1024,timeline,
+  canvas:{schema:1,kind:"html",mode:"standalone",assets:[],complete:true}};
+const report=`## Output
+
+![Roof](${origin}pics/files/first) ![Garden](${origin}pics/files/last)
+
+Keep this image separate.
+
+![Full capture](${origin}pics/files/tall)
+
+![Power](${page}#cover)
+
+[Now](${page}#time) [Earlier](${page}#at=480)
+
+![Reading](${page}#chart)
+
+[Records](${page}#table) [Current photo](${page}#gallery) [Web page](${page})`;
+function article(version=work,streaming=false) {
+  const links:ResourceCard[]=[photos,{schema:1,kind:"artifact",id:"w",title:"",rev:2,versions:[version]}];
+  const message={role:"assistant",status:"sent",message_id:"turn",content:report,resource_links:links} as import("../api/models").Message;
+  return act(async()=>root.render(<MessageResource links={links} canvas={{owner:"u",session:"s",message}}
+    client={client} update={()=>{}} nodes={[]} zh={false}><Markdown reply streaming={streaming} content={report}/></MessageResource>));
+}
+it("groups only adjacent pictures, captions them, and browses the current image without changing the reply",async()=>{
+  const revokes=vi.fn();
+  vi.stubGlobal("URL",{createObjectURL:()=>"blob:"+preview.mock.calls.length,revokeObjectURL:revokes});
+  preview.mockResolvedValue({image:new Blob(),truncated:false});
+  await article(work,true);
+  await article();
+  expect(host.querySelectorAll(".reply-pair")).toHaveLength(1);
+  expect(host.querySelectorAll(".reply-pair .inline-result-image")).toHaveLength(2);
+  expect(host.querySelector(".reply-pair")?.textContent).toContain("Garden");
+  expect(host.querySelector(".reply-pair")?.textContent).not.toContain("Full capture");
+  expect(preview).not.toHaveBeenCalled();
+  await click("Preview last.png");
+  expect(button("Download last.png")).toBeTruthy();
+  await click("Previous image");
+  expect(button("Download first.png")).toBeTruthy();
+  await click("Next image");
+  expect(button("Download last.png")).toBeTruthy();
+  expect(preview).toHaveBeenCalledTimes(2);
+  await click("Back to chat");
+  expect(document.querySelector("dialog")).toBeNull();
+  await act(async()=>root.render(null));
+  expect(revokes).toHaveBeenCalledTimes(2);
+});
+it("links the chart, readout, table, time jumps and playback without opening a web page",async()=>{
+  await article();
+  const range=host.querySelector<HTMLInputElement>("input[type=range]")!;
+  expect(range?.value).toBe("510");
+  expect(host.querySelector(".media-reading")?.textContent).toContain("4");
+  expect(host.querySelector(".media-chart")?.textContent).toContain("08:30");
+  await act(async()=>Array.from(host.querySelectorAll("button")).find(e=>e.textContent==="Earlier")!.click());
+  expect(range.value).toBe("480");
+  expect(host.querySelector(".media-reading")?.textContent).toContain("2");
+  await act(async()=>Array.from(host.querySelectorAll("button")).find(e=>e.textContent==="Records")!.click());
+  expect(host.querySelector(".media-data")?.textContent).toContain("End");
+  await act(async()=>host.querySelectorAll<HTMLButtonElement>(".media-data button")[1].click());
+  expect(range.value).toBe("540");
+  expect(host.querySelector(".media-chart")?.textContent).toContain("09:00");
+  await click("Play");
+  await click("Pause");
+  expect(+range.value).toBeLessThan(540);
+  expect(document.querySelector("iframe,dialog,script")).toBeNull();
+  expect(preview).not.toHaveBeenCalled();
+  expect(bytes).not.toHaveBeenCalled();
+  await act(async()=>Array.from(host.querySelectorAll("button")).find(e=>e.textContent==="Current photo")!.click());
+  expect(button("Download first.png")).toBeTruthy();
+});
+it("falls back to a real link when timed metadata or referenced images are unavailable",async()=>{
+  for(const points of [[],timeline.points.slice().reverse(),[{...timeline.points[0],image:"forged"},timeline.points[1]]]){
+    await article({...work,timeline:{...timeline,points}});
+    expect(host.querySelector("input[type=range],.media-chart,iframe,script")).toBeNull();
+    expect(button("Preview power.html")).toBeTruthy();
+    expect(preview).not.toHaveBeenCalled();
+  }
+});

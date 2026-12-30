@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, useReducer, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ResourceLinks } from "./ui";
 import { Zip, ZipPassThrough } from "fflate";
-import { Archive, ArrowRightLeft, CodeXml, Download, Eye, FolderOpen } from "lucide-react";
+import { Archive, ArrowRightLeft, ArrowUpRight, ChevronLeft, ChevronRight, CodeXml, Download, Eye, FolderOpen, Maximize2 } from "lucide-react";
 import { formatStorage } from "../api/storage";
 import { canvasSpec, type CanvasClient } from "../api/canvasHost";
 import { CanvasResource } from "./CanvasResource";
@@ -14,6 +14,7 @@ import { Filename, ImagePreview, TextPreview, PreviewSurface } from "./PreviewSu
 import { useToast } from "./Toast";
 import { ClearedFile } from "./ChatAttachments";
 import { FileMarkdown, FilePreview } from "./FilePreview";
+import { TimelinePart, TimelineControls, usePlayback, type Playback } from "./MediaTimeline";
 import "./MessageResource.css";
 
 const errors = new Map([
@@ -55,31 +56,113 @@ type Props={
 };
 
 export function MessageResource(props:Props) {
-  const {card,links,children,zh}=props;
+  const {card,links,nodes}=props;
   if(card?.kind==="transfer")return <Transfer {...props} card={card}/>;
-  const entries=new Map<string,{card:ResourceCard;file:ResourceEntry;cleared:boolean}>();
-  for(const c of card?[card]:links??[]){
+  const cards=card?[card]:links??[];
+  const devices=new Set(cards.flatMap(c=>c.kind==="files"?c.items.map(f=>f.node_id):[]));
+  const key=JSON.stringify([cards,props.offline,props.localNodeId,
+    nodes.filter(n=>devices.has(n.node_id)).map(n=>[n.node_id,n.online,n.owned])]);
+  return <LinkedReply key={key} {...props} cards={cards}/>;
+}
+
+type Photo={card:ResourceCard;file:ResourceFile;offline?:boolean;src?:string;error?:string;load:()=>void};
+
+// All visible depictions of a frame share one authenticated read. URLs and
+// pending reads live only as long as this answer and its access to the device.
+function LinkedReply(props:Props & {cards:ResourceCard[]}) {
+  const {card,cards,children,zh,client,canvas}=props;
+  const playback=usePlayback(zh);
+  const [,redraw]=useReducer(n=>n+1,0);
+  const cache=useRef(new Map<string,{controller:AbortController;src?:string;error?:string}>());
+  useLayoutEffect(()=>()=>{
+    for(const item of cache.current.values()){
+      item.controller.abort();
+      if(item.src)URL.revokeObjectURL(item.src);
+    }
+    cache.current.clear();
+  },[]);
+  const entries=new Map<string,{card:ResourceCard;file:ResourceEntry;cleared:boolean;offline?:boolean}>();
+  const photos=new Map<string,Photo>();
+  for(const c of cards){
     const path="/api/v1/message-resources/"+c.id;
-    if(c.kind==="files")for(const file of c.items)
-      entries.set(path+"/files/"+file.id,{card:c,file,cleared:file.status==="cleared"});
+    if(c.kind==="files")for(const file of c.items){
+      const node=props.nodes.find(n=>n.node_id===file.node_id);
+      const offline=props.offline || node?.online===false || node?.owned===false;
+      entries.set(path+"/files/"+file.id,{card:c,file,cleared:file.status==="cleared",offline});
+      if(file.status!=="cleared" && previewKind(file)==="image")photos.set(file.id,{
+        card:c,file,offline,...cache.current.get(file.id),load(){
+          if(offline || !client.current() || cache.current.has(file.id))return;
+          const controller=new AbortController();
+          const item:{controller:AbortController;src?:string;error?:string}={controller};
+          cache.current.set(file.id,item);
+          const {signal}=controller;
+          void client.preview(c.id,file,signal).then(data=>{
+            if(signal.aborted || !client.current())return;
+            if(!data.image)throw Error("UNSUPPORTED");
+            item.src=URL.createObjectURL(data.image);
+            redraw();
+          }).catch(e=>{if(!signal.aborted && client.current()){item.error=e.message;redraw();}});
+        }
+      });
+    }
     if(c.kind==="artifact"){
       const file=c.versions.at(-1)!;
-      entries.set(path+"/versions/"+file.version,{card:c,file,cleared:c.status==="cleared"});
+      entries.set(path+"/versions/"+file.version,{card:c,file,cleared:c.status==="cleared",offline:props.offline});
     }
   }
+  const gallery=Array.from(photos.values()).filter(p=>!p.offline);
   function render(url:string,label:ReactNode,image:boolean) {
-    const entry=entries.get(url);
+    const [path,part]=url.split("#");
+    const entry=entries.get(path);
     if(!entry)return <span>{label}</span>;
-    const {file,card,cleared}=entry;
+    const {file,card,cleared,offline}=entry;
     if(cleared)return <ClearedFile key={url} name={file.name} mime={file.mime_type} zh={zh}/>;
-    const source="id" in file?props.nodes.find(n=>n.node_id===file.node_id):undefined;
-    const key=JSON.stringify([url,card.rev,"id" in file?file.preview_kind:file.canvas,source?.online,source?.owned,props.offline,props.localNodeId]);
-    return <Reference key={key} {...props} card={card} entry={file} label={label||file.name} image={image}
-      offline={props.offline || source?.online===false || source?.owned===false}/>;
+    const photo=image && "id" in file?photos.get(file.id):undefined;
+    const series="version" in file && file.timeline && canvas && canvasSpec(canvas.message,card.id)?.mode==="standalone"
+      ?playback(path,file.timeline,id=>photos.has(id)):undefined;
+    let poster=false;
+    if(series && part && (image?/^(cover|chart|poster)$/:/^(time|table|gallery|at=\d+)$/).test(part)) {
+      const nearest=series.points.filter(p=>p.image).reduce((a,b)=>Math.abs(a.minute-series.minute)<=Math.abs(b.minute-series.minute)?a:b);
+      const frame=photos.get(nearest.image!)!;
+      if(part==="gallery")return <Reference {...props} card={frame.card} entry={frame.file} photo={frame}
+        gallery={gallery} label={label} textLink offline={frame.offline} onOpen={()=>series.set({playing:false})}/>;
+      const picture=part==="cover"
+        ? <Reference {...props} card={frame.card} entry={frame.file} photo={frame} gallery={gallery} offline={frame.offline}
+            label={label} caption={false} onOpen={()=>series.set({playing:false})}/>
+        : <Picture photo={frame} zh={zh} alt={nearest.label??frame.file.name}/>;
+      const thumb=part==="chart"?<Reference {...props} card={card} entry={file} label={picture} gallery={gallery} offline={offline} playback={series} thumb/>:picture;
+      const view=<TimelinePart state={series} part={part} image={thumb} label={label}/>;
+      if(part!=="poster")return view;
+      label=view;
+      poster=true;
+    }
+    return <Reference key={url} {...props} card={card} entry={file} label={label||file.name}
+      offline={offline} photo={photo} gallery={gallery} playback={series} poster={poster}/>;
   }
   // Historical rows use the same links and viewer. Only transfers keep a confirmation card.
   if(card)return <div className="legacy-results">{Array.from(entries.keys(),url=>render(url,null,false))}</div>;
   return <ResourceLinks.Provider value={render}>{children}</ResourceLinks.Provider>;
+}
+
+function Picture({photo,alt,zh}:{photo:Photo;alt:string;zh:boolean}){
+  const box=useRef<HTMLSpanElement>(null);
+  const [failed,fail]=useState(false);
+  useLayoutEffect(()=>{
+    fail(false);
+    if(!box.current || photo.offline || photo.src || typeof IntersectionObserver==="undefined")return;
+    const observer=new IntersectionObserver(entries=>{
+      if(!entries.some(row=>row.isIntersecting))return;
+      observer.disconnect();
+      photo.load();
+    });
+    observer.observe(box.current);
+    return ()=>observer.disconnect();
+  },[photo.file.id]);
+  const error=photo.offline?"NODE_OFFLINE":failed?"UNSUPPORTED":photo.error;
+  return <span className="media-picture" ref={box}>
+    {error?<small role="alert">{errors.get(error)?.[zh?0:1]??(zh?"无法查看图片":"Image unavailable")}</small>:
+      photo.src?<img src={photo.src} alt={alt} onError={()=>fail(true)}/>:<span aria-label={alt}/>}
+  </span>;
 }
 
 function Transfer({card,client,update,zh}:Props & {card:Extract<ResourceCard,{kind:"transfer"}>}) {
@@ -154,14 +237,17 @@ function localBridge(file:ResourceFile, localNodeId?:string) {
       typeof bridge.revealResourceFile === "function") return bridge as RevealBridge;
 }
 
-function Reference({entry,card,client,canvas,zh,localNodeId,offline,label,image}: Props & {
-  entry:ResourceEntry;card:ResourceCard;label:ReactNode;image:boolean;
+function Reference({entry,card:initialCard,client,canvas,zh,localNodeId,offline,label,photo,gallery,caption=true,playback,poster,thumb,textLink,onOpen}: Props & {
+  entry:ResourceEntry;card:ResourceCard;label:ReactNode;photo?:Photo;gallery:Photo[];caption?:boolean;
+  playback?:Playback;poster?:boolean;thumb?:boolean;textLink?:boolean;onOpen?:()=>void;
 }) {
+  const [slide,move]=useState<string>();
+  const current=gallery.find(p=>p.file.id===slide)??photo;
+  const card=current?.card??initialCard;
   const [selected,select]=useState<ResourceVersion>();
   const [fresh,refresh]=useState<ResourceFile>();
-  const file=selected??fresh??entry;
+  const file=current?.file??selected??fresh??entry;
   const [open,setOpen]=useState(false);
-  const [src,setSrc]=useState<string>();
   const [error,fail]=useState("");
   const [busy,setBusy]=useState(false);
   const {show}=useToast();
@@ -169,10 +255,8 @@ function Reference({entry,card,client,canvas,zh,localNodeId,offline,label,image}
   const reason=(code:string)=>errors.get(code)?.[zh?0:1]??t("操作失败，请重试","Failed. Try again.");
   const name=safeFilename(file.name);
   const local="id" in file && localBridge(file,localNodeId);
-  const trigger=useRef<HTMLButtonElement>(null);
   const download=useRef<AbortController|null>(null);
-  const bitmap=image && "id" in file && previewKind(file)==="image";
-  const close=()=>{setOpen(false);download.current?.abort();};
+  const close=()=>{setOpen(false);move(undefined);download.current?.abort();};
   useLayoutEffect(()=>()=>{
     download.current?.abort();
   },[]);
@@ -193,25 +277,21 @@ function Reference({entry,card,client,canvas,zh,localNodeId,offline,label,image}
     }).catch(e=>{if(!signal.aborted && client.current())fail(e.message);});
     return ()=>controller.abort();
   },[card.id,card.rev,offline]);
+  const turn=(step:number)=>{
+    if(busy || !current || gallery.length<2)return;
+    const next=gallery[(gallery.indexOf(current)+step+gallery.length)%gallery.length];
+    next.load();
+    fail("");
+    move(next.file.id);
+  };
   useLayoutEffect(()=>{
-    if(!bitmap || offline || !("id" in file) || !trigger.current || typeof IntersectionObserver==="undefined")return;
-    const controller=new AbortController();
-    const {signal}=controller;
-    let url:string|undefined;
-    const observer=new IntersectionObserver(entries=>{
-      if(!entries.some(row=>row.isIntersecting))return;
-      observer.disconnect();
-      if(!client.current() || signal.aborted)return;
-      void client.preview(card.id,file,signal).then(result=>{
-        if(signal.aborted || !client.current())return;
-        if(!result.image)throw Error("UNSUPPORTED");
-        url=URL.createObjectURL(result.image);
-        setSrc(url);
-      }).catch(e=>{if(!signal.aborted && client.current())fail(e.message);});
-    });
-    observer.observe(trigger.current);
-    return ()=>{observer.disconnect();controller.abort();if(url)URL.revokeObjectURL(url);};
-  },[bitmap,offline,card.id,card.rev]);
+    if(!open || !current || gallery.length<2)return;
+    const key=(e:KeyboardEvent)=>{
+      if(e.key==="ArrowLeft" || e.key==="ArrowRight"){e.preventDefault();turn(e.key==="ArrowLeft"?-1:1);}
+    };
+    window.addEventListener("keydown",key);
+    return ()=>window.removeEventListener("keydown",key);
+  },[open,current,busy]);
   const files=card.kind==="files" ? card.items.filter(f=>f.status!=="cleared") : [];
   async function saveFiles(items:ResourceEntry[]){
     if(!client.current() || download.current)return;
@@ -257,14 +337,22 @@ function Reference({entry,card,client,canvas,zh,localNodeId,offline,label,image}
       }
     }
   }
-  const button=<button type="button" ref={trigger} className={bitmap?"inline-result-image":"inline-result-link"}
-    data-resource-id={card.id} data-version={"version" in file?file.version:undefined} aria-expanded={open} aria-label={t("预览 ","Preview ")+name} onClick={event=>{
+  const button=<button type="button" className={photo&&!textLink?"inline-result-image":poster?"media-page-link":thumb?"media-thumb":"inline-result-link"}
+    data-resource-id={initialCard.id} data-version={"version" in file?file.version:undefined} aria-expanded={open}
+    aria-label={t("预览 ","Preview ")+safeFilename(entry.name)} onClick={event=>{
       event.preventDefault();event.stopPropagation();
-      if(offline||!client.current())show(reason("NODE_OFFLINE"),{tone:"error"});else setOpen(true);
-    }}>{bitmap&&src&&!error?<img src={src} alt={typeof label==="string"?label:name} onError={()=>fail("UNSUPPORTED")}/>:label}
+      if(offline||!client.current())return show(reason("NODE_OFFLINE"),{tone:"error"});
+      onOpen?.();
+      photo?.load();
+      setOpen(true);
+    }}>
+    {photo&&!textLink?<><Picture photo={photo} zh={zh} alt={typeof label==="string"?label:name}/><Maximize2 size={16} aria-hidden/>
+      {caption && <small className="media-caption">{label}</small>}</>:<>{label}{!poster && !thumb && <ArrowUpRight size={15} aria-hidden/>}</>}
     {error && <small role="alert">{reason(error)}</small>}</button>;
   if(!open)return button;
   const actions=<>
+    {current && gallery.length>1 && [<ChevronLeft size={18}/>,<ChevronRight size={18}/>].map((icon,i)=>
+      <button className="image-step" type="button" disabled={busy} aria-label={i?t("下一张","Next image"):t("上一张","Previous image")} key={i} onClick={()=>turn(i?1:-1)}>{icon}</button>)}
     {"id" in file && <small className="preview-origin">{file.device_name} · {formatStorage(file.size_bytes)}</small>}
     {card.kind==="artifact" && card.versions.length>1 && "version" in file &&
       <select aria-label={t("版本","Version")} value={file.version} disabled={busy}
@@ -287,14 +375,15 @@ function Reference({entry,card,client,canvas,zh,localNodeId,offline,label,image}
       title={t("全部下载","Download all")} onClick={()=>saveFiles(files)}><Archive size={18}/></button>}
   </>;
   const surface={title:name,zh,close,actions};
-  return <>{button}{createPortal("id" in file ? bitmap&&src&&!error
-    ? <ImagePreview {...surface} src={src} filename onError={()=>fail("UNSUPPORTED")}/>
+  return <>{button}{createPortal("id" in file ? current
+    ? current.error || error ? <PreviewSurface {...surface}><span role="alert">{reason(current.error||error)}</span></PreviewSurface>
+      : <ImagePreview key={file.id} {...surface} src={current.src} filename onError={()=>fail("UNSUPPORTED")} turn={gallery.length>1?turn:undefined}/>
     : <FilePreview {...surface} id={card.id} file={file} local={!!local} client={client} reason={reason}/>
-    : <WorkPreview {...surface} key={file.version} id={card.id} version={file} client={client} canvas={canvas} reason={reason}/>,document.body)}</>;
+    : <WorkPreview {...surface} playback={file===entry?playback:undefined} key={file.version} id={card.id} version={file} client={client} canvas={canvas} reason={reason}/>,document.body)}</>;
 }
 
-function WorkPreview({id,version,client,canvas,reason,...surface}:Pick<Props,"client"|"canvas"|"zh">&{
-  id:string;version:ResourceVersion;reason:(code:string)=>string;title:string;close:()=>void;actions:ReactNode;
+function WorkPreview({id,version,client,canvas,reason,playback,...surface}:Pick<Props,"client"|"canvas"|"zh">&{
+  id:string;version:ResourceVersion;playback?:Playback;reason:(code:string)=>string;title:string;close:()=>void;actions:ReactNode;
 }){
   const spec=canvas?.client&&canvasSpec(canvas.message,id);
   const interactive=spec?.version===version.version;
@@ -315,7 +404,8 @@ function WorkPreview({id,version,client,canvas,reason,...surface}:Pick<Props,"cl
   },[interactive,source]);
   const {zh}=surface;
   if(interactive && canvas?.client)return <CanvasResource {...surface} spec={spec} client={canvas.client}
-    owner={canvas.owner} session={canvas.session} actions={<>
+    owner={canvas.owner} session={canvas.session} minute={playback?.minute}
+    controls={playback && <TimelineControls state={playback}/>} actions={<>
       <button type="button" onClick={()=>setSource(!source)} aria-label={source?(zh?"预览":"Preview"):(zh?"查看源码":"View source")}>
         {source?<Eye size={18}/>:<CodeXml size={18}/>}</button>
       {surface.actions}</>} source={source ? (error?reason(error):text??(zh?"读取中…":"Loading…")):undefined}>

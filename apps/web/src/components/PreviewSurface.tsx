@@ -75,11 +75,12 @@ export function ZoomControls({zoom,setZoom,zh}:{zoom:number;setZoom:(n:number)=>
 
 // Chat thumbnails open directly in the same full-window viewer. Keep the
 // scale with the owning thumbnail so reopening does not discard user zoom.
-export function ImagePreview({src, title, zh, close, thumbnailOpen, filename, onError, actions}: {
-  src:string|undefined; title:string; zh:boolean; close:()=>void; thumbnailOpen?:boolean; filename?:boolean; onError?:()=>void;actions?:ReactNode;
+export function ImagePreview({src, title, zh, close, thumbnailOpen, filename, onError, actions, turn}: {
+  src:string|undefined; title:string; zh:boolean; close:()=>void; thumbnailOpen?:boolean; filename?:boolean; onError?:()=>void;actions?:ReactNode;turn?:(step:number)=>void;
 }) {
   const [zoom, setZoom] = useState(1);
   const raster=useRef<HTMLImageElement>(null);
+  const start=useRef(0);
   useLayoutEffect(()=>{
     const image=raster.current;
     if (!image || !filename || zoom===1) return;
@@ -100,6 +101,11 @@ export function ImagePreview({src, title, zh, close, thumbnailOpen, filename, on
   const controls=<><ZoomControls zoom={zoom} setZoom={setZoom} zh={zh}/>{actions}</>;
   const image = <img ref={raster} className="preview-raster" src={src} alt={title} onError={onError} draggable={false}
     style={zoom===1 ? undefined : {width:zoom*100+"%",height:zoom*100+"%"}}
+    onTouchStart={e=>{start.current=e.touches[0].clientX;}}
+    onTouchEnd={e=>{
+      const dx=e.changedTouches[0].clientX-start.current;
+      if(zoom===1 && Math.abs(dx)>48)turn?.(dx<0?1:-1);
+    }}
     onDoubleClick={()=>setZoom(zoom===1 ? 2 : 1)}/>;
   return <PreviewSurface title={title} filename={filename} zh={zh} actions={controls} back={!!actions} close={close}
     className={thumbnailOpen?"attachment-preview-modal":""}>{image}</PreviewSurface>;

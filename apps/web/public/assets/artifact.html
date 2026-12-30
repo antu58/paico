@@ -14,6 +14,10 @@ addEventListener("message", event => {
   page.sandbox = "allow-scripts";
   page.referrerPolicy = "no-referrer";
   page.title = "HTML";
+  port.onmessage = ({data}) => {
+    if (Number.isInteger(data) && data >= 0 && data < 1440)
+      page.contentWindow?.postMessage({paicoMinute:data}, "*");
+  };
   let loaded = false;
   page.onload = () => {
     port.postMessage(loaded ? "blocked" : "ready");

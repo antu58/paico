@@ -37,6 +37,7 @@ type nodeConn struct {
 	host                  *hostLink
 	workerImages          bool
 	storageRequests       atomic.Int32
+	sessionArtifacts      bool
 	chatUploads           bool
 	messageResources      bool
 	secretPublicKey       []byte
@@ -231,6 +232,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		steerSupported:        m.WorkerSteerSupported,
 		workerRuntime:         m.WorkerRuntimeV1,
 		workerImages:          m.WorkerImages && m.SessionCache && m.ChatUploads && m.HostProtocol == protocol.HostProtocol && (personal || trusted),
+		sessionArtifacts:      m.SessionArtifacts,
 		chatUploads:           m.SessionCache && m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
 		messageResources:      m.MessageResources && (personal || trusted) && caps.SupportsFileTransfer,
 		workerPermissions:     personal && m.WorkerPermissions,

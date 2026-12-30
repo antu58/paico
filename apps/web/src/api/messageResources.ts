@@ -11,7 +11,8 @@ export function previewKind(file: ResourceFile) {
       /^(?:text\/html|(?:application|text)\/xml|[^;]+\+xml)(?:;|$)/i.test(file.mime_type)) return "text";
   return kind;
 }
-export type ResourceVersion = Metadata & { version: number; canvas?: unknown };
+export type MediaTimeline = {unit:string; initial:number; points:{minute:number; value:number; image?:string; label?:string}[]};
+export type ResourceVersion = Metadata & { version: number; canvas?: unknown; timeline?: MediaTimeline };
 const itemStates = ["pending", "running", "completed", "failed", "canceled"] as const;
 export type TransferStatus = typeof itemStates[number] | "partial";
 export type TransferItem = ResourceFile & {

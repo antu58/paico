@@ -27,6 +27,8 @@ func (d *deviceOperations) handleResource(m protocol.Message) {
 				} else {
 					reply.Resource = &protocol.ResourceRPC{Op: m.Resource.Op, Identity: m.Resource.Identity}
 				}
+			case "put_artifact", "read_artifact":
+				reply.Error = d.config.sessionStore().Artifact(m, &reply, nil)
 			case "session_cache_size", "clear_session_cache":
 				size, err := d.config.sessionStore().Cache(m)
 				if err != nil {

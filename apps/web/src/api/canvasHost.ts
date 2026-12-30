@@ -54,6 +54,7 @@ export type Lease = {
   source:object; origin:string; saved:Saved;
   present:(target:HTMLElement,receive:(event:FrameEvent)=>void)=>void|Promise<void>;
   restore:(json:string)=>void;
+  seek?:(minute:number)=>void;
   pending?:()=>boolean;
   flush:()=>Promise<void>;
   theme:(colors:Record<string,string>)=>void;

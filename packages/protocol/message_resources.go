@@ -45,6 +45,8 @@ func ResourceFileLimit(name string) int64 {
 // Only on the authenticated, account-bound runner connection. Root is a
 // directory admitted by Core, never an HTTP parameter. No bytes on inspect.
 type ResourceRPC struct {
+	Artifact  string   `json:"artifact,omitempty"`
+	SHA256    string   `json:"sha256,omitempty"`
 	SizeBytes int64    `json:"size_bytes,omitempty"`
 	Op        string   `json:"op"`
 	Activity  string   `json:"activity_id,omitempty"`

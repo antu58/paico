@@ -1,7 +1,7 @@
 import { usePaiPresence } from "./PaiPresence";
 import { useCopyText } from "./useCopyText";
 import { createContext, Children, isValidElement, memo, type ComponentProps, type ReactNode, useContext, useMemo, useEffect, useRef, useState } from "react";
-import { ChevronDown, Copy, Maximize2 } from "lucide-react";
+import { AlignLeft, ChartSpline, ChevronDown, Copy, ImageIcon, Maximize2, PanelsTopLeft } from "lucide-react";
 import type { Root, Element } from "hast";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { Modal } from "./overlays";
@@ -185,12 +185,25 @@ type MarkdownProps = {
 function replyMarkup() {
   const tags=(node:Element)=>node.children.filter(child=>child.type==="element");
   function format(tree:Root|Element) {
+    let heading:Element|undefined;
     for(const node of tree.children) {
       if(node.type!=="element") continue;
       if(["ul","ol","li","blockquote"].includes(node.tagName)) format(node);
       const first=node.children[0];
       if(node.tagName==="p" && first?.type==="text" && first.value.startsWith("⚠"))
         node.properties.className=["reply-warning"];
+      if(node.tagName==="p") {
+        const media=heading && tags(node).find(c=>c.tagName==="img");
+        if(heading && media){
+          heading.properties["data-media"]=String(media.properties.src).split("#")[1] || "image";
+          heading=undefined;
+        }
+        const images=node.children.filter(c=>c.type!=="text"||c.value.trim());
+        if(images.length===2 && images.every(c=>c.type==="element" && c.tagName==="img" &&
+            /^\/api\/v1\/message-resources\/[^/]+\/files\//.test(String(c.properties.src))))
+          node.properties.className=["reply-pair"];
+      }
+      if(/^h[1-6]$/.test(node.tagName))heading=node;
       if(node.tagName!=="table") continue;
       const [head,...rows]=tags(node).flatMap(tags).map(tags);
       head.forEach((header,column)=>{
@@ -239,8 +252,16 @@ function MarkdownImage({src,alt,title}:ComponentProps<"img">) {
   return typeof src==="string" && /^\/(?!\/|api\/)/.test(src) ? <img src={src} alt={alt} title={title}/> : <>{alt||title}</>;
 }
 
+function ReplyHeading({node,children}:ComponentProps<"h2">&{node?:Element}) {
+  const kind=node?.properties["data-media"];
+  const Icon=kind==="chart"?ChartSpline:kind==="poster"?PanelsTopLeft:kind==="image"||kind==="cover"?ImageIcon:AlignLeft;
+  const Tag=node?.tagName==="h3"?"h3":"h2";
+  return <Tag><Icon size={18} strokeWidth={1.75} aria-hidden/><span>{children}</span></Tag>;
+}
+
 const MarkdownPart = memo(function MarkdownPart({content,reply,readOnly,preserveLines,lang="zh",streaming,cache,preview}:MarkdownProps & {preview?:boolean}) {
   const components = useMemo<Components>(()=>({
+    ...(reply?{h2:ReplyHeading,h3:ReplyHeading}:{}),
     img: MarkdownImage,
     a: MarkdownLink,
     pre: ({children}) => <CopyBlock reply={reply} lang={lang}>{children}</CopyBlock>,

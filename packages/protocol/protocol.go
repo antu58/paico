@@ -569,6 +569,7 @@ type Message struct {
 	HostEpoch                   int64               `json:"host_epoch,omitempty"`
 	TurnID                      string              `json:"turn_id,omitempty"`
 	Payload                     json.RawMessage     `json:"payload,omitempty"`
+	SessionArtifacts            bool                `json:"session_artifacts,omitempty"`
 	SessionCache                bool                `json:"session_cache,omitempty"`
 	ChatUploads                 bool                `json:"chat_uploads,omitempty"`
 	WorkerImages                bool                `json:"worker_images,omitempty"`
