@@ -1209,9 +1209,10 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
     }
     await page.locator("#message-mine").waitFor();
     assert.deepEqual(await page.evaluate(()=>[innerWidth,document.documentElement.dataset.theme,localStorage.getItem("skiff.language")]),[width,theme,lang]);
-    if(desktop && !extension) {
-      await page.getByRole("button",{name:/^(暂不|Not now)$/}).click();
-      await page.locator("dialog.host-onboarding").waitFor({state:"hidden"});
+    if(desktop) {
+      const guide=page.locator("dialog.host-onboarding");
+      await guide.getByRole("button",{name:/^(暂不|Not now)$/}).click();
+      await guide.waitFor({state:"hidden"});
     }
     await verify(page,async id=>{
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1 &&
