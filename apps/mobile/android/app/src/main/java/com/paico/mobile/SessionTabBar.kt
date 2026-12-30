@@ -143,10 +143,10 @@ internal fun SessionTabStrip(model: AppModel, onSelect: (Selection) -> Unit) {
     val main = model.topics.main(model.selection.bot)
     val topics = tabs.entries.filterNot { it.conversation == main?.id }
     if (topics.isEmpty()) return
-    val selection = linear.chatSelection
     val fontScale = LocalDensity.current.fontScale
     @Composable fun tab(tab: Selection, row: Conversation, modifier: Modifier) {
         val active = tab == tabs.active
+        val tint = if (active) linear.selectionBg else linear.panel
         val title = sessionTitle(model, row)
         val pinned = row.isMain == true
         var menu by remember(tab) { mutableStateOf(false) }
@@ -157,16 +157,15 @@ internal fun SessionTabStrip(model: AppModel, onSelect: (Selection) -> Unit) {
                 if (!pinned) customActions = listOf(CustomAccessibilityAction(close) { model.closeSessionTab(tab); true })
             }
             .drawBehind {
-                if (active) {
-                    val height = 32.dp.toPx() * fontScale.coerceIn(1f, 1.35f)
-                    drawRoundRect(selection, Offset(0f, (size.height - height) / 2), Size(size.width, height),
-                        CornerRadius(10.dp.toPx()))
-                }
+                // The moving backdrop is already blurred by chatTopEdge.
+                val height = 32.dp.toPx() * fontScale.coerceIn(1f, 1.35f)
+                drawRoundRect(tint, Offset(0f, (size.height - height) / 2 - 2.dp.toPx()),
+                    Size(size.width, height), CornerRadius(height / 2), alpha = .86f)
             }
             .combinedClickable(role = Role.Tab, onClick = { onSelect(tab) },
                 onLongClickLabel = model.t("会话操作", "Conversation actions"),
                 onLongClick = if (pinned) null else ({ menu = true }))
-            .padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+            .padding(start = 10.dp, end = 10.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 fontSize = 13.sp, lineHeight = 18.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (active) linear.ink else linear.secondary)

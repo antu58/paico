@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -65,16 +66,19 @@ internal fun Modifier.chatTopEdge(height: Dp, canvas: Color): Modifier {
     val messages = rememberGraphicsLayer()
     return drawWithCache {
         val limit = height.roundToPx()
+        val fade = limit + 12.dp.toPx()
         val sample = IntSize(size.width.toInt(), limit + 24.dp.roundToPx())
+        val wash = Brush.verticalGradient(listOf(canvas, canvas.copy(alpha = 0f)), endY = fade)
         val edge = obtainGraphicsLayer().apply {
             clip = true
-            renderEffect = progressiveBlur(limit.toFloat(), density).asComposeRenderEffect()
+            renderEffect = progressiveBlur(fade, density).asComposeRenderEffect()
         }
         onDrawWithContent {
             drawContent()
             edge.record(size = sample) {
                 drawRect(canvas)
                 drawLayer(messages)
+                drawRect(wash)
             }
             translate(top = -limit.toFloat()) {
                 clipRect(bottom = limit.toFloat()) { drawLayer(messages) }
@@ -101,6 +105,6 @@ private fun progressiveBlur(height: Float, density: Float): RenderEffect {
         return RenderEffect.createBlendModeEffect(blur, RenderEffect.createShaderEffect(mask), BlendMode.DST_IN)
     }
     val lower = RenderEffect.createBlendModeEffect(
-        band(2f, .62f, 1f), band(6f, .27f, .82f), BlendMode.SRC_OVER)
+        band(3f, .85f, 1f), band(7f, .52f, .9f), BlendMode.SRC_OVER)
     return RenderEffect.createBlendModeEffect(lower, band(14f, 0f, .55f), BlendMode.SRC_OVER)
 }

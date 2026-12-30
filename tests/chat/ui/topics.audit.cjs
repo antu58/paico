@@ -351,6 +351,16 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       return Math.abs(rect(".assistant-message .message-content").left-box.left)<1 &&
         Math.abs(rect(".user-bubble").right-box.right)<1 && Math.abs(title.left+title.right-(el.closest(".browser-shell") ? box.left+box.right : innerWidth))<2;
     }));
+    if(count)assert(await loc(".session-tabs").evaluate((strip,mobile)=>{
+      const edge=strip.parentElement.querySelector(".chat-top-edge").getBoundingClientRect();
+      const row=strip.getBoundingClientRect();
+      return row.height===(mobile ? 44 : 36) && edge.bottom>row.bottom &&
+        [...strip.querySelectorAll(".session-tab")].every(tab=>{
+          const style=getComputedStyle(tab);
+          return style.backdropFilter.includes("blur(") && style.backgroundColor!=="rgba(0, 0, 0, 0)" &&
+            parseFloat(style.borderRadius)>=tab.offsetHeight/2;
+        });
+    },mobile),"Individual frosted tabs and a separate reading edge");
     if(count && !mobile && platform==="electron"){
       const main=await mainTab.boundingBox(),area=await loc(".chat-area").boundingBox();
       assert.equal(main.x-area.x,10);
@@ -477,8 +487,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       assert(await list.evaluate(el=>el.scrollTop>0));
       await shot("returned");
       assert.equal(await more.locator(".lucide-ellipsis").count(),1);
-      const strip=await loc(".session-tabs").boundingBox();
-      assert((await list.boundingBox()).y>=strip.y+strip.height+4);
+      const strip=await loc(".session-tabs").boundingBox(), edge=await loc(".chat-top-edge").boundingBox();
+      assert(edge.y+edge.height>=strip.y+strip.height+4);
       await tap(tab(0));await selected(main.id);
     }
     if(mobile && count<=1){

@@ -1232,7 +1232,7 @@ struct Workbench: View {
                         .frame(height: 48)
                     }
                     .frame(height: 54, alignment: .bottom)
-                    .padding(.top, 6)
+                    .padding(.top, 2)
                     if let active = tabs.active, !settingUp {
                         SessionTabBar(active: active) { openTab(active.botID, $0) }
                     }
@@ -1753,6 +1753,7 @@ struct SessionTabBar: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.workbenchTabs) private var shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var local = SessionTabs()
     let active: SessionTab
     let choose: (String) -> Void
@@ -1831,16 +1832,18 @@ struct SessionTabBar: View {
             Text(title)
                 .font(.footnote.weight(selected ? .semibold : .regular))
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.muted)
+                .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.inkMuted)
                 .lineLimit(1)
                 .padding(.horizontal, 10)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: 44, minHeight: 32)
                 .background {
-                    if selected {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(SkiffTheme.hover).frame(height: 34)
-                    }
+                    let tint = selected ? SkiffTheme.selectionBg : SkiffTheme.card
+                    Capsule().fill(tint.opacity(reduceTransparency ? 1 : 0.86))
+                        .background(.thinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(SkiffTheme.hairlineBorder.opacity(0.5)))
                 }
+                .padding(.bottom, 4)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
