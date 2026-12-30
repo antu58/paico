@@ -1214,7 +1214,7 @@ export function createPreviewApi(
       const blob=await blobs.get(id);
       if(signal?.aborted)throw new DOMException("Aborted","AbortError");
       if(!blob)throw Error("无法读取附件");
-      return range?blob.slice(range.start,range.end+1,blob.type):blob;
+      return range && range!=="inline"?blob.slice(range.start,range.end+1,blob.type):blob;
     },
     async updateRegion(patch) {
       const s = load();

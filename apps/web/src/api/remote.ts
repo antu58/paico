@@ -1,4 +1,4 @@
-import {mediaCache} from "./mediaCache";
+import {inlineImageLimit,mediaCache} from "./mediaCache";
 import { RemoteRequestError } from "./clientErrors";
 import { workspacePath } from "#workspace";
 import { canvasSpec } from "./canvasHost";
@@ -17,7 +17,7 @@ import { searchParams, type SearchResult } from "./search";
 import { publicWorkspace } from "./publicWorkspace";
 import { normalizeSkillMetadata } from "./skillSearch";
 import { quotaErrorMessage, quotaExceededCode } from "./storage";
-import { attachmentErrorMessage } from "./attachments";
+import { attachmentErrorMessage, imageMimeTypes } from "./attachments";
 import {
   clearUserAvatarCache,
   isPngBytes,
@@ -1370,7 +1370,8 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     async deleteAttachment(id) {
       await request(path("/attachments/" + encodeURIComponent(id)), "DELETE");
     },
-    async attachmentContent(id,signal,range) {
+    async attachmentContent(id,signal,request) {
+      const range=request==="inline"?undefined:request;
       const identity=authIdentity(),generation=authGeneration();
       const response=await authorizedFetch(base.replace(/\/$/,"")+path("/attachments/"+encodeURIComponent(id)+"/content"),{
         signal,redirect:"error",cache:"no-store",referrerPolicy:"no-referrer",
@@ -1387,6 +1388,17 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
         if(response.status===401 || response.status===403)throw Error("ACCESS_REVOKED");
         if(response.status===404 || response.status===410)throw Error("NOT_FOUND");
         throw Error(copy("无法读取附件","Could not read the attachment."));
+      }
+      // Markdown can refer to a picture whose message is outside this page.
+      // Consult its authenticated headers before accepting any inline body.
+      if(request==="inline"){
+        const size=Number(response.headers.get("Content-Length"));
+        const image=imageMimeTypes.has(response.headers.get("Content-Type")?.split(";")[0]??"");
+        if(!image || !Number.isSafeInteger(size) || size<=0 || size>inlineImageLimit){
+          await response.body?.cancel();
+          if(image && size>inlineImageLimit)throw Object.assign(Error("TOO_LARGE"),{size});
+          throw Error("UNSUPPORTED");
+        }
       }
       const blob=await response.blob();
       signal?.throwIfAborted();

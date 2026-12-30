@@ -10,7 +10,7 @@ type ToastEntry = ToastOptions & { id: number; message: string; tone: ToastTone 
 const icons = { info: Info, success: CircleCheck, error: CircleAlert };
 const fadeDuration = 120;
 const sameSource = (a: ToastEntry, b: ToastEntry) =>
-  a.scope === b.scope && (a.scope === "clipboard" || a.message === b.message && a.detail === b.detail && a.tone === b.tone);
+  a.scope === b.scope && (a.scope === "clipboard" || a.scope === "storage" || a.message === b.message && a.detail === b.detail && a.tone === b.tone);
 const ToastContext = createContext({
   show: (_message: string, _options?: ToastOptions) => {},
   clear: (_scope?: string) => {},

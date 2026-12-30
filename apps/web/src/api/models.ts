@@ -543,7 +543,7 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   updateChatSession(session: Session, title: string, signal: AbortSignal): Promise<Session>;
   uploadAttachment(file: File, context?: AttachmentContext): Promise<Attachment>;
   deleteAttachment(id: string): Promise<void>;
-  attachmentContent(id: string, signal?: AbortSignal, range?:{start:number;end:number;size:number}): Promise<Blob>;
+  attachmentContent(id: string, signal?: AbortSignal, request?:"inline"|{start:number;end:number;size:number}): Promise<Blob>;
   paiPreview?(session:string, ref:Required<DecisionRef>, revision:number):Promise<string>;
   canvas?(owner:string,session:string): import("./canvasHost").CanvasClient | undefined;
   resourceClient?(userId: string): import("./resourceRequests").ResourceClient;

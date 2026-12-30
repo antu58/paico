@@ -45,7 +45,8 @@ function Photo({attachment,file,api,compact,scope}:PhotoProps & {scope?:MessageS
   const target=useRef<HTMLButtonElement>(null);
   const id=attachment?.id,name=attachment?.filename||file?.name||"图片";
   const zh=document.documentElement.lang!=="en";
-  const size=attachment?.size_bytes??scope?.attachments?.find(a=>a.id===id)?.size_bytes??0;
+  const [detected,setDetected]=useState<number>();
+  const size=detected??attachment?.size_bytes??scope?.attachments?.find(a=>a.id===id)?.size_bytes??0;
   const large=!file && size>inlineImageLimit,visible=!large||open;
   useEffect(()=>{
     if(!visible)return;
@@ -57,7 +58,7 @@ function Photo({attachment,file,api,compact,scope}:PhotoProps & {scope?:MessageS
         const read=async()=>{
           if(size>maxMessageImageBytes)throw Error("TOO_LARGE");
           if(!large){
-            const image=await api.attachmentContent(id!,signal);
+            const image=await api.attachmentContent(id!,signal,"inline");
             signal.throwIfAborted();
             if(!imageMimeTypes.has(image.type))throw Error("UNSUPPORTED");
             return image;
@@ -77,7 +78,13 @@ function Photo({attachment,file,api,compact,scope}:PhotoProps & {scope?:MessageS
         if(!blob){fail("manual");return;}
         if(!imageMimeTypes.has(blob.type))throw Error("UNSUPPORTED");
         setURL(URL.createObjectURL(blob));
-      } catch(e){if(!signal.aborted){fail((e as Error).message||"INTERRUPTED");setOpen(false);}}
+      } catch(e){
+        if(signal.aborted)return;
+        const error=e as Error & {size?:number};
+        if(error.message==="TOO_LARGE" && error.size)setDetected(error.size);
+        else fail(error.message||"INTERRUPTED");
+        setOpen(false);
+      }
     }
     let observer:IntersectionObserver|undefined;
     if(!large && id && scope && !attempt && typeof IntersectionObserver!=="undefined"){

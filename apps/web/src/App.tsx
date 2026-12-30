@@ -2109,8 +2109,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       setState(prev=>prev?.account?.user_id===owner ? {...prev,sessions:prev.sessions.map(row=>
         row.session_id===s.session_id && row.bot_id===s.bot_id && (row.revision??0)<=through ? clearedHistory(row,through) : row)} : prev);
       setMessageJump(jump=>jump?.sessionId===s.session_id?undefined:jump);
-      noticeSuccess(pending?(lang==="zh"?"已清空聊天记录，离线设备上线后补清":"Chat cleared. Offline devices will clear on reconnect.")
-        :(lang==="zh"?"已清空聊天记录，话题已保留":"Chat history cleared. Topic kept."));
+      showToast(pending?(lang==="zh"?"已清空聊天记录，离线设备上线后补清":"Chat cleared. Offline devices will clear on reconnect.")
+        :(lang==="zh"?"已清空聊天记录，话题已保留":"Chat history cleared. Topic kept."),{tone:"success",scope:"storage"});
     }} saved={(original,updated)=>{
       if(currentEpoch!==authEpoch.current)return;
       topics.rows.set(updated.session_id,{...original,title:updated.title,updated_at:updated.updated_at});

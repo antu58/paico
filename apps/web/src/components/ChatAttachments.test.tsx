@@ -68,7 +68,7 @@ it.each(["assistant","user"] as const)("previews authorized chat Markdown images
   const {read,render}=markdownChat();
   const content="![说明](/api/v1/attachments/photo-1/content)";
   await render(content,role);
-  expect(read).toHaveBeenCalledWith("photo-1",expect.any(AbortSignal));
+  expect(read).toHaveBeenCalledWith("photo-1",expect.any(AbortSignal),"inline");
   const image=host.querySelector<HTMLImageElement>('.markdown img[alt="说明"]')!;
   const url=image.src;
   expect(url).toMatch(/^blob:/);
@@ -118,7 +118,7 @@ it("keeps chat Markdown authorization scoped to attachment bitmaps and drops sta
 it("releases an undecodable chat Markdown image before retry and keeps its preview inside the app",async()=>{
   const {read,render}=markdownChat();
   await render(`[![山景](${location.origin}/api/v1/attachments/ridge/content)](https://example.org)`);
-  expect(read).toHaveBeenCalledWith("ridge",expect.any(AbortSignal));
+  expect(read).toHaveBeenCalledWith("ridge",expect.any(AbortSignal),"inline");
   const image=host.querySelector<HTMLImageElement>(".markdown img")!;
   const url=image.src;
   act(()=>image.dispatchEvent(new Event("error")));
@@ -358,6 +358,15 @@ it("only reads a large image while its viewer is open and releases it on back",a
   act(()=>dialog.dispatchEvent(new Event("cancel",{cancelable:true})));
   expect(revokeUrl).toHaveBeenCalledWith(url);
   expect(host.querySelector("img")).toBeNull();
+  expect(mediaCache.bytes()).toBe(0);
+});
+
+it("defers Markdown images without size metadata when the source reports a large object",async()=>{
+  const {read,render}=markdownChat();
+  read.mockRejectedValueOnce(Object.assign(Error("TOO_LARGE"),{size:3*1024**2}));
+  await render("![湖面](/api/v1/attachments/lake/content)");
+  expect(host.textContent).toContain("点击查看大图");
+  expect(read).toHaveBeenCalledOnce();
   expect(mediaCache.bytes()).toBe(0);
 });
 

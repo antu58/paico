@@ -16,7 +16,7 @@ assert(out.startsWith(resolve(__dirname, "../../.runs") + sep));
 assert.equal(process.argv.length, 2);
 
 async function check(platform,width,theme,chrome) {
-  const app=platform==="electron", mobile=width<768, lang="zh", height=mobile?844:886;
+  const app=platform==="electron", mobile=width<768, height=mobile?844:886;
   const name=[platform,width,theme].join("-");
   const bot=workspace.bots[0].id, user="a".repeat(32), now=new Date().toISOString();
   const row=(id,title,status="active")=>({id,user_id:user,bot_id:bot,title,is_main:!status,topic_status:status,
@@ -54,7 +54,7 @@ async function check(platform,width,theme,chrome) {
     if(path==="/api/v1/attachments/before/content"||path==="/api/v1/attachments/after/content"){
       path.includes("/before/")?before++:after++;
       if(offline)return send({code:"NODE_OFFLINE"},409);
-      return res.writeHead(200,{"Content-Type":"image/png","Cache-Control":"no-store"}).end(pixel);
+      return res.writeHead(200,{"Content-Type":"image/png","Content-Length":pixel.length,"Cache-Control":"no-store"}).end(pixel);
     }
     if (path === "/notifications/stream") {
       clients.add(res);
@@ -147,10 +147,10 @@ async function check(platform,width,theme,chrome) {
     page.setDefaultTimeout(5500);
     page.on("pageerror", error => unexpected.push(error.name));
     await page.emulateMedia({reducedMotion:"reduce",colorScheme:theme});
-    await page.addInitScript(({theme,lang})=>{
+    await page.addInitScript(theme=>{
       localStorage.setItem("skiff.theme",theme);
-      localStorage.setItem("skiff.language",lang);
-    },{theme,lang});
+      if(!localStorage.getItem("skiff.language"))localStorage.setItem("skiff.language","zh");
+    },theme);
     await page.evaluate(async ({app}) => {
       const login = {token:"synthetic", refreshToken:"fixture", loginId:"fixture", email:"tester@example.test", expiresAt:Date.now()+900000};
       if (app) {
@@ -166,7 +166,7 @@ async function check(platform,width,theme,chrome) {
       await page.evaluate(()=>document.fonts.ready);
       assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1 &&
-        [...document.querySelectorAll(".cleared-file, dialog[open], .agent-menu")].every(el=>{
+        [...document.querySelectorAll(".cleared-file, dialog[open], .agent-menu, .storage-row, .storage-danger, .storage-hero, .storage-entry")].every(el=>{
           const r=el.getBoundingClientRect();return r.width===0 ||
             r.left>=-1 && r.right<=innerWidth+1 && r.height>=44 && el.scrollWidth<=el.clientWidth+1 &&
             (!el.matches("dialog,.agent-menu") || r.top>=0 && r.bottom<=innerHeight+1);
@@ -201,6 +201,16 @@ async function check(platform,width,theme,chrome) {
     assert.equal(before,1);
     const stores=()=>page.evaluate(async()=>(await indexedDB.databases()).filter(db=>db.name?.startsWith("paico.media.")).length);
     assert.equal(await stores(),app?1:0);
+    const peer=width===1360 && await browser.newPage();
+    const initial=peer?2:1;
+    if(peer){
+      peer.setDefaultTimeout(5500);
+      await peer.goto(page.url());
+      await peer.locator(".sidebar-pai-main").first().click();
+      await peer.locator(".chat-scroll .attachment-image img").first().waitFor();
+      assert.equal(before,initial);
+      await page.bringToFront();
+    }
     if(app){
       await page.reload();
       await loc(".host-onboarding").waitFor({state:"hidden"});
@@ -231,6 +241,7 @@ async function check(platform,width,theme,chrome) {
       await button(confirm,"清理 32 KB").click();
       await storage.getByText("暂无缓存",{exact:true}).waitFor();
       assert.equal(removed,true);
+      assert.equal(await loc(".toast").filter({hasText:"已释放"}).count(),1);
       assert.equal(calls,0);
       await button(page,"对话").first().click();
       await checkCards(4);
@@ -246,38 +257,58 @@ async function check(platform,width,theme,chrome) {
       await shot("storage");
       await button(storage,"清理临时缓存").click();
       await storage.getByText("暂无缓存",{exact:true}).waitFor();
+      if(peer){
+        await peer.locator(".chat-scroll .reload-picture").waitFor();
+        await peer.close();
+      }
       await button(loc(".account-center-modal"),"关闭").click();
-      main.revision=8;main.messages.push(picture("after",8));
-      await page.reload();
-      if(mobile)await mainRow.locator(".sidebar-pai-main").click();
-      await loc(".chat-scroll .reload-picture").first().waitFor();
-      await loc(".chat-scroll .attachment-image img").first().waitFor();
-      assert.equal(before,1);assert.equal(after,1);
-      await shot("placeholder");
-      offline=true;
-      await loc(".chat-scroll .reload-picture").first().click();
-      await loc(".chat-scroll .reload-picture").filter({hasText:"来源电脑离线，稍后再试"}).waitFor();
-      assert.equal(before,2);
-      await shot("offline");
-      offline=false;
-      await page.evaluate(()=>window.dispatchEvent(new Event("online")));
-      await loc(".chat-scroll .reload-picture").filter({hasText:"重试"}).waitFor();
-      assert.equal(before,2);
-      await loc(".chat-scroll .reload-picture").first().click();
-      await loc(".chat-scroll .attachment-image img").nth(1).waitFor();
-      assert.equal(before,3);
-      await loc(".chat-scroll .attachment-image img").nth(1).click();
-      const preview=loc(".attachment-preview-modal");
-      await button(preview,"更多").click();
-      await button(page,"下载").waitFor();
-      await shot("download");
+    }
+    main.revision=8;main.messages.push(picture("after",8));
+    await page.reload();
+    if(mobile||app)await mainRow.locator(".sidebar-pai-main").click();
+    await loc(".chat-scroll .reload-picture").first().waitFor();
+    await loc(".chat-scroll .attachment-image img").first().waitFor();
+    assert.equal(before,initial);assert.equal(after,1);
+    await shot("placeholder");
+    offline=true;
+    await loc(".chat-scroll .reload-picture").first().click();
+    await loc(".chat-scroll .reload-picture").filter({hasText:"来源电脑离线，稍后再试"}).waitFor();
+    assert.equal(before,initial+1);
+    await shot("offline");
+    offline=false;
+    await page.evaluate(()=>window.dispatchEvent(new Event("online")));
+    await loc(".chat-scroll .reload-picture").filter({hasText:"重试"}).waitFor();
+    assert.equal(before,initial+1);
+    await loc(".chat-scroll .reload-picture").first().click();
+    await loc(".chat-scroll .attachment-image img").nth(1).waitFor();
+    assert.equal(before,initial+2);
+    await loc(".chat-scroll .attachment-image img").nth(1).click();
+    const preview=loc(".attachment-preview-modal");
+    await button(preview,"更多").click();
+    await button(page,"下载").waitFor();
+    await shot("download");
+    if(app){
+      const path=join(profile.userData,"saved.png");
+      const task=await browser.evaluateHandle(({BrowserWindow},path)=>({
+        done:new Promise(resolve=>{
+          setTimeout(()=>resolve("timeout"),5500).unref();
+          BrowserWindow.getAllWindows()[0].webContents.session.once("will-download",(_,item)=>{
+            item.setSavePath(path);
+            item.once("done",(_,state)=>resolve(state));
+          });
+        })
+      }),path);
+      await button(page,"下载").click();
+      assert.equal(await task.evaluate(task=>task.done),"completed");
+      assert.deepEqual(readFileSync(path),pixel);
+    }else{
       const [file]=await Promise.all([page.waitForEvent("download"),button(page,"下载").click()]);
       assert.equal(await file.failure(),null);
-      assert.equal(readFileSync(await file.path()).length,pixel.length);
+      assert.deepEqual(readFileSync(await file.path()),pixel);
       await file.delete();
-      await page.keyboard.press("Escape");
-      if(await preview.isVisible())await button(preview,"返回对话").click();
     }
+    await page.keyboard.press("Escape");
+    if(await preview.isVisible())await button(preview,"返回对话").click();
     const details=loc(mobile?".phone-pai":".bot-panel:visible");
     const openDetails=async()=>{
       if(!await details.isVisible())await button(page,mobile?"展开 派派详情":"展开派派详情").click();
@@ -322,6 +353,15 @@ async function check(platform,width,theme,chrome) {
     assert.match(await dialog.innerText(),/离线设备/);
     await shot("delete");
     await button(dialog,"取消").click();
+    await page.evaluate(()=>localStorage.setItem("skiff.language","en"));
+    await page.reload();
+    await mainRow.locator(".sidebar-pai-main").click();
+    if(!await details.isVisible())await page.getByRole("button",{name:/Expand Pai Details/i}).first().click();
+    await button(details,"More Pai actions").click();
+    await button(menu,"Manage chats and files").click();
+    await view.locator(".storage-topic").first().click();
+    await view.getByText("No chat history").waitFor();
+    await shot("english");
     assert.deepEqual(unexpected,[]);
     console.log("PASS", name);
   } catch (error) {

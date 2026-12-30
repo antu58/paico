@@ -606,6 +606,16 @@ describe("chat attachment wire contract",()=>{
     }
     fetcher.mockResolvedValueOnce(new Response(bytes.slice(2,7),{status:206}));
     await expect(api.attachmentContent(image.id)).rejects.toThrow();
+    const large=new Response(bytes,{headers:{"Content-Length":"3145728","Content-Type":"image/png"}});
+    const wrong=new Response(bytes,{headers:{"Content-Length":"9","Content-Type":"application/pdf"}});
+    for(const response of [large,wrong]){
+      const cancel=vi.spyOn(response.body!,"cancel");
+      fetcher.mockResolvedValueOnce(response);
+      const result=api.attachmentContent(image.id,undefined,"inline");
+      if(response===large)await expect(result).rejects.toMatchObject({message:"TOO_LARGE",size:3145728});
+      else await expect(result).rejects.toThrow();
+      expect(cancel).toHaveBeenCalledOnce();
+    }
     fetcher.mockResolvedValueOnce(Response.json({code:"NODE_OFFLINE"},{status:409}));
     await expect(api.attachmentContent(image.id)).rejects.toThrow("NODE_OFFLINE");
     await expect(api.uploadAttachment(new File(["large"],"photo.png"),{bot_id:"bot",session_id:"session",target_node_id:"host"})).rejects.toThrow("存储空间不足");

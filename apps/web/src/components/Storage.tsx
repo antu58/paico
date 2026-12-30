@@ -166,7 +166,7 @@ function StoragePage({context,close,origin,botId}:Screen & {context:StorageActio
     setBusy(true);
     try{
       const freed=await mediaCache.clear(state.sessions);
-      show(t("已释放 ","Freed ")+format(freed),{tone:"success"});
+      show(t("已释放 ","Freed ")+format(freed),{tone:"success",scope:"storage"});
     } finally {setBusy(false);}
   }
   async function execute(version:string){
@@ -178,7 +178,7 @@ function StoragePage({context,close,origin,botId}:Screen & {context:StorageActio
       const result=await desktop?.sessionFiles?.(state.account!.user_id,session.session_id,version);
       if(!result || result.error){refresh();throw Error(result?.error);}
       filesCleared?.(session);
-      show(t("已释放 "+format(amount!)+"，聊天文字已保留","Freed "+format(amount!)+". Messages kept."),{tone:"success"});
+      show(t("已释放 "+format(amount!)+"，聊天文字已保留","Freed "+format(amount!)+". Messages kept."),{tone:"success",scope:"storage"});
     }
     ask(undefined);
     refresh();
