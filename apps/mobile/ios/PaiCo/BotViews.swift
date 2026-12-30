@@ -1004,7 +1004,11 @@ struct BotChat: View {
                             } else {
                                 MarkdownText(content: text, reply: message.role == "assistant")
                                     .environment(\.chatResults, message.resource_links.map { _ in
-                                        ChatResults(links: message.results, session: session.id, owner: state.draftGeneration, reply: message.id) {
+                                        ChatResults(links: message.results, images: message.resultImages, session: session.id,
+                                                    owner: state.draftGeneration, reply: message.id, reveal: { id in
+                                            bottomScroll.pause(session.id)
+                                            DispatchQueue.main.async { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                                        }) {
                                             bottomScroll.pause(session.id)
                                             resource = $0
                                         }
@@ -3348,8 +3352,9 @@ enum MarkdownBlock: Equatable {
         case (_, .heading(2, _)): return 18
         case (.heading, _): return 7
         case (.listItem, .listItem): return 4
+        case (_, .heading(3, _)): return 18
         case (.table, _): return 12
-        default: return 8
+        default: return 13
         }
     }
 }
@@ -3405,7 +3410,7 @@ enum NativeMarkdown {
     static func inline(_ source: String, results: [String: MessageResult] = [:]) -> AttributedString {
         var value = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(source)
         for run in value.runs {
-            if let link = run.link, !safeLink(link), results[link.absoluteString] == nil { value[run.range].link = nil }
+            if let link = run.link, !safeLink(link), resultPath(link, links: results) == nil { value[run.range].link = nil }
         }
         return value
     }
@@ -3606,6 +3611,7 @@ private struct StreamText: View {
 
 private struct ReplyStyle: Equatable {
     let scale: CGFloat
+    var wide = false
     func font(_ size: CGFloat, _ weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
         .system(size: size * scale, weight: weight, design: design)
     }
@@ -3613,15 +3619,40 @@ private struct ReplyStyle: Equatable {
 
 struct ChatResults {
     let links: [String: MessageResult]
+    let images: [MessageResult]
     let session: String
     let owner: UUID
     let reply: String
+    let reveal: (String) -> Void
     let present: (ResourceRoute) -> Void
+    var players: [String: MediaPlayhead] = [:]
 
-    func route(_ url: URL) -> ResourceRoute? {
-        guard let result = links[url.absoluteString] else { return nil }
-        return ResourceRoute(sessionID: session, card: result.card, item: result.item, owner: owner,
-                             kind: result.item.previewKind(), replyID: reply)
+    func route(_ result: MessageResult) -> ResourceRoute {
+        ResourceRoute(sessionID: session, card: result.card, item: result.item, owner: owner,
+                      kind: result.item.previewKind(), replyID: reply, gallery: images,
+                      player: players[result.card.path + result.item.suffix])
+    }
+
+    @discardableResult
+    func open(_ url: URL) -> Bool {
+        guard let path = NativeMarkdown.resultPath(url, links: links), let result = links[path] else { return false }
+        if let player = players[path] {
+            player.pause()
+            switch url.fragment {
+            case "cover", "gallery": present(route(player.frame))
+            case "table":
+                player.table = true
+                reveal(reply + path + "#table")
+            case "time": reveal(reply + path)
+            case let part? where part.hasPrefix("at="):
+                if let n = Int(part.dropFirst(3)), player.range.contains(n) {
+                    player.seek(n)
+                    reveal(reply + path)
+                }
+            default: present(route(result))
+            }
+        } else { present(route(result)) }
+        return true
     }
 }
 
@@ -3633,6 +3664,8 @@ private struct InlinePicture: View {
     let title: String
     let size: Int64
     var compact = false
+    var ratio: CGFloat? = nil
+    var radius: CGFloat = 10
     var openLarge: (() -> Void)?
     let read: () async throws -> Data
     let opened: (CGImage, @escaping () async throws -> Data) -> Void
@@ -3656,6 +3689,13 @@ private struct InlinePicture: View {
             if let image {
                 if compact {
                     Image(decorative: image, scale: 1).resizable().scaledToFill().frame(width: 96, height: 96).clipped()
+                } else if ref.source != nil {
+                    LinearStyle.card.aspectRatio(ratio ?? CGFloat(image.width) / CGFloat(image.height), contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: 620)
+                        .overlay {
+                            Image(decorative: image, scale: 1).resizable()
+                                .aspectRatio(contentMode: ratio == nil ? .fit : .fill)
+                        }
                 } else {
                     Image(decorative: image, scale: 1).resizable().scaledToFit()
                         .frame(maxWidth: 480, maxHeight: 360, alignment: .leading)
@@ -3669,12 +3709,14 @@ private struct InlinePicture: View {
                     }
                 }
                 .multilineTextAlignment(.center).foregroundStyle(SkiffTheme.muted)
-                .frame(maxWidth: compact ? 96 : 260).frame(height: compact ? 96 : 113)
+                .frame(maxWidth: compact ? 96 : ratio == nil ? 260 : .infinity, maxHeight: .infinity)
+                .aspectRatio(ratio ?? (compact ? 1 : 260 / 113), contentMode: .fit)
+                .frame(maxWidth: compact ? 96 : ratio == nil ? 260 : .infinity)
                 .background(SkiffTheme.hover)
             }
         }
         .frame(width: compact ? 96 : nil)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: radius))
         .buttonStyle(.plain).contentShape(Rectangle())
         .accessibilityLabel(Text(verbatim: (image == nil && !reason.isEmpty ? prompt + " " : "") + title))
         .accessibilityIdentifier(reason == "manual" ? "storage-picture-placeholder" :
@@ -3705,6 +3747,27 @@ private struct InlinePicture: View {
     }
 }
 
+struct ResultImage: View {
+    @EnvironmentObject private var state: AppState
+    let route: ResourceRoute
+    var ratio: CGFloat? = nil
+    var radius: CGFloat = 12
+    let open: () -> Void
+
+    var body: some View {
+        let ref = MediaRef(route.sessionID, route.card, route.item)
+        InlinePicture(ref: ref, title: route.item.name, size: route.item.size_bytes, ratio: ratio, radius: radius,
+                      openLarge: open, read: {
+            let source = state.deviceWorkspace.nodes.first { $0.id == route.item.node_id }
+            guard source?.online != false, state.networkAvailable != false else { throw SkiffError.http(409, "NODE_OFFLINE") }
+            return try await state.auth.filePreview(route.card, item: route.item, kind: .image) {
+                state.isCurrent(route.card, route.sessionID, route.owner) && state.activeConversation == route.sessionID
+            }.0
+        }, opened: { _, _ in open() })
+        .id("\(state.media.generation)-\(ref.key)")
+    }
+}
+
 private struct ChatMarkdownImage: View {
     @Environment(\.chatResults) private var results
     @Environment(\.chatPhoto) private var photo
@@ -3712,18 +3775,25 @@ private struct ChatMarkdownImage: View {
     @EnvironmentObject private var state: AppState
     let url: URL
     let alt: String
+    var paired = false
+    @ScaledMetric(relativeTo: .caption) private var caption: CGFloat = 11
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
-        if let results, let route = results.route(url), route.kind == .image {
-            InlinePicture(ref: MediaRef(route.sessionID, route.card, route.item), title: route.item.name, size: route.item.size_bytes,
-                          openLarge: { results.present(route) }, read: {
-                let source = state.deviceWorkspace.nodes.first { $0.id == route.item.node_id }
-                guard source?.online != false, state.networkAvailable != false else { throw SkiffError.http(409, "NODE_OFFLINE") }
-                return try await state.auth.filePreview(route.card, item: route.item, kind: .image) {
-                    state.isCurrent(route.card, route.sessionID, route.owner) && state.activeConversation == route.sessionID
-                }.0
-            }, opened: { _, _ in results.present(route) })
-            .id("\(state.media.generation)-\(url.absoluteString)")
+        if let results, let path = NativeMarkdown.resultPath(url, links: results.links), let result = results.links[path] {
+            if let player = results.players[path], let part = url.fragment, ["cover", "poster", "chart"].contains(part) {
+                TimelinePart(player: player, results: results, url: url, path: path, part: part, alt: alt)
+            } else if result.item.previewKind() == .image {
+                VStack(alignment: .leading, spacing: 6) {
+                    ResultImage(route: results.route(result), radius: paired ? 10 : 12) { results.open(url) }.id(url)
+                    if !alt.isEmpty && alt != "\u{FFFC}" && alt != result.item.name {
+                        Text(verbatim: alt).font(.system(size: caption + (sizeClass == .regular ? 1 : 0)))
+                            .foregroundStyle(LinearStyle.muted)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Button { results.open(url) } label: { Label(result.item.name, systemImage: "arrow.up.right") }
+            }
         } else if let photo, let path = NativeMarkdown.imagePath(url.absoluteString, origin: state.gateway.origin),
                   let session = state.conversations.first(where: { $0.id == state.activeConversation }) {
             let file = path.hasSuffix("/content") ? session.visibleHistory.messages.lazy.flatMap { $0.attachments ?? [] }.first {
@@ -3746,6 +3816,7 @@ private struct ChatMarkdownImage: View {
 }
 
 private struct MarkdownInline: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.chatResults) private var results
     let source: String
     let reply: ReplyStyle?
@@ -3770,6 +3841,21 @@ private struct MarkdownInline: View {
                 value[run.range].inlinePresentationIntent?.remove(.stronglyEmphasized)
             }
         }
+        if reply != nil {
+            for (link, range) in value.runs[\.link].reversed() {
+                guard let link else { continue }
+                var label = AttributedString(value[range])
+                if let results, let path = NativeMarkdown.resultPath(link, links: results.links),
+                   let player = results.players[path], link.fragment == "time" {
+                    label = AttributedString(player.time)
+                }
+                if link.fragment?.hasPrefix("at=") != true && link.fragment != "time" { label += AttributedString(" ↗") }
+                label.foregroundColor = LinearStyle.accentText
+                label.underlineStyle = .single
+                label.link = link
+                value.replaceSubrange(range, with: label)
+            }
+        }
         if reply != nil, source.contains("`") {
             return value.runs.reduce(Text("")) { line, run in
                 let part = Text(AttributedString(value[run.range]))
@@ -3784,13 +3870,18 @@ private struct MarkdownInline: View {
         let value = NativeMarkdown.inline(source, results: results?.links ?? [:])
         let tint = reply != nil && source.contains("`")
         if value.runs.contains(where: { $0.imageURL != nil }) {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(value.runs[\.imageURL].enumerated()), id: \.offset) { _, part in
-                    let span = AttributedString(value[part.1])
-                    if let url = part.0 {
-                        ChatMarkdownImage(url: url, alt: String(span.characters))
-                    } else {
-                        StreamingText(text: text(span), streaming: tail && part.1.upperBound == value.endIndex, tintCode: tint)
+            let parts = NativeMarkdown.mediaParts(value, links: results?.links ?? [:])
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(parts.indices, id: \.self) { i in
+                    switch parts[i] {
+                    case .text(let span):
+                        StreamingText(text: text(span), streaming: tail && i == parts.count - 1, tintCode: tint)
+                    case .images(let images):
+                        HStack(alignment: .top, spacing: sizeClass == .regular ? 12 : 8) {
+                            ForEach(images.indices, id: \.self) { j in
+                                ChatMarkdownImage(url: images[j].url, alt: images[j].alt, paired: images.count == 2)
+                            }
+                        }
                     }
                 }
             }
@@ -3802,6 +3893,7 @@ private struct MarkdownInline: View {
 
 private struct MarkdownBlockView: View, Equatable {
     let block: MarkdownBlock
+    let symbol: String?
     let reading: Bool
     let reply: ReplyStyle?
     let tail: Bool
@@ -3823,13 +3915,21 @@ private struct MarkdownBlockView: View, Equatable {
                 inline(text)
             }
         case .heading(let level, let text):
-            let size: CGFloat = level == 1 ? 16 : level == 2 ? 14 : 13.5
+            let size: CGFloat = level == 1 ? 17 : reply?.wide == true ? 16 : 15
             let title = inline(text)
-                .font(reply?.font(size, level < 3 ? .bold : .semibold)
+                .font(reply?.font(size, .semibold)
                       ?? .system(size: level == 1 ? 20 : level == 2 ? 17 : 15, weight: .semibold))
                 .padding(.top, reading ? 4 : 0)
                 .accessibilityAddTraits(.isHeader)
-            if reply != nil { title.foregroundStyle(SkiffTheme.ink) } else { title }
+            if let reply {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if let symbol {
+                        Image(systemName: symbol).font(reply.font(16)).frame(width: 18)
+                            .foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
+                    }
+                    title.foregroundStyle(SkiffTheme.ink)
+                }
+            } else { title }
         case .listItem(let marker, let text, let indent):
             let item = HStack(alignment: reply == nil ? .top : .firstTextBaseline, spacing: reply == nil ? 8 : 5) {
                 Text(marker).foregroundStyle(reply == nil ? SkiffTheme.muted : SkiffTheme.replyMarker)
@@ -4095,14 +4195,38 @@ struct MarkdownText: View {
     var parser: StreamingBlocks? = nil
     var parsed: [MarkdownBlock]? = nil
     @State private var paused = false
-    @ScaledMetric(relativeTo: .body) private var replySize: CGFloat = 13.5
+    @ScaledMetric(relativeTo: .body) private var replySize: CGFloat = 14
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var players = [String: MediaPlayhead]()
+
+    private var prepared: ChatResults? {
+        var copy = results
+        copy?.players = players
+        return copy
+    }
+
+    private func symbol(_ blocks: [MarkdownBlock], _ index: Int) -> String? {
+        guard reply, case .heading(let level, _) = blocks[index], level > 1 else { return nil }
+        for block in blocks.dropFirst(index + 1) {
+            switch block {
+            case .heading: return nil
+            case .table: return "tablecells"
+            case .paragraph(let text):
+                if text.contains("#chart)") { return "chart.xyaxis.line" }
+                if text.contains("#poster)") { return "globe" }
+                if text.contains("![") { return "photo.on.rectangle.angled" }
+            default: continue
+            }
+        }
+        return nil
+    }
 
     private func document(_ style: ReplyStyle?) -> some View {
         VStack(alignment: .leading, spacing: reply ? 0 : reading ? 12 : 8) {
             let blocks = parsed ?? (streaming ? parser?.blocks(content) : nil) ?? NativeMarkdown.blocks(content)
             ForEach(Array(blocks.enumerated()), id: \.offset) { offset, block in
                 let tail = streaming && !paused && offset == blocks.count - 1
-                let view = MarkdownBlockView(block: block, reading: reading, reply: style, tail: tail).equatable()
+                let view = MarkdownBlockView(block: block, symbol: symbol(blocks, offset), reading: reading, reply: style, tail: tail).equatable()
                 let gap = reply ? block.replyGap(after: offset == 0 ? nil : blocks[offset - 1]) : 0
                 if gap > 0 {
                     VStack(alignment: .leading, spacing: 12) {
@@ -4120,8 +4244,9 @@ struct MarkdownText: View {
     var body: some View {
         Group {
             if reply {
-                let style = ReplyStyle(scale: replySize * p.messageScale / 13.5)
-                document(style).font(.system(size: replySize * p.messageScale)).lineSpacing(5 * style.scale).foregroundStyle(SkiffTheme.replyInk)
+                let style = ReplyStyle(scale: replySize * p.messageScale / 14, wide: sizeClass == .regular)
+                document(style).font(style.font(sizeClass == .regular ? 15 : 14)).lineSpacing(7 * style.scale)
+                    .foregroundStyle(SkiffTheme.replyInk).tint(LinearStyle.accentText)
             } else {
                 document(nil).font(.system(size: bodySize * p.messageScale)).lineSpacing(reading ? 4 : 3)
             }
@@ -4132,11 +4257,15 @@ struct MarkdownText: View {
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             paused = true
         }
+        .environment(\.chatResults, prepared)
+        .onChange(of: results?.links, initial: true) { _, links in
+            players.values.forEach { $0.pause() }
+            let images = results?.images ?? []
+            players = links?.compactMapValues { MediaPlayhead($0, images: images) } ?? [:]
+        }
+        .onDisappear { players.values.forEach { $0.pause() } }
         .environment(\.openURL, OpenURLAction { url in
-            if let results, let route = results.route(url) {
-                results.present(route)
-                return .handled
-            }
+            if prepared?.open(url) == true { return .handled }
             return NativeMarkdown.safeLink(url) ? .systemAction : .discarded
         })
     }

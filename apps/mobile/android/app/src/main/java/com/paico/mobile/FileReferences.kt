@@ -9,6 +9,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -18,11 +21,12 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 
 @Composable
-internal fun ResultPage(model: AppModel, session: String, result: ChatResult, close: () -> Unit) {
+internal fun ResultPage(model: AppModel, session: String, result: ChatResult,
+                        gallery: List<ChatResult>, select: (ChatResult) -> Unit, close: () -> Unit) {
     val (card, item) = result
     val client = model.fileClient
     ResourceFullscreen(item.filename, model.t("退出全屏", "Exit full screen"), close, actions = {
-        ResourceDownload(model, session, result)
+        key(result) { ResourceDownload(model, session, result) }
     }) {
         if (client == null || !model.foreground || model.viewedConversation != session) {
             SideEffect { close() }
@@ -39,32 +43,45 @@ internal fun ResultPage(model: AppModel, session: String, result: ChatResult, cl
                     if (page.bitmap != null) ZoomableImage(page.bitmap.asImageBitmap(), item.name, remember { ImageViewport() })
                     else FileDocument(model, FileText(page.text, false), html = item.isHTML)
                 } ?: FileLoading()
-        } else {
+        } else key(result) {
             val node = model.workspace.nodes.find { it.node_id == item.node_id }
             val previous = remember { node }
             val blocked = filePreviewBlock(previous, node, model.toolNetworkAvailable && model.approvalsOnline)
             val ref = remember(session, result) { MediaRef(session, card, item) }
-            FileReader(model, client, card, item, ref, blocked?.takeUnless { it == "NODE_OFFLINE" && model.media.contains(ref) })
+            val at = gallery.indexOf(result)
+            fun move(delta: Int) { gallery.getOrNull(at + delta)?.let(select) }
+            Box(Modifier.fillMaxSize()) {
+                FileReader(model, client, card, item, ref,
+                    blocked?.takeUnless { it == "NODE_OFFLINE" && model.media.contains(ref) }, if (gallery.size > 1) ::move else null)
+                if (gallery.size > 1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
+                    .background(linear.canvas.copy(alpha = .92f), RoundedCornerShape(50)), verticalAlignment = Alignment.CenterVertically) {
+                    LinearIconAction("‹", model.t("上一张", "Previous"), Modifier.testTag("media-prev"), at > 0) { move(-1) }
+                    Text("${at + 1} / ${gallery.size}", fontSize = 13.sp, color = linear.ink)
+                    LinearIconAction("›", model.t("下一张", "Next"), Modifier.testTag("media-next"), at < gallery.lastIndex) { move(1) }
+                }
+            }
         }
     }
 }
 
 @Composable
-internal fun ResultImage(model: AppModel, result: ChatResult, alt: String, open: () -> Unit) {
+internal fun ResultImage(model: AppModel, result: ChatResult, alt: String, ratio: Float? = null, radius: Int = 12,
+                         player: MediaPlayhead? = null, open: () -> Unit) {
     val (card, item) = result
     val session = model.viewedConversation
     val client = model.fileClient
     val title = alt.takeUnless { it == "\uFFFC" } ?: item.filename
-    if (session.isEmpty() || client == null || item.previewKind != "image" ||
-        item.mime_type !in setOf("image/png", "image/jpeg", "image/gif", "image/webp")) {
+    if (session.isEmpty() || client == null || !result.isPhoto) {
         LinearTextButton(open) { Text(title) }
         return
     }
+    val node = model.workspace.nodes.find { it.node_id == item.node_id }
+    val previous = remember(result) { node }
     val ref = remember(session, result) { MediaRef(session, card, item) }
-    InlinePicture(model, ref, title, item.size_bytes, "result-image-${item.id}", open = open) {
-        if (!model.foreground || !model.toolNetworkAvailable || !model.approvalsOnline ||
-            model.workspace.nodes.any { it.node_id == item.node_id && !it.online })
-            throw ApiFailure(503, json("code" to "NODE_OFFLINE"))
+    InlinePicture(model, ref, title, item.size_bytes, "result-image-${item.id}",
+        ratio = ratio, radius = radius, player = player, open = open) {
+        val online = model.foreground && model.toolNetworkAvailable && model.approvalsOnline
+        filePreviewBlock(previous, node, online)?.let { throw ApiFailure(if (it == "NODE_OFFLINE") 409 else 403, json("code" to it)) }
         client.previewBytes(card, item)
     }
 }
@@ -79,7 +96,7 @@ private suspend fun ResourceClient.previewBytes(card: MessageResource, file: Res
 }
 
 @Composable
-private fun FileReader(model: AppModel, client: ResourceClient, original: MessageResource, item: ResourceItem, ref: MediaRef, blocked: String?) {
+private fun FileReader(model: AppModel, client: ResourceClient, original: MessageResource, item: ResourceItem, ref: MediaRef, blocked: String?, move: ((Int) -> Unit)?) {
     var refreshed by remember { mutableStateOf<MessageResource?>(null) }
     val card = refreshed ?: original
     val file = card.items.first { it.id == item.id }
@@ -130,7 +147,7 @@ private fun FileReader(model: AppModel, client: ResourceClient, original: Messag
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { fail(e) }
             }
-            bitmap?.let { ZoomableImage(it, file.filename, remember { ImageViewport() }) } ?: FileLoading()
+            bitmap?.let { ZoomableImage(it, file.filename, remember { ImageViewport() }, move) } ?: FileLoading()
         }
         else -> {
             var content by remember { mutableStateOf<FileText?>(null) }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
@@ -335,43 +336,51 @@ internal val LocalPictureMessage = compositionLocalOf<Message?> { null }
 @Composable
 internal fun InlinePicture(model: AppModel, ref: MediaRef, title: String, size: Long, tag: String,
                            message: Message? = LocalPictureMessage.current, thumbnail: Boolean = false,
+                           ratio: Float? = null, radius: Int = 12, player: MediaPlayhead? = null,
                            open: () -> Unit, read: suspend () -> ByteArray) {
     val media = model.media
+    var loaded by remember(player ?: ref, media.generation, model.filePreviewEpoch) { mutableStateOf<Pair<MediaRef, ImageBitmap>?>(null) }
     key(ref, media.generation) {
         var visible by remember { mutableStateOf(false) }
         var manual by remember { mutableStateOf(media.manual(ref, message, size)) }
         var failed by remember { mutableStateOf(false) }
         var offline by remember { mutableStateOf(false) }
-        var bitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-        val image = bitmap
-        val description = model.t("预览图片 ", "Preview image ") + title
+        val current = loaded?.first == ref
+        val image = if (manual) null else loaded?.second
         val modifier = Modifier.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
+        if (!manual && visible && !current) LaunchedEffect(Unit) {
+            try {
+                val data = media.load(ref, read = read)
+                loaded = ref to withContext(Dispatchers.Default) {
+                    require(isChatImage(data))
+                    requireNotNull(decodeAttachmentBitmap(data, if (thumbnail) 480 else 2048))
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                offline = !model.toolNetworkAvailable || e is java.io.IOException || e is ApiFailure &&
+                    (e.status >= 500 || e.body.str("code") in setOf("NODE_OFFLINE", "SOURCE_OFFLINE"))
+                failed = true
+                manual = true
+            }
+        }
         if (image != null) {
             val display = when {
                 thumbnail -> Modifier.size(96.dp).clip(LinearTokens.md)
                 tag == "chat-markdown-image" -> Modifier.sizeIn(maxWidth = 320.dp, maxHeight = 144.dp)
-                else -> Modifier.widthIn(max = 540.dp).fillMaxWidth()
+                else -> Modifier.fillMaxWidth().heightIn(max = 760.dp).clip(RoundedCornerShape(radius.dp))
             }
-            Image(image, if (thumbnail) description else title,
-                modifier.then(display).aspectRatio(image.width.toFloat() / image.height).testTag(tag)
-                    .clickable(onClick = open), contentScale = if (thumbnail) ContentScale.Crop else ContentScale.Fit)
+            val action = modifier.then(display).aspectRatio(ratio ?: image.width.toFloat() / image.height).clickable(onClick = open)
+            Box {
+                Image(image, if (thumbnail) model.t("预览图片 ", "Preview image ") + title else title,
+                    if (current) action.testTag(tag) else action, contentScale = if (thumbnail || ratio != null) ContentScale.Crop else ContentScale.Fit)
+                if (!current && player?.playing == false) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.BottomCenter))
+            }
         } else {
-            if (!manual && visible) LaunchedEffect(Unit) {
-                try {
-                    val data = media.load(ref, read = read)
-                    bitmap = withContext(Dispatchers.Default) {
-                        require(isChatImage(data))
-                        requireNotNull(decodeAttachmentBitmap(data, if (thumbnail) 480 else 2048))
-                    }
-                } catch (e: CancellationException) { throw e }
-                catch (e: Exception) {
-                    offline = !model.toolNetworkAvailable || e is java.io.IOException || e is ApiFailure &&
-                        (e.status >= 500 || e.body.str("code") in setOf("NODE_OFFLINE", "SOURCE_OFFLINE"))
-                    failed = true
-                    manual = true
-                }
+            val hold = when {
+                thumbnail -> Modifier.size(96.dp)
+                ratio != null -> Modifier.fillMaxWidth().aspectRatio(ratio)
+                else -> Modifier.widthIn(max = 260.dp).fillMaxWidth().heightIn(min = 113.dp)
             }
-            val hold = if (thumbnail) Modifier.size(96.dp) else Modifier.widthIn(max = 260.dp).fillMaxWidth().heightIn(min = 113.dp)
             Box(modifier.then(hold).clip(LinearTokens.md).background(linear.panel)
                 .testTag(if (manual) "picture-reload" else "picture-loading")
                 .clickable(enabled = manual) {
@@ -400,7 +409,7 @@ private fun ChatPicture(model: AppModel, session: String, title: String, path: S
     suspend fun read(): ByteArray = if (file == null) requireNotNull(model.chatImageBytes(path))
         else requireNotNull(model.attachmentBytes(session, file))
     InlinePicture(model, ref, title, file?.size_bytes ?: 0, if (thumbnail) "attachment-picture" else "chat-markdown-image",
-        message, thumbnail, { selected = true }, ::read)
+        message, thumbnail, open = { selected = true }, read = ::read)
     if (selected) {
         val bytes by produceState<ByteArray?>(null, ref) {
             value = try { model.media.load(ref, read = ::read) }

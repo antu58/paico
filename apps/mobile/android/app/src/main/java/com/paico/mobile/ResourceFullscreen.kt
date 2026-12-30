@@ -2,6 +2,10 @@ package com.paico.mobile
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -76,9 +80,22 @@ internal fun rememberImageViewport(vararg identity: Any?) = rememberSaveable(*id
     )) { ImageViewport() }
 
 @Composable
-internal fun ZoomableImage(image: ImageBitmap, title: String, viewport: ImageViewport) {
+internal fun ZoomableImage(image: ImageBitmap, title: String, viewport: ImageViewport, move: ((Int) -> Unit)? = null) {
     Image(image, title, Modifier.fillMaxSize().clipToBounds().testTag("resource-zoom")
         .semantics { stateDescription = "${(viewport.scale * 100).toInt()}%" }
+        .pointerInput(viewport, image, move != null) {
+            if (move != null) awaitEachGesture {
+                val down = awaitFirstDown(false, PointerEventPass.Initial)
+                var swipe = viewport.scale == 1f
+                var event: androidx.compose.ui.input.pointer.PointerEvent
+                do {
+                    event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.changes.size != 1) swipe = false
+                } while (event.changes.any { it.pressed })
+                val delta = event.changes.first().position - down.position
+                if (swipe && kotlin.math.abs(delta.x) > maxOf(56.dp.toPx(), kotlin.math.abs(delta.y))) move(if (delta.x < 0) 1 else -1)
+            }
+        }
         .pointerInput(viewport) {
             detectTapGestures(onDoubleTap = {
                 viewport.scale = if (viewport.scale > 1f) 1f else 2f

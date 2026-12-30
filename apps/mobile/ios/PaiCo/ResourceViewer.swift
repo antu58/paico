@@ -36,7 +36,14 @@ struct ResourceRoute: Identifiable {
     let owner: UUID
     let kind: FilePreview.Kind?
     var replyID: String?
+    var gallery: [MessageResult] = []
+    var player: MediaPlayhead?
     var id: String { card.id }
+
+    func showing(_ result: MessageResult) -> ResourceRoute {
+        .init(sessionID: sessionID, card: result.card, item: result.item, owner: owner,
+              kind: .image, replyID: replyID, gallery: gallery)
+    }
 }
 
 extension MessageResource.Item {
@@ -56,7 +63,10 @@ struct ResourcePage: View {
     var body: some View {
         Group {
             if let file = controls.filePreview {
-                FilePreviewScreen(preview: file, route: route) { dismiss() }
+                FilePreviewScreen(preview: file, route: route, close: { dismiss() }) { result in
+                    guard state.isCurrent(result.card, route.sessionID, route.owner) else { return }
+                    controls.openFile(result.item, card: result.card, state: state, sessionID: route.sessionID, owner: route.owner)
+                }
                     .onChange(of: file.issue) { _, issue in if let issue { file.stop(issue) } }
             } else {
                 NavigationStack {
@@ -110,7 +120,10 @@ struct ResourcePage: View {
 
     @ViewBuilder private var content: some View {
         if let surface = controls.surface, !controls.source {
-            CanvasMount(surface: surface).id(ObjectIdentifier(surface))
+            VStack(spacing: 0) {
+                CanvasMount(surface: surface, minute: route.player?.minute).id(ObjectIdentifier(surface))
+                if let player = route.player { TimelineControls(player: player).padding(.horizontal) }
+            }
         } else if let error = controls.errors[route.item.key] {
             let reason = resourceError(error)
             ContentUnavailableView(p.text(reason.zh, reason.en), systemImage: "doc.badge.ellipsis")

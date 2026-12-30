@@ -603,7 +603,7 @@ private fun Chat(
             highlighted = null
         }
     }
-    val result = remember(conversation?.id, model.filePreviewEpoch, model.activeRepository) { mutableStateOf<ChatResult?>(null) }
+    val result = remember(conversation?.id, model.filePreviewEpoch, model.activeRepository, model.media.generation) { mutableStateOf<Pair<ChatResult, MediaPlayhead?>?>(null) }
     val window = conversation?.window
     val slot = conversation?.takeIf { window == null }?.let { chat ->
         model.streamRow(chat.id)?.takeIf { model.liveChatStreams.entryFor(chat) != null }
@@ -841,7 +841,13 @@ private fun Chat(
                                         else if (text != null && (text != message.resource?.title || message.resource.kind == "transfer"))
                                             MessageTypography(model) {
                                                 val links = remember(message, result) {
-                                                    if (message.resourceLinks.isEmpty()) null else ResultLinks(message.results) { result.value = it }
+                                                    if (message.resourceLinks.isEmpty()) null else ResultLinks(message.results, reveal = { anchor ->
+                                                        followBottom = false
+                                                        scope.launch { withFrameNanos { }; anchor.bringIntoView() }
+                                                    }) { file, player ->
+                                                        followBottom = false
+                                                        result.value = file to player
+                                                    }
                                                 }
                                                 CompositionLocalProvider(LocalResultLinks provides links, LocalPictureMessage provides message) {
                                                     SharedMarkdown(model, text, reply = message.role == "assistant")
@@ -849,7 +855,7 @@ private fun Chat(
                                             }
                                         message.resource?.let { card ->
                                             key(model.activeRepository, model.workspaceAccount?.user_id, conversation.id, conversation.topicStatus, card.id) {
-                                                MessageResourceCard(model, conversation.id, card) { result.value = it }
+                                                MessageResourceCard(model, conversation.id, card) { result.value = it to null }
                                             }
                                         }
                                         MessageAttachments(model, conversation.id, message.attachments, message)
@@ -928,7 +934,7 @@ private fun Chat(
                 }
             }
         }
-        result.value?.let { file ->
+        result.value?.let { (file, player) ->
             val (card, item, reply) = file
             val row = conversation.message(reply ?: card.id)
             val key = CanvasKey(model.draftAccountScope, conversation.id, card.id, item.version, reply)
@@ -937,10 +943,13 @@ private fun Chat(
                     SideEffect { result.value = null }
                 item.canvas != null && item == card.items.last() && model.canvasFor(conversation.id) != null &&
                     key.row(conversation) != null -> SideEffect {
-                    model.canvasWindow = CanvasWindow(key)
+                    model.canvasWindow = CanvasWindow(key, player)
                     result.value = null
                 }
-                else -> ResultPage(model, conversation.id, file) { result.value = null }
+                else -> {
+                    val gallery = if (reply != null && file.isPhoto) row.results.values.filter { it.isPhoto } else emptyList()
+                    ResultPage(model, conversation.id, file, gallery, { result.value = it to null }) { result.value = null }
+                }
             }
         }
         CanvasOverlay(model, conversation)

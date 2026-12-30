@@ -176,7 +176,7 @@ class MessageResourceUiTest {
         tag("resource-download").assertIsDisplayed()
         shot("reply-zoom")
         androidx.test.espresso.Espresso.pressBack()
-        compose.onNodeWithText("网页预览", useUnmergedTree = true).performTouchInput { click(androidx.compose.ui.geometry.Offset(16f, center.y)) }
+        compose.onNodeWithText("网页预览 ↗", useUnmergedTree = true).performTouchInput { click(androidx.compose.ui.geometry.Offset(16f, center.y)) }
         waitFor("artifact-page")
         tag("resource-download").assertIsDisplayed()
         assertEquals("$link/web?preview=1", reads.last())
@@ -539,7 +539,7 @@ class MessageResourceUiTest {
                 CanvasSession(model.draftAccountScope, "s-1", System::currentTimeMillis), { _, _ -> }) { true }
         }
         tag("artifact-page").assertDoesNotExist()
-        val link = if (linked) compose.onNodeWithText("作品 Studio 可预览。", useUnmergedTree = true) else tag("resource-open-res")
+        val link = if (linked) compose.onNodeWithText("作品 Studio ↗ 可预览。", useUnmergedTree = true) else tag("resource-open-res")
         if (linked) {
             tag("resource-res").assertDoesNotExist()
             shot("markdown")
@@ -695,7 +695,7 @@ class MessageResourceUiTest {
     @Test fun fixtureDownload() {
         val files = fixtureCard("files")
         val entry = files.items.first()
-        compose.onNodeWithText(entry.name, useUnmergedTree = true).performScrollTo().performTouchInput {
+        compose.onNodeWithText(entry.name + " ↗", useUnmergedTree = true).performScrollTo().performTouchInput {
             click(androidx.compose.ui.geometry.Offset(16f, center.y))
         }
         waitFor("file-markdown")

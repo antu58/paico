@@ -167,6 +167,7 @@ struct CanvasDocument {
     private var last = Date.distantPast
     private var task: Task<Void, Never>?
     private var page: ArtifactPage?
+    func show(_ minute: Int) { page?.show(minute) }
     var view: UIView { page ?? scroll }
     let mode: String
     let lease: CanvasState.Lease
@@ -501,6 +502,19 @@ extension AppState {
     private var initial: WKNavigation?
     private var closed = false
     private let retry = UIButton(type: .system)
+    private var minute: Int?
+
+    func show(_ value: Int) {
+        guard minute != value, !closed else { return }
+        minute = value
+        sendTime()
+    }
+
+    private func sendTime() {
+        guard let minute, !closed, !web.isLoading else { return }
+        web.evaluateJavaScript("window.postMessage({paicoMinute:\(minute)}, '*')")
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { sendTime() }
 
     init(_ html: String) {
         source = html

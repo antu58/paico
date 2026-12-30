@@ -28,7 +28,7 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 // Only presentation metadata crosses activity recreation. The replacement surface needs its own GET.
-internal class CanvasWindow(val key: CanvasKey) { var hash: String? = null }
+internal class CanvasWindow(val key: CanvasKey, val player: MediaPlayhead? = null) { var hash: String? = null }
 
 // A host is tied to one authenticated repository, owner and conversation. It never accepts document bytes.
 internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClient,
@@ -320,7 +320,10 @@ internal fun CanvasOverlay(model: AppModel, chat: Conversation) {
                 else text?.let { FileDocument(model, FileText(it, false), html = !source && item.isHTML) } ?: FileLoading()
             }
             doc == null -> FileLoading()
-            doc.html != null -> ArtifactPage(model, held, doc.html, Modifier.fillMaxSize())
+            doc.html != null -> Column(Modifier.fillMaxSize()) {
+                ArtifactPage(model, held, doc.html, Modifier.fillMaxWidth().weight(1f))
+                window.player?.let { Box(Modifier.padding(horizontal = 16.dp)) { TimelineControls(model, it, page = true) } }
+            }
             single?.bitmap != null -> ZoomableImage(single.bitmap.asImageBitmap(), single.text, remember { ImageViewport() })
             else -> Column {
                 if (held.conflict) LinearTextButton(held::reload) { Text(model.t("载入新版", "Reload")) }
@@ -393,6 +396,12 @@ private fun ArtifactPage(model: AppModel, surface: CanvasHost.Surface, html: Str
         return
     }
     val theme = if (linear.dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar
+    val player = model.canvasWindow?.player
+    fun showMinute(view: WebView?) {
+        if (player != null && view != null && view === surface.page)
+            view.evaluateJavascript("window.postMessage({paicoMinute:${player.minute}}, '*')", null)
+    }
+    LaunchedEffect(player?.minute) { showMinute(surface.page) }
     AndroidView(modifier = modifier.testTag("artifact-page"), factory = { context ->
         FrameLayout(context).apply {
             val page = surface.page ?: WebView(ContextThemeWrapper(context, theme)).apply {
@@ -419,6 +428,7 @@ private fun ArtifactPage(model: AppModel, surface: CanvasHost.Surface, html: Str
                 """.trimIndent()
                 val initial = "data:text/html;base64," + java.util.Base64.getEncoder().encodeToString((prefix + html).toByteArray())
                 webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String) { showMinute(view) }
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
                         if (request.isForMainFrame && request.url.toString() == initial) null else WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), null)

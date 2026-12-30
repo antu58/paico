@@ -2,7 +2,8 @@
 
 [模块索引与前置](../index.md) · [测试总索引](../../index.md)
 
-- [自动] #1092c `MessageResourcesTest` 验证已授权消息的图片分组、图注和时间图表。只在本条消息的资源清单取图，其他链接、正文代码、撤权、重绘及切号不带来新读取权。
+- [自动] #1092c `MessageResourcesTest` 验证已授权消息的图片分组、图注和时间图表。`replyTimelineAndImageGroups` 仅从这条已发送回复取图并核对版本，覆盖越界、缺图、伪造片段、正文隔开两图。`CanvasWindowUiTest.replyTimeline` 用本地 Core 的两组不同回复核对播放、拖动读数、表格、跳时、全屏共用时刻、图组缩放及下载，返回保留位置。其他链接、正文代码、撤权、重绘及切号不带来新读取权。
+
 原生工程位于 `apps/mobile/android/`，须分别核验手机竖屏/横屏与平板形态。
 
 - [实拍复核] #1029 `ChatReplyUiTest#messageReaderLight`、`#messageReaderDark` 在手机、135% 字号窄屏和平板检查 8/9 行边界、失败气泡附件及重试、渐隐、选字时直接复制全文、选字菜单退出、隔离剪贴板原文和提示。全屏表格与阅读页逐层返回，检查原气泡位置与热区。

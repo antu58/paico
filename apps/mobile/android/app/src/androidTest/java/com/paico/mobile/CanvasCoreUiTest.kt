@@ -3,8 +3,12 @@ package com.paico.mobile
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.os.SystemClock
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -180,12 +184,210 @@ class CanvasWindowUiTest {
             val gateway = Gateway()
             require(URI(gateway.transport).host == "127.0.0.1")
             val store = AppStorage.current(InstrumentationRegistry.getInstrumentation().targetContext)
-            store.settings().edit().putString("appearance", "light").putBoolean("notification_permission_requested", true).commit()
+            store.settings().edit().putString("appearance", args.getString("theme") ?: "light")
+                .putString("language", args.getString("language") ?: "zh").putBoolean("notification_permission_requested", true).commit()
             SecureSession(store).write(TokenSession(arg("token"), "fixture@example.test", System.currentTimeMillis() + 900_000,
                 gateway.transport, gateway.clientId))
         }
     }
     @get:Rule(order = 2) val compose = createAndroidComposeRule<MainActivity>()
+
+    // The local Core supplies an actual reply and two or more linked JPEGs,
+    // plus an authorized work whose <time> mirrors the received minute.
+    @Test fun replyTimeline() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        val session = arg("session")
+        val replyID = arg("reply")
+        compose.waitUntil(20_000) { !model.loading && !model.busy && (model.workspace.canvasEnabled || model.error != null) }
+        check(model.signedIn && model.workspace.canvasEnabled)
+        compose.runOnIdle { model.openChat(arg("bot"), session) }
+        compose.waitUntil(15_000) { model.viewedConversation == session && !model.busy &&
+            model.book.sessions.firstOrNull { it.id == session }?.message(replyID)?.results?.isNotEmpty() == true }
+        val reply = model.book.sessions.first { it.id == session }.message(replyID)!!
+        val photos = reply.results.values.filter { it.isPhoto && reply.text.contains(it.card.path(it.item)) }
+            .sortedBy { reply.text.indexOf(it.card.path(it.item)) }
+        val series = reply.results.values.single { it.item.timeline != null }.item.timeline!!
+        val points = series.rows("points")
+        fun entry(n: String, page: Boolean = false) = hasTestTag(n) and
+            (if (page) hasAnyAncestor(hasTestTag("resource-fullscreen")) else !hasAnyAncestor(hasTestTag("resource-fullscreen")))
+        fun node(n: String, page: Boolean = false) = compose.onNode(entry(n, page), true)
+        fun ready(n: String, page: Boolean = false) {
+            compose.waitUntil(10_000) { compose.onAllNodes(entry(n, page), true).fetchSemanticsNodes().isNotEmpty() }
+        }
+        fun shot(n: String) {
+            compose.waitForIdle()
+            // Screenshots use SurfaceFlinger, which can still hold the preceding WebView or scroll frame.
+            Thread.sleep(550)
+            canvasShot("reply-$n")
+        }
+        fun frame(part: String) {
+            val pixels = SemanticsMatcher("loaded image") {
+                it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.TestTag) { null }?.startsWith("result-image-") == true
+            }
+            compose.waitUntil(12_000) {
+                compose.onAllNodes(hasAnyAncestor(hasTestTag("media-$part")) and pixels, true).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+        fun display(n: String) = node(n).performScrollTo().assertIsDisplayed()
+        fun time(page: Boolean = false) = node("media-time", page).fetchSemanticsNode().config[
+            androidx.compose.ui.semantics.SemanticsProperties.Text].first().text
+        fun follow(fragment: String) {
+            fun matches(link: LinkAnnotation) = (link as? LinkAnnotation.Clickable)?.tag?.endsWith("#$fragment") == true
+            val link = SemanticsMatcher("reply link #$fragment") { node ->
+                node.config.getOrElseNullable(SemanticsProperties.Text) { null }?.any { text ->
+                    text.getLinkAnnotations(0, text.length).any { matches(it.item) }
+                } == true
+            }
+            compose.onNode(link, true).performScrollTo().performFirstLinkClick { matches(it.item) }
+        }
+        fun SemanticsNodeInteraction.scrub(from: Float, to: Float) {
+            val bounds = assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+            val start = SystemClock.uptimeMillis()
+            for (i in 0..18) {
+                val action = when (i) {
+                    0 -> MotionEvent.ACTION_DOWN
+                    18 -> MotionEvent.ACTION_UP
+                    else -> MotionEvent.ACTION_MOVE
+                }
+                val x = bounds.left + bounds.width * (from + (to - from) * i / 18)
+                val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, bounds.center.y, 0)
+                InstrumentationRegistry.getInstrumentation().sendPointerSync(event)
+                event.recycle()
+                SystemClock.sleep(16)
+            }
+        }
+        node("chat-history").performTouchInput { swipeDown() }
+        node("chat-history").performScrollToKey(replyID)
+        ready("media-cover")
+        display("media-cover")
+        frame("cover")
+        shot("cover")
+        val initial = time()
+        node("media-cover").performTouchInput { click(percentOffset(.5f, .35f)) }
+        ready("resource-zoom", true)
+        shot("cover-gallery")
+        Espresso.pressBack()
+        compose.mainClock.autoAdvance = false
+        try {
+            node("media-play").performClick()
+            compose.waitUntil(4_000) { compose.mainClock.advanceTimeBy(120); time() != initial }
+            compose.mainClock.advanceTimeBy(320)
+            node("media-play").performClick()
+            compose.mainClock.advanceTimeBy(100)
+            val playing = time()
+            assertNotEquals(initial, playing)
+            compose.mainClock.advanceTimeBy(500)
+            assertEquals(playing, time())
+        } finally { compose.mainClock.autoAdvance = true }
+        val playing = time()
+        node("media-slider").scrub(.82f, .19f)
+        compose.waitUntil(4_000) { time() != playing }
+        frame("cover")
+        shot("seek")
+        val photo = photos.first()
+        display("media-photo-${photo.item.id}")
+        val image = hasAnyAncestor(hasTestTag("media-photo-${photo.item.id}")) and hasTestTag("result-image-${photo.item.id}")
+        compose.waitUntil(10_000) { compose.onAllNodes(image, true).fetchSemanticsNodes().isNotEmpty() }
+        shot("pair")
+        compose.onNode(image, true).performClick()
+        ready("resource-zoom", true)
+        node("resource-zoom", true).performTouchInput { doubleClick() }
+        compose.waitUntil(5_000) { compose.onAllNodes(hasStateDescription("200%"), true).fetchSemanticsNodes().isNotEmpty() }
+        shot("zoom")
+        node("media-next", true).performClick()
+        ready("resource-zoom", true)
+        node("resource-download", true).assertIsDisplayed()
+        shot("next")
+        node("resource-zoom", true).performTouchInput { swipeRight() }
+        ready("resource-zoom", true)
+        Espresso.pressBack()
+        node("media-photo-${photo.item.id}").assertIsDisplayed()
+        if ("#gallery)" in reply.text) {
+            follow("gallery")
+            ready("resource-zoom", true)
+            shot("gallery")
+            Espresso.pressBack()
+        }
+        val at = Regex("#at=([0-9]+)").find(reply.text)!!.groupValues[1].toInt()
+        follow("at=$at")
+        compose.waitUntil(5_000) { node("media-cover").isDisplayed() }
+        assertEquals(String.format(java.util.Locale.ROOT, "%02d:%02d", at / 60, at % 60), time())
+        frame("cover")
+        shot("inline-time")
+        display("media-plot")
+        node("media-plot").performTouchInput { click(percentOffset(.75f, .50f)) }
+        val afterTap = time()
+        node("media-plot").performTouchInput { swipe(percentOffset(.72f,.54f), percentOffset(.22f,.42f), 280) }
+        assertNotEquals(afterTap, time())
+        frame("thumbnail")
+        shot("plot")
+        display("media-expand").performClick()
+        display("media-expand").performClick()
+        follow("table")
+        val last = points.last().str("minute").toInt()
+        display("media-at-$last")
+        shot("rows")
+        node("media-at-$last").performClick()
+        compose.waitUntil(5_000) { node("media-cover").isDisplayed() }
+        assertEquals(String.format(java.util.Locale.ROOT, "%02d:%02d", last / 60, last % 60), time())
+        frame("cover")
+        shot("jump")
+        display("media-poster")
+        frame("poster")
+        node("media-poster").performTouchInput { click(center) }
+        ready("artifact-page", true)
+        val web = compose.runOnIdle {
+            val key = checkNotNull(model.canvasWindow).key
+            assertEquals(replyID, key.reply)
+            val row = checkNotNull(key.row(model.book.sessions.first { it.id == session }))
+            val host = checkNotNull(model.canvasFor(session))
+            val held = host.acquire(row, row.resource!!.items.last(), replyID)
+            checkNotNull(held.page).also { host.detach(held) }
+        }
+        fun checkMinute() {
+            val expected = time(true)
+            compose.waitUntil(7_000) {
+                val result = java.util.concurrent.CompletableFuture<String>()
+                compose.runOnUiThread { web.evaluateJavascript("document.querySelector('time')?.textContent") { result.complete(it) } }
+                result.get(4, java.util.concurrent.TimeUnit.SECONDS) == "\"$expected\""
+            }
+            val painted = java.util.concurrent.CompletableFuture<Unit>()
+            compose.runOnUiThread {
+                web.postVisualStateCallback(1, object : android.webkit.WebView.VisualStateCallback() {
+                    override fun onComplete(requestId: Long) {
+                        web.postOnAnimation { web.postOnAnimation { painted.complete(Unit) } }
+                    }
+                })
+            }
+            painted.get(4, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        checkMinute()
+        shot("page")
+        val before = time(true)
+        node("media-slider", true).scrub(.82f, .27f)
+        compose.waitUntil(4_000) { time(true) != before }
+        val selected = time(true)
+        checkMinute()
+        shot("synchronized")
+        node("resource-download", true).performClick()
+        compose.waitUntil(15_000) { model.notificationCenter.toasts.any { it.titleEn == "Saved to Downloads" } }
+        Espresso.pressBack()
+        node("media-poster").assertIsDisplayed()
+        assertEquals(selected, time())
+        shot("back")
+        follow("time")
+        compose.waitUntil(5_000) { node("media-cover").isDisplayed() }
+        assertEquals(selected, time())
+        frame("cover")
+        shot("return")
+        if (photos.size > 2) {
+            display("media-photo-${photos[2].item.id}")
+            frame("photo-${photos[2].item.id}")
+            shot("tall")
+            node("chat-history").performTouchInput { swipeUp() }
+            shot("text")
+        }
+    }
 
     @Test fun rotateFullscreen() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]

@@ -370,6 +370,9 @@ extension CanvasHost {
 
 struct CanvasMount: UIViewRepresentable {
     let surface: CanvasSurface
+    var minute: Int?
     func makeUIView(context: Context) -> UIView { surface.view }
-    func updateUIView(_ view: UIView, context: Context) {}
+    func updateUIView(_ view: UIView, context: Context) {
+        if let minute { (surface as? CanvasPanel)?.show(minute) }
+    }
 }
