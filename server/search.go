@@ -234,9 +234,9 @@ func (a *app) searchMessages(ctx context.Context, tx *sql.Tx, user string, o sea
         CASE ` + publicCardStatus + ` WHEN 'allowed' THEN '已允许' WHEN 'denied' THEN '已拒绝' WHEN 'expired' THEN '已超时失效' ELSE '待你处理' END)
         ELSE m.content END`
 	rows, err := tx.QueryContext(ctx, `SELECT m.id,s.id,`+searchSessionTitle+`,b.id,b.name,m.role,s.connector_kind,s.closed_at,`+searchable+`,m.created_at`+
-		searchSessionFrom+` JOIN session_messages m ON m.session_id=s.id`+messageDecision+`
+		searchSessionFrom+` JOIN `+visibleMessages+` m ON m.session_id=s.id`+messageDecision+`
         LEFT JOIN items i ON i.user_id=s.user_id AND i.id=d.task_id`+searchSessionFilter+
-		` AND m.role IN ('user','assistant') AND m.status<>'failed' AND NOT m.queue_input ? 'step_source'`+strings.ReplaceAll(searchTermPredicate, "%s", searchable)+` ORDER BY m.created_at DESC,m.id ASC`,
+		` AND m.role IN ('user','assistant') AND m.status<>'failed'`+strings.ReplaceAll(searchTermPredicate, "%s", searchable)+` ORDER BY m.created_at DESC,m.id ASC`,
 		user, o.bot, o.connector, pq.Array(terms))
 	must(err)
 	defer rows.Close()

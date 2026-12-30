@@ -422,7 +422,7 @@ final class PreviewRepository: WorkspaceRepository {
         refreshAttention(state, collaboration.origin_session_id)
     }
 
-    func cancelWorker(_ state: AppState, workerID: String) async throws {}
+    func cancelWorkers(_ state: AppState, sessionID: String, activities: [String]) async throws -> Int { activities.count }
 
     func didCancelWorker(_ state: AppState, sessionID: String) {
         refreshAttention(state, sessionID)
@@ -980,7 +980,7 @@ final class PreviewRepository: WorkspaceRepository {
             self.refreshRuntime(state, sessionID)
         }
         previewChatTasks[sessionID] = task
-        return task
+        return showThinking ? nil : task
     }
 
     @discardableResult

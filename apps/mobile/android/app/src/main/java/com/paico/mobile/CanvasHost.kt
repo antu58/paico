@@ -12,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.boundsInWindow
@@ -27,7 +28,7 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 // Only presentation metadata crosses activity recreation. The replacement surface needs its own GET.
-internal class CanvasWindow(val key: CanvasKey) { var hash: String? = null }
+internal class CanvasWindow(val key: CanvasKey, val player: MediaPlayhead? = null) { var hash: String? = null }
 
 // A host is tied to one authenticated repository, owner and conversation. It never accepts document bytes.
 internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClient,
@@ -37,10 +38,10 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
     private val surfaces = mutableMapOf<String, Surface>()
     private val slots = Semaphore(2)
 
-    fun acquire(message: Message, item: ResourceItem): Surface {
-        val key = CanvasKey(state.account, state.session, message.id, item.version)
+    fun acquire(message: Message, item: ResourceItem, reply: String? = null): Surface {
+        val key = CanvasKey(state.account, state.session, message.id, item.version, reply)
         val existing = surfaces[message.id]
-        if (existing != null && existing.matches(message, item)) {
+        if (existing?.key == key && existing.matches(message, item)) {
             existing.references++
             return existing
         }
@@ -68,9 +69,9 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
         }
     }
 
-    fun reconcile(messages: List<Message>) {
+    fun reconcile(chat: Conversation) {
         state.keys().forEach { key ->
-            val message = messages.find { it.id == key.message }
+            val message = key.row(chat)
             if (message?.canvasEligible != true || message.resource?.items?.lastOrNull()?.version != key.version) {
                 surfaces[key.message]?.takeIf { it.key == key }?.let { surfaces.remove(key.message)?.stop() }
                 state.revoke(key.message)
@@ -272,10 +273,10 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
 
 // The conversation owns the surface even if its message row scrolls off screen.
 @Composable
-internal fun CanvasHost.mountedSurface(message: Message, item: ResourceItem): CanvasHost.Surface? {
-    var surface by remember(this, message, item) { mutableStateOf<CanvasHost.Surface?>(null) }
-    DisposableEffect(this, message, item) {
-        val held = acquire(message, item)
+internal fun CanvasHost.mountedSurface(message: Message, item: ResourceItem, reply: String?): CanvasHost.Surface? {
+    var surface by remember(this, message, item, reply) { mutableStateOf<CanvasHost.Surface?>(null) }
+    DisposableEffect(this, message, item, reply) {
+        val held = acquire(message, item, reply)
         surface = held
         onDispose { detach(held) }
     }
@@ -286,12 +287,13 @@ internal fun CanvasHost.mountedSurface(message: Message, item: ResourceItem): Ca
 internal fun CanvasOverlay(model: AppModel, chat: Conversation) {
     val window = model.canvasWindow?.takeIf { it.key.session == chat.id && it.key.account == model.draftAccountScope } ?: return
     val host = model.canvasFor(chat.id) ?: return
-    val message = chat.messages.firstOrNull { it.id == window.key.message && it.canvasEligible } ?: return
+    val message = window.key.row(chat) ?: return
     val item = message.resource?.items?.lastOrNull()?.takeIf { it.version == window.key.version && it.canvas != null } ?: return
-    val held = host.mountedSurface(message, item) ?: return
+    val held = host.mountedSurface(message, item, window.key.reply) ?: return
     val doc = held.doc
     var source by remember(window) { mutableStateOf(false) }
     ResourceFullscreen(item.filename, model.t("关闭", "Close"), { model.canvasWindow = null }, actions = {
+        ResourceDownload(model, chat.id, ChatResult(message.resource, item, window.key.reply))
         if (item.isHTML) LinearTextButton({ source = !source }, Modifier.testTag("resource-source-toggle")) {
             Text(if (source) model.t("预览", "Preview") else model.t("源码", "Source"))
         }
@@ -311,7 +313,10 @@ internal fun CanvasOverlay(model: AppModel, chat: Conversation) {
                 else text?.let { FileDocument(model, FileText(it, false), html = !source && item.isHTML) } ?: FileLoading()
             }
             doc == null -> FileLoading()
-            doc.html != null -> ArtifactPage(model, held, doc.html, Modifier.fillMaxSize())
+            doc.html != null -> Column(Modifier.fillMaxSize()) {
+                ArtifactPage(model, held, doc.html, Modifier.fillMaxWidth().weight(1f))
+                window.player?.let { Box(Modifier.padding(horizontal = 16.dp)) { TimelineControls(model, it, page = true) } }
+            }
             single?.bitmap != null -> ZoomableImage(single.bitmap.asImageBitmap(), single.text, remember { ImageViewport() })
             else -> Column {
                 if (held.conflict) LinearTextButton(held::reload) { Text(model.t("载入新版", "Reload")) }
@@ -361,7 +366,7 @@ private fun CanvasContent(surface: CanvasHost.Surface, modifier: Modifier) {
 // No canvas authority: disable script, external navigation, file access and network loads.
 @Composable
 internal fun StaticPage(html: String) {
-    AndroidView(modifier = Modifier.fillMaxSize().testTag("artifact-page"), factory = { context ->
+    AndroidView(modifier = Modifier.fillMaxSize().clipToBounds().testTag("artifact-page"), factory = { context ->
         WebView(context).apply {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
@@ -384,6 +389,12 @@ private fun ArtifactPage(model: AppModel, surface: CanvasHost.Surface, html: Str
         return
     }
     val theme = if (linear.dark) android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar
+    val player = model.canvasWindow?.player
+    fun showMinute(view: WebView?) {
+        if (player != null && view != null && view === surface.page)
+            view.evaluateJavascript("window.postMessage({paicoMinute:${player.minute}}, '*')", null)
+    }
+    LaunchedEffect(player?.minute) { showMinute(surface.page) }
     AndroidView(modifier = modifier.testTag("artifact-page"), factory = { context ->
         FrameLayout(context).apply {
             val page = surface.page ?: WebView(ContextThemeWrapper(context, theme)).apply {
@@ -410,6 +421,7 @@ private fun ArtifactPage(model: AppModel, surface: CanvasHost.Surface, html: Str
                 """.trimIndent()
                 val initial = "data:text/html;base64," + java.util.Base64.getEncoder().encodeToString((prefix + html).toByteArray())
                 webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, url: String) { showMinute(view) }
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
                         if (request.isForMainFrame && request.url.toString() == initial) null else WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), null)

@@ -20,7 +20,7 @@ func TestOutputJoin(t *testing.T) {
 	}
 	tx1, err := a.db.BeginTx(ctx, &sql.TxOptions{})
 	must(err)
-	_, _, body := takeOutputs(ctx, tx1, user, f.origin)
+	_, _, body, _ := takeOutputs(ctx, tx1, user, f.origin)
 	must(tx1.Rollback())
 	if body != "A\n\nB" {
 		t.Fatal("wrong scope or order")

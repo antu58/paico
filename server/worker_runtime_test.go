@@ -198,7 +198,7 @@ func TestWorkerRuntimeFailureIngress(t *testing.T) {
 }
 
 func TestWorkerRuntimeStop(t *testing.T) {
-	for _, cause := range []string{"cancel", "reopen", "stop", "all", "worker", "error", "timeout"} {
+	for _, cause := range []string{"cancel", "reopen", "stop", "all", "worker", "panel", "dialog", "error", "timeout"} {
 		t.Run(cause, func(t *testing.T) {
 			a := platformTestApp(t)
 			p, bot := reauditOwner(t, a)
@@ -243,6 +243,27 @@ func TestWorkerRuntimeStop(t *testing.T) {
 				if res["canceled_workers"] != float64(2) {
 					t.Fatal("stop did not account for running and queued workers")
 				}
+			case "panel", "dialog":
+				selected := []string{running, other}
+				stop := func(want float64) {
+					var res map[string]any
+					if cause == "dialog" {
+						res = f.action(token, "executions.cancel", map[string]any{"activities": selected}, 200)
+					} else {
+						res = platformObject(t, callPlatform(t, a, "POST", "/api/v1/sessions/"+session+"/workers/cancel", "cancelSessionWorkers", string(mustJSON(map[string]any{"activities": selected})), false, 200))
+					}
+					if res["canceled_workers"] != want {
+						t.Fatalf("stop count = %v, want %v", res, want)
+					}
+				}
+				stop(2)
+				f.fact("SELECT FROM workers WHERE id=$1 AND status='queued'", queued)
+				f.fact("SELECT FROM items WHERE id=$1 AND status='doing'", task)
+				late := f.workerOnTask(session, bot, "device", "queued", task)
+				stop(0)
+				f.fact("SELECT FROM workers WHERE id=$1 AND status='queued'", late)
+				f.fact("SELECT FROM workers WHERE id=$1 AND status='queued'", queued)
+				other, queued = queued, other
 			case "worker":
 				callPlatform(t, a, "POST", "/api/v1/workers/"+running+"/cancel", "cancelWorker", "", false, 200)
 			case "error":

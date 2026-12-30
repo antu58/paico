@@ -1,12 +1,5 @@
 package com.paico.mobile
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
@@ -14,145 +7,96 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
-private enum class ArtifactIcon(val path: String) {
-    Document("M6 2H14L19 7V22H5V2Z M14 2V7H19 M9 12H15 M9 16H15"),
-    Download("M12 3V16 M7 11L12 16L17 11 M4 20H20"),
-    Chevron("M6 9L12 15L18 9")
-}
-
 @Composable
-private fun ArtifactGlyph(icon: ArtifactIcon, enabled: Boolean = true) {
-    val path = remember(icon) { PathParser().parsePathString(icon.path).toPath() }
-    val tint = if (enabled) linear.secondary else linear.weak
-    Canvas(Modifier.size(20.dp)) {
-        scale(size.width / 24f, pivot = androidx.compose.ui.geometry.Offset.Zero) {
-            drawPath(path, tint, style = Stroke(1.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        }
-    }
-}
-
-@Composable
-private fun ArtifactAction(icon: ArtifactIcon, label: String, tag: String, enabled: Boolean, click: () -> Unit) {
-    IconButton(click, Modifier.size(48.dp).testTag(tag).semantics { contentDescription = label }, enabled) {
-        ArtifactGlyph(icon, enabled)
-    }
-}
-
-@Composable
-internal fun MessageResourceCard(model: AppModel, session: String, card: MessageResource, body: String?, message: Message? = null) {
+internal fun MessageResourceCard(model: AppModel, session: String, card: MessageResource, open: (ChatResult) -> Unit) {
     if (card.status == "cleared") return ClearedFile(model, card.items.last().name)
-    val context = LocalContext.current
-    val request = model.resourceJobs[session to card.id]
-    val busy = request != null
-    val tap = Modifier.heightIn(min = 48.dp)
-    var active by remember(card.rev) { mutableStateOf(card.items.last()) }
-    val candidate = message?.takeIf { it.canvasEligible && card.kind == "artifact" && active == card.items.last() && active.canvas != null }
-    val host = if (candidate != null) model.canvasFor(session) else null
-    val shell = Modifier.widthIn(max = 520.dp).fillMaxWidth()
-    Column(shell.testTag("resource-${card.id}")) {
+    Column(Modifier.fillMaxWidth().testTag("resource-${card.id}")) {
         if (card.kind == "transfer") {
-            TransferContent(model, session, card, busy)
+            TransferContent(model, session, card, session to card.id in model.resourceJobs)
             return@Column
         }
-        var menu by remember { mutableStateOf(false) }
-        var preview by remember(card.rev) { mutableStateOf<ResourcePreview?>(null) }
-        val errors = remember(card.rev) { mutableStateMapOf<ResourceItem, Pair<String, String>>() }
-        fun inspect() {
-            val item = active
-            if (host != null) {
-                model.canvasWindow = CanvasWindow(CanvasKey(model.draftAccountScope, session, card.id, item.version))
-                return
-            }
-            model.resourceRequest(session, card) { client ->
-                errors.remove(item)
-                try { preview = withContext(Dispatchers.IO) { client.preview(card, item) } }
-                catch (e: CancellationException) { throw e }
-                catch (e: Exception) { errors[item] = resourceError(e); throw e }
-            }
-        }
-        fun download(items: List<ResourceItem>) {
-            model.resourceRequest(session, card) { client ->
-                val publisher = DownloadPublisher(context, model.storage)
-                val job = currentCoroutineContext()
-                for (item in items) {
-                    job.ensureActive()
-                    errors.remove(item)
-                    try {
-                        withContext(Dispatchers.IO) {
-                            client.read(card, item) { input ->
-                                job.ensureActive()
-                                publisher.saveResource(item.filename) { output ->
-                                    copyResource(input, output, item.size_bytes)
-                                    job.ensureActive()
-                                }
-                            }
-                        }
-                    } catch (e: CancellationException) { throw e }
-                    catch (e: SessionExpired) { throw e }
-                    catch (e: Exception) { errors[item] = resourceError(e) }
-                }
-                val n = items.count { it in errors }
-                if (n == 0) model.showOperationToast("已保存到下载目录", "Saved to Downloads")
-                else model.showOperationToast("${items.size - n} 项已保存，$n 项失败", "${items.size - n} saved, $n failed", true)
-            }
-        }
-        val size = card.items.size
-        if (card.kind == "files") {
-            key(model.filePreviewEpoch, model.draftAccountScope, model.workspace.account?.user_id, session, card, model.fileClient) {
-                FileReferences(model, session, card, busy, errors, ::download)
-            }
-        } else {
-            @Composable fun Versions() {
-                Box {
-                    Row(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("resource-versions")
-                        .clickable(enabled = !busy && size > 1, role = androidx.compose.ui.semantics.Role.Button) { menu = true },
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                        Text("v${active.version}", color = linear.secondary, style = MaterialTheme.typography.bodyMedium)
-                        if (size > 1) ArtifactGlyph(ArtifactIcon.Chevron)
-                    }
-                    LinearDropdownMenu(menu, { menu = false }) {
-                        card.items.asReversed().forEach { item ->
-                            LinearDropdownItem("v${item.version}", {
-                                menu = false
-                                active = item
-                            }, selected = item == active)
-                        }
-                    }
-                }
+        val artifact = card.kind == "artifact"
+        var active by remember(card) { mutableStateOf(card.items.last()) }
+        val items = if (artifact) listOf(active) else card.items
+        for (item in items) {
+            if (item.status == "cleared") {
+                ClearedFile(model, item.filename, item.mime_type.startsWith("image/"))
+                continue
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ArtifactGlyph(ArtifactIcon.Document)
-                Text(active.name, Modifier.weight(1f).testTag("resource-open-${card.id}")
-                    .clickable(enabled = !busy, onClick = ::inspect).padding(horizontal = 8.dp, vertical = 14.dp),
-                    style = MaterialTheme.typography.bodyMedium, color = linear.link,
-                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                Text(item.filename, Modifier.weight(1f, fill = false)
+                    .testTag(if (artifact) "resource-open-${card.id}" else "preview-${item.id}")
+                    .clickable { open(ChatResult(card, item)) }.padding(vertical = 12.dp),
+                    color = linear.link, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
                     maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                if (size > 1) Versions()
-                ArtifactAction(ArtifactIcon.Download, model.t("下载", "Download"), "download-${active.id}", !busy) {
-                    download(listOf(active))
-                }
-            }
-            errors[active]?.let { Text(model.t(it.first, it.second), color = linear.danger) }
-            preview?.let { value ->
-                ResourceFullscreen(active.filename, model.t("关闭", "Close"), { preview = null }) {
-                    val image = value.bitmap
-                    if (image != null) ZoomableImage(image.asImageBitmap(), active.name, remember { ImageViewport() })
-                    else FileDocument(model, FileText(value.text, false), html = active.isHTML)
+                if (artifact && card.items.size > 1) Box {
+                    var menu by remember { mutableStateOf(false) }
+                    LinearTextButton({ menu = true }, Modifier.testTag("resource-versions")) { Text("v${active.version}") }
+                    LinearDropdownMenu(menu, { menu = false }) {
+                        card.items.asReversed().forEach { version ->
+                            LinearDropdownItem("v${version.version}", { menu = false; active = version }, selected = version == active)
+                        }
+                    }
                 }
             }
         }
-        if (request != null) LinearTextButton({ request.cancel() }, tap) {
-            Text(model.t("取消读取", "Cancel request"))
+    }
+}
+
+@Composable
+internal fun ResourceDownload(model: AppModel, session: String, result: ChatResult) {
+    val context = LocalContext.current
+    val (card, item, reply) = result
+    var failure by remember(result) { mutableStateOf<Pair<String, String>?>(null) }
+    val request = model.resourceJobs[session to card.id]
+    if (request != null) {
+        LinearTextButton({ request.cancel() }) { Text(model.t("取消", "Cancel")) }
+        return
+    }
+    val all = if (card.kind == "files") card.items.filter { it.status != "cleared" } else listOf(item)
+    var menu by remember { mutableStateOf(false) }
+    fun download(items: List<ResourceItem>) {
+        menu = false
+        failure = null
+        model.resourceRequest(session, card, reply) { client ->
+            val publisher = DownloadPublisher(context, model.storage)
+            var failed = 0
+            for (entry in items) {
+                currentCoroutineContext().ensureActive()
+                try {
+                    withContext(Dispatchers.IO) {
+                        val job = currentCoroutineContext()
+                        client.read(card, entry) { input ->
+                            job.ensureActive()
+                            publisher.saveResource(entry.filename) { output ->
+                                copyResource(input, output, entry.size_bytes)
+                                job.ensureActive()
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: SessionExpired) { throw e }
+                catch (e: Exception) { failed++; failure = resourceError(e) }
+            }
+            if (failed == 0) model.showOperationToast("已保存到下载目录", "Saved to Downloads")
+            else model.showOperationToast("${items.size - failed} 项已保存，$failed 项失败", "${items.size - failed} saved, $failed failed", true)
+        }
+    }
+    failure?.let { Text(model.t(it.first, it.second), color = linear.danger, style = MaterialTheme.typography.labelSmall) }
+    val label = model.t("下载", "Download")
+    Box {
+        LinearTextButton({ if (all.size > 1) menu = true else download(listOf(item)) }, Modifier.testTag("resource-download")) { Text(label) }
+        LinearDropdownMenu(menu, { menu = false }) {
+            LinearDropdownItem(label, { download(listOf(item)) })
+            LinearDropdownItem(model.t("全部下载", "Download all"), { download(all) })
         }
     }
 }

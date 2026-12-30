@@ -12,7 +12,7 @@ data class ResourceItem(
     val id: String = "", val node_id: String = "", val device_name: String = "",
     val status: String = "", val bytes_done: Long = 0, val error_code: String = "",
     val retryable: Boolean = false, val version: Long = 0, val canvas: JsonObject? = null,
-    val preview_kind: String? = null
+    val preview_kind: String? = null, val timeline: JsonObject? = null
 ) {
     val mayRetry get() = retryable && status in setOf("failed", "canceled") &&
         error_code !in setOf("SOURCE_RETAINED", "DELIVERY_UNKNOWN")
@@ -56,6 +56,7 @@ data class MessageResource(
             it.remove(if (kind == "artifact") "id" else "version")
             if (it.get("canvas")?.isJsonNull == true) it.remove("canvas")
             if (it.get("preview_kind")?.isJsonNull == true) it.remove("preview_kind")
+            if (it.get("timeline")?.isJsonNull == true) it.remove("timeline")
         }
         if (kind == "artifact") add("versions", remove("items"))
     }
@@ -92,7 +93,7 @@ data class MessageResource(
                 require(!it.has(if (artifact) "id" else "version") && it.getAsJsonPrimitive("mime_type").isString)
                 val mime = it.string("mime_type")
                 if (artifact) ResourceItem(name, size, mime, version = it.number("version").also { v -> require(v > 0) },
-                    canvas = it.obj("canvas")?.takeIf { marker -> canvasMode(marker) != null })
+                    canvas = it.obj("canvas")?.takeIf { marker -> canvasMode(marker) != null }, timeline = it.obj("timeline"))
                 else {
                     val node = it.string("node_id")
                     val source = it.string("device_name")
@@ -117,6 +118,20 @@ data class MessageResource(
         }.getOrNull()
     }
 }
+
+internal data class ChatResult(val card: MessageResource, val item: ResourceItem, val reply: String? = null)
+
+internal val Message.results: Map<String, ChatResult>
+    get() {
+        if (role != "assistant" || status != "sent" || interrupted || id.isBlank()) return emptyMap()
+        return buildMap {
+            for (card in resourceLinks) {
+                if (card.status == "cleared") continue
+                val items = if (card.kind == "artifact") card.items.takeLast(1) else card.items
+                for (item in items) if (item.status != "cleared") put(card.path(item), ChatResult(card, item, id))
+            }
+        }
+    }
 
 internal fun Message.mergeResource(previous: Message?): Message {
     if (role != "assistant" || previous?.role != "assistant" || previous.id != id) return this

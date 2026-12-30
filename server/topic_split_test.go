@@ -168,18 +168,18 @@ func TestTopicSplitDevice(t *testing.T) {
 			if phase != "failed" && (!strings.Contains(j.Prompt, "1400") || !strings.Contains(string(input.Input), "1400")) || strings.Contains(string(input.Input), "票务") {
 				t.Fatal("wrong continuation input")
 			}
-			answer, wantStatus, notices := "已核对，余款 1400 元", "done", 1
+			answer := "已核对，余款 1400 元"
 			if phase == "failed" {
-				answer, wantStatus, notices = "核对失败，请检查设备。", "blocked", 0
+				answer = "核对失败，请检查设备。"
 			}
 			finish(answer)
 			d := a.collaborationDispatcher()
 			d.saveOutcome(j, chatModelReply{Text: "重复"}, nil)
 			d.releaseOutputs(ctx, time.Now().Add(time.Minute))
-			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' HAVING count(*)=1 AND bool_and(session_id=$2 AND content=$3)", j.Turn, topic, answer)
+			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' HAVING count(*)=1 AND bool_and(session_id=$2 AND content=$3 AND NOT important)", j.Turn, topic, answer)
 			f.fact("SELECT FROM task_cards c JOIN session_messages m ON m.id=c.origin_message_id WHERE c.reply_to_card_id=$1 AND c.status='done' AND m.session_id=$2", worker, topic)
-			f.fact("SELECT FROM notification_intents WHERE message_id=$1 HAVING count(*)=$2 AND count(*) FILTER (WHERE visible_session_id<>$3)=0", foregroundReplyID(topic, j.Turn), notices, topic)
-			f.fact("SELECT FROM items WHERE id=$1 AND status=$3 AND session_id=$2", task, topic, wantStatus)
+			f.fact("SELECT FROM notification_intents WHERE message_id=$1 HAVING count(*)=0", foregroundReplyID(topic, j.Turn))
+			f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND session_id=$2", task, topic)
 			t.Logf("after accept main=%d topic=%d pending=%d; one conclusion in topic", left, workers, receipts)
 		})
 	}

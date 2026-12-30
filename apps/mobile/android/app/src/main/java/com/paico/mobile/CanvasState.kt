@@ -47,7 +47,16 @@ internal fun canvasState(raw: String): JsonObject? = runCatching {
     read(1).asJsonObject.also { require(reader.peek() == JsonToken.END_DOCUMENT && it.toString().toByteArray().size <= 4096) }
 }.getOrNull()
 
-internal data class CanvasKey(val account: String, val session: String, val message: String, val version: Long)
+internal data class CanvasKey(val account: String, val session: String, val message: String, val version: Long, val reply: String? = null) {
+    fun row(chat: Conversation): Message? {
+        if (chat.id != session) return null
+        val source = chat.message(reply ?: message)?.takeIf { it.canvasEligible } ?: return null
+        if (reply == null) return source
+        val result = source.results["/api/v1/message-resources/${enc(message)}/versions/$version"] ?: return null
+        if (canvasMode(result.item.canvas) != "standalone") return null
+        return source.copy(id = message, resource = result.card, resourceLinks = emptyList())
+    }
+}
 
 internal fun canvasMode(marker: JsonObject?): String? {
     val mode = marker?.str("mode") ?: return null

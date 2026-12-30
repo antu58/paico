@@ -8,6 +8,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -98,6 +101,7 @@ private fun StringBuilder.appendSummary(node: MarkdownNode) {
 }
 
 internal val LocalChatMarkdown = staticCompositionLocalOf<AppModel?> { null }
+internal val LocalResultLinks = staticCompositionLocalOf<ResultLinks?> { null }
 
 private val chatImage = Regex("""/api/(?:v1/attachments/[a-zA-Z0-9_-]+/content|(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(?:png|jpe?g|gif|webp))""")
 
@@ -117,8 +121,8 @@ private val LocalReply = staticCompositionLocalOf { false }
 private val replyCodeStyle = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)
 private fun MarkdownNode.plainText() = (firstChild as? org.commonmark.node.Text)?.takeIf { it.next == null }?.literal
 
-private fun AnnotatedString.Builder.appendInline(node: MarkdownNode, link: SpanStyle, inlineCode: SpanStyle, strong: SpanStyle) {
-    fun children() = node.children().forEach { appendInline(it, link, inlineCode, strong) }
+private fun AnnotatedString.Builder.appendInline(node: MarkdownNode, link: SpanStyle, inlineCode: SpanStyle, strong: SpanStyle, results: ResultLinks? = null) {
+    fun children() = node.children().forEach { appendInline(it, link, inlineCode, strong, results) }
     when (node) {
         is org.commonmark.node.Text -> append(node.literal)
         is SoftLineBreak, is HardLineBreak -> append("\n")
@@ -126,9 +130,19 @@ private fun AnnotatedString.Builder.appendInline(node: MarkdownNode, link: SpanS
         is StrongEmphasis -> withStyle(strong) { children() }
         is Code -> withStyle(inlineCode) { append(" ${node.literal} ") }
         is Link -> {
+            val file = results?.resolve(node.destination)
             val url = safeMarkdownUrl(node.destination)
-            if (url == null) children()
-            else withLink(LinkAnnotation.Url(url, TextLinkStyles(style = link))) { children() }
+            val styles = TextLinkStyles(style = link)
+            when {
+                file != null -> withLink(LinkAnnotation.Clickable(node.destination, styles) { results.activate(file, node.destination) }) {
+                    val part = node.destination.substringAfter('#', "")
+                    val current = results.players[node.destination.substringBefore('#')]?.takeIf { part == "time" }
+                    if (current != null) append(current.time) else children()
+                    if (part != "time" && !part.startsWith("at=")) append(" ↗")
+                }
+                url != null -> withLink(LinkAnnotation.Url(url, styles)) { children() }
+                else -> children()
+            }
         }
         is org.commonmark.node.Image -> {
             pushStringAnnotation("image", node.destination)
@@ -208,22 +222,48 @@ private fun InlineMarkdown(node: MarkdownNode, modifier: Modifier = Modifier, we
     val inlineCode = if (reply) replyCodeStyle.copy(color = linear.replyCode)
         else SpanStyle(fontFamily = FontFamily.Monospace, fontSize = if (node is Heading) style.fontSize else 12.5.sp, background = linear.raised)
     val strong = SpanStyle(fontWeight = FontWeight.SemiBold, color = if (reply) linear.ink else Color.Unspecified)
-    val rendered = remember(node, link, inlineCode, strong) { buildAnnotatedString { appendInline(node, link, inlineCode, strong) } }
+    val results = LocalResultLinks.current
+    fun render() = buildAnnotatedString { appendInline(node, link, inlineCode, strong, results) }
+    val rendered = if (results?.players?.isNotEmpty() == true) render()
+        else remember(node, link, inlineCode, strong, results) { render() }
     val model = LocalChatMarkdown.current
-    val images = rendered.getStringAnnotations("image", 0, rendered.length)
+    val images = rendered.imageGroups(results)
     if (model == null || images.isEmpty()) {
         MarkdownLine(rendered, streaming, modifier, style, weight, wrap)
         return
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         var start = 0
-        for (image in images) {
-            if (image.start < start) continue
-            if (image.start > start) MarkdownLine(rendered.subSequence(start, image.start), false, style = style, weight = weight, wrap = wrap)
-            ChatMarkdownImage(model, image.item, rendered.text.substring(image.start, image.end))
-            start = image.end
+        for (group in images) {
+            val first = group.first().start
+            if (first > start && rendered.text.substring(start, first).isNotBlank())
+                MarkdownLine(rendered.subSequence(start, first), false, style = style, weight = weight, wrap = wrap)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 8.dp)) {
+                for (image in group) {
+                    val alt = rendered.text.substring(image.start, image.end)
+                    val file = results?.resolve(image.item)
+                    val player = results?.players?.get(image.item.substringBefore('#'))
+                    val box = if (file?.isPhoto == true) Modifier.testTag("media-photo-${file.item.id}") else Modifier
+                    Column(box.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        when {
+                            file == null -> ChatMarkdownImage(model, image.item, alt)
+                            player != null && image.item.substringAfter('#') in setOf("cover", "chart", "poster") ->
+                                TimelinePart(model, results, player, image.item, alt) { results.activate(file, image.item) }
+                            file.isPhoto -> {
+                                ResultImage(model, file, alt, radius = if (group.size == 2) 10 else 12) { results.open(file, null) }
+                                if (alt != "\uFFFC" && alt != file.item.name && alt.isNotBlank())
+                                    Text(alt, fontSize = if (wide) 12.sp else 11.sp, color = linear.muted)
+                            }
+                            else -> Text("${file.item.filename} ↗", Modifier.clickable { results.open(file, player) }, color = linear.link)
+                        }
+                    }
+                }
+            }
+            start = group.last().end
         }
-        if (start < rendered.length) MarkdownLine(rendered.subSequence(start, rendered.length), streaming, style = style, weight = weight, wrap = wrap)
+        if (start < rendered.length && rendered.text.substring(start).isNotBlank())
+            MarkdownLine(rendered.subSequence(start, rendered.length), streaming, style = style, weight = weight, wrap = wrap)
     }
 }
 
@@ -279,10 +319,8 @@ internal fun MarkdownDocument(model: AppModel, blocks: List<MarkdownNode>, readi
                               streaming: Boolean = false, reply: Boolean = false) {
     CompositionLocalProvider(LocalReply provides reply) {
         SelectionContainer {
-            Column(verticalArrangement = Arrangement.spacedBy(if (reply) 8.dp else if (readingMode) 10.dp else 7.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(if (reply) 13.dp else if (readingMode) 10.dp else 7.dp)) {
                 blocks.forEachIndexed { index, block ->
-                    if (reply && index > 0 && block is Heading && block.level == 2)
-                        HorizontalDivider(Modifier.padding(top = 10.dp, bottom = 4.dp), color = linear.replyLine)
                     MarkdownBlock(model, block, readingMode, streaming && index == blocks.lastIndex)
                 }
             }
@@ -295,11 +333,9 @@ internal fun MarkdownBlock(model: AppModel, node: MarkdownNode, readingMode: Boo
     val reply = LocalReply.current
     when (node) {
         is Heading -> {
-            val headingStyle = if (reply) when (node.level) {
-                1 -> replyBody.copy(fontSize = 16.sp, lineHeight = 24.sp)
-                2 -> replyBody.copy(fontSize = 14.sp, lineHeight = 22.68.sp, letterSpacing = .14.sp)
-                else -> replyBody
-            } else if (readingMode) when (node.level) {
+            val wide = LocalConfiguration.current.screenWidthDp >= 600
+            val headingStyle = if (reply) replyBody.copy(fontSize = if (node.level == 1) 17.sp else if (wide) 16.sp else 15.sp,
+                lineHeight = 24.sp) else if (readingMode) when (node.level) {
                 1 -> MaterialTheme.typography.headlineSmall
                 2 -> MaterialTheme.typography.titleLarge
                 else -> MaterialTheme.typography.titleMedium
@@ -307,8 +343,17 @@ internal fun MarkdownBlock(model: AppModel, node: MarkdownNode, readingMode: Boo
                 1 -> MaterialTheme.typography.titleLarge
                 else -> MaterialTheme.typography.titleMedium
             }
-            InlineMarkdown(node, streaming = streaming, style = headingStyle,
-                weight = if (reply && node.level <= 2) FontWeight.Bold else FontWeight.SemiBold)
+            if (reply && node.level in 2..3) {
+                val next = generateSequence(node.next) { it.next }.takeWhile { it !is Heading }
+                    .flatMap { it.children() }.filterIsInstance<org.commonmark.node.Image>().firstOrNull()
+                Row(Modifier.padding(top = if (node.previous == null) 0.dp else 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    if (next?.destination?.endsWith("#chart") == true)
+                        Icon(painterResource(R.drawable.ic_timeline_chart), null, Modifier.size(18.dp), tint = linear.secondary)
+                    else FileGlyph(image = next != null && !next.destination.endsWith("#poster"))
+                    InlineMarkdown(node, streaming = streaming, style = headingStyle, weight = FontWeight.SemiBold)
+                }
+            } else InlineMarkdown(node, streaming = streaming, style = headingStyle, weight = FontWeight.SemiBold)
         }
         is Paragraph -> {
             val warning = reply && (node.firstChild as? org.commonmark.node.Text)?.literal?.startsWith("⚠") == true
@@ -317,6 +362,7 @@ internal fun MarkdownBlock(model: AppModel, node: MarkdownNode, readingMode: Boo
                 warning -> replyBody.copy(color = linear.replyWarning, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 node.parent is ListItem -> replyBody.copy(color = linear.replyMuted)
                 node.parent is BlockQuote -> replyBody.copy(color = linear.replyMuted, fontSize = 12.5.sp, lineHeight = 20.25.sp)
+                LocalConfiguration.current.screenWidthDp >= 600 -> replyBody.copy(color = linear.replyText, fontSize = 15.sp, lineHeight = 26.7.sp)
                 else -> replyBody.copy(color = linear.replyText)
             }
             val modifier = if (warning) Modifier.fillMaxWidth().background(linear.replyWarningBg, LinearTokens.sm)

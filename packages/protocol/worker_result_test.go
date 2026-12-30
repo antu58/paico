@@ -41,3 +41,16 @@ func TestFailureConclusionPreservesEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestImageCapabilityAndGenericFailure(t *testing.T) {
+	for _, english := range []bool{false, true} {
+		missing := ExecutionFailure("image_unavailable", 0, english)
+		unsupported := ExecutionFailure("image_unsupported", 0, english)
+		if unsupported.Code != "image_unsupported" || unsupported.Reason == missing.Reason || unsupported.Retryable {
+			t.Fatal("image capability and missing original are distinct")
+		}
+		if ExecutionFailure("execution_failed", 0, english).SuggestedAction != "" {
+			t.Fatal("generic failure has no actionable suggestion")
+		}
+	}
+}

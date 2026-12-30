@@ -107,8 +107,10 @@ func TestHistoricalDecisionDisplay(t *testing.T) {
 		WHERE title='Title' AND description='Detail' AND status='done' AND result_summary='declined'`, user, task, "decision", "cancel")
 }
 
+var chatCardProjection = cardFields + chatCardDetails
+
 func TestReferenceReceiptProjection(t *testing.T) {
-	for _, source := range []string{"device", "pai", "failed", "replyFailed"} {
+	for _, source := range []string{"device", "pai", "failed", "replyFailed", "hiddenReply"} {
 		t.Run(source, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			d := f.a.collaborationDispatcher()
@@ -134,6 +136,8 @@ func TestReferenceReceiptProjection(t *testing.T) {
 			}
 			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", f.origin)
 			wake, _ := f.claim()
+			f.fact("SELECT FROM ("+taskActivities+") c WHERE id=$2 AND receipt_source='reply' AND channel_status='returned'", f.p.UserID, wake.ID)
+			f.fact("SELECT FROM ("+taskActivities+") c WHERE id=(SELECT reply_to_card_id FROM task_cards WHERE id=$2) AND channel_status='returned'", f.p.UserID, wake.ID)
 			if wake.Kind != "receipt" || wake.Body != body {
 				t.Fatal("original not retained for continuation")
 			}
@@ -151,8 +155,8 @@ func TestReferenceReceiptProjection(t *testing.T) {
 					} `json:"task_card"`
 				}
 				must(json.Unmarshal(one(f.ctx, f.a.db, "SELECT "+publicSessionMessageColumns+" FROM session_messages m"+messageDecision+" WHERE m.id=(SELECT origin_message_id FROM task_cards WHERE id=$2)", f.p.UserID, wake.ID), &row))
-				if row.Card.Description != "" || row.Card.Summary != nil || (source == "failed") != (row.Card.Reason == "Permission denied") {
-					t.Fatal("transcript contains reference or lost failure reason")
+				if row.Card.Description != "" || row.Card.Summary != nil || row.Card.Reason != "" {
+					t.Fatal("transcript contains reference or result")
 				}
 			}
 			read()
@@ -166,8 +170,24 @@ func TestReferenceReceiptProjection(t *testing.T) {
 			if len(detail.Cards) != 1 || detail.Cards[0].ID != wake.ID || detail.Cards[0].Description != body {
 				t.Fatal("wrong activity detail")
 			}
+			if source == "hiddenReply" {
+				exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=queue_input||'{"step_source":true}' WHERE id=(SELECT origin_message_id FROM task_cards WHERE id=$1)`, wake.ID)
+				tx(f.ctx, f.a.db, func(q *sql.Tx) { settleCard(f.ctx, q, f.p.UserID, wake.ID, "failed", "HOST_TIMEOUT", false) })
+				f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'receipt_feedback' HAVING count(*)=0`, f.origin)
+				return
+			}
 			if source == "replyFailed" {
+				exec(f.ctx, f.a.db, "UPDATE agent_nodes SET name='' WHERE user_id=$1 AND id='desk'", f.p.UserID)
+				exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='en-US' WHERE id=$1", f.p.UserID)
 				tx(f.ctx, f.a.db, func(q *sql.Tx) { settleCard(f.ctx, q, f.p.UserID, wake.ID, "failed", "CLI_INCOMPLETE", false) })
+				read()
+				f.fact(`SELECT FROM (SELECT `+publicSessionMessageColumns+` FROM `+visibleMessages+` m`+messageDecision+` WHERE m.session_id=$2) msg
+					WHERE task_card->>'receipt_source'='dispatch' AND task_card->>'activity_id'=$3
+					AND task_card->>'from_name'='Device' AND task_card->>'title'='Reply processing'
+					AND task_card->>'description'='The device replied. Processing the reply was interrupted.'
+					HAVING count(*)=1`, f.p.UserID, f.origin, wake.ID)
+				f.fact("SELECT FROM ("+taskActivities+") c WHERE id=$2 AND channel_status='receipt_error'", f.p.UserID, wake.ID)
+				f.fact("SELECT FROM ("+taskActivities+") c WHERE id=$2 AND channel_status='returned'", f.p.UserID, wake.WorkerID)
 				f.fact(`SELECT FROM (SELECT `+publicSessionMessageColumns+` FROM session_messages m`+messageDecision+`
 					WHERE m.id=(SELECT origin_message_id FROM task_cards WHERE id=$2)) msg
 					WHERE task_card->>'status'='failed' AND task_card->>'outcome'='failed' AND task_card->>'phase'='succeeded'`, f.p.UserID, wake.ID)
@@ -196,7 +216,7 @@ func TestReferenceWithoutReverseEdge(t *testing.T) {
 	f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: body}, nil)
 	worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
 	exec(f.ctx, f.a.db, "UPDATE workers SET status='canceled',log_summary='Stopped by owner' WHERE id=$1", worker)
-	f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND result_summary IS NULL AND reason='Stopped by owner'", worker)
+	f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND result_summary IS NULL AND NOT to_jsonb(c) ? 'reason'", worker)
 	f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND result_summary IS NULL", j.ID)
 	for key, want := range map[string]string{worker: "Stopped by owner", j.ID: body} {
 		f.fact("SELECT FROM ("+cardProjection+" WHERE c.user_id=$1 AND c.task_id=$2 AND c.id=$4) d WHERE result_summary=$3", f.p.UserID, task, want, key)

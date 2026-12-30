@@ -2,14 +2,19 @@
 
 [模块索引与前置](../index.md) · [测试总索引](../../index.md)
 
+- [自动] #1084 `MarkdownSummaryTest` 核对设备原话与整理反馈同屏时来源不同，展开只引用各自正文，不混入设备执行成败。
+
+- [自动] #1092c `MessageResourcesTest` 验证已授权消息的图片分组、图注和时间图表。`replyTimelineAndImageGroups` 仅从这条已发送回复取图并核对版本，覆盖越界、缺图、伪造片段、正文隔开两图。`CanvasWindowUiTest.replyTimeline` 用本地 Core 的两组不同回复核对播放、拖动读数、表格、跳时、全屏共用时刻、图组缩放及下载，全屏实拍须见作品像素，返回保留位置。其他链接、正文代码、撤权、重绘及切号不带来新读取权。 图表上横拖读数，竖滑滚动消息且不改时刻。交互暂不可用但仍有原件读取权限时，明确标出静态预览，保留下载和返回，脚本不执行。
+
 原生工程位于 `apps/mobile/android/`，须分别核验手机竖屏/横屏与平板形态。
 
 - [实拍复核] #1029 `ChatReplyUiTest#messageReaderLight`、`#messageReaderDark` 在手机、135% 字号窄屏和平板检查 8/9 行边界、失败气泡附件及重试、渐隐、选字时直接复制全文、选字菜单退出、隔离剪贴板原文和提示。全屏表格与阅读页逐层返回，检查原气泡位置与热区。
 - [自动] #1042 `ApprovalContractTest.paiProposalNeverResubmitsProfile`：仅待决创建卡进入「需要你」，结算后移除；预览和确认只提交原卡引用、版本与决定。
-- [自动] #1032 `SyncDeltaTest.toolSteps*` 回放同轮连续三次工具调用。系统事件只触发会话增量，不额外请求任务列表。原地更新同一条步骤消息，重复、旧版本、异常字段和跨会话数据不串入，旧版历史遇到排队追问时保持原轮顺序。步骤不结束前台轮，不再显示思考三点，派发设备后头像回到静止。千条历史沿用旧消息对象。
-- [实拍复核] #1032 `ChatReplyUiTest#toolStepsLight`、`#toolStepsDark` 逐图检查运行中的灰色动作、完成后三步收成一行、点开才显示明细，不保留过渡正文，设备卡独立，深浅色、宽窄屏下无重复、遮挡或参数。排除预览中同一派派在其他会话的待回执协作，验证单独派工后头像挂机。`PaiMotionTest.targetCollaborationCanPrecedeItsSessionButCannotCrossAccounts` 单独验证仍在协作时保持干活态。
-- [实拍复核] #1020 `ChatReplyUiTest#markdownReplyLight` 和 `#markdownReplyDark` 使用[共用长回复](../../fixtures/chat/markdown/reply.md)。窄屏和大字下逐图检查用户气泡与回复的区别、标题和嵌套列表、路径换行、引用、代码及数字列，核对隔离剪贴板和表格横滑、放大、关闭、展开再收起。
-- [自动] #1020 `ChatReplyUiTest#markdownFirstHeading` 检查首个二级标题免线、长表头单行，粗体和行内代码百分数右对齐且无多余空行。`#markdownStream` 逐帧追加代码和表格，记录帧间隔和内容高度，断言上翻后和流式结束时阅读位置不变、末段不重不漏。`SyncDeltaTest.streamParser*` 逐字对照完整解析，核对已闭合块复用、改写重置、列表续写、围栏和跨段引用，`AuditClosureTest.tableCopyIncludesAllFoldedRows` 核对数字判定和完整表格。
+- [自动] #1032 `SyncDeltaTest.toolSteps*` 回放同轮连续三次工具调用。系统事件只触发会话增量，不额外请求任务列表。原地更新同一条内部步骤记录，重复、旧版本、异常字段和跨会话数据不串入，旧版历史遇到排队追问时保持原轮顺序。步骤不结束前台轮，不再显示思考三点，派发设备后头像回到静止。千条历史沿用旧消息对象。
+- [实拍复核] #1032 `ChatReplyUiTest#toolStepsLight`、`#toolStepsDark` 逐图检查运行和结束后均无工具步骤行或进度卡，收发单行与最终正文独立，深浅色、宽窄屏下无重复、遮挡或参数。排除预览中同一派派在其他会话的待回执协作，验证单独派工后头像挂机。`PaiMotionTest.targetCollaborationCanPrecedeItsSessionButCannotCrossAccounts` 单独验证仍在协作时保持干活态。
+- [实拍复核] #1020 `ChatReplyUiTest#markdownReplyLight` 和 `#markdownReplyDark` 使用[共用长回复](../../fixtures/chat/markdown/reply.md)。核对手机正文 14 sp、平板 15 sp 与 1.78 倍行距，窄屏和大字下逐图检查用户气泡与回复的区别、标题和嵌套列表、路径换行、引用、代码及数字列，核对隔离剪贴板和表格横滑、放大、关闭、展开再收起。
+- [实拍复核] #1094d `ChatReplyUiTest#timestampsLight` 与 `#timestampsDark` 先点用户消息回复，取消后点派派回复，检查时间、复制和引用各自可触达，引用发送后能回到原处。
+- [自动] #1020 `ChatReplyUiTest#markdownFirstHeading` 检查首个二级标题无额外顶距、免线、长表头单行，粗体和行内代码百分数右对齐且无多余空行。`#markdownStream` 手机、平板都先验证已离开末尾，逐帧追加代码和表格，记录帧间隔和内容高度，断言上翻后和流式结束时阅读位置不变、末段不重不漏。`SyncDeltaTest.streamParser*` 逐字对照完整解析，核对已闭合块复用、改写重置、列表续写、围栏和跨段引用，`AuditClosureTest.tableCopyIncludesAllFoldedRows` 核对数字判定和完整表格。
 - [实拍复核] `ChatReplyUiTest#publicSteps` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。
 - [自动] `SyncDeltaTest.deviceWork` 主人轮出现工具摘要后停止等待动画，仍可打断，正式终答单独显示。
 
@@ -17,7 +22,7 @@
 - [自动] `ModelPickerTest#fastIcon` 与 `SessionTabsTest.fourRingStatesUseCorrectPrioritySweepAndThemeColors` 验证速度档位闪电标与浅深主题状态环色值。
 - [自动] `MessageResourcePreviewTest` 在临时快照核对文件原始字节、取消和旧版本冲突。`CanvasGatewayTest` 在独立网关回读交互画布和静态快照，核对可用控件与只读边界。
 - [实拍复核] `ChatReplyUiTest#pendingLight`、`ChatReplyUiTest#pendingDark`、`ChatReplyUiTest#failureLight`、`ChatReplyUiTest#deviceLight` 与 `ChatReplyUiTest#repeatMessageCopy` 采集截图核对五击防重、待答消退、单条失败原因与连续复制提示。
-- [实拍复核] `UnusedSessionUiTest#optimisticSendFailureRetryAndTargetedRefresh`、`ReferenceReceiptUiTest#executionCardActions` 与 `RunningBookmarkUiTest#rotatePhoneSheet` 核对失败重发、展开执行卡与手机横屏运行浮层。
+- [实拍复核] `UnusedSessionUiTest#optimisticSendFailureRetryAndTargetedRefresh`、`ReferenceReceiptUiTest#executionCardActions` 与 `RunningBookmarkUiTest#rotatePhoneSheet` 核对失败重发、展开设备收发行可见双方与模型档位、手机横屏运行浮层。
 - [实拍复核] `MessageResourceUiTest` 单选 `retryMove` / `switchVersion` 并联调 `fixtureDownload` / `fixtureCancel`，核对保存长度与原卡更新。
 - [人工必核] 在 20 会话、每会话 80 条混合消息的隔离样本下切换会话与连续输入，确认列表预览实时更新、不重排会话且无明显卡顿。
 - [实拍复核] `SessionTabsUiTest#foldInspectorRoundTrip` 在 1280×800dp 依次模拟外屏、内屏和窄窗。右栏展开时往返，逐图核对详情单页与并排布局、记录标签、阅读位置、草稿和原生返回层级，连接器只加载一次。外屏已返回列表时展开再合拢仍停在列表。用 `#tabletResizeKeepsConversationAndDraft`、`#rotateOpenChat` 逐图核对横竖屏、分隔铰链、键盘焦点与输入区不越界，软键盘展开后左轨可滚到底且账号按钮完整可见。
@@ -38,9 +43,9 @@
 - [实拍复核] 独立测试包在手机和宽屏分栏运行 `MemoryUpdateUiTest#conversationPills`，逐张核对浅深色、中英和大字下胶囊相对聊天列居中、窄列自动汇总及换行、读屏保留明细，切会话后无残留，流式正文完整，无操作入口、顶部提示或 Toast。
 - [自动] `HostVectorsTest.authenticatedEventsAndLiveReads` 回放共享协议样本，核对设备、派派、账号和流式消息的必需事件，允许扩展，旧记忆保存事件如仍存在须被丢弃且不推进游标，其他事件仍须首次接收、重复拒绝，记忆只从派派资料读取最后更新时间。
 
-## 文件引用卡异地预览与下载
+## 正文文件的异地预览与下载
 
-- [人工必核] UI（视觉橙实施时补齐实拍）：深浅主题逐张核对 Markdown、图片、视频拖动、PDF 和代码全屏预览、超长日志截断提示及 HTML/SVG 源码隔离；不支持类型无预览入口，异地下载与原件一致。手机与平板核对系统返回、保存选择器与切后台恢复，不提供桌面定位。
+- [人工必核] 深浅主题逐张核对 Markdown、图片、视频拖动、PDF 和代码全屏预览、超长日志截断提示及普通 HTML 静态隔离与 SVG 源码展示。不支持类型只给说明和下载，异地下载与原件一致。手机与平板核对系统返回、保存选择器与切后台恢复，不提供桌面定位。
 
 ## 作品画布
 
@@ -63,7 +68,9 @@
 
 ## 文件引用与全屏预览
 
-- [自动] 在 Android 工程运行 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.FilePreviewTest --tests com.paico.mobile.MessageResourcesTest`。回环服务核对旧卡授权补读、只信服务端支持类型，禁止跳转、凭据入 URL 和无预览参数的误读。文本最多 1 MiB，大小或响应头任一指示截断即提示，UTF-8 尾部不乱码。HTML、XML、SVG 的扩展名或 MIME 任一命中时，五类已授权类型均只显示源码，none、缺失及未知不自行开启，混合旧卡不可给已明确拒绝项追加预览；Markdown 禁止打开链接和加载图片。视频、PDF 只接受准确的有界 206 分片，跳读不补齐中间内容，416、撤权、超限、错误类型和迟到响应不能继续读取，关闭可取消请求。
+- [实拍复核] #1084 `MessageResourceUiTest#replyLinksAndRaster`、`#standaloneReply` 从正文链接或正文位图进入全屏页，核对手势放大、授权交互、撤权和下载。`CanvasWindowUiTest#rotateFullscreen` 在隔离本机服务上检查深浅色、横竖屏、返回后草稿与历史控件状态不变。
+
+- [自动] 在 Android 工程运行 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.FilePreviewTest --tests com.paico.mobile.MessageResourcesTest`。回环服务核对旧卡授权补读、只信服务端支持类型，禁止跳转、凭据入 URL 和无预览参数的误读。文本最多 1 MiB，大小或响应头任一指示截断即提示，UTF-8 尾部不乱码。HTML、XML、SVG 的扩展名或 MIME 任一命中时，五类已授权类型均只按源码读取，完整 HTML 可用静态隔离预览，none、缺失及未知不自行开启，混合旧卡不可给已明确拒绝项追加预览；Markdown 禁止打开链接和加载图片。视频、PDF 只接受准确的有界 206 分片，跳读不补齐中间内容，416、撤权、超限、错误类型和迟到响应不能继续读取，关闭可取消请求。
 - [实拍复核] 独立包按 [定向截图](../../../apps/mobile/android/README.md#定向截图) 运行 `MessageResourceUiTest#fileReaders`、`#fileFailures`、`#fullscreenRoundTrip`、`#videoRanges`，用回环服务与自产静音视频。手机小屏大字和宽屏分栏的中英、深浅色逐张检查长文件名保留扩展名、大小和来源清晰、操作可完整触达，无定位按钮，未知类型或 none 只下载。五类全屏打开和退出后保留聊天位置、焦点与草稿，核对标题列表代码、只读源码、截断提示、图片缩放、PDF 翻页放大后仍能辨认页号、视频播放暂停并拖动后新画面与时间一致。加载、失败、离线及撤权状态清晰，关闭、切号、切会话、归档话题、换文件、切后台、删除来源设备、收回所属权或文件夹后旧内容和播放及时消失，快速恢复到前台不得闪回，再进入重新鉴权。
 
 ## 首段回复前的思考时长

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Minus, Plus, X } from "lucide-react";
+import { ArrowLeft, Minus, Plus, X } from "lucide-react";
 import { createPortal } from "react-dom";
 import { registerDialog } from "./overlays";
 import { desktop } from "../desktop";
@@ -18,10 +18,11 @@ type SurfaceProps = {
   actions?: ReactNode;
   close: () => void;
   className?: string;
+  back?:boolean;
   children: ReactNode;
 };
 
-export function PreviewSurface({title,filename,zh,actions,close,children,className=""}: SurfaceProps) {
+export function PreviewSurface({title,filename,zh,actions,close,children,back=true,className=""}: SurfaceProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(()=>{
     const panel=dialog.current!;
@@ -32,9 +33,10 @@ export function PreviewSurface({title,filename,zh,actions,close,children,classNa
   const viewer = <dialog ref={dialog} className={"preview-surface "+className+(desktop?.windowChrome?.immersive?" preview-desktop":"")} aria-label={title}
     onCancel={event=>{event.preventDefault();event.stopPropagation();close();}}>
     <div className="preview-toolbar">
+      {back && <button type="button" aria-label={zh?"返回对话":"Back to chat"} title={zh?"返回对话":"Back to chat"} onClick={close}><ArrowLeft size={20}/></button>}
       {filename ? <Filename name={title}/> : <bdi>{title}</bdi>}
       {actions}
-      <button type="button" aria-label={zh ? "关闭预览" : "Close preview"} onClick={close}><X size={17}/></button>
+      {!back && <button type="button" aria-label={zh ? "关闭预览" : "Close preview"} onClick={close}><X size={17}/></button>}
     </div>
     <div className="preview-body" tabIndex={0}>{children}</div>
   </dialog>;
@@ -52,10 +54,11 @@ export function StaticPage({html,title}:{html:string;title:string}) {
   return <iframe sandbox="" referrerPolicy="no-referrer" title={title} className="artifact-page" srcDoc={policy+page.innerHTML}/>;
 }
 
-export function TextPreview({text,truncated,...props}:Omit<SurfaceProps,"children">&{text:string;truncated?:boolean}) {
+export function TextPreview({text,truncated,staticOnly,...props}:Omit<SurfaceProps,"children">&{text:string;truncated?:boolean;staticOnly?:boolean}) {
   const [source,setSource]=useState(false);
   const html=!truncated&&/\.html?$/i.test(props.title);
   return <PreviewSurface {...props} actions={<>
+    {staticOnly && !source && <small role="status">{props.zh?"静态预览":"Static preview"}</small>}
     {html && <button type="button" onClick={()=>setSource(!source)}>{source?(props.zh?"预览":"Preview"):(props.zh?"源码":"Source")}</button>}
     {props.actions}
   </>}>
@@ -73,11 +76,12 @@ export function ZoomControls({zoom,setZoom,zh}:{zoom:number;setZoom:(n:number)=>
 
 // Chat thumbnails open directly in the same full-window viewer. Keep the
 // scale with the owning thumbnail so reopening does not discard user zoom.
-export function ImagePreview({src, title, zh, close, thumbnailOpen, filename, onError}: {
-  src:string|undefined; title:string; zh:boolean; close:()=>void; thumbnailOpen?:boolean; filename?:boolean; onError?:()=>void;
+export function ImagePreview({src, title, zh, close, thumbnailOpen, filename, onError, actions, turn}: {
+  src:string|undefined; title:string; zh:boolean; close:()=>void; thumbnailOpen?:boolean; filename?:boolean; onError?:()=>void;actions?:ReactNode;turn?:(step:number)=>void;
 }) {
   const [zoom, setZoom] = useState(1);
   const raster=useRef<HTMLImageElement>(null);
+  const start=useRef(0);
   useLayoutEffect(()=>{
     const image=raster.current;
     if (!image || !filename || zoom===1) return;
@@ -92,13 +96,18 @@ export function ImagePreview({src, title, zh, close, thumbnailOpen, filename, on
     return ()=>observer.disconnect();
   },[zoom,filename]);
   if (thumbnailOpen === false) return null;
-  if (!src) return <PreviewSurface title={title} filename={filename} zh={zh} close={close}>
+  if (!src) return <PreviewSurface back={!!actions} actions={actions} title={title} filename={filename} zh={zh} close={close}>
     <span role="status">{zh ? "读取中…" : "Loading…"}</span>
   </PreviewSurface>;
-  const actions=<ZoomControls zoom={zoom} setZoom={setZoom} zh={zh}/>;
+  const controls=<><ZoomControls zoom={zoom} setZoom={setZoom} zh={zh}/>{actions}</>;
   const image = <img ref={raster} className="preview-raster" src={src} alt={title} onError={onError} draggable={false}
     style={zoom===1 ? undefined : {width:zoom*100+"%",height:zoom*100+"%"}}
+    onTouchStart={e=>{start.current=e.touches[0].clientX;}}
+    onTouchEnd={e=>{
+      const dx=e.changedTouches[0].clientX-start.current;
+      if(zoom===1 && Math.abs(dx)>48)turn?.(dx<0?1:-1);
+    }}
     onDoubleClick={()=>setZoom(zoom===1 ? 2 : 1)}/>;
-  return <PreviewSurface title={title} filename={filename} zh={zh} actions={actions} close={close}
+  return <PreviewSurface title={title} filename={filename} zh={zh} actions={controls} back={!!actions} close={close}
     className={thumbnailOpen?"attachment-preview-modal":""}>{image}</PreviewSurface>;
 }

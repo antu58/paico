@@ -477,7 +477,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
         }
         model.taskDetail?.let { initial ->
             Surface(Modifier.fillMaxSize().windowInsetsPadding(safe).padding(singlePane), color = linear.canvas) {
-                TaskDetail(model, initial, showHeader = true) { model.taskDetail = null }
+                TaskDetail(model, initial, showHeader = true, activityId = model.detailActivityId) { model.taskDetail = null }
             }
         }
         if (menu != null) CompositionLocalProvider(LocalDialogPane provides singlePane.takeIf { fold?.separating == true }) {

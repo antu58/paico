@@ -36,7 +36,9 @@ type hostTurn struct {
 		Version int    `json:"version"`
 	}
 	textUploads     []string
-	imageIDs        []string
+	images          []turnImage
+	incoming        *imageDelivery
+	imageCache      string
 	pendingInputs   []string
 	inputOverflow   modelFailure
 	delivery        hostDelivery
@@ -146,24 +148,32 @@ func (a *app) offerHost(ctx context.Context, j *foregroundJob, mode string) host
 		x.offer.SelectionRevision = m.SelectionRevision
 		x.contextWindow = m.ContextWindow
 	}
-	x.frame.RequestID = id()
-	x.offer.Deadline = time.Now().Add(protocol.TurnOfferTimeout)
 	x.offer.Mode = mode
-	var ready protocol.TurnReadyPayload
-	e.code = x.n.askHost(ctx, hostEnvelope(protocol.TurnOffer, x.frame, x.offer), protocol.TurnReady, protocol.TurnOfferTimeout, &ready)
-	if e.code == "" && !ready.OK {
-		switch ready.Code {
-		case "HOST_TIMEOUT", "HOST_STORAGE_UNAVAILABLE", "HOST_MODEL_UNAVAILABLE", "HOST_AGENT_UNAVAILABLE", "HOST_INITIALIZING":
-			e.code = ready.Code
-		default:
-			e.code = "PAI_HOST_OFFLINE"
-		}
-	}
+	e.code = x.reserve(ctx)
 	if e.code == "" {
-		x.maxContextBytes = max(0, min(ready.MaxContextBytes, protocol.MaxContextBytes))
 		j.host = x
 	}
 	return e
+}
+
+// Reuse the exact host and model if staging a delegated input outlives the reservation.
+func (x *hostTurn) reserve(ctx context.Context) (code string) {
+	x.frame.RequestID = id()
+	x.offer.Deadline = time.Now().Add(protocol.TurnOfferTimeout)
+	var ready protocol.TurnReadyPayload
+	code = x.n.askHost(ctx, hostEnvelope(protocol.TurnOffer, x.frame, x.offer), protocol.TurnReady, protocol.TurnOfferTimeout, &ready)
+	if code == "" && !ready.OK {
+		switch ready.Code {
+		case "HOST_TIMEOUT", "HOST_STORAGE_UNAVAILABLE", "HOST_MODEL_UNAVAILABLE", "HOST_AGENT_UNAVAILABLE", "HOST_INITIALIZING":
+			code = ready.Code
+		default:
+			code = "PAI_HOST_OFFLINE"
+		}
+	}
+	if code == "" {
+		x.maxContextBytes = max(0, min(ready.MaxContextBytes, protocol.MaxContextBytes))
+	}
+	return code
 }
 func (a *app) recheckHost(ctx context.Context, t *sql.Tx, j *foregroundJob) hostError {
 	x, e := a.turnRoute(ctx, t, j)
@@ -393,7 +403,10 @@ func (a *app) startHost(j *foregroundJob) {
 			payload["schedule_contract"] = "Recurring task. The final report goes to the owner. NO_REPLY means silent. Finishing this run does not require closing the task; closing it stops future runs."
 		}
 		if x.call.DeviceReceipt {
-			continuation := "Continue the original task with this device result. Report verified outcomes; task status may settle automatically after this turn."
+			continuation := "Continue the original task with this device result. A successful run confirms a reply, not that the goal was met. Report only verified outcomes."
+			if x.call.RootOrigin == originOwner {
+				continuation += " Compare the result with the request. If unresolved, continue or ask the owner only when needed. Use tasks.update to keep the task open or explicitly close it."
+			}
 			if data.MemoryMode == "read_write" {
 				continuation += " Use memory.remember for knowledge the user asked to save."
 			}
@@ -423,11 +436,11 @@ func (a *app) startHost(j *foregroundJob) {
    GROUP BY i.user_id,i.id ORDER BY max(c.created_seq) DESC LIMIT 8`, p.UserID, j.bot, j.session); len(tasks) > 2 {
 				payload["receipt_tasks"] = tasks
 			}
-			payload["active_device_executions"] = mask.json(many(ctx, t, `SELECT w.id AS activity,w.task_id,i.code AS task_code,w.node_id,coalesce(nullif(n.alias,''),n.name) AS device_name,w.status,left(w.task,240) AS task_summary
+			payload["active_device_executions"] = mask.json(many(ctx, t, `SELECT w.id AS activity,CASE WHEN w.status<>'waiting_user' THEN `+workerStopID+` END AS stop_id,w.task_id,i.code AS task_code,w.node_id,coalesce(nullif(n.alias,''),n.name) AS device_name,w.status,left(w.task,240) AS task_summary
    FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
    LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
    WHERE w.user_id=$1 AND w.bot_id=$2 AND w.session_id=$3 AND w.status IN ('queued','running','waiting_user')
-   ORDER BY w.created_at DESC LIMIT 20`, p.UserID, j.bot, j.session))
+   ORDER BY w.created_at DESC`, p.UserID, j.bot, j.session))
 			if states := j.options["canvas_states"]; states != nil {
 				payload["untrusted_canvas_states"] = mask.json(states)
 			}
@@ -444,6 +457,12 @@ func (a *app) startHost(j *foregroundJob) {
 			x.textUploads = append(x.textUploads, upload)
 			documents = append(documents, map[string]string{"filename": name, "message_id": "upload-" + upload, "read_action": "context.read"})
 		}
+		if g := x.incoming; g != nil {
+			g.check(ctx, t, p.UserID)
+			x.images = g.copies()
+			require(pass.internal && x.call.RootOrigin == originOwner && x.card.From == "pai" && x.card.Kind == "request", 403, "image scope")
+			data.Resources = imageResources(ctx, t, p.UserID, j.bot, j.session, l.node, data.CacheID, x.images)
+		}
 		if j.expectedAttachments > 0 {
 			must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,a.size_bytes::text AS size_bytes,a.mime_type,u.saved_path AS path,u.sha256 FROM session_attachments a
 				JOIN chat_uploads u ON (u.id,u.user_id,u.session_id)=(a.id,a.user_id,a.session_id)
@@ -451,16 +470,13 @@ func (a *app) startHost(j *foregroundJob) {
 			require(len(data.Resources) == j.expectedAttachments, 409, "HOST_CHANGED")
 			if pass.direct {
 				for _, raw := range data.Resources {
-					var resource struct {
-						ID, Filename string
-						Size         int64  `json:"size_bytes,string"`
-						MIME         string `json:"mime_type"`
-					}
+					var resource turnImage
 					must(json.Unmarshal(raw, &resource))
 					if strings.HasPrefix(resource.MIME, "image/") {
 						imageCount++
 						imageBytes += resource.Size
-						x.imageIDs = append(x.imageIDs, resource.ID)
+						resource.Stored = true
+						x.images = append(x.images, resource)
 					} else if pasteFilename.MatchString(resource.Filename) {
 						addText(resource.ID, resource.Filename)
 					}
@@ -486,11 +502,13 @@ func (a *app) startHost(j *foregroundJob) {
 				} else {
 					imageCount++
 					imageBytes += ref.SizeBytes
+					x.images = append(x.images, turnImage{ID: upload, Filename: ref.Name, Size: ref.SizeBytes, Hash: hash, MIME: mime})
 					data.Resources = append(data.Resources, mustJSON(map[string]string{"id": upload, "filename": ref.Name, "path": ref.Path, "sha256": hash, "mime_type": mime}))
 				}
 			}
 			payload["local_files"] = files
 		}
+		x.imageCache = data.CacheID
 		if len(documents) > 0 {
 			payload["text_uploads"] = documents
 		}

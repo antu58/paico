@@ -36,6 +36,7 @@ type nodeConn struct {
 	TrustedCloud          bool
 	host                  *hostLink
 	workerImages          bool
+	sessionArtifacts      bool
 	chatUploads           bool
 	messageResources      bool
 	secretPublicKey       []byte
@@ -230,6 +231,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 		steerSupported:        m.WorkerSteerSupported,
 		workerRuntime:         m.WorkerRuntimeV1,
 		workerImages:          m.WorkerImages && m.SessionCache && m.ChatUploads && m.HostProtocol == protocol.HostProtocol && (personal || trusted),
+		sessionArtifacts:      m.SessionArtifacts,
 		chatUploads:           m.SessionCache && m.ChatUploads && m.HostProtocol == 1 && (personal || trusted),
 		messageResources:      m.MessageResources && (personal || trusted) && caps.SupportsFileTransfer,
 		workerPermissions:     personal && m.WorkerPermissions,
@@ -652,7 +654,12 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				var task string
 				var detail any
 				if failure != nil {
-					detail = string(mustJSON(failure))
+					// A redacted device_blocked reason or a legacy business
+					// conclusion can share the generic execution_failed code.
+					conclusion := failure.Code == "execution_failed" && failure.ExitCode == 0 &&
+						(m.Failure != nil && m.Failure.Code == protocol.DeviceBlocked || m.Failure == nil && m.Status == "succeeded" ||
+							failure.Diagnostics != nil && failure.Diagnostics.TerminalFrameSeen && failure.Diagnostics.SummaryPresent)
+					detail = string(mustJSON(recordedFailure{failure, "reply", conclusion}))
 				}
 				err := t.QueryRowContext(ctx, `UPDATE workers SET status=$4,failure=$8,log_summary=CASE WHEN $4='running' THEN log_summary ELSE $5 END,
                     pending_question_id=NULL,updated_at=clock_timestamp()
@@ -680,6 +687,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 			if !terminal || !accepted {
 				continue
 			}
+			a.flushImageCleanup(ctx, p.UserID)
 			a.cleanupDeletedSkills(ctx, p.UserID)
 			if session != "" {
 				a.collaborationDispatcher().signal()
@@ -698,6 +706,7 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 // worker.updated event (via the table trigger) and completion notification.
 func (a *app) finalizeFailedWorkers(user string, failures []string) {
 	if len(failures) > 0 {
+		a.flushImageCleanup(context.Background(), user)
 		a.cleanupDeletedSkills(context.Background(), user)
 		a.collaborationDispatcher().signal()
 	}
@@ -877,6 +886,7 @@ func (a *app) agents(w http.ResponseWriter, r *http.Request) {
 }
 
 type dispatchOrigin struct {
+	autoImageTask           bool
 	Session, Turn, Activity string
 	expected                *executionRoute
 	historyAudience         string
@@ -918,8 +928,13 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	receipt := toolIntent(ctx)
 	choice := workerOverride(i)
 	var bindings map[*nodeConn]*protocol.ModelResolution
-	if !issued || pass.direct || choice == (protocol.ModelSelection{}) {
+	if !issued || pass.direct || call.images != nil || choice == (protocol.ModelSelection{}) {
 		bindings = a.managedWorkers(ctx, p, i.str("node_id"), choice)
+	}
+	if g := call.images; g != nil {
+		route := a.routeWorker(ctx, a.db, p, bot, g.Target, choice, bindings)
+		require(route.Status == "ready" && route.conn != nil && route.conn.generation == g.Generation && route.NodeID == g.Target, 409, "image_target_unavailable")
+		a.deliverImages(ctx, call, *g)
 	}
 	replayed, stale := false, false
 	tx(ctx, a.db, func(t *sql.Tx) {
@@ -1027,35 +1042,46 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 				source, grant = call.origin(), call.IngressID
 			}
 		}
-		var images []string
-		if node.workerImages && call.host != nil && call.host.n.host.node == job.NodeID {
-			images = call.host.imageIDs
-		}
-		if raw := i["attachments"]; raw != nil {
-			var selected []string
-			require(json.Unmarshal(raw, &selected) == nil && selected != nil && len(selected) <= 32, 400, "invalid attachments")
-			var unique []string
-			for _, id := range selected {
-				require(slices.Contains(images, id), 409, "image_unavailable")
-				if !slices.Contains(unique, id) {
-					unique = append(unique, id)
-				}
+		var images []turnImage
+		if g := call.images; g != nil {
+			require(g.Recipient == "" && g.Target == job.NodeID && node.workerImages && node.generation == g.Generation && call.SourceTaskID == job.TaskID, 409, "image_target_changed")
+			g.check(ctx, t, p.UserID)
+			images = g.copies()
+			for _, im := range images {
+				changed(ctx, t, `UPDATE session_intent_receipts SET result_id=$5 WHERE user_id=$1 AND session_id=$2 AND intent_key=$3 AND result_id=$4 AND scope='image-copy'`, p.UserID, sourceSession, im.ID, call.SourceMessageID, job.ID)
 			}
-			images = unique
+		} else if call.host != nil && call.host.n.host.node == job.NodeID && node.workerImages {
+			if i["attachments"] == nil && pass.direct {
+				images = call.host.images
+			} else {
+				images = call.selectedImages(i, true)
+			}
+			if len(images) > 0 {
+				imageDelivery{Bot: bot, Session: sourceSession, Message: call.SourceMessageID, Source: job.NodeID, Cache: call.host.imageCache, Images: images}.check(ctx, t, p.UserID)
+			}
+		} else if raw := i["attachments"]; raw != nil {
+			var selected []string
+			require(json.Unmarshal(raw, &selected) == nil && selected != nil && len(selected) == 0, 409, "image_unavailable")
 		}
 		if grant == "" && sourceSession != "" && node.chatUploads && (job.NativeExecution || len(images) > 0) {
 			job.SessionID = sourceSession
 			job.CacheID = sessionDirectory(ctx, t, job.UserID, job.BotID, sourceSession, job.NodeID)
 		}
 		if len(images) > 0 {
-			bindWorkerImages(ctx, t, &job, images, call.SourceMessageID)
+			job.Images = imageResources(ctx, t, job.UserID, job.BotID, job.SessionID, job.NodeID, job.CacheID, images)
+			var refs []json.RawMessage
+			for _, image := range images {
+				refs = append(refs, image.publicRef())
+			}
+			exec(ctx, t, "SELECT set_config('paico.attachments',$1,true)", string(mustJSON(refs)))
+			changed(ctx, t, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{image_inputs}',$2) WHERE id=$1`, messageID, string(mustJSON(images)))
 		}
 		if refs == nil {
 			refs = []string{}
 		}
 		exec(ctx, t, "SELECT set_config('paico.grant',$1,true),set_config('paico.callback',$2,true),set_config('paico.refs',$3,true)", grant, fmt.Sprint(callback), string(mustJSON(refs)))
 		exec(ctx, t, "INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,local_path,model,thinking,session_id,message_id,task_title,task_description,task_id,collaboration_id,root_origin,provider,speed,permission) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,nullif($14,''),nullif($15,''),$16,$17,$18,$19)", p.UserID, job.ID, bot, job.NodeID, job.Engine, job.Task, job.Path, job.Model, job.Thinking, sessionID, messageID, title, description, job.TaskID, parent, source, job.Provider, job.Speed, job.Permission)
-		if autoTask && sourceSession != "" && source == originOwner && grant == "" {
+		if (autoTask || origin.autoImageTask) && sourceSession != "" && source == originOwner && grant == "" {
 			exec(ctx, t, `INSERT INTO task_events(user_id,task_id,epoch,activity_id,actor_kind,event_type)
  SELECT user_id,task_id,task_epoch,id,'system','dispatch.auto' FROM workers WHERE user_id=$1 AND id=$2`, p.UserID, job.ID)
 		}
@@ -1171,16 +1197,17 @@ func deviceDirectoryPath(value string) (string, bool) {
 	return value, strings.HasPrefix(value, "/") && value != "/" && path.Clean(value) == value
 }
 
-const workerSelect = `SELECT x.user_id,x.id,x.bot_id,x.node_id,x.engine,x.task,x.local_path,x.status,x.log_summary,x.failure,
- x.created_at,x.updated_at,x.provider,x.model,x.thinking,x.session_id,x.message_id,x.collaboration_id,x.task_id,x.started_at,
- COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=x.user_id AND ws.worker_id=x.id AND NOT s.builtin),'[]') AS skills FROM workers x WHERE x.user_id=$1`
+const workerSelect = `SELECT w.user_id,w.id,w.bot_id,w.node_id,w.engine,w.task,w.local_path,w.status,w.log_summary,w.failure,
+ w.created_at,w.updated_at,w.provider,w.model,w.thinking,w.session_id,w.message_id,w.collaboration_id,w.task_id,w.started_at,
+ CASE WHEN w.status IN ('queued','running') THEN ` + workerStopID + ` END AS stop_id,
+ COALESCE((SELECT json_agg(ws.skill_id||'@'||ws.version::text ORDER BY ws.skill_id,ws.version) FROM worker_skills ws JOIN skills s ON (s.user_id,s.id)=(ws.user_id,ws.skill_id) WHERE ws.user_id=w.user_id AND ws.worker_id=w.id AND NOT s.builtin),'[]') AS skills FROM workers w WHERE w.user_id=$1`
 
 func (a *app) workers(w http.ResponseWriter, r *http.Request) {
 	p, ctx := who(r), r.Context()
 	args := []any{p.UserID}
 	q := workerSelect
 	if k := r.PathValue("id"); k != "" {
-		jsonOut(w, 200, one(ctx, a.db, q+" AND x.id=$2", append(args, safeID(k))...))
+		jsonOut(w, 200, one(ctx, a.db, q+" AND w.id=$2", append(args, safeID(k))...))
 		return
 	}
 	jsonOut(w, 200, many(ctx, a.db, q+" ORDER BY created_at DESC LIMIT 500", args...))

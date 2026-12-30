@@ -1,5 +1,6 @@
 // Build with VITE_MODE=remote VITE_API_BASE=/ npm run build. The fixture serves
 // that production bundle and same-origin REST/SSE to isolated real Chrome tabs.
+const {selectCases}=require("../../shared/browser.cjs");
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
 const { mkdirSync, createReadStream, existsSync, writeFileSync } = require("node:fs");
@@ -20,10 +21,11 @@ const json = (res, data, status = 200) => {res.writeHead(status, {"content-type"
 function fixture(lang) {
   const t = (zh,en) => lang === "zh" ? zh : en;
   const member = (id,name,kind) => ({...host.bots[0],id, name, kind, avatar:"mascot:A1", color:"teal", skill_ids:[]});
-  const session = (id, bot_id, title) => ({id, bot_id, title, status:"idle", active_turn_id:null, chat_engine:"codex",
+  const session = (id, bot_id, title) => ({id, bot_id, title, topic_status:"active", is_main:false, user_id:"fixture", status:"idle", active_turn_id:null, chat_engine:"codex",
     last_message_at:now(), updated_at:now(), has_unread:false, needs_you:false, unread_count:0, messages:[]});
   const origin = {...session("origin",senderId,t("本周发布准备","Release preparation")),status:"running",needs_you:true};
   const sessions=[origin];
+  const main=(id,bot)=>({...session(id,bot,"Main"),is_main:true,topic_status:null});
   const titles=t(["核对发布清单","检查平板排版","确认更新说明","整理测试结果","验证预览环境","收集宣传素材"],
     ["Check release tasks","Check tablet layout","Review release notes","Summarize tests","Check preview build","Collect assets"]);
   const notes=t(["等待排版检查完成。","已检查首页，正在核对设置页。","更新说明已就绪，等待你确认用词。","六项定向检查均已通过。","预览服务未响应。","素材清单已归档。"],
@@ -48,13 +50,13 @@ function fixture(lang) {
   const stream = {...session("stream-only", senderId, t("仅回复","Foreground reply")),status:"running",active_turn_id:"foreground"};
   stream.messages.push({id:"stream-user",role:"user",content:t("发布准备得怎么样？","How is the release going?"),turn_id:"foreground",created_at:now()});
   const other = {...session("other-active",senderId,t("另一项发布准备","Another release")),status:"running"};
-  sessions.push(idle,stream,other);
+  sessions.push(idle,stream,other,main("sender",senderId),main("receiver",receiverId));
   streams=[{session_id:stream.id,bot_id:stream.bot_id,turn_id:"foreground",seq:0,text:""}];
   state = {sessions, collaborations, bots:[member(senderId,t("艾拉","Ella"),"secretary"),member(receiverId,t("设计","Design"),"member")],
     host_schema_version:1,onboarding:host.onboarding,nodes:[{...host.nodes[0],host_bot_ids:[senderId,receiverId]}],
     tasks:[],skills:[],connectors:[],schedules:[],notifications:[],
-    workers:[{id:"origin-worker",session_id:"origin",bot_id:senderId,engine:"codex",task:t("整理发布资料","Prepare release assets"),status:"running"},
-      {id:"other-worker",session_id:"other-active",bot_id:senderId,engine:"codex",task:t("整理其他资料","Prepare other assets"),status:"queued"}]};
+    workers:[{id:"origin-worker",stop_id:"dispatch",node_id:host.nodes[0].node_id,session_id:"origin",bot_id:senderId,engine:"codex",task:t("整理发布资料","Prepare release assets"),status:"running"},
+      {id:"other-worker",stop_id:"other-dispatch",node_id:host.nodes[0].node_id,session_id:"other-active",bot_id:senderId,engine:"codex",task:t("整理其他资料","Prepare other assets"),status:"queued"}]};
   cursor=1;evidence={full:0,delta:0,cancels:0,workerCancels:0,chats:0,decisions:0};
 }
 function changed(kind,id,payload={}) {
@@ -70,6 +72,12 @@ const server = createServer(async(req,res) => {
     res.on("close",()=>clients.delete(res));return;
   }
   if (pathname === "/api/me") return json(res,{user_id:"fixture",subject:"fixture"});
+  if (pathname.endsWith("/topics")) {
+    const sessions=state.sessions.filter(s=>s.bot_id===pathname.split("/")[4]);
+    const rows=sessions.filter(s=>s.topic_status===searchParams.get("status"));
+    const start=Number(searchParams.get("offset")),end=start+Number(searchParams.get("limit"));
+    return json(res,{main_session:sessions.find(s=>s.is_main),items:rows.slice(start,end),has_more:end<rows.length});
+  }
   if (pathname === "/api/v1/workspace") {evidence.full++;return json(res,{...state,cursor:String(cursor)});}
   if (pathname === "/api/v1/workspace/delta") {
     evidence.delta++;
@@ -80,9 +88,10 @@ const server = createServer(async(req,res) => {
     evidence.cancels++;state.collaborations[0].status="canceled";state.collaborations[0].progress_note="";state.sessions[1].status="idle";
     changed("collaboration.updated","order-0");return json(res,state.collaborations[0]);
   }
-  if (pathname === "/api/v1/workers/origin-worker/cancel" && req.method==="POST") {
+  if (pathname === "/api/v1/sessions/origin/workers/cancel" && req.method==="POST") {
+    assert.deepEqual(await new Response(req).json(),{activities:["dispatch"]});
     evidence.workerCancels++;state.workers[0].status="canceled";
-    changed("worker.updated","origin-worker");return json(res,{});
+    changed("worker.updated","origin-worker");return json(res,{canceled_workers:1});
   }
   if (pathname.endsWith("/worker-decision") && req.method==="POST") {
     const id=pathname.split("/")[4],s=state.sessions.find(s=>s.id===id);
@@ -119,7 +128,7 @@ async function audit(browser,origin,v) {
     await context.route("**/*",route=>new URL(route.request().url()).origin===origin ? route.continue() : route.abort());
     await context.addInitScript(({theme,lang,desktop})=>{
       localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language",lang);
-      localStorage.setItem("skiff.auth.session",JSON.stringify({token:"isolated-fixture",name:"Tester",email:"fixture@example.test",expiresAt:Date.now()+900000}));
+      localStorage.setItem("skiff.auth.session",JSON.stringify({token:"isolated-fixture",loginId:"fixture",email:"fixture@example.test",expiresAt:Date.now()+900000}));
       if (desktop) window.skiffDesktop={isDesktop:true,hostname:"Fixture Mac",appVersion:"0.1",
         windowChrome:{platform:"darwin",immersive:true,titleBarHeight:44,controlsSide:"left",insetLeft:75,insetRight:0},
         serverSettings:async()=>({baseUrl:location.origin,clientId:"fixture",proxyMode:"direct",proxyUrl:""}),
@@ -129,24 +138,23 @@ async function audit(browser,origin,v) {
     const errors=[];page.on("pageerror",e=>errors.push(e.message));
     const capture=name=>page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
     const chat=id=>page.locator('.bot-workspace[data-session-id="'+id+'"]');
-    const card=status=>page.locator('.collaboration-card:not(.worker-card)[data-status="'+status+'"]');
+    const card=status=>page.locator('[data-card-id="order-'+states.indexOf(status)+'"]');
     const bounds=async locator=>{
       const box=await locator.boundingBox();assert.ok(box && box.x>=0 && box.y>=0 && box.x+box.width <= width+1 &&
         box.y+box.height <= page.viewportSize().height+1,JSON.stringify(box));
     };
-    await page.goto(origin);await chat("origin").waitFor();
-    // Mobile may open the conversation list first.
-    if(await page.locator(".context-sidebar:visible").count() && mobile) {
-      const row=page.locator(".context-sidebar:visible .session-row").filter({hasText:state.sessions[0].title});
-      if(await row.isVisible()) await row.click();
-    }
+    await page.goto(origin);
+    await page.locator(".context-sidebar:visible .sidebar-pai-main").first().waitFor();
+    await openChat("origin");
     for(const status of states) {
       const item=card(status);await item.scrollIntoViewIfNeeded();await bounds(item);
+      assert.equal(await item.locator(".activity-toggle").getAttribute("aria-label"),t("发给 设计","To Design")+" · "+state.collaborations[states.indexOf(status)].title);
+      assert.equal(await item.locator("[data-status],.status-dot").count(),0);
       await item.screenshot({path:join(out,prefix+"-card-"+status+".png"),animations:"disabled"});
     }
     await card("waiting_user").scrollIntoViewIfNeeded();await capture("conversation");
     const bookmark=page.locator(".runtime-tabs [data-kind=collaboration]");
-    const pop=page.locator(mobile && !desktop ? ".running-sheet" : ".runtime-panel");
+    const pop=page.locator(".session-runtime > .runtime-panel");
     const label=n=>t(`协作中 · ${n}`,`Collaborating · ${n}`);
     async function openList() {if(mobile && !await page.locator(".context-sidebar:visible").count())await page.locator(".mobile-list-button:visible").click();}
     async function openChat(id) {
@@ -215,7 +223,7 @@ async function audit(browser,origin,v) {
     await page.locator("#message-card-1.search-message-highlight").waitFor();
     await card("running").locator(".activity-toggle").click();
     await card("running").locator(".collaboration-open").click();await chat("target-1").waitFor();
-    await openList();const source=page.locator(".context-sidebar:visible .session-source").first();
+    await openList();const source=page.locator(".context-sidebar:visible .session-row.selected .session-source");
     await source.waitFor();assert.equal(await source.innerText(),t("来自 艾拉","From Ella"));await capture("source");
     await openOrigin();
     await card("waiting_user").locator(".activity-toggle").click();
@@ -238,24 +246,22 @@ async function audit(browser,origin,v) {
     state.sessions[2].status="idle";state.collaborations[1].status="completed";state.collaborations[1].result_summary=t("平板排版已核对。","Tablet layout checked.");
     state.sessions[0].messages.push({id:"receipt",role:"assistant",content:t("排版检查已完成。","The layout review is complete."),created_at:now()});
     changed("collaboration.updated","order-1");
-    const completed=page.locator('[data-card-id="order-1"][data-status="completed"] .activity-toggle');
+    const completed=card("running").locator(".activity-toggle");
     await completed.click();
-    await page.getByText(state.collaborations[1].result_summary,{exact:true}).waitFor();
+    await card("running").locator(".collaboration-open").waitFor();
+    assert.equal(await page.getByText(state.collaborations[1].result_summary,{exact:true}).count(),0);
     await completed.click();
     await page.getByText(state.sessions[0].messages.at(-1).content,{exact:true}).waitFor();
     assert.equal(await bookmark.innerText(),label(1));
     await bookmark.click();
     await pop.locator('[data-kind="collaboration"] .runtime-stop').click();
-    await card("queued").waitFor({state:"detached"});
-    if(mobile && !desktop){
-      await pop.locator('[data-kind="collaboration"]').waitFor({state:"detached"});
-      assert.equal(await pop.locator('[data-kind="device"]').count(),1);
-      await pop.locator("header button").click();
-    }
+    await bookmark.waitFor({state:"detached"});
+    assert.equal(await card("queued").isVisible(),true);
     await pop.waitFor({state:"detached"});
     await workerRow.click();
-    await pop.getByRole("button",{name:t(/^停止 .+ 执行$/, /^Stop .+ execution$/)}).click();
-    await pop.waitFor({state:"detached"});await bookmark.waitFor({state:"detached"});await chat("origin").waitFor();
+    const deviceList=page.locator("dialog.working-devices");
+    await deviceList.getByRole("button",{name:t(/^停止 .+ 执行$/, /^Stop .+ execution$/)}).click();
+    await deviceList.waitFor({state:"detached"});await workerRow.waitFor({state:"detached"});await chat("origin").waitFor();
     assert.equal(state.workers[1].status,"queued");
     const oneWay = state.collaborations[1];
     Object.assign(oneWay, {status:"running",expect_reply:false,progress_note:t("单向更新已发出。","One-way update sent.")});
@@ -263,19 +269,19 @@ async function audit(browser,origin,v) {
     Object.assign(state.sessions[2], {status:"running"});
     changed("collaboration.updated",oneWay.id);
     await card("running").locator(".activity-toggle[aria-expanded=false]").click();
-    await card("running").getByText(oneWay.progress_note,{exact:true}).waitFor();
+    assert.equal(await card("running").getByText(oneWay.progress_note,{exact:true}).count(),0);
     await bookmark.waitFor({state:"detached"});
     Object.assign(oneWay, {status:"waiting_user",progress_note:t("请确认这个版本。","Please approve this version.")});
     state.sessions[2].needs_you=true;
     changed("collaboration.updated",oneWay.id);
-    await card("waiting_user").waitFor();
+    assert.equal(await card("running").getByText(oneWay.progress_note,{exact:true}).count(),0);
     await openList();
     const originRow = page.locator(".context-sidebar:visible .session-row").filter({hasText:state.sessions[0].title});
     await originRow.waitFor();
     // Read and idle rows do not render a sidebar mark.
     await originRow.locator(".sidebar-status-mark").waitFor({state:"detached"});
     await openOrigin();
-    await card("waiting_user").scrollIntoViewIfNeeded();await capture("one-way");
+    await card("running").scrollIntoViewIfNeeded();await capture("one-way");
     assert.equal(evidence.full,1);assert.ok(evidence.delta>1);assert.equal(evidence.cancels,1);assert.equal(evidence.workerCancels,1);assert.equal(evidence.chats,1);assert.equal(evidence.decisions,2);assert.deepEqual(errors,[]);
     console.log(prefix,JSON.stringify(evidence),"PASS");
     return {variant:prefix,...evidence};
@@ -286,7 +292,8 @@ async function audit(browser,origin,v) {
   let browser;
   try {
     browser=await chromium.launch({channel:"chrome",executablePath:process.env.CHROME_PATH,headless:true});
-    const evidence=[];for(const v of variants)evidence.push(await audit(browser,"http://127.0.0.1:"+server.address().port,v));
+    const cases=selectCases(variants,v=>[v.desktop?"desktop":"web",v.width,v.theme,v.lang].join("-"));
+    const evidence=[];for(const v of cases)evidence.push(await audit(browser,"http://127.0.0.1:"+server.address().port,v));
     writeFileSync(join(out,"checks.json"),JSON.stringify(evidence,null,2));
   } finally {
     await browser?.close();for(const res of clients)res.destroy();server.closeAllConnections();server.close();

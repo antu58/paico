@@ -61,8 +61,9 @@ async function verify(browser, width, height, theme, lang) {
 (async () => {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
-    for (const [width, height, lang] of [[390, 844, "zh"], [320, 740, "en"], [1280, 900, "zh"], [1100, 900, "en"]]) {
-      for (const theme of ["light", "dark"]) await verify(browser, width, height, theme, lang);
-    }
+    const {selectCases}=require("../../shared/browser.cjs");
+    const cases=[[390,844,"zh"],[320,740,"en"],[1280,900,"zh"],[1100,900,"en"]]
+      .flatMap(row=>["light","dark"].map(theme=>[...row,theme]));
+    for (const [width,height,lang,theme] of selectCases(cases)) await verify(browser,width,height,theme,lang);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

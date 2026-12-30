@@ -95,6 +95,7 @@ import type { Creation } from "./components/WorkspaceDialogs";
 
 import { Drawer as TaskDrawer } from "./components/overlays";
 import type { SchedulePosition } from "./components/SchedulesPage";
+import { handoffActivity } from "./components/CollaborationCard";
 import { taskAttention, TaskCard, WorkspaceTasks, type TaskListPosition } from "./components/Tasks";
 
 const LoginScreen = lazy(() => import("./components/WorkspaceDialogs").then(m => ({default: m.LoginScreen})));
@@ -156,7 +157,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [callbackError, setCallbackError] = useState<unknown>(null);
   const [connectorSyncVersion, setConnectorSyncVersion] = useState(0);
   const [taskHistoryRevision, setTaskHistoryRevision] = useState(0);
-  const [searchTask,setSearchTask] = useState<{account:string; task:Workspace["tasks"][number]; revision:number}>();
+  const [taskPanel,setTaskPanel] = useState<{account:string; task:Workspace["tasks"][number]; revision:number; chat?:boolean; activityId?:string}>();
   const transferToasts = useRef(new Set<string>());
   function enqueueToast(toast: NotificationToast & {error?: boolean}) {
     if (toast.kind === "transfer.completed" || toast.kind === "transfer.failed") {
@@ -257,11 +258,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const setNoticeOpen = useCallback((open:boolean) => setRailMenu(open ? "notice" : undefined), []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [readingEarlier,setReadingEarlier] = useState<string>();
-  const [messageJump, setMessageJump] = useState<{sessionId:string; messageId:string; standalone?:boolean}>();
-  const [chatTask,setChatTask]=useState<string>();
-  const openSearch = () => {setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setRailMenu(undefined);setSearchOpen(true);};
+  const [messageJump, setMessageJump] = useState<{sessionId:string; messageId:string}>();
+  const openSearch = () => {setTaskPanel(undefined);setMessageJump(undefined);setRailMenu(undefined);setSearchOpen(true);};
   useEffect(() => {
-    setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);
+    setSearchOpen(false);setTaskPanel(undefined);setMessageJump(undefined);
     setRailMenu(undefined);
   }, [state?.account?.user_id]);
   const [pendingDeleteMember, setPendingDeleteMember] = useState<{id: string; name: string; setup?: boolean}>();
@@ -317,7 +317,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [panel, setPanel] = useState(() => Boolean(desktop) && window.innerWidth >= 1200);
   const [creation, setCreation] = useState<Creation | null>(null);
   const pendingTaskChat = useRef<AbortController | null>(null);
-  useEffect(() => () => pendingTaskChat.current?.abort(), [page, state?.account?.user_id]);
+  useEffect(() => () => pendingTaskChat.current?.abort(), [page, sessionId, searchOpen, state?.account?.user_id]);
   const messageSize = useMessageSize();
   const [theme, setTheme, resolvedTheme] = useThemePreference();
   useSystemFavicon();
@@ -333,7 +333,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         event.preventDefault();openSettings();
       } else if ((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==="k") {
         event.preventDefault();
-        if (!event.repeat) {setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setRailMenu(undefined);setSearchOpen(value=>!value);}
+        if (!event.repeat) {setTaskPanel(undefined);setMessageJump(undefined);setRailMenu(undefined);setSearchOpen(value=>!value);}
       }
     };
     window.addEventListener("keydown",shortcut);
@@ -430,7 +430,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }, [lang]);
   useEffect(() => {
     const stop=startAuthRefresh();
-    const clear=(reload=true)=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());void clearUserAvatarCache();setState(null);setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setBotId("");setSessionId(null);setPendingDeleteMember(undefined);setSelected({});setCreation(null);setPage("bots");clearToasts();transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);if(reload)void load();};
+    const clear=(reload=true)=>{if(api.mode!=="remote")return;authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());void clearUserAvatarCache();setState(null);setSearchOpen(false);setTaskPanel(undefined);setMessageJump(undefined);setBotId("");setSessionId(null);setPendingDeleteMember(undefined);setSelected({});setCreation(null);setPage("bots");clearToasts();transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);if(reload)void load();};
     const unbind=api.seats?.listen({
       changed:setGate,restrict:()=>clear(false),activate:()=>void load(),verify:()=>clear(),
       evicted:afterDrain=>noticeError(currentLanguage()==="zh"
@@ -927,7 +927,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       } else if (action.type === "account.logout") {clearDrafts();localTurns.abort();void clearUserAvatarCache();}
       lastCreatedId.current = next.created_id;
       if (action.type === "account.logout") {
-        setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);
+        setSearchOpen(false);setTaskPanel(undefined);setMessageJump(undefined);
         nodeApi.clear();updateLiveChats(new Map());
         setBotId("");
         setSessionId(null);
@@ -941,7 +941,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         notificationLocks.current.clear();
       }
       setState(prev => reconcileWorkspace(prev,next));
-      if (searchTask && (action.type==="task.complete" || action.type==="task.cancel")) backToSearch();
+      if (taskPanel && (action.type==="task.complete" || action.type==="task.cancel")) closeTaskDetail();
       if (action.type === "pai.decide") clearToasts(action.activity_id);
       else if (action.type === "task.cancel") showToast(next.has_active_workers
         ? (lang==="zh"?"任务已取消；设备仍在执行，如需停止请前往会话或设备取消。":"Task canceled. Device runs continue. Stop them from the chat or device if needed.")
@@ -1027,15 +1027,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       mutationLock.current = false;
     }
   };
-  async function cancelTask(id: string, kind: "worker" | "collaboration"): Promise<boolean> {
+  async function cancelTask(target: string | {session:string;activities:string[]}): Promise<boolean> {
     const epoch = authEpoch.current;
     let canceled = false;
     try {
-      if (kind === "collaboration") await api.cancelCollaboration(id);
-      else await api.cancelWorker(id);
-      canceled = true;
-      if (epoch === authEpoch.current)
-        noticeSuccess(lang === "zh" ? "已请求取消任务" : "Task cancellation requested");
+      if (typeof target==="string") {
+        await api.cancelCollaboration(target);
+        canceled=true;
+      } else canceled=await api.cancelWorkers(target.session,target.activities)>0;
+      if (epoch === authEpoch.current && canceled)
+        noticeSuccess(lang === "zh" ? "已请求停止" : "Stop requested");
     } catch (e) {
       if (epoch === authEpoch.current) {
         const ended = e instanceof RemoteRequestError && (e.status === 404 || e.status === 409);
@@ -1108,7 +1109,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     }
   }
   const topics=useTopicDirectory(api.topics,state,authEpoch,
-    JSON.stringify([page,bot?.bot_id,sessionId,drawer,mobile&&panel,searchOpen,chatTask,settingsTab,accountCenterOpen]),
+    JSON.stringify([page,bot?.bot_id,sessionId,drawer,mobile&&panel,searchOpen,taskPanel?.task.id,settingsTab,accountCenterOpen]),
     page==="bots" && !bot?.deleting_at && (!bot?.setup_status || bot.setup_status==="ready")?bot?.bot_id:undefined,
     sessionId,(id,owner,proposal)=>{
       selectSession(id,owner);
@@ -1158,25 +1159,32 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     ? {...tail,messages:tail.historyFocus.messages,next_before_cursor:tail.historyFocus.before,history_pending:false}
     : tail;
   const inHistory = !!session && (!!session.historyFocus || session.history_pending || readingEarlier===session.session_id);
-  const loadHistory = async (history:NonNullable<import("./api/models").WorkspaceSyncOptions["history"]>) => {
+  const loadHistory = async (history:NonNullable<import("./api/models").WorkspaceSyncOptions["history"]>,signal?:AbortSignal) => {
     if(history.latest)setMessageJump(undefined);
-    if(!api.sync)return;
     const epoch=authEpoch.current;
     try {
-      const next=await api.sync({history});
-      if(epoch===authEpoch.current)setState(prev=>reconcileWorkspace(prev,next));
+      if(!api.sync){
+        if(history.through)throw new RemoteRequestError("Message unavailable",404);
+        return;
+      }
+      const next=await api.sync({history,signal});
+      if(epoch===authEpoch.current && !signal?.aborted)setState(prev=>reconcileWorkspace(prev,next));
     } catch(error) {
-      if(epoch!==authEpoch.current)return;
+      if(epoch!==authEpoch.current || signal?.aborted)return;
       if(history.through)setMessageJump(current=>current?.sessionId===history.id && current.messageId===history.through ? undefined : current);
-      noticeError(cleanClientError(error,lang));
+      noticeError(history.through && error instanceof RemoteRequestError && [403,404].includes(error.status)
+        ? lang==="zh"?"找不到这条消息":"Message unavailable" : cleanClientError(error,lang));
     }
   };
   useEffect(()=>{
     if(page!=="bots" || !session)return;
     const id=session.session_id;
-    if(messageJump?.sessionId===id && !messageJump.standalone && !session.messages.some(m=>m.message_id===messageJump.messageId))
-      void loadHistory({id,through:messageJump.messageId});
-    else if(session.history_pending)void loadHistory({id});
+    if(messageJump?.sessionId===id && !session.messages.some(m=>m.message_id===messageJump.messageId)){
+      const request=new AbortController();
+      void loadHistory({id,through:messageJump.messageId},request.signal);
+      return ()=>request.abort();
+    }
+    if(session.history_pending)void loadHistory({id});
   },[page,session?.session_id,session?.history_pending,messageJump]);
   useEffect(()=>{
     if(composerFocus && (page!=="bots" || draftSession?.session_id!==composerFocus.targetSessionID))
@@ -1198,7 +1206,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       setBotId("");
       setSessionId(null);
       setPanel(false);
-      setChatTask(undefined);
+      setTaskPanel(current=>current?.chat?undefined:current);
       setMessageJump(undefined);
     } else if (sessionId===null && session && creation!=="bot") {
       setSessionId(session.session_id);
@@ -1209,7 +1217,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   useEffect(() => {
     if (
       !session ||
-      !session.unread_count || inHistory || chatTask || searchTask ||
+      !session.unread_count || inHistory || taskPanel ||
       page !== "bots" ||
       drawer || searchOpen || railCovered || (mobile && panel) ||
       !documentVisible ||
@@ -1242,7 +1250,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     };
   }, [
     session?.session_id,
-    session?.unread_count, session?.revision, inHistory, chatTask, searchTask,
+    session?.unread_count, session?.revision, inHistory, taskPanel,
     session?.last_message_at,
     page,
     drawer, searchOpen, railCovered, mobile, panel,
@@ -1283,26 +1291,26 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   };
   openPush.current = target=>{
     pendingTaskChat.current?.abort();
-    setChatTask(undefined);setSearchTask(undefined);setSearchOpen(false);
+    setTaskPanel(undefined);setSearchOpen(false);
     setAccountCenterOpen(false);setSettingsTab(undefined);setRailMenu(undefined);
     if(target)selectSession(target.session,target.bot);
     else {setPage("bots");setBotId("");setSessionId("");setDrawer(false);}
   };
+  async function readTask(id:string,signal:AbortSignal,chat=false,activityId?:string) {
+    const epoch=authEpoch.current, account=state?.account?.user_id;
+    const task=(await api.listWorkspaceTasks(signal,id)).tasks.find(t=>t.id===id);
+    signal.throwIfAborted();
+    if (!account || epoch!==authEpoch.current || account!==workspaceRef.current?.account?.user_id)
+      throw new DOMException("Account changed","AbortError");
+    if (!task || (activityId && !handoffActivity(task,activityId))) throw new RemoteRequestError("Missing task",404);
+    setTaskPanel({account,task,chat,activityId,revision:taskHistoryRevision});
+  }
   async function navigateSearchHit(hit: SearchHit, signal: AbortSignal) {
     const epoch = authEpoch.current, account = state?.account?.user_id;
     // The forced snapshot refresh includes complete transcripts, even beyond
     // the sidebar shortcuts or a closed connector. Revalidate against
     // the owner's current projection on every click; never create a chat.
-    if (hit.group === "tasks") {
-      const result = await api.listWorkspaceTasks(signal, hit.item.id);
-      signal.throwIfAborted();
-      if (!account || epoch !== authEpoch.current || account !== workspaceRef.current?.account?.user_id)
-        throw new DOMException("Account changed","AbortError");
-      const task = result.tasks.find(row => row.id === hit.item.id);
-      if (!task) throw new RemoteRequestError("Missing task",404);
-      setSearchTask({account,task,revision:taskHistoryRevision});
-      return;
-    }
+    if (hit.group === "tasks") return readTask(hit.item.id,signal);
     const options = {domains:["bots"], sessionIds:[hit.item.session_id], signal};
     let next = await (api.sync?.(options) ?? api.load(signal));
     if (api.sync) {
@@ -1325,41 +1333,38 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(mobile)chatBack.current="search";
     if (hit.group === "messages") setMessageJump({sessionId:item.session_id, messageId:hit.item.message_id});
   }
-  const viewedSession = page === "bots" && !inHistory && !railCovered && !searchOpen && !searchTask && !chatTask && !state?.offline && !(mobile && (drawer || panel))
+  const viewedSession = page === "bots" && !inHistory && !railCovered && !searchOpen && !taskPanel && !state?.offline && !(mobile && (drawer || panel))
     ? session?.session_id ?? null : null;
   visibleChatRef.current = viewedSession;
   useEffect(()=>displayChat(viewedSession,setDocumentVisible),[viewedSession,state?.account?.user_id]);
-  useEffect(()=>setChatTask(undefined),[sessionId,page]);
-  const taskDetail=chatTask&&state?.tasks.find(t=>t.id===chatTask);
-  const hit=searchTask?.account===state?.account?.user_id ? searchTask?.task : undefined;
-  const searchDetail=hit && (state?.tasks.find(t=>t.id===hit.id && (t.version??0)>=(hit.version??0)) ?? hit);
-  const backToSearch=()=>{pendingTaskChat.current?.abort();setSearchTask(undefined);setSearchOpen(true);};
+  useEffect(()=>setTaskPanel(current=>current?.chat?undefined:current),[sessionId,page]);
+  const hit=taskPanel?.account===state?.account?.user_id ? taskPanel?.task : undefined;
+  const taskDetail=hit && (state?.tasks.find(t=>t.id===hit.id && (t.version??0)>=(hit.version??0)) ?? hit);
+  const closeTaskDetail=()=>{pendingTaskChat.current?.abort();setTaskPanel(undefined);if(!taskPanel?.chat)setSearchOpen(true);};
   useEffect(()=>{
     // Closed tasks disappear from the active projection. A fresh by-ID read
     // also covers edits in history and revocations while the drawer is open.
-    if(!hit || !searchTask || searchTask.revision===taskHistoryRevision || searchDetail!==hit) return;
+    if (taskPanel?.activityId && taskDetail && (state?.offline || !handoffActivity(taskDetail,taskPanel.activityId))) {
+      setTaskPanel(undefined);
+      return;
+    }
+    if(!hit || !taskPanel || taskPanel.revision===taskHistoryRevision || taskDetail!==hit) return;
     const request=new AbortController();
-    void api.listWorkspaceTasks(request.signal,hit.id).then(result=>{
+    void readTask(hit.id,request.signal,taskPanel.chat,taskPanel.activityId).catch(error=>{
       if(request.signal.aborted)return;
-      const task=result.tasks.find(row=>row.id===hit.id);
-      if(!task)throw new RemoteRequestError("Missing task",404);
-      setSearchTask({...searchTask,task,revision:taskHistoryRevision});
-    }).catch(error=>{
-      if(request.signal.aborted)return;
-      backToSearch();
+      closeTaskDetail();
       noticeError(error instanceof RemoteRequestError && [403,404].includes(error.status)
         ? (lang==="zh"?"此内容已删除或不可访问。":"This item is no longer available.")
         : cleanClientError(error,lang));
     });
     return ()=>request.abort();
-  },[hit,searchDetail,searchTask,taskHistoryRevision]);
+  },[hit,taskDetail,taskPanel,taskHistoryRevision,state?.offline]);
   const openTaskChat = async (owner: string, id: string, activity?:Partial<import("./api/models").TaskActivity>) => {
     const jump=(sessions:Workspace["sessions"])=>{
       const messages=sessions.find(s=>s.session_id===id)?.messages??[];
       const match=activity&&messages.find(m=>m.task_card?.id===activity.id||m.question_card?.activity_id===activity.id||m.question_card?.collaboration?.id===activity.id||m.message_id===activity.id);
       const messageId=activity?.message_id||match?.message_id;
-      setChatTask(undefined);
-      setSearchTask(undefined);
+      setTaskPanel(undefined);
       if(page!=="bots"||session?.session_id!==id) selectSession(id,owner);
       if(messageId)setMessageJump({sessionId:id,messageId});
     };
@@ -1904,9 +1909,10 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           draftPreviews={draftPreviews}
           sessions={sessions}
           selectSession={selectSession}
+          openPeer={(owner,id,message_id)=>void openTaskChat(owner,id,{message_id})}
           mutate={mutate}
-          cancelWorker={id => cancelTask(id, "worker")}
-          cancelCollaboration={id => cancelTask(id, "collaboration")}
+          cancelWorker={activities => cancelTask({session:session!.session_id, activities})}
+          cancelCollaboration={cancelTask}
           send={send}
           outbox={outbox} retryLocal={retryLocal}
           chatOperation={chatOperation}
@@ -1932,14 +1938,26 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               if(back==="search")openSearch();
             }
           }}
-          openRunning={(id,task)=>{
-            if(task) setChatTask(task.id);
-            else if(session) {
+          taskRevision={taskHistoryRevision}
+          openActivity={(task,activityId)=>{
+            pendingTaskChat.current?.abort();
+            const account=state.account?.user_id;
+            if (account) setTaskPanel({account,task,activityId,chat:true,revision:taskHistoryRevision});
+          }}
+          openRunning={(id,taskId)=>{
+            if(taskId) {
+              pendingTaskChat.current?.abort();
+              const task=state.tasks.find(t=>t.id===taskId), account=state.account?.user_id;
+              if(task && account) return setTaskPanel({account,task,chat:true,revision:taskHistoryRevision});
+              const request=new AbortController();
+              pendingTaskChat.current=request;
+              void readTask(taskId,request.signal,true).catch(error=>{
+                if(!request.signal.aborted) noticeError(cleanClientError(error,lang));
+              });
+            } else if(session) {
               const order=state.collaborations?.find(c=>c.id===id);
               const source=session;
               if(order&&!order.origin_message_id&&!source?.messages.some(m=>m.question_card?.collaboration?.id===id)) selectSession(order.target_session_id);
-              else if(!order && !session.messages.some(m=>m.task_card?.id===id))
-                setMessageJump({sessionId:session.session_id,messageId:id,standalone:true});
               else void openTaskChat(session.bot_id,session.session_id,{id,message_id:order?.origin_message_id});
             }
           }}
@@ -2210,11 +2228,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {accountDialog}
       {settingsTab && !accountCenterOpen && <SettingsDialog {...profileProps} key={settingsTab} initialTab={settingsTab}/>}
       </Suspense>
-      {page==="bots"&&taskDetail&&<TaskDrawer wide side="right" label={taskDetail.title} close={()=>setChatTask(undefined)}>
-        <TaskCard task={taskDetail} state={state} lang={lang} mutate={mutate} close={()=>setChatTask(undefined)} openTask={openTaskChat}/>
-      </TaskDrawer>}
-      {searchDetail && <TaskDrawer wide side="right" label={searchDetail.title} close={backToSearch}>
-        <TaskCard task={searchDetail} state={state} lang={lang} mutate={mutate} close={backToSearch} openTask={openTaskChat}/>
+      {taskDetail && <TaskDrawer wide side="right" label={taskDetail.title} close={closeTaskDetail}>
+        <TaskCard task={taskDetail} activityId={taskPanel?.activityId} state={state} lang={lang} mutate={mutate} close={closeTaskDetail} openTask={openTaskChat}/>
       </TaskDrawer>}
       {searchOpen && <Suspense><GlobalSearch key={state.account.user_id} position={searchPosition} lang={lang} bots={state.bots} sessions={state.sessions} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/></Suspense>}
     </div>

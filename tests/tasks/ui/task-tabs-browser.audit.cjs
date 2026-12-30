@@ -36,7 +36,9 @@ async function audit(page, platform, theme) {
     const msg={role:"assistant",message_id:"review-run",created_at:task.created_at,content:"正在核对导航布局和深浅主题。"};
     chat.messages.splice(1,0,msg);
     task.activities[0].message_id=msg.message_id;
-    task.activities.unshift({...task.activities[0],id:"first-pass",status:"succeeded",summary:"桌面端已完成检查，导航和分组显示正常。",action_title:"首轮布局检查"});
+    task.activities.unshift({...task.activities[0],id:"first-pass",status:"failed",channel_status:"returned",
+      summary:"NO-GO：未找到源码",action_title:"首轮布局检查"});
+    task.activities.push({...task.activities[0],id:"lost",status:"failed",channel_status:"disconnected",bot_id:null,session_id:null});
     state.task_history.push({...personal,id:"canceled",code:"T-012",title:"整理旧版发布说明",status:"canceled",closed_at:personal.created_at});
     state.task_code_next = 13;
     localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
@@ -108,6 +110,8 @@ async function audit(page, platform, theme) {
   assert.deepEqual(await groups.evaluateAll(labels=>labels.map(el=>el.firstChild.textContent)),["待你处理","进行中","待办","待规划"]);
   assert.ok(await groups.evaluateAll(labels=>labels.every(el=>Number(el.querySelector("small").textContent)===el.nextElementSibling.children.length)));
   assert.equal(await list.locator('[data-status="blocked"].structured-task').count(),1);
+  const review=list.locator('ul[aria-label="待你处理"] .structured-task');
+  assert.deepEqual(await review.evaluateAll(items=>items.map(item=>item.dataset.taskId).sort()),["task-preview-cleanup","task-preview-config"]);
   await list.locator('[data-task-id="personal"] .structured-task-link').click();
   await page.locator(".task-detail").waitFor();
   if(phone){
@@ -128,7 +132,9 @@ async function audit(page, platform, theme) {
   assert.equal(await row.locator(".task-timeline,p").count(),0);
   await row.locator(".structured-task-link").click();
   const timeline=page.locator(".task-timeline");
-  await timeline.getByText("节点完成").waitFor();
+  await timeline.locator('li[data-tone="success"]').getByText(/首轮布局检查/).waitFor();
+  await timeline.locator('li[data-tone="error"]').getByText(/连接中断/).waitFor();
+  assert.doesNotMatch(await timeline.innerText(),/已完成|失败|NO-GO|检查执行工具状态|未找到源码/);
   assert.equal(await timeline.locator("li:first-child button").count(),0);
   const origin=timeline.locator("button").nth(1);
   assert.equal(await timeline.getByText(/查看对话|View chat/).count(),0);
@@ -145,14 +151,15 @@ async function audit(page, platform, theme) {
   await page.keyboard.press("Enter");
   await page.locator("#message-review-run").waitFor();
   await page.locator(".runtime-tabs [data-kind=device]").click();
-  const linked=page.locator('[data-kind="device"] :is(.runtime-title,.running-link)').filter({hasText:"发布前界面验收"});
+  const linked=page.locator("dialog.working-devices .runtime-title").filter({hasText:"研发 Mac"});
   await linked.waitFor();
   await linked.click();
   await timeline.waitFor();
-  await origin.locator(".timeline-body").click();
+  await origin.locator(".timeline-action").click();
   await page.locator("#message-review-run.search-message-highlight").waitFor();
   assert.equal(await page.locator(".task-detail").count(),0);
-  await openTasks(page,"zh");
+  await openTasks(page,"zh","click",phone?".task-detail":".workspace-tasks");
+  if(phone)await button(page.locator(".task-detail"),"关闭").click();
   const filter = async label => {
     const menu = list.locator(".task-filter-menu select");
     if (await menu.isVisible()) await menu.selectOption({label});
@@ -161,7 +168,8 @@ async function audit(page, platform, theme) {
   for (const [scene,label] of [["doing","进行中"],["todo","待办"],["planned","待规划"],["done","已完成"],["canceled","已取消"]]) {
     await filter(label);
     await list.locator(".structured-task").first().waitFor();
-    assert.ok(await list.locator(".structured-task").evaluateAll((rows,key)=>rows.every(row=>row.dataset.status===key),scene));
+    assert.ok(await list.locator(".structured-task").evaluateAll((rows,key)=>rows.every(row=>row.dataset.status===key ||
+      key==="doing" && ["blocked","needs-you"].includes(row.dataset.status)),scene));
   }
   await button(page.locator(".tasks-top"),"新建任务").click();
   const form = page.locator("dialog.modal");

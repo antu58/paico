@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/gorilla/websocket"
 )
 
 func memoryDeviceDispatcher(t *testing.T, f *collaborationFixture, mid string) func(string) string {
@@ -15,7 +17,7 @@ func memoryDeviceDispatcher(t *testing.T, f *collaborationFixture, mid string) f
 	return func(task string) string { return dispatch(f.sender, task) }
 }
 
-func runtimeDeviceDispatcher(t *testing.T, f *collaborationFixture) func(string, string) string {
+func runtimeDeviceSocket(t *testing.T, f *collaborationFixture) *websocket.Conn {
 	t.Helper()
 	a, ctx, user := f.a, f.ctx, f.p.UserID
 	if a.nodes == nil {
@@ -27,6 +29,12 @@ func runtimeDeviceDispatcher(t *testing.T, f *collaborationFixture) func(string,
 	exec(ctx, a.db, "INSERT INTO node_agents(user_id,node_id,id,engine,name,enabled,ready) VALUES($1,'test-device',$2,'codex','Codex',true,true) ON CONFLICT(user_id,node_id,engine) DO UPDATE SET enabled=true,ready=true", user, id())
 	exec(ctx, a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='test-device'", user)
 	exec(ctx, a.db, "UPDATE agent_nodes SET alias='My laptop' WHERE user_id=$1 AND id='test-device'", user)
+	return ws
+}
+
+func runtimeDeviceDispatcher(t *testing.T, f *collaborationFixture) func(string, string) string {
+	t.Helper()
+	ws := runtimeDeviceSocket(t, f)
 	return func(token, task string) string {
 		t.Helper()
 		f.tool(token, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "device:My laptop", "description": task}}, 202)

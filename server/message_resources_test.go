@@ -18,8 +18,6 @@ import (
 	"time"
 )
 
-const resourceAPI = "/api/v1/message-resources/"
-
 type resourceFixture struct {
 	*collaborationFixture
 	root, activity string
@@ -36,7 +34,15 @@ func syntheticResources(t *testing.T) *resourceFixture {
 	c.issueTools(map[string]any{})
 	token := digest(id())
 	a.calls[token] = c
-	f := &resourceFixture{collaborationFixture: &collaborationFixture{t: t, a: a, ctx: ctx, p: p, origin: c.Session, turn: c.Turn, sender: token}}
+	f := withResourcePeers(&collaborationFixture{t: t, a: a, ctx: ctx, p: p, origin: c.Session, turn: c.Turn, sender: token})
+	f.activity = reauditInsertWorker(a, p, bot, "source", "codex", "succeeded", c.Session)
+	exec(ctx, a.db, "UPDATE workers SET local_path=$2,root_origin='owner_workbench' WHERE id=$1", f.activity, f.path("source", ""))
+	return f
+}
+
+func withResourcePeers(collaboration *collaborationFixture) *resourceFixture {
+	f := &resourceFixture{collaborationFixture: collaboration}
+	t, a, p := f.t, f.a, f.p
 	var err error
 	tmp, err := filepath.EvalSymlinks(os.TempDir())
 	must(err)
@@ -94,8 +100,6 @@ func syntheticResources(t *testing.T) *resourceFixture {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	f.activity = reauditInsertWorker(a, p, bot, "source", "codex", "succeeded", c.Session)
-	exec(ctx, a.db, "UPDATE workers SET local_path=$2,root_origin='owner_workbench' WHERE id=$1", f.activity, f.path("source", ""))
 	return f
 }
 func (f *resourceFixture) path(node, name string) string { return filepath.Join(f.root, node, name) }
@@ -111,10 +115,11 @@ func (f *resourceFixture) files(mode string, names ...string) resourceCard {
 	for _, name := range names {
 		paths = append(paths, f.path("source", name))
 	}
-	args := map[string]any{"device": "source", "title": "示例文件", "activity": f.activity, "paths": paths}
+	args := map[string]any{"device": "source", "activity": f.activity, "paths": paths}
 	kind := "files"
 	if mode != "" {
 		kind = "transfer"
+		args["title"] = "示例文件"
 		args["operation"] = mode
 		args["target"] = "target"
 	}
@@ -144,7 +149,7 @@ func (f *resourceFixture) wait(card resourceCard, status string) resourceCard {
 	return got
 }
 func (f *resourceFixture) artifact() string {
-	args := map[string]any{"name": "design.html", "title": "界面草稿", "mime_type": "text/html", "content": "<h1>v1</h1>"}
+	args := map[string]any{"name": "design.html", "content": "<h1>v1</h1>"}
 	op := digest(id())
 	key := f.action("artifact", args, 200, op)
 	if f.action("artifact", args, 200, op) != key {
@@ -160,8 +165,8 @@ func (f *resourceFixture) artifact() string {
 func TestMessageResourceIntegration(t *testing.T) {
 	f := syntheticResources(t)
 	a := f.a
-	f.action("files", map[string]any{"device": "source", "title": "denied", "paths": []string{f.path("source", "draft.md")}}, 403)
-	f.action("files", map[string]any{"device": "source", "title": "denied", "paths": []string{f.path("target", "chart.csv")}, "activity": f.activity}, 403)
+	f.action("files", map[string]any{"device": "source", "paths": []string{f.path("source", "draft.md")}}, 403)
+	f.action("files", map[string]any{"device": "source", "paths": []string{f.path("target", "chart.csv")}, "activity": f.activity}, 403)
 	files := f.files("", "report.txt", "chart.csv")
 	read := func(i int, status int) *httptest.ResponseRecorder {
 		return callPlatform(t, a, "GET", resourceAPI+files.ID+"/files/"+files.Items[i].ID, "readMessageFile", "", false, status)
@@ -174,8 +179,8 @@ func TestMessageResourceIntegration(t *testing.T) {
 			t.Fatal("truncated")
 		}
 	}
-	f.action("artifact", map[string]any{"title": "size", "name": "large.txt", "content": strings.Repeat("界", 22000), "mime_type": "text/plain"}, 413)
-	f.action("artifact", map[string]any{"title": "format", "name": "large.sh", "content": "not run", "mime_type": "text/plain"}, 400)
+	f.action("artifact", map[string]any{"name": "large.txt", "content": strings.Repeat("界", 22000)}, 413)
+	f.action("artifact", map[string]any{"name": "large.sh", "content": "not run"}, 400)
 	key := f.artifact()
 	artifact := f.get(key)
 	if len(artifact.Versions) != 2 || artifact.Rev != 2 {
@@ -188,7 +193,7 @@ func TestMessageResourceIntegration(t *testing.T) {
 		}
 	}
 	msgs := callPlatform(t, a, "GET", "/api/v1/sessions/"+f.origin+"/messages", "listChatSessionMessages", "", false, 200).Body.String()
-	if !strings.Contains(msgs, "resource_card") || strings.Contains(msgs, "<script>") || strings.Contains(msgs, "resource_sources") || strings.Contains(msgs, f.root) || !strings.Contains(msgs, `"resource_card":null`) {
+	if strings.Contains(msgs, files.ID) || strings.Contains(msgs, key) || !strings.Contains(msgs, "resource_card") || strings.Contains(msgs, "<script>") || strings.Contains(msgs, "resource_sources") || strings.Contains(msgs, f.root) || !strings.Contains(msgs, `"resource_card":null`) {
 		t.Fatal("message projection")
 	}
 	other := actor{UserID: a.initUser(f.ctx, "synthetic-other"), Subject: "synthetic-other"}
@@ -312,7 +317,7 @@ func TestMessageResourceIntegration(t *testing.T) {
 	read(0, 403)
 	local := localFileRef{NodeID: "source", DeviceName: "source", Path: f.path("source", "notes.txt"), Name: "notes.txt"}
 	exec(f.ctx, a.db, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('local_files',$2::jsonb) WHERE role='user' AND session_id=$1`, f.origin, string(mustJSON([]localFileRef{local})))
-	files = f.get(f.action("files", map[string]any{"title": "选中的文件", "device": "source", "paths": []string{local.Path}}, 200))
+	files = f.get(f.action("files", map[string]any{"device": "source", "paths": []string{local.Path}}, 200))
 	read(0, 200)
 	exec(f.ctx, a.db, `UPDATE session_messages SET queue_input=queue_input-'local_files' WHERE role='user' AND session_id=$1`, f.origin)
 	read(0, 403)
@@ -348,7 +353,7 @@ func TestMessageResourcePolicy(t *testing.T) {
 		payload := map[string]any{}
 		c.issueTools(payload)
 		tools := payload["allowed_tools"].([]string)
-		if slices.Contains(tools, "publish_canvas") != (tc.kind == "owner") {
+		if slices.Contains(tools, "publish_canvas") {
 			t.Fatal(tc.kind, "canvas grant")
 		}
 		for _, name := range []string{"reference_files", "publish_artifact", "propose_transfer"} {
@@ -401,6 +406,18 @@ func TestMessageTransferRecovery(t *testing.T) {
 	}
 }
 
+func (f *resourceFixture) finishReply(text string) string {
+	f.t.Helper()
+	reply := id()
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		ok, stored := finishPlainChatMessageTx(f.ctx, t, f.p, f.origin, f.turn, reply, chatModelReply{Text: text}, true)
+		if !ok || stored != reply {
+			f.t.Fatal("missing final answer")
+		}
+	})
+	return reply
+}
+
 func TestMessageResourcePreview(t *testing.T) {
 	if os.Getenv("PAICO_RESOURCE_PREVIEW") != "1" {
 		checkFilePreviews(t, syntheticResources(t))
@@ -413,6 +430,7 @@ func TestMessageResourcePreview(t *testing.T) {
 	f.control(batch, "confirm", 200)
 	f.wait(batch, "partial")
 	f.files("move", "notes.txt")
+	f.finishReply("请查看这份报告。")
 	mux := http.NewServeMux()
 	for _, rt := range f.a.routes() {
 		if !strings.HasPrefix(rt.Path, resourceAPI) && rt.Op != "listChatSessionMessages" {
@@ -470,4 +488,240 @@ func TestQuotaTransfer(t *testing.T) {
 	if item.Error != code || !item.Retryable {
 		t.Fatalf("quota reported as %s", item.Error)
 	}
+}
+
+func TestMessageResourceTimeline(t *testing.T) {
+	f := syntheticResources(t)
+	for _, name := range []string{"morning.png", "evening.png", "extra.png"} {
+		must(os.WriteFile(f.path("source", name), []byte("not read when referenced"), 0600))
+	}
+	files := f.files("", "morning.png", "evening.png", "extra.png")
+	a, b := files.Items[0].ID, files.Items[1].ID
+	page := func(first, last string, end int) string {
+		return fmt.Sprintf(`<main>Demo</main><script type="application/json" id="paico-timeline">{"unit":"kWh","initial":720,"points":[{"minute":360,"value":2,"image":"%s","label":"Morning"},{"minute":%d,"value":10,"image":"%s","label":"Evening"}]}</script>`, first, end, last)
+	}
+	save := func(content string, status int) map[string]any {
+		return f.tool(f.sender, "use_action", map[string]any{"action": "resources.artifact", "input": map[string]any{"name": "sample.html", "content": content}}, status)
+	}
+	save(page(a, id(), 1080), 403)
+	save(page(a, b, 360), 400)
+	save(page(a, b, 1080)+`<img src="https://example.invalid/d.png">`, 400)
+	out := save(page(a, b, 1080), 200)
+	key, md := out["message_id"].(string), out["markdown"].(string)
+	base := resourceAPI + key + "/versions/1"
+	if !strings.Contains(md, base+"#cover)") || !strings.Contains(md, base+"#chart)") || !strings.Contains(md, base+")") {
+		t.Fatal("missing native timeline or page link")
+	}
+	want := "Energy\n\n" + md + "\n\n" + files.links()[2].markdown()
+	m := f.finishReply(want)
+	row := one(f.ctx, f.a.db, projectedMessages+" WHERE m.id=$2", f.p.UserID, m)
+	var got struct {
+		Content string
+		Links   []resourceCard `json:"resource_links"`
+	}
+	must(json.Unmarshal(row, &got))
+	if got.Content != want || len(got.Links) != 2 || !strings.Contains(string(row), `"timeline":`) || strings.Contains(string(row), "<script") {
+		t.Fatal("missing projection or hidden frames duplicated")
+	}
+	callPlatform(t, f.a, "GET", base+"/canvas?reply_id="+m, "readCanvas", "", false, 200)
+	callPlatform(t, f.a, "GET", base+"/canvas?reply_id="+id(), "readCanvas", "", false, 403)
+}
+
+func TestMessageResourceMarkdownMixedLinks(t *testing.T) {
+	card := resourceCard{ID: "r", Kind: "files", Items: []resourceItem{
+		{ID: "image", Preview: "image", resourceFile: resourceFile{Name: "cover.png"}},
+		{ID: "file", Preview: "text", resourceFile: resourceFile{Name: "notes.txt"}},
+	}}
+	links := card.links()
+	body := links[0].markdown() + " [下载](" + links[0].url + ")\n\n" + links[1].markdown() + " ![错误格式](" + links[1].url + ")"
+	if linkedReply(body, []resourceCard{card}) != body {
+		t.Fatal("a second link to the same item suppressed the first one")
+	}
+}
+
+func TestMessageResourceMarkdown(t *testing.T) {
+	f := syntheticResources(t)
+	ctx, a := f.ctx, f.a
+	must(os.WriteFile(f.path("source", "[image].png"), []byte("not pulled by registration"), 0600))
+	files := f.files("", "report.txt", "[image].png")
+	key := f.artifact()
+	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND unread_count=0`, f.origin)
+	first := resourceAPI + files.ID + "/files/" + files.Items[0].ID
+	image := resourceAPI + files.ID + "/files/" + files.Items[1].ID
+	v2 := resourceAPI + key + "/versions/2"
+	guessed := resourceAPI + id() + "/versions/1"
+	content := "正文 [报告](" + first + ") 与 [未登记](" + guessed + ")\n\n~~~md\n[示例](" + v2 + ")\n~~~"
+	read := func(reply string) string {
+		m := one(ctx, a.db, projectedMessages+" WHERE m.id=$2", f.p.UserID, reply)
+		var got struct {
+			Content string
+			Links   []resourceCard `json:"resource_links"`
+		}
+		must(json.Unmarshal(m, &got))
+		if strings.Contains(string(m), f.root) || strings.Contains(string(m), "resource_sources") || strings.Contains(string(m), "result_refs") || len(got.Links) != 2 {
+			t.Fatalf("unexpected public references %d", len(got.Links))
+		}
+		for _, c := range got.Links {
+			switch c.ID {
+			case key:
+				if c.Rev != 2 || len(c.Versions) != 1 || c.Versions[0].Version != 2 {
+					t.Fatal("wrong version")
+				}
+			case files.ID:
+				if len(c.Items) != 2 {
+					t.Fatal("missing file")
+				}
+			default:
+				t.Fatal("guessed link became authorized")
+			}
+		}
+		return got.Content
+	}
+	reply := f.finishReply(content)
+	text := read(reply)
+	if strings.Count(text, first) != 1 || strings.Count(text, v2) != 2 || strings.Count(text, `![\[image\].png](`+image+")") != 1 {
+		t.Fatal("link fallback lost an image or duplicated the owner's link", text)
+	}
+	f.turn = id()
+	c := a.calls[f.sender]
+	c.Turn, c.SourceMessageID = f.turn, id()
+	a.calls[f.sender] = c
+	exec(ctx, a.db, `UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1`, f.origin, f.turn)
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content,queue_input) VALUES($1,$2,'user',$3,'Revise','{"owner_workbench":true}')`, c.SourceMessageID, c.Session, c.Turn)
+	f.action("artifact", map[string]any{"name": "design.html", "message_id": key, "expected_version": 2, "content": "<p>v3</p>"}, 200)
+	last := f.finishReply("")
+	f.fact(`SELECT FROM session_messages WHERE id=$1 AND content=$2`, last, "[design.html]("+resourceAPI+key+"/versions/3)")
+	if read(reply) != text {
+		t.Fatal("revision rewrote earlier reply")
+	}
+}
+
+func TestMessageResourceRelay(t *testing.T) {
+	f := newCollaborationFixture(t)
+	a, ctx := f.a, f.ctx
+	f.send(f.sender, f.bots[1], nil, 202)
+	parent, receiver := f.claim()
+	f.send(receiver, f.bots[2], nil, 202)
+	a.collaborationDispatcher().saveOutcome(parent, chatModelReply{Text: "等下游"}, nil)
+	child, _ := f.claim()
+	data, token, finish := a.startTestCard(t, child)
+	if !slices.Contains(data.AllowedTools, "publish_artifact") || slices.Contains(data.AllowedTools, "propose_transfer") || slices.Contains(data.AllowedTools, "reference_files") {
+		t.Fatal("peer must only be able to save its selected work")
+	}
+	args := map[string]any{"name": "review.html", "content": "<b>Review</b>"}
+	receipt := f.action(token, "resources.artifact", args, 200)
+	key := receipt["message_id"].(string)
+	args["message_id"], args["expected_version"] = key, 1
+	f.action(token, "resources.artifact", args, 403)
+	finish("复核意见已整理")
+	relay, _ := f.claim()
+	if relay.Parent != parent.ID || relay.From != "pai" {
+		t.Fatal("wrong relay")
+	}
+	a.collaborationDispatcher().saveOutcome(relay, chatModelReply{Text: "见复核意见"}, nil)
+	exec(ctx, a.db, `UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1`, f.origin)
+	top, _ := f.claim()
+	if top.Session != f.origin {
+		t.Fatal("wrong owner session")
+	}
+	a.collaborationDispatcher().saveOutcome(top, chatModelReply{Text: "整理如下"}, nil)
+	a.collaborationDispatcher().releaseOutputs(ctx, time.Now().Add(time.Minute))
+	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input->'resource_refs' ? $2 AND content=$3`, f.origin, key, "整理如下\n\n"+receipt["markdown"].(string))
+	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id IN ($1,$2) AND queue_input ? 'resource_refs')`, parent.Session, child.Session)
+	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'resource_refs' HAVING count(*)=1`, f.origin)
+	var idReply string
+	must(a.db.QueryRowContext(ctx, `SELECT id FROM session_messages WHERE session_id=$1 AND queue_input ? 'resource_refs'`, f.origin).Scan(&idReply))
+	a.gatewayIP = "127.0.0.1"
+	path := resourceAPI + key + "/versions/1/canvas?reply_id="
+	output := platformObject(t, callPlatformAs(t, a, f.p.Subject, "GET", path+idReply, "readCanvas", "", false, 200))
+	if output["session_id"] != f.origin {
+		t.Fatal("read-only result was not scoped to the receiving answer")
+	}
+	callPlatformAs(t, a, f.p.Subject, "GET", path+id(), "readCanvas", "", false, 403)
+
+}
+
+func TestMessageResourceTimelineRelay(t *testing.T) {
+	f := newCollaborationFixture(t)
+	r := withResourcePeers(f)
+	ctx, a := f.ctx, f.a
+	a.gatewayIP = "127.0.0.1"
+	f.send(f.sender, f.bots[1], nil, 202)
+	parent, receiver := f.claim()
+	f.send(receiver, f.bots[2], nil, 202)
+	d := a.collaborationDispatcher()
+	d.saveOutcome(parent, chatModelReply{Text: "waiting"}, nil)
+	child, _ := f.claim()
+	device := f.worker(child.Session, child.Bot, "source", "running")
+	d.saveOutcome(child, chatModelReply{Text: "waiting"}, nil)
+	exec(ctx, a.db, `UPDATE workers SET local_path=$2,status='succeeded',log_summary='images' WHERE id=$1`, device, r.path("source", ""))
+	report, _ := f.claim()
+	tools, token, finish := a.startTestCard(t, report)
+	if report.Parent != child.ID || report.WorkerID != device || !slices.Contains(tools.AllowedTools, "reference_files") || slices.Contains(tools.AllowedTools, "propose_transfer") {
+		t.Fatal("wrong nested device scope")
+	}
+	var paths []string
+	for _, name := range []string{"dawn.jpg", "dusk.jpg"} {
+		path := r.path("source", name)
+		must(os.WriteFile(path, []byte(name), 0600))
+		paths = append(paths, path)
+	}
+	args := map[string]any{"device": "source", "activity": id(), "paths": paths}
+	f.action(token, "resources.files", args, 403)
+	args["activity"] = device
+	files := f.action(token, "resources.files", args, 200)
+	key := files["message_id"].(string)
+	var card resourceCard
+	must(json.Unmarshal(callPlatformAs(t, a, f.p.Subject, "GET", resourceAPI+key, "getMessageResource", "", false, 200).Body.Bytes(), &card))
+	html := fmt.Sprintf(`<b>Power</b><script type="application/json" id="paico-timeline">{"unit":"kW","initial":60,"points":[{"minute":0,"value":2,"image":"%s"},{"minute":120,"value":3,"image":"%s"}]}</script>`, card.Items[0].ID, card.Items[1].ID)
+	work := f.action(token, "resources.artifact", map[string]any{"name": "index.html", "content": html}, 200)
+	finish("ready")
+	next, _ := f.claim()
+	if !strings.Contains(next.Body, "#chart") || !strings.Contains(next.Body, "#cover") {
+		t.Fatal("timed links missing in intermediate receipt")
+	}
+	d.saveOutcome(next, chatModelReply{Text: "review"}, nil)
+	f.idle()
+	top, _ := f.claim()
+	if !strings.Contains(top.Body, "#chart") {
+		t.Fatal("missing structured result at original caller")
+	}
+	d.saveOutcome(top, chatModelReply{Text: "summary"}, nil)
+	d.releaseOutputs(ctx, time.Now().Add(time.Minute))
+	var reply string
+	must(a.db.QueryRowContext(ctx, `SELECT id FROM session_messages WHERE session_id=$1 AND queue_input->'resource_refs' ? $2 AND queue_input->'resource_refs' ? $3 AND content=$4`, f.origin, key, work["message_id"], "summary\n\n"+work["markdown"].(string)).Scan(&reply))
+	callPlatformAs(t, a, f.p.Subject, "GET", resourceAPI+work["message_id"].(string)+"/versions/1/canvas?reply_id="+reply, "readCanvas", "", false, 200)
+	if body := callPlatformAs(t, a, f.p.Subject, "GET", card.links()[0].url, "readMessageFile", "", false, 200).Body.String(); body != "dawn.jpg" {
+		t.Fatal("missing original image")
+	}
+}
+
+func TestArtifactOnRunner(t *testing.T) {
+	f := syntheticResources(t)
+	ctx, a, p := f.ctx, f.a, f.p
+	exec(ctx, a.db, "UPDATE bots SET host_node_id='source' WHERE user_id=$1", p.UserID)
+	args := map[string]any{"name": "photo.html", "content": "<p>sample</p>"}
+	op := digest(id())
+	key := f.action("artifact", args, 200, op)
+	src := loadResource(ctx, a.db, p, key).Artifacts[1]
+	files, err := filepath.Glob(filepath.Join(f.root, "state-source", "hosts", "*", src.Bot, "sessions", f.origin, src.Cache, "tmp", "*"))
+	if err != nil || len(files) != 1 || filepath.Base(files[0]) != src.File {
+		t.Fatal("missing host file", err)
+	}
+	b, err := os.ReadFile(files[0])
+	if err != nil || string(b) != args["content"] {
+		t.Fatal("wrong body", err)
+	}
+	// Replaying an admitted command returns exactly its saved result. A
+	// subsequent read always checks the file, even if the device stayed online.
+	if f.action("artifact", args, 200, op) != key {
+		t.Fatal("changed identity")
+	}
+	url := resourceAPI + key + "/versions/1"
+	callPlatform(t, a, "GET", url+"/canvas", "readCanvas", "", false, 200)
+	must(os.WriteFile(files[0], []byte("<p>edited</p>"), 0600))
+	callPlatform(t, a, "GET", url+"/canvas", "readCanvas", "", false, 409)
+	callPlatform(t, a, "GET", url, "readArtifactVersion", "", false, 409)
+	must(os.Remove(files[0]))
+	callPlatform(t, a, "GET", url, "readArtifactVersion", "", false, 404)
 }

@@ -77,7 +77,7 @@ func (a *app) answerTaskQuestion(ctx context.Context, t *sql.Tx, p actor, sessio
 		status = "canceled"
 		exec(ctx, t, "UPDATE admissions SET outcome='stopped' WHERE user_id=$1 AND task_id=$2 AND policy_version=2 AND status='active'", p.UserID, task)
 	} else {
-		require(label != "" || option == "" && strings.TrimSpace(note) != "", 400, "invalid answer")
+		require((label != "" || option == "" && strings.TrimSpace(note) != "") && (note == "" || q.AllowCustomInput), 400, "invalid answer")
 		answer = string(mustJSON(map[string]string{"option_label": label, "custom_input": note}))
 		require(!exists(ctx, t, `SELECT FROM task_cards c WHERE c.user_id=$1 AND c.id=$2 AND c.grant_ref IS NOT NULL
  AND NOT EXISTS(SELECT FROM live_ingress g WHERE g.user_id=c.user_id AND g.grant_id=c.grant_ref)`, p.UserID, activity), 409, "request expired")

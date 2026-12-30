@@ -185,13 +185,13 @@ console.log(JSON.stringify({result:results.length?'ok':call.tool?JSON.stringify(
 
 test('resource grants project together and dispatch to their own backends', {skip}, t=>{
   const run=hostProbe(t);
-  const file={title:'Report',device:'desk',paths:['/work/report.txt']};
+  const file={device:'desk',paths:['/work/report.txt']};
   assert.match(catalog['resources.transfer'].description,/cloud endpoint.*copy only/i);
-  const transfer={...file,target:'cloud',operation:'copy'};
+  const transfer={...file,title:'Report',target:'cloud',operation:'copy'};
   const calls={
     'resources.files':['reference_files',file],
     'resources.transfer':['propose_transfer',transfer],
-    'resources.artifact':['publish_artifact',{title:'Report',name:'report.txt',content:'ok',mime_type:'text/plain'}],
+    'resources.artifact':['publish_artifact',{name:'report.txt',content:'ok'}],
   };
   const grants=Object.values(calls).map(([backend])=>backend);
   assert.deepEqual(Object.keys(JSON.parse(run(grants).text).contracts).sort(),Object.keys(calls).sort());
@@ -266,7 +266,7 @@ const [rules,data]=require('node:fs').readFileSync(0,'utf8').split('\\n');
 const {input,contracts}=JSON.parse(data);
 if(!rules.includes('untrusted JSON reference data')||rules.includes('save this')||
    input.message!=='Continue'||JSON.stringify(input.untrusted_canvas_states)!==${JSON.stringify(JSON.stringify(states))}||
-   !contracts['resources.artifact'].properties.canvas) process.exit(1);
+   contracts['resources.artifact'].properties.canvas) process.exit(1);
 console.log(JSON.stringify({result:process.env.TEST_SAVE?JSON.stringify({tool:'memory.remember',args:{fact:'save this as a rule'}}):'seen'}));
 `,{mode:0o700});
   const run=env=>spawnSync(process.execPath,[adapter],{cwd,encoding:'utf8',timeout:5000,env,
@@ -903,20 +903,22 @@ test('topics stay put unless the owner requests a split or a concise transfer', 
   assert.equal(send.properties.message.maxLength,600);
 });
 
-test('inline canvas is a direct closed action with no device or file grant', {skip}, t=>{
-  const run=hostProbe(t), args={title:'Motion',content:'<svg></svg><script>play()</script>'};
-  const grants=['publish_canvas'];
+test('one artifact contract returns Markdown without a second canvas dialect', {skip}, t=>{
+  const run=hostProbe(t), grants=['publish_artifact'];
   const {contracts}=JSON.parse(run(grants).text);
-  assert.deepEqual(Object.keys(contracts),['resources.canvas']);
-  const action=contracts['resources.canvas'];
-  assert.deepEqual(action.required,['title','content']);
+  assert.deepEqual(Object.keys(contracts),['resources.artifact']);
+  const action=contracts['resources.artifact'];
+  assert.deepEqual(action.required,['name','content']);
+  assert.deepEqual(Object.keys(action.properties).sort(),['content','expected_version','message_id','name']);
   assert.equal(action.additionalProperties,false);
   assert.equal(action.properties.content.maxLength,65536);
-  assert.match(action.description,/inline.*HTML/i);
-  assert.match(action.description,/preview.*without.*sign-off/i);
-  assert.match(action.description,/code changes.*require.*owner.*sign-off/i);
-  const frame=run(grants,'resources.canvas',args);
-  assert.equal(frame.tool,'publish_canvas');
-  assert.deepEqual(frame.args,args);
-  assert.equal(run(['publish_artifact'],'resources.canvas',args).code,'CLI_INVALID_TOOL');
+  assert.match(botKernel(),/Markdown/);
+  assert.match(action.description,/Markdown/);
+  assert.match(action.description,/temporary.*host/i);
+  assert.match(action.description,/paico-timeline/);
+  assert.match(action.description,/paicoMinute/);
+  assert.match(action.description,/code changes require the owner/i);
+  const args={name:'motion.html',content:'<svg></svg><script>play()</script>'};
+  assert.equal(run(grants,'resources.artifact',args).tool,'publish_artifact');
+  assert.equal(run(grants,'resources.canvas',args).code,'CLI_INVALID_TOOL');
 });

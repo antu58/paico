@@ -933,19 +933,19 @@ it("cancels an active Worker by encoded ID with an authenticated bodyless POST",
   const mem = new Map([["skiff.auth.session", JSON.stringify({token:"fixture-cancel",email:"fixture@test",expiresAt:Date.now()+900_000})]]);
   vi.stubGlobal("sessionStorage",{getItem:(k:string)=>mem.get(k)||null,setItem:(k:string,v:string)=>mem.set(k,v),removeItem:(k:string)=>mem.delete(k)});
   const fetcher = vi.fn(async (url:string, init:RequestInit) => {
-    expect(url).toBe("https://skiff.test/api/v1/workers/worker%20%2F%201/cancel");
+    expect(url).toBe("https://skiff.test/api/v1/sessions/room%20%2F%201/workers/cancel");
     expect(init.method).toBe("POST");
-    expect(init.body).toBeUndefined();
+    expect(JSON.parse(String(init.body))).toEqual({activities:["a","b"]});
     expect((init.headers as Record<string,string>).Authorization).toBe("Bearer fixture-cancel");
-    return new Response(null,{status:204});
+    return Response.json({canceled_workers:2});
   });
   vi.stubGlobal("fetch",fetcher);
   const {createRemoteApi}=await import("./remote");
   const api=createRemoteApi("https://skiff.test/");
-  await expect(api.cancelWorker("worker / 1")).resolves.toBeUndefined();
+  await expect(api.cancelWorkers("room / 1",["a","b"])).resolves.toBe(2);
   expect(fetcher).toHaveBeenCalledOnce();
   fetcher.mockResolvedValueOnce(Response.json({error:"Already ended"},{status:409}));
-  await expect(api.cancelWorker("worker / 1")).rejects.toMatchObject({status:409});
+  await expect(api.cancelWorkers("room / 1",["a","b"])).rejects.toMatchObject({status:409});
 });
 
 

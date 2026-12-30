@@ -40,7 +40,7 @@ it("keeps names but never fetches, downloads, reveals or starts a canvas for cle
   const card={schema:1 as const,id:"r",rev:2,title:"临时网页",kind:"artifact" as const,status:"cleared" as const,
     versions:[{version:1,name:"预览.html",size_bytes:120,mime_type:"text/html",canvas:{schema:1,kind:"html",mode:"standalone",complete:true,assets:[]}}]};
   const message:Message={message_id:"r",role:"assistant",status:"sent",created_at:"",content:card.title,resource_card:card};
-  const props={zh:true,body:"",client,update:vi.fn(),nodes:[]};
+  const props={zh:true,client,update:vi.fn(),nodes:[]};
   await act(async()=>root.render(<>
     <MessageAttachments api={api} onError={onError} attachments={[attachment,{...attachment,id:"b",filename:"笔记.txt",kind:"file"}]}/>
     <MessageLocalFiles lang="zh" onError={onError} localNodeId="pc" files={[{...file,path:"",is_directory:false,cleared:true}]}/>

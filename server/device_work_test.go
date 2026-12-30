@@ -216,7 +216,7 @@ func TestDeviceWorkFiles(t *testing.T) {
 	if got := read(403); !strings.Contains(got, "device_paused") || strings.Contains(got, original) {
 		t.Fatal("preview available during pause")
 	}
-	f.action("files", map[string]any{"device": "source", "title": "read", "activity": f.activity, "paths": []string{f.path("source", "report.txt")}}, 403)
+	f.action("files", map[string]any{"device": "source", "activity": f.activity, "paths": []string{f.path("source", "report.txt")}}, 403)
 	f.action("transfer", map[string]any{"device": "source", "target": "target", "title": "copy", "activity": f.activity, "operation": "copy", "paths": []string{f.path("source", "report.txt")}}, 403)
 	set("source", "true")
 	if read(200) != original {

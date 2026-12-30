@@ -12,9 +12,9 @@
 
 [总索引](../index.md) · [公共环境](../shared/environment.md) · [测试清单](checklist.md)
 
-设备回执系统结项与普通进度对照使用隔离 PostgreSQL 执行 `go test -race -count=1 ./server -run '^TestDispatchTask$'`，核对 `success`、`explicit` 和 `covered` 分支。
+设备回执与显式结项对照使用隔离 PostgreSQL 执行 `go test -race -count=1 ./server -run '^TestDispatchTask$'`，核对 `success`、`explicit`、`covered` 和 `close-no-go` 分支。
 
-覆盖权威任务表 `items`、账号内永久编号（`T-001`）与重开保号、同会话多任务并行、跨派派定向协作（`target_task_id`）、设备派工回执与逐卡决策、主动停止进程清零、定时调度及任务交接 AI 轨迹评测。显式父任务不随单次执行或协作自动关闭；聊天派工自动建单仅在同代活动清空后收口。主人结项不得隐式停止设备进程。
+覆盖权威任务表 `items`、账号内永久编号（`T-001`）与重开保号、同会话多任务并行、跨派派定向协作（`target_task_id`）、设备派工回执与逐卡决策、主动停止进程清零、定时调度及任务交接 AI 轨迹评测。显式建单和聊天派工自动建单都不因回执或活动清空而结项，须由创建任务的派派显式更新。主人结项不得隐式停止设备进程。
 
 在一次性 PostgreSQL 上运行 `go test -count=1 ./server -run '^TestPaiBootstrapAndCleanup$'`，核对临时派派的任务回收和普通派派的历史保护。
 

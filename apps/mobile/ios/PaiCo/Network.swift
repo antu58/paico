@@ -902,9 +902,11 @@ actor AuthService {
         }
     }
 
-    func canvas(_ card: MessageResource, version: Int, edit: CanvasState.Snapshot? = nil) async throws -> Data {
+    func canvas(_ card: MessageResource, version: Int, replyID: String? = nil, edit: CanvasState.Snapshot? = nil) async throws -> Data {
         guard card.valid(for: card.id), card.versions?.last?.version == version,
               let item = card.versions?.last, item.canvas != nil else { throw SkiffError.invalidInput }
+        if replyID != nil && (item.canvas?.mode != "standalone" || edit != nil) { throw SkiffError.invalidInput }
+        let scope = replyID.map { "?reply_id=" + HTTPClient.segment($0) } ?? ""
         let body = try edit.map { edit -> Data in
             guard edit.version == version, edit.message_id == card.id, item.canvas?.mode == "isolated" else {
                 throw SkiffError.invalidInput
@@ -916,7 +918,7 @@ actor AuthService {
         }
         return try await authorized(replay: body == nil) { token in
             try Task.checkCancellation()
-            let (data, reply) = try await http.response(card.path + item.suffix + "/canvas",
+            let (data, reply) = try await http.response(card.path + item.suffix + "/canvas" + scope,
                 method: body == nil ? "GET" : "PUT", body: body, token: token,
                 resourceLimit: body == nil ? 6_291_456 : 4096)
             guard reply.statusCode == 200 else { throw SkiffError.invalidResponse }
@@ -1258,10 +1260,6 @@ struct Repository {
         struct Accepted: Decodable { var status: String; var schedule_id: String }
         let result: Accepted = try await write(Self.base + "/schedules/" + HTTPClient.segment(id) + "/run", "POST", [:])
         guard result.status == "accepted", result.schedule_id == id else { throw SkiffError.invalidResponse }
-    }
-    func cancelWorker(workerID: String) async throws {
-        guard !workerID.isEmpty else { throw SkiffError.invalidInput }
-        try await change(Self.base + "/workers/" + HTTPClient.segment(workerID) + "/cancel", "POST", [:])
     }
     func deleteSchedule(_ id: String) async throws {
         try await change(Self.base + "/schedules/" + HTTPClient.segment(id), "DELETE")

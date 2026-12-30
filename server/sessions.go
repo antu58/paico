@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -35,23 +36,26 @@ const sessionLocale = `(SELECT lower(split_part(coalesce(preferred_locale,'zh'),
                        FROM users WHERE id=bot_sessions.user_id)`
 
 // Look up only the newest message, never an older card behind a normal reply.
-// Requests have a card_id on the receiving side; senders and receipts use origin_message_id.
+// Identity determines direction on both anchors. Never quote an outcome.
 var sessionPreview = `coalesce((
- SELECT concat_ws(' · ', CASE coalesce(original.status,c.status)
-   WHEN 'pending' THEN CASE WHEN zh THEN '排队中' ELSE 'Queued' END
-   WHEN 'running' THEN CASE WHEN zh THEN '进行中' ELSE 'In progress' END
-   WHEN 'done' THEN CASE WHEN zh THEN '已完成' ELSE 'Completed' END
-   WHEN 'failed' THEN CASE WHEN zh THEN '失败' ELSE 'Failed' END
-   WHEN 'canceled' THEN CASE WHEN zh THEN '已取消' ELSE 'Canceled' END END,
+ SELECT concat_ws(' · ', CASE ` + receiptSource + `
+   WHEN 'dispatch' THEN CASE WHEN zh THEN '来自 调度系统 · ' ELSE 'From Dispatch · ' END
+   WHEN 'unknown' THEN CASE WHEN zh THEN '收到 反馈 · ' ELSE 'Received Feedback · ' END
+   ELSE CASE WHEN c.to_bot_id=bot_sessions.bot_id THEN CASE WHEN zh THEN '来自 ' ELSE 'From ' END
+             ELSE CASE WHEN zh THEN '发给 ' ELSE 'To ' END END
+   END||peer.name,
    nullif(left(` + plainPreviewSQL("c.title") + `,120),''))
- FROM (SELECT id,role,content,queue_input->>'card_id' AS card_id FROM session_messages
+ FROM (SELECT id,role,content,queue_input->>'card_id' AS card_id FROM ` + visibleMessages + `
        WHERE session_id=bot_sessions.id ORDER BY position DESC LIMIT 1) m
  JOIN task_cards c ON c.user_id=bot_sessions.user_id AND c.kind<>'decision' AND
-   ((c.id=m.card_id AND c.target_session_id=bot_sessions.id) OR c.origin_message_id=m.id)
+   (c.id=m.card_id OR c.origin_message_id=m.id)
  LEFT JOIN task_cards original ON (original.user_id,original.id)=(c.user_id,c.reply_to_card_id)
+ LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.reply_to_card_id)
+ LEFT JOIN bots b ON b.user_id=c.user_id AND b.id=CASE WHEN c.to_bot_id=bot_sessions.bot_id THEN c.from_bot_id ELSE c.to_bot_id END
+ LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
+ CROSS JOIN LATERAL (SELECT coalesce(b.name,nullif(n.alias,''),n.name,'') AS name) peer
  CROSS JOIN LATERAL ` + sessionLocale + ` locale
- WHERE m.role='assistant' AND m.content='' AND
-   (last_message_preview='' OR c.id=m.card_id OR (c.from_kind='pai' AND c.to_kind='pai'))
+ WHERE m.role='assistant' AND m.content='' AND c.from_kind IN ('device','pai')
  LIMIT 1),CASE WHEN collaboration_id IS NOT NULL THEN ` + plainPreviewSQL("last_message_preview") + `
                ELSE last_message_preview END) AS last_message_preview`
 
@@ -71,12 +75,24 @@ const deliveryCards = eventbus.DeliveryCardsSQL
 
 var chatSessionSelect = "SELECT " + chatSessionColumns + chatSessionFrom
 
+// Only link real counterparts. Use the receipt's actual delivery topic after
+// an archive, never a guessed main conversation or a similarly named topic.
+const chatPeer = `CASE WHEN c.from_kind='pai' AND c.to_kind='pai' AND c.origin='owner_workbench' AND c.grant_ref IS NULL THEN
+    (SELECT jsonb_build_object('session_id',s.id,'message_id',p.id) FROM session_messages p
+     JOIN bot_sessions s ON s.id=p.session_id JOIN bots peer ON (peer.user_id,peer.id)=(s.user_id,s.bot_id)
+     WHERE p.id=CASE WHEN m.id=c.id THEN c.origin_message_id ELSE c.id END AND s.user_id=c.user_id
+       AND s.id=CASE WHEN m.session_id=c.origin_session_id THEN c.target_session_id ELSE c.origin_session_id END
+       AND peer.deleted_at IS NULL AND peer.deleting_at IS NULL AND ` + internalTopic + `) END AS peer,`
+
 var publicSessionMessageColumns = `m.id,m.session_id,m.position,m.role,m.content,
     CASE WHEN d.kind='task-question' AND d.payload_json#>'{card,worker_decision,options,0}' IS NOT NULL THEN NULL ELSE ` + replyKind + ` END AS reply_kind,` + publicQuote + ` AS quote,
-    (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND NOT (m.role='user' AND m.queue_input ? 'quoted_message_id') AND
-      (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND (c.target_session_id=m.session_id OR
-      c.to_kind='device' AND (w.session_id,w.message_id)=(m.session_id,m.id)))) LIMIT 1) card) AS task_card,
+    CASE WHEN m.role='assistant' AND m.queue_input ? 'receipt_feedback' THEN (m.queue_input->'receipt_feedback')::json
+    ELSE (SELECT row_to_json(card) FROM (` + cardFields + chatPeer + chatCardDetails + ` WHERE c.kind<>'decision' AND NOT (m.role='user' AND m.queue_input ? 'quoted_message_id') AND
+      (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND
+      (m.id=c.id AND m.session_id=CASE WHEN c.kind='receipt' THEN c.origin_session_id ELSE c.target_session_id END OR
+      c.to_kind='device' AND (w.session_id,w.message_id)=(m.session_id,m.id)))) LIMIT 1) card) END AS task_card,
     CASE WHEN m.role='assistant' THEN (` + resourceProjection + `)->'resource_card' END AS resource_card,
+    CASE WHEN m.role='assistant' AND m.queue_input ? 'resource_refs' THEN (` + resultCards + `m.queue_input->'resource_refs'` + resultSources + `) END AS resource_links,
     ` + publicTopicSplit + ` AS topic_split,m.queue_input->'topic_context' AS topic_context,m.queue_input->'topic_message' AS topic_message,
     '' AS thinking,m.queue_input->'thinking_ms' AS thinking_ms,` + publicQuestion + ` AS question_card,d.payload_json->'route' AS execution_route,m.created_at,
     ` + publicCardStatus + ` AS card_status,m.status,m.error,m.turn_id,
@@ -525,15 +541,16 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 	}
 
 	// A receipt or pending owner decision supersedes the dispatching turn's progress.
-	if content != "" && (exists(ctx, t, proposedInTurn, key, turn) || exists(ctx, t, supersededProgress, key, turn, p.UserID)) {
+	direct := !reply.background && reply.historyAudience == "" && exists(ctx, t, "SELECT FROM session_messages origin WHERE origin.session_id=$1 AND origin.turn_id=$2 AND "+ownerInput, key, turn)
+	if exists(ctx, t, proposedInTurn, key, turn) || exists(ctx, t, supersededProgress, key, turn, p.UserID) {
 		content = ""
+	} else if direct {
+		reply.linkResults(ctx, t, p.UserID, key, turn)
+		content = reply.Text
 	}
 	important := false
 	if strings.TrimSpace(content) != "" && reply.historyAudience == "" {
 		important = exists(ctx, t, importantOutput, key, turn, p.UserID)
-		if reply.settleDevice != nil && reply.settleDevice() {
-			important = true
-		}
 		if reply.background && !reply.streamed && !important && exists(ctx, t, `SELECT FROM bot_sessions s WHERE s.id=$1 AND s.deleting_at IS NULL AND `+workbenchSession+`
  AND NOT EXISTS(SELECT FROM decisions WHERE session_id=$1 AND turn_id=$2 AND status='pending')
  AND NOT EXISTS(SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2 AND (grant_ref IS NOT NULL OR origin NOT IN ('owner_workbench','schedule')))`, key, turn) {
@@ -542,13 +559,18 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 				changed(ctx, t, "INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,$5)", p.UserID, key, replyID, turn, content)
 			}
 			content = ""
-		} else if !reply.background && exists(ctx, t, "SELECT FROM session_messages origin WHERE origin.session_id=$1 AND origin.turn_id=$2 AND "+ownerInput, key, turn) {
+		} else if direct {
 			// Acknowledgement covers chat delivery only. Keep the original continuation and any L2 result.
 			for _, anchor := range reply.reported {
 				exec(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('reported_by',$3::text)
  WHERE session_id=$1 AND id=$2`, key, anchor, replyID)
 			}
-			if _, _, body := takeOutputs(ctx, t, p.UserID, key); body != "" {
+			if _, _, body, refs := takeOutputs(ctx, t, p.UserID, key); body != "" {
+				if reply.resources == nil {
+					reply.resources = refs
+				} else {
+					maps.Copy(reply.resources, refs)
+				}
 				content += "\n\n" + body
 			}
 		}
@@ -568,7 +590,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 		}
 		exec(ctx, t, `UPDATE session_messages SET status='sent',error='',history_audience=$3,queue_input=queue_input||$4::jsonb WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sent','sending')`, key, turn, reply.historyAudience, state)
 		if strings.TrimSpace(content) != "" {
-			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,reply_to_message_id,turn_id,created_at,history_audience,important,queue_input) VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),$5,clock_timestamp(),$6,$7,jsonb_strip_nulls(jsonb_build_object('thinking_ms',$8::bigint)))`, replyID, key, content, thinking, turn, reply.historyAudience, important, reply.thinkingMS)
+			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,reply_to_message_id,turn_id,created_at,history_audience,important,queue_input) VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),$5,clock_timestamp(),$6,$7,jsonb_strip_nulls(jsonb_build_object('thinking_ms',$8::bigint,'resource_refs',$9::jsonb)))`, replyID, key, content, thinking, turn, reply.historyAudience, important, reply.thinkingMS, string(mustJSON(reply.resources)))
 		} else {
 			replyID = ""
 		}

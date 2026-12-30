@@ -276,7 +276,7 @@ describe("App end-to-end user avatar synchronization", () => {
         signal.addEventListener("abort", () => resolve(), { once: true });
       })),
       mutate: vi.fn(async () => currentState),
-      cancelWorker: vi.fn(async () => {}),
+      cancelWorkers: vi.fn(async () => 1),
       cancelCollaboration: vi.fn(async () => {}),
       prepareSession: vi.fn(async () => { throw Error("unused"); }),
       generateChatSessionTitle: vi.fn(),

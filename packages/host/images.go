@@ -68,19 +68,57 @@ func readUpload(dir *os.Root, name, path string) ([]byte, error) {
 	if filepath.Join(dir.Name(), name) != path {
 		return nil, os.ErrPermission
 	}
-	info, err := dir.Lstat(name)
-	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > protocol.MaxCloudUploadBytes {
-		return nil, os.ErrPermission
-	}
-	f, err := dir.Open(name)
+	f, size, err := openUpload(dir, name)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, size))
+}
+
+func openUpload(dir *os.Root, name string) (*os.File, int64, error) {
+	info, err := dir.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > protocol.MaxCloudUploadBytes {
+		return nil, 0, os.ErrPermission
+	}
+	f, err := dir.Open(name)
+	if err != nil {
+		return nil, 0, err
+	}
 	if pinned, err := f.Stat(); err != nil || !os.SameFile(info, pinned) {
+		f.Close()
+		return nil, 0, os.ErrPermission
+	}
+	return f, info.Size(), nil
+}
+
+// Read only an exact, managed upload. The relay verifies the complete digest
+// before forwarding bytes to the recipient, never a source path.
+func (s SessionStore) ReadUploadChunk(m protocol.Message) ([]byte, error) {
+	t, q := m.Transfer, m.Resource
+	if t == nil || q == nil || q.Op != "read_upload" || m.UserID != s.User || m.NodeID != s.Node || t.TargetNodeID != s.Node || m.SessionID != t.ChatSessionID ||
+		q.Path != "" || q.Root != "" || t.SavedPath != "" || !workerID.MatchString(t.ID) || !protocol.ValidUploadName(t.FileName) || q.Offset < 0 || q.Offset >= t.FileSize || q.Offset%protocol.ResourceChunk != 0 {
 		return nil, os.ErrPermission
 	}
-	return io.ReadAll(io.LimitReader(f, info.Size()))
+	dir, err := s.Directory(t.ChatBotID, t.ChatSessionID, t.ChatCacheID, false, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	f, size, err := openUpload(dir, t.FileName)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if size != t.FileSize {
+		return nil, os.ErrPermission
+	}
+	b := make([]byte, min(size-q.Offset, protocol.ResourceChunk))
+	_, err = f.ReadAt(b, q.Offset)
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
 }
 
 // ManagedDirectory pins each component and rejects symlinks, even to sibling sessions.

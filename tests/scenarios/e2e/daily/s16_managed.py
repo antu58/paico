@@ -185,7 +185,7 @@ def run(f):
                     for value in (final[0]['content'], tasks[0]['completion_note'])),
             '只回一行最终结论，结项说明保留原卡选择和实际验收号')
     f.check(hashlib.sha256(f.artifact(mid, 3)).hexdigest() == digest and
-            [m['resource_card']['rev'] for m in messages if m.get('resource_card')] == [3]
+            [c['rev'] for m in messages for c in m.get('resource_links') or [] if c['id'] == mid] == [1, 2, 3]
             and not any(w['bot_id'] in team for w in f.api.get('/workers')), '定稿未被替换、未派设备')
     at(4)
     other = f.session(designer, '纸鸢站')

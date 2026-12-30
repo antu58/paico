@@ -67,7 +67,7 @@ func TestDeviceImageDispatch(t *testing.T) {
 			if err != nil || len(j.Images) != count {
 				t.Fatal(err, len(j.Images))
 			}
-			f.fact("SELECT FROM task_cards WHERE id=$1 AND jsonb_array_length(attachments)=$2 AND attachments::text NOT LIKE '%path%'", j.ID, count)
+			f.fact(`SELECT FROM task_cards WHERE id=$1 AND jsonb_array_length(attachments)=$2 AND attachments::text NOT LIKE '%path%' AND NOT attachments @> '[{"managed_copy":true}]'`, j.ID, count)
 			if count == 2 {
 				tx(f.ctx, f.a.db, func(db *sql.Tx) {
 					resumed := workerJob{Job: *j}
@@ -101,6 +101,12 @@ func TestDeviceImageDispatch(t *testing.T) {
 		if bytes.Contains(result.Result, []byte(root)) {
 			t.Fatal("path in receipt")
 		}
+		if count == -2 {
+			if !result.OK || !bytes.Contains(result.Result, []byte("image_approval_required")) {
+				t.Fatal("missing cross-device confirmation", result.Code)
+			}
+			return
+		}
 		if result.OK != (count >= 0) || count < 0 && result.Code != "image_unavailable" {
 			t.Fatal(result.Code)
 		}
@@ -125,7 +131,8 @@ func TestDeviceImageDispatch(t *testing.T) {
 
 	target = "macbook"
 	f.a.connectTestHostID(t, f.p, target)
-	send([]string{second}, -1)
+	send([]string{second}, -2)
+	f.fact("SELECT FROM workers HAVING count(*)=4")
 	send(nil, 0)
 	f.fact("SELECT FROM workers w JOIN task_cards c USING(id) WHERE w.node_id=$1 AND jsonb_array_length(c.attachments)=0", target)
 }

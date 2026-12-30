@@ -62,6 +62,7 @@ const uploadMessage = `m.session_id=u.session_id AND m.queue_input->'local_files
  jsonb_build_array(jsonb_build_object('node_id',u.node_id,'path',u.saved_path))`
 const draftUpload = `NOT u.deleting AND u.saved_path IS NOT NULL
  AND NOT EXISTS (SELECT FROM session_attachments a WHERE a.id=u.id)
+ AND NOT EXISTS (SELECT FROM session_intent_receipts d WHERE ` + imageCopy + `)
  AND NOT EXISTS (SELECT FROM session_messages m WHERE ` + uploadMessage + `)`
 
 // Device drafts have no server-side removal event or creation timestamp.
@@ -79,6 +80,7 @@ func (a *app) sweepUploadDrafts(previous map[string][]string) (next map[string][
 			exec(ctx, t, `UPDATE chat_uploads u SET deleting=true WHERE u.user_id=$1 AND u.id=ANY($2) AND `+draftUpload, user, pq.Array(ids))
 		})
 	}
+	retireImages(ctx, a.db, "")
 	// Retry lost replies even when the original connection stayed online.
 	var pending []struct{ User string }
 	must(json.Unmarshal(many(ctx, a.db, `SELECT user_id AS "user" FROM host_bot_cleanup WHERE strpos(bot_id,':')>0
@@ -126,7 +128,8 @@ func (a *app) cleanupUploads(ctx context.Context, user, node string) {
 			defer a.fileLocks.lock("offer/" + t.ID)()
 			ack := n.deviceRPC(ctx, protocol.Message{Type: protocol.ResourceRequest, UserID: user, SessionID: t.ChatSessionID, Transfer: &t, Resource: &protocol.ResourceRPC{Op: "delete_upload"}}, 30*time.Second, "NODE")
 			if ack.Error == "" && ack.Transfer != nil && ack.Transfer.ID == t.ID {
-				exec(ctx, a.db, `DELETE FROM chat_uploads WHERE user_id=$1 AND id=$2 AND deleting`, user, t.ID)
+				exec(ctx, a.db, `WITH removed AS (DELETE FROM chat_uploads WHERE user_id=$1 AND id=$2 AND deleting RETURNING *)
+					DELETE FROM session_intent_receipts d USING removed u WHERE `+imageCopy, user, t.ID)
 			}
 		}()
 	}

@@ -56,8 +56,8 @@ class WorkerCancellationTest {
         assertEquals(setOf("queued", "running"), initial.workers.filter { it.session_id == sessionId }.map { it.status }.toSet())
         assertTrue(session.messages.last().text.isNotBlank())
         for ((id, remainingStatus) in listOf("w-queued" to "running", "w-running" to "idle")) {
-            repo.cancelWorker(id)
-            assertEquals(Triple("/api/v1/workers/$id/cancel", "POST", null), requests.last())
+            assertEquals(1, repo.cancelWorkers(sessionId, listOf(id)))
+            assertEquals(Triple("/api/v1/sessions/$sessionId/workers/cancel", "POST", json("activities" to listOf(id))), requests.last())
             val snapshot = repo.load()
             val refreshed = snapshot.sessions.single { it.id == sessionId }
             assertEquals("canceled", snapshot.workers.single { it.id == id }.status)
@@ -79,7 +79,9 @@ class WorkerCancellationTest {
             val question = session.messages.single().question_card!!.worker_decision!!
             assertEquals("waiting_user", initial.workers.single { it.id == question.worker_id }.status)
             assertTrue(session.needsYou)
-            repo.cancelWorker(question.worker_id)
+            assertEquals(0, repo.cancelWorkers(session.id, listOf(question.worker_id)))
+            assertEquals(session, repo.load().sessions.single { it.id == session.id })
+            repo.submitWorkerDecision(session.id, session.messages.single(), "cancel")
             val snapshot = repo.load()
             val settled = snapshot.sessions.single { it.id == session.id }
             assertEquals("canceled", snapshot.workers.single { it.id == question.worker_id }.status)
@@ -99,22 +101,38 @@ class WorkerCancellationTest {
     @Test fun unknownOrTerminalWorkerDoesNotMutatePreview() = runBlocking {
         val repo = Repository(PreviewEndpoint(true), "preview")
         val initial = repo.load()
-        assertEquals(404, (runCatching { repo.cancelWorker("missing") }.exceptionOrNull() as ApiFailure).status)
-        assertEquals(409, (runCatching { repo.cancelWorker("w-1") }.exceptionOrNull() as ApiFailure).status)
+        assertEquals(0, repo.cancelWorkers("s-3", listOf("missing", "w-1", "w-stage2-run")))
+        assertEquals(404, (runCatching { repo.cancelWorkers("missing", listOf("w-running")) }.exceptionOrNull() as ApiFailure).status)
         val after = repo.load()
         assertEquals(initial.workers, after.workers)
         assertEquals(initial.sessions, after.sessions)
     }
 
-    @Test fun workerIdIsEncodedAsAnIndividualPathSegment() = runBlocking {
+    @Test fun groupsDeviceWorkByNodeAndKeepsCurrentAttempts() {
+        val a = Worker("run", "pai", "review", "running", "mac", "codex", session_id = "s",
+            stop_id = "resume", started_at = "2026-01-03T00:00:00Z")
+        val work = Conversation("s", "pai").backgroundWork(Workspace(workers = listOf(a,
+            a.copy(id = "earlier", stop_id = "run2", started_at = "2026-01-02T00:00:00Z"),
+            a.copy(id = "ask", status = "waiting_user"), a.copy(id = "other", session_id = "remote"),
+            a.copy(id = "queued", status = "queued", node_id = "desktop", stop_id = null))))
+        assertEquals(2, work.devices.size)
+        val mac = work.devices.single { it.id == "mac" }
+        assertEquals(setOf("resume", "run2"), mac.activities.toSet())
+        assertEquals(java.time.Instant.parse("2026-01-02T00:00:00Z"), mac.start)
+        val queued = work.devices.single { it.id == "desktop" }
+        assertNull(queued.start)
+        assertEquals(listOf("queued"), queued.activities)
+    }
+
+    @Test fun sessionIdIsEncodedAsAnIndividualPathSegment() = runBlocking {
         val endpoint = object : Endpoint by PreviewEndpoint(true) {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
-                assertEquals("/api/v1/workers/a%2Fb%20c%3F/cancel", path)
+                assertEquals("/api/v1/sessions/a%2Fb%20c%3F/workers/cancel", path)
                 assertEquals("POST", method)
-                assertNull(body)
-                return JsonObject()
+                assertEquals(json("activities" to listOf("resume")), body)
+                return json("canceled_workers" to 1)
             }
         }
-        Repository(endpoint, "preview").cancelWorker("a/b c?")
+        assertEquals(1, Repository(endpoint, "preview").cancelWorkers("a/b c?", listOf("resume")))
     }
 }

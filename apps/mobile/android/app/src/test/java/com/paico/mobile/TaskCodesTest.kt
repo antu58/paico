@@ -5,12 +5,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskCodesTest {
+    @Test fun handoffActivity() {
+        val first = TaskActivity("a", "device_run", "done", action_title = "same")
+        val second = first.copy(id = "b", activity_type = "receipt")
+        val task = Task("t", title = "same", activities = listOf(first, second))
+        val notice = json("id" to "a", "activity_id" to "b", "kind" to "receipt").decode<HandoffCard>()
+        assertEquals(second, task.handoffActivity(notice.activity_id.orEmpty()))
+        assertEquals(first, task.handoffActivity("a"))
+        assertNull(task.handoffActivity(""))
+        assertNull(task.handoffActivity("missing"))
+        for (wrong in listOf(first.copy(activity_id = "b"), first.copy(task_id = "other"), first.copy(activity_type = "needs_you"))) {
+            assertNull(task.copy(activities = listOf(wrong)).handoffActivity("a"))
+        }
+        assertNull(task.copy(activities = listOf(first, first)).handoffActivity("a"))
+    }
+
     @Test fun actionableHandoffs() {
         val question = TaskActivity("decision", "needs_you", "needs-you", bot_id = "b", session_id = "s", message_id = "card")
         val device = TaskActivity("run", "device_run", "waiting_user")
         val task = Task("t", title = "Review", status = "doing", activities = listOf(question, device))
         assertTrue(TaskFilter.NeedsYou.includes(task))
         assertFalse(TaskFilter.Doing.includes(task))
+        assertTrue(TaskFilter.Doing.includes(task.copy(status = "blocked", activities = emptyList())))
+        assertTrue(TaskFilter.Doing.includes(task.copy(status = "needs-you", activities = listOf(question.copy(task_epoch = 2)))))
+        assertFalse(TaskFilter.NeedsYou.includes(task.copy(activities = listOf(question.copy(expires_at = "2020-01-01T00:00:00Z")))))
+        val row = TaskActivity.from(json("id" to "a", "activity_type" to "device_run", "status" to "failed",
+            "channel_status" to "returned", "summary" to "FAIL / NO-GO", "created_at" to "2026-12-29T09:12:00Z", "created_seq" to 4))
+        assertEquals("returned", row.channel_status)
+        assertEquals(4L, row.created_seq)
+        assertEquals("2026-12-29T09:12:00Z", row.created_at)
+        assertNull(device.channel_status)
         assertTrue(TaskFilter.Doing.includes(task.copy(activities = listOf(device, question.copy(status = "expired")))))
     }
 
@@ -76,7 +100,7 @@ class TaskCodesTest {
                 "code" to "T-001", "title" to "Deploy preview"))
         }
         assertEquals(listOf("needs-you", "doing", "todo", "planned"), TaskFilter.activeGroups.map { it.wire })
-        assertEquals(listOf(2, 1, 1, 1), TaskFilter.activeGroups.map { rows.count(it::includes) })
+        assertEquals(listOf(0, 3, 1, 1), TaskFilter.activeGroups.map { rows.count(it::includes) })
         assertEquals(5, rows.count { it.active })
         assertEquals(3, rows.count { it.inProgress })
         assertEquals(1, rows.count { it.planned })

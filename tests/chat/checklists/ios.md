@@ -2,12 +2,18 @@
 
 [模块索引与前置](../index.md) · [测试总索引](../../index.md)
 
+- [自动] #1084 `testReferenceReceipts` 确认设备和调度可分别展开。`testStandaloneCard` 核对授权网页初载时显示载入提示，首帧就绪或关闭后不遮挡。重试与报错切换需另看实拍。`testLoopbackTimeline` 验证全屏联动和绘制。实拍另看进入全屏的连续过渡。
+
+- [自动] #1092c `MessageResourceTests/testReplyTimeline`、`testReplyRaster` 和 `testLoopbackTimeline` 验证已授权消息的图片分组、图注和时间图表。只在本条消息的资源清单取图，其他链接、正文代码、撤权、重绘及切号不带来新读取权。图表横拖更新读数，竖滑穿过图表正常滚动且不改变读数。全屏联动在首个和末尾时刻都要核对时间与实际画面，网页文字就绪但首帧仍白屏不能算通过。交互暂不可用但仍有原件读取权限时，明确标出静态预览，保留下载和返回，脚本不执行。
+
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testActivityControls` 与 `PaiCoTests/PaiCoTests/testLifecycleNativeScreensInBothAppearances` 覆盖 iPad 无当前标签时自动回到该派派的主会话，以及 iPhone 从列表进入话题，核对排队、并行、单机停止、部分保留和原卡答复，展开时原阅读位置不跳。
+
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，重点覆盖流正文隔离、长历史键盘交互与跨日刷新。
 
-- [自动] #1029 `PaiCoTests/PaiCoTests/testUserMessageBody` 用同一段超过 400 字的原文比对宽、窄布局与 XXXL 字号，并校验含换行、表格和表情的原文写入隔离剪贴板。
+- [自动] #1029 `PaiCoTests/PaiCoTests/testUserMessageBody` 在气泡与原文共用同一字号设置时，用同一段超过 400 字的原文比对宽、窄布局与 XXXL 字号，并校验含换行、表格和表情的原文写入隔离剪贴板。
 - [实拍复核] #1029 iPhone、iPad 各运行 `PaiCoUITests/PaiCoUITests/testMessageReaderLight`、`testMessageReaderDark`。核对本人长消息、附件、失败与重试、短消息、渐隐、字数和中英文入口不截断，独立阅读页选择正文、复制、滚至表尾、退出并比对原气泡位置。
-- [自动] #1032 `PaiCoTests/WorkspaceDeltaStreamTests/testToolStepUpdates` 用真实消息解码和会话增量回放。同一轮的三步更新同一行，设备卡和终答各留原位。步骤不结束回复、不重复显示思考，头像干活，派出设备即恢复。错会话、畸形步骤、旧版本、重复消息不能污染当前行。`testBodyOnlyDeltasDoNotPublishWorkspace` 核对千条历史含旧步骤时，连续出字只更新流式气泡。
-- [实拍复核] #1032 独立包串行运行 `PaiCoTests/HostSetupTests/testToolStepStream` 与 `PaiCoUITests/PaiCoUITests/testToolStepsLight`、`testToolStepsDark`。在 iPhone 和 iPad 逐张检查无过渡正文、运行中轻灰状态、完成后收为一行、展开收起、独立设备卡和末行贴底。检查顶部头像、渐隐、点击区域和深浅主题，不能显示工具参数、隐藏字段或重复气泡。
+- [自动] #1032 `PaiCoTests/WorkspaceDeltaStreamTests/testToolStepUpdates` 用真实消息解码和会话增量回放。同一轮的三步更新同一条内部记录，设备收发单行和终答各留原位。步骤不结束回复、不重复显示思考，头像干活，派出设备即恢复。错会话、畸形步骤、旧版本、重复消息不能污染当前行。`testBodyOnlyDeltasDoNotPublishWorkspace` 核对千条历史含旧步骤时，连续出字只更新流式气泡。
+- [实拍复核] #1032 独立包串行运行 `PaiCoTests/HostSetupTests/testToolStepStream` 与 `PaiCoUITests/PaiCoUITests/testToolStepsLight`、`testToolStepsDark`。在 iPhone 和 iPad 逐张检查工具执行过程中无进度行、结束后无工具摘要、设备收发单行原位展开和末行贴底。检查顶部头像、渐隐、点击区域和深浅主题，不能显示工具参数、隐藏字段或重复气泡。
 
 - [自动] #1020 `PaiCoTests/PaiCoTests/testMarkdownReplyLayout` 检查列表缩进、分节间距、数字列与隔离剪贴板原文。`testMarkdownReplyCursorWidth` 检查默认字号和 XXXL 的满行、窄行正文与行内代码，流式光标不得改变排版。`PaiCoTests/HostSetupTests/testMarkdownReplyStream` 在真实会话连续追加[长回复](../../fixtures/chat/markdown/reply.md)，核对贴底、回看锚点、气泡更新次数、结束高度变化不超过 2pt 和正式消息替换后的位置。对比冷启动时最慢一片的序号和间隔，检查警示段和收尾时有无停顿。
 - [实拍复核] #1020 `PaiCoUITests/PaiCoUITests/testMarkdownReplyLight`、`testMarkdownReplyDark` 与 `testMarkdownReplyLarge` 检查浅深色和 XXXL，用户短消息保留原样。滑动核对标题、路径、列表、引用、多行代码和渐隐，点按复制代码、复制整表、全屏横滑、关闭、展开及收起。`testMarkdownReplyLongHeader` 核对首个二级标题免线、超长表头不折行。复核行内代码圆角、长按选中文字、流式正文与横滑到代码末尾时的光标。
@@ -49,11 +55,11 @@
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testSessionTitle` 在 iPhone、iPad 逐图检查中英文、深浅主题、预填选中、生成和撤销、保存后原标题原位替换，英文大字号下生成按钮实测热区至少 44 pt，键盘与系统导航按钮无遮挡，编辑其他会话保持原选择。
 - [人工必核] 窄屏与大字号下从当前会话更多、列表和记录长按、iPad 标签菜单打开，确认语音播报、中文选词、拖下关闭，另一台设备同步改名后须显示新标题且仅明确覆盖才提交，原阅读位置和输入区草稿不变。
 
-## 文件引用卡异地预览与下载
+## 正文文件的异地预览与下载
 
 - [自动] `PaiCoUITests/testChatImageZoom`：本人图片全屏双击放大、再次双击复位，捏合放大后关闭重开恢复原尺寸，按画面中的图片高度核验。
 - [实拍复核] `PaiCoUITests/testChatImagePreview`：iPhone、iPad 深浅色逐张核对本人单图、横竖图并排及收到的图片。iPad 横屏进入话题后不滚动，首图中心落在话题按钮下方 4 pt 留白内时，直接点中心仍须打开 photo-1。分别点 96 pt 方图中心、间隙、右侧空白，核对文件名与无操作。竖屏及手机导航、话题切换与顶部渐进模糊不变。点聊天 Markdown 内嵌图，刷新后全屏仍在、标题与图片匹配，主动关闭回原会话与阅读位置，可再次打开。
-- [人工必核] UI（视觉橙实施时补齐实拍）：深浅主题逐张核对 Markdown、图片、视频拖动、PDF 和代码全屏预览、超长日志截断提示及 HTML/SVG 源码隔离；不支持类型无预览入口，异地下载与原件一致。iPhone 与 iPad 核对横竖屏返回、原生保存和切后台再进入，不提供桌面定位。
+- [人工必核] 深浅主题逐张核对 Markdown、图片、视频拖动、PDF 和代码全屏预览、超长日志截断提示及普通 HTML 静态隔离与 SVG 源码展示。不支持类型只给说明和下载，异地下载与原件一致。iPhone 与 iPad 核对横竖屏返回、原生保存和切后台再进入，不提供桌面定位。
 
 ## 作品画布
 
@@ -73,9 +79,11 @@
 
 ## 文件引用预览（#881）
 
+- [实拍复核] #1084 `testReplyRaster`、`testStandaloneCard` 从正文图片和网页链接进入全屏预览，核对授权交互、源码、撤权回落、放大、原件下载与返回。传输确认独立保留。
+
 从 [Apple 端命令](../../../apps/mobile/ios/README.md#签名与测试) 选 `PaiCoTests/MessageResourceTests` 下对应方法，独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.file881`，仅在获准后串行使用已有设备。
 
-- [自动] `testFilesPreview` 和 `testFilePreviewPolicy` 核对旧文件卡经鉴权补读一次，未知类型、none 和未授权旧卡无预览，下载不加预览参数。HTML、SVG、XML 即使错误声明图片或 Markdown 也只显示源码，独立文件正文与 Markdown 不加载图片、链接或本地资源，UTF-8 尾端安全截断，大小、响应头或实际响应体超限任一命中均显示 1 MiB 提示。服务端误传全量文本时也只取首段，旧卡补读的设备不匹配或迟到结果不得开启预览。
+- [自动] `testFilesPreview` 和 `testFilePreviewPolicy` 核对旧文件卡经鉴权补读一次，未知类型、none 和未授权旧卡无预览，下载不加预览参数。HTML、SVG、XML 即使错误声明图片或 Markdown 也只按源码读取，完整 HTML 只允许无脚本的隔离预览，独立文件正文与 Markdown 不加载图片、链接或本地资源，UTF-8 尾端安全截断，大小、响应头或实际响应体超限任一命中均显示 1 MiB 提示。服务端误传全量文本时也只取首段，旧卡补读的设备不匹配或迟到结果不得开启预览。
 - [自动] `testFilePreviewScope`、`testFilesCancellationAndLogout` 验证换文件、切号、离线、切会话、撤权和迟到回复清空内容、停止读取，重新打开须重新授权，响应类型不符或图片解码失败明确报错。视频仅接受带有正确 Content-Range、Content-Length 和 Accept-Ranges: bytes 的 206 分段。
 - [实拍复核] `testFilePreviewScreens`、`testFilesBatchDownload` 逐图检查 iPhone、iPad 中英深浅色、分栏、大字下文件名保留扩展名、来源和大小清楚、触区至少 44 pt，无定位入口。iPad 用真实宿主窗口分别按 1210 × 834、834 × 1210 pt 渲染工作台分栏，断言窗口、预览宽高和草稿，不能只发起转屏请求。核对图像缩放、PDF 翻页和缩放（小尺寸 PDF 内容应按原比例铺满页面，避免居中缩成小块）、Markdown 标题列表代码、只读等宽文本、长文截断、离线与撤权状态，关闭后回到原窗口。
 - [实拍复核] 启动 `python3 tests/chat/ui/ios-file-preview.py "$RUN_DIR"` 的本地静音视频服务，按输出设置测试变量，运行 `testFilePreviewVideo`。逐图复核全屏原生播放和关闭，核对播放、暂停、尚未完整缓冲时拖动到远处并跳段读取、离线清场，206 分片及 416 响应均可追溯，鉴权只在请求头中。

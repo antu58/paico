@@ -52,10 +52,15 @@ class MessageResourcePreviewTest {
             val repo = Repository(auth, "")
             val client = requireNotNull(repo.resources)
             val session = path.substringBeforeLast("/").substringAfterLast("/")
-            val cards = repo.conversationMessages(session).mapNotNull { it.resource }
-            assertEquals(4, cards.size)
-            val files = cards.single { it.kind == "files" }
-            val artifact = cards.single { it.kind == "artifact" }
+            val messages = repo.conversationMessages(session)
+            val cards = messages.mapNotNull { it.resource }
+            assertEquals(listOf("transfer", "transfer"), cards.map { it.kind })
+            val reply = messages.single { it.results.isNotEmpty() }
+            assertEquals(3, reply.results.size)
+            assertTrue(reply.results.keys.all { reply.text.contains("($it)") })
+            val files = reply.resourceLinks.single { it.kind == "files" }
+            val artifact = reply.resourceLinks.single { it.kind == "artifact" }
+            assertEquals(2L, artifact.items.single().version)
             val move = cards.single { it.operation == "move" }
             assertEquals(listOf("draft.md", "notes.txt"), files.items.map { it.name })
             for (card in listOf(files, artifact)) {
@@ -68,7 +73,6 @@ class MessageResourcePreviewTest {
                     assertEquals(entry.size_bytes, output.size().toLong())
                     val expected = when {
                         card == files -> "示例文件 ${entry.name}\n" + "x".repeat(70_000)
-                        entry.version == 1L -> "<h1>v1</h1>"
                         entry.version == 2L -> "<h1>v2</h1><script>throw 1</script>"
                         else -> error("Unexpected fixture version")
                     }

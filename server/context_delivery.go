@@ -90,7 +90,7 @@ func (a *app) projectContext(ctx context.Context, j *foregroundJob, data *protoc
 	must(rows.Err())
 	must(rows.Close())
 	if x.previousOwner != "" {
-		if refs := many(ctx, t, `SELECT m.id AS message_id,v.version AS rev,'context.read' AS read_action`+previousCanvases+
+		if refs := many(ctx, t, `SELECT m.id AS message_id,(m.queue_input#>>'{resource_card,rev}')::int AS rev,'context.read' AS read_action`+previousCanvases+
 			` ORDER BY m.id LIMIT 8`, p.UserID, j.session, x.previousOwner); len(refs) > 2 {
 			payload["previous_canvases"] = refs
 			data.Input = mustJSON(payload)

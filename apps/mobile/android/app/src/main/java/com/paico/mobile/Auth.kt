@@ -274,7 +274,7 @@ class HttpTransport(private val gateway: Gateway) : Transport {
                 override fun onResponse(call: Call, response: Response) {
                     val result = runCatching {
                         response.use {
-                            if (it.isSuccessful && path.startsWith("/api/v1/message-resources/") && path.endsWith("/canvas")) {
+                            if (it.isSuccessful && path.startsWith("/api/v1/message-resources/") && path.substringBefore('?').endsWith("/canvas")) {
                                 require(it.code == 200)
                                 val source = requireNotNull(it.body).source()
                                 require(!source.request(6L * 1024 * 1024 + 1))
@@ -778,7 +778,9 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
         private val owner = ownerGeneration
         override val expires get() = if (owner == ownerGeneration) sessions.value?.expiresAt ?: 0L else 0L
         override suspend fun request(key: CanvasKey, body: JsonObject?): JsonObject {
-            val path = "/api/v1/message-resources/${enc(key.message)}/versions/${key.version}/canvas"
+            require(key.reply == null || body == null)
+            val path = "/api/v1/message-resources/${enc(key.message)}/versions/${key.version}/canvas" +
+                (key.reply?.let { "?reply_id=${enc(it)}" } ?: "")
             val data = apiRequest(path, if (body == null) "GET" else "PUT", body, owner)
             if (owner != ownerGeneration) throw SessionExpired()
             return data.asJsonObject

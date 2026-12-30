@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown, LoaderCircle, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChevronDown, LoaderCircle, Monitor, X } from "lucide-react";
+import { DialogSurface } from "./overlays";
 import type { Bot } from "../api/models";
 
 type BackgroundActivity = {
@@ -7,7 +8,8 @@ type BackgroundActivity = {
   name: string;
   status: string;
   peer?: Bot;
-  title: string;
+  title?: string;
+  started?: number;
   open?: () => void;
 };
 
@@ -24,7 +26,21 @@ type QueueEntry = {
   action?: (type: "session.queue.cancel" | "session.queue.interrupt") => void;
 };
 
-export function ActivityBar({items, queue, lang, disabled, children}: {
+function DeviceTime({item,zh}:{item: Activity;zh:boolean}) {
+  const [now,tick]=useState(Date.now);
+  useEffect(()=>{
+    if (!item.started) return;
+    const timer=window.setTimeout(()=>tick(Date.now()),1000);
+    return ()=>clearTimeout(timer);
+  },[now,item.started]);
+  if (!item.started) return <time>{item.status==="queued"?zh?"排队中":"Queued":"—"}</time>;
+  const seconds=Math.max(0,Math.floor((now-item.started)/1000));
+  const hours=Math.floor(seconds/3600);
+  return <time>{[...(hours?[hours]:[]),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,"0")).join(":")}</time>;
+}
+
+export function ActivityBar({items, queue, lang, disabled, phone, children}: {
+  phone?: boolean;
   children?: React.ReactNode;
   items: Activity[];
   queue: QueueEntry[];
@@ -32,9 +48,10 @@ export function ActivityBar({items, queue, lang, disabled, children}: {
   disabled: boolean;
 }) {
   const zh = lang === "zh";
+  const count=items.filter(i=>i.kind==="device").length;
   const labels = {
     queue: zh ? "排队中" : "Queued",
-    device: zh ? "设备运行中" : "Devices running",
+    device: zh ? count+" 台设备在工作" : count+(count===1?" device":" devices")+" at work",
     collaboration: zh ? "协作中" : "Collaborating",
   };
   type Panel = keyof typeof labels;
@@ -44,7 +61,7 @@ export function ActivityBar({items, queue, lang, disabled, children}: {
   const rows = items.filter(i => i.kind === active);
   const expanded = active === "queue" ? queue.length > 0 : rows.length > 0;
   useLayoutEffect(() => {
-    if (queue.some(q => !previous.current.has(q.id))) select("queue");
+    if (active!=="device" && queue.some(q => !previous.current.has(q.id))) select("queue");
     else if (active && !expanded) select(null);
     previous.current = new Set(queue.map(q => q.id));
   }, [active, expanded, queue]);
@@ -58,11 +75,26 @@ export function ActivityBar({items, queue, lang, disabled, children}: {
         setPending(old => new Set(old).add(id));
         try { await item.stop(); }
         finally { setPending(old => { const next = new Set(old); next.delete(id); return next; }); }
-      }}><span aria-hidden /></button>;
+      }}><span aria-hidden />{item.kind==="device" && (zh?"停止":"Stop")}</button>;
   }
 
   return <div className="session-runtime">
-    {expanded && <div className="runtime-panel">
+    {expanded && active==="device" && <DialogSurface label={labels.device} close={()=>select(null)}
+      className={"working-devices"+(phone?" phone":"")}>
+      <header><h3>{labels.device}</h3>
+        <button type="button" className="icon-button" aria-label={zh?"关闭":"Close"} onClick={()=>select(null)}><X size={18}/></button>
+      </header>
+      <div className="runtime-panel">
+        {rows.map(item=><div className="running-worker-row" data-kind="device" key={item.id}>
+          <Monitor size={19} aria-hidden/>
+          {item.open ? <button type="button" className="runtime-title" onClick={()=>{select(null);item.open?.()}}>{item.name}</button>
+            : <span className="runtime-title">{item.name}</span>}
+          <DeviceTime item={item} zh={zh}/>
+          {stop(item)}
+        </div>)}
+      </div>
+    </DialogSurface>}
+    {expanded && active!=="device" && <div className="runtime-panel">
       {rows.map(item => {
         const title = <><strong>{item.name}</strong> · {item.title}</>;
         return <div className="running-worker-row" data-kind={item.kind} key={item.id}>
@@ -89,7 +121,7 @@ export function ActivityBar({items, queue, lang, disabled, children}: {
           onMouseDown={event => event.preventDefault()} aria-expanded={active === kind}
           onClick={() => select(active === kind ? null : kind)}>
           {kind !== "queue" && <LoaderCircle className="worker-decision-spinner" size={12} aria-hidden/>}
-          {labels[kind]} · {count}<ChevronDown className="runtime-chevron" size={11} aria-hidden/>
+          {labels[kind]}{kind!=="device" && " · "+count}<ChevronDown className="runtime-chevron" size={11} aria-hidden/>
         </button>;
       })}
     </div>

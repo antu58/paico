@@ -37,7 +37,7 @@ module.exports = function transfer({main,message,bot,workers,split,now}) {
         {id:"two",label:"读取技能",label_en:"Reading a skill",status:"succeeded"}]}),
       message("source-run",{content:"",task_card:card}),main.messages.at(-1)];
     update(main,"photo");
-    const running=loc(".session-runtime").filter({hasText:"设备运行中"});
+    const running=loc(".session-runtime").filter({hasText:"1 台设备在工作"});
     await running.waitFor();
     await loc("#message-photo img").evaluate(img=>img.decode());
     const reader=loc(".message-reader"), toggle=loc(".tool-steps button");
@@ -46,10 +46,10 @@ module.exports = function transfer({main,message,bot,workers,split,now}) {
     await page.keyboard.press("Escape");
     await reader.waitFor({state:"detached"});
     assert.equal(await loc("#message-plan .reply-markdown h3").innerText(),"预算复核");
-    assert.equal(await toggle.innerText(),"已完成 2 步");
+    assert.equal(await toggle.innerText(),"共 2 项操作");
     assert.equal(await loc(".tool-steps li").count(),0);
     await toggle.click();
-    assert.deepEqual(await loc(".tool-steps li").allTextContents(),["已完成 · 搜索记忆","已完成 · 读取技能"]);
+    assert.deepEqual(await loc(".tool-steps li").allTextContents(),["搜索记忆","读取技能"]);
     await toggle.click();
     await create.scrollIntoViewIfNeeded();
     await shot("pending");
@@ -69,6 +69,10 @@ module.exports = function transfer({main,message,bot,workers,split,now}) {
       await shot(id+"-preview");
       await page.keyboard.press("Escape");
       await loc(".attachment-preview-modal").waitFor({state:"detached"});
+      await row.locator(".attachment-file").click();
+      const viewer=loc("dialog.preview-surface:modal");
+      await viewer.locator("pre").filter({hasText:"room-a 1400"}).waitFor();
+      const downloadFile=viewer.getByRole("button",{name:"下载",exact:true});
       if(desktop) {
         const dest=require("node:path").join(out,id+".txt");
         await desktop.evaluate(({BrowserWindow},dest)=>{
@@ -77,18 +81,20 @@ module.exports = function transfer({main,message,bot,workers,split,now}) {
             item.once("done",(_,state)=>resolve([state,item.getFilename()]));
           }));
         },dest);
-        await row.locator(".attachment-file").click();
+        await downloadFile.click();
         const result=await Promise.race([desktop.evaluate(()=>globalThis.received),require("node:timers/promises").setTimeout(6000,null,{ref:false})]);
         assert.deepEqual(result,["completed","灯光记录.txt"]);
         assert.deepEqual(require("node:fs").readFileSync(dest),log);
       } else {
         const pending=page.waitForEvent("download");
-        await row.locator(".attachment-file").click();
+        await downloadFile.click();
         const download=await pending;
         assert.equal(download.suggestedFilename(),"灯光记录.txt");
         assert.deepEqual(require("node:fs").readFileSync(await download.path()),log);
         await download.delete();
       }
+      await page.keyboard.press("Escape");
+      await viewer.waitFor({state:"detached"});
     };
     await checkFiles("summary");
     worker.status="succeeded";card.status="done";card.phase="succeeded";

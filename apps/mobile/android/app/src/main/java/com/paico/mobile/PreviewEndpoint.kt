@@ -190,10 +190,12 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         mounts["bot-3"] = mutableSetOf("skill-1")
         seed("workers", Worker("w-1", "bot-1", t("检查任务状态", "Inspect task status"), "succeeded", "demo-mac", "codex", t("已完成检查", "Review complete")))
         val activeWorkers = listOf(
-            SessionWorker("w-running", "running", updated_at = old(1)),
-            SessionWorker("w-queued", "queued", updated_at = old(1)))
+            SessionWorker("w-running", "running", t("核对调研资料", "Review research files"), updated_at = old(1), node_id = "demo-mac"),
+            SessionWorker("w-queued", "queued", t("整理参考文献", "Index references"), updated_at = old(1), node_id = "demo-linux"))
         activeWorkers.forEach { worker ->
-            seed("workers", Worker(worker.id, "bot-1", t("检查资料", "Review documents"), worker.status, "demo-mac", "codex", session_id = "s-3"))
+            seed("workers", Worker(worker.id, "bot-1", t("检查资料", "Review documents"), worker.status,
+                requireNotNull(worker.node_id), "codex", session_id = "s-3",
+                started_at = if (worker.status == "running") Instant.now().minusSeconds(86).toString() else null))
         }
         seed("connectors", json("id" to "c-1", "bot_id" to "bot-1", "name" to t("工作群", "Work chat"),
             "kind" to "feishu", "enabled" to true, "configured" to true, "status" to "connected",
@@ -343,7 +345,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val stage2SessionId = "session-workspace-stage2"
         val stage2WorkerId = "w-stage2-run"
         seed("workers", Worker(stage2WorkerId, "bot-1", t("发布前界面验收", "Release UI review"), "running", "demo-mac", "codex",
-            t("检查导航和响应式布局", "Review navigation and responsive layouts"), session_id = stage2SessionId, task_id = "task-preview-release"))
+            t("检查导航和响应式布局", "Review navigation and responsive layouts"), session_id = stage2SessionId, task_id = "task-preview-release",
+            started_at = Instant.now().minusSeconds(83).toString()))
         taskWorkerMap.getOrPut("task-preview-release") { mutableSetOf() }.add(stage2WorkerId)
 
         val stage2Collab = BotCollaboration(
@@ -362,7 +365,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             id = stage2WorkerId, activity_type = "device_run", status = "running", message_id = "m-stage2-req",
             summary = t("检查导航和响应式布局", "Review navigation and responsive layouts"),
             task_id = "task-preview-release", bot_id = "bot-1", session_id = stage2SessionId,
-            node_id = "demo-mac", node_name = "Mac Studio", updated_at = stage2At
+            node_id = "demo-mac", node_name = "Mac Studio", updated_at = stage2At,
+            action_title = t("检查导航和响应式布局", "Review navigation and responsive layouts")
         )
         val stage2CollabActivity = TaskActivity(
             id = stage2Collab.id, activity_type = "collaboration", status = "running",
@@ -438,6 +442,8 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             id = stage2SessionId, botId = "bot-1", title = t("工作台与配置", "Workspace & configuration"),
             messages = listOf(
                 Message("user", t("更新交付检查技能并同步任务状态。", "Update the review skill and sync task status."), id = "m-stage2-req"),
+                Message("assistant", "", "m-stage2-worker", task_card = SessionWorker(stage2WorkerId, "running", stage2RunActivity.summary,
+                    task_id = "task-preview-release").previewDevice().copy(activity_id = stage2WorkerId)),
                 workspaceActionMessage("wa-preview-update", "update_skill", "skill-1",
                     "「${t("交付检查", "Review")}」", listOf(t("协调员", "Coordinator"), t("研究助手", "Researcher")))
             ),
@@ -513,9 +519,11 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
     private fun drafts(id: String) = attachments.values.filter { it.session == id && it.messageId == null }
         .map { it.metadata.deepCopy().decode<Attachment>() }
     private fun SessionWorker.previewDevice() = HandoffCard(id, "request", task_code = null, task_id = task_id,
-        from_name = null, to_name = null, from_kind = "pai", to_kind = "device", reply_to_message_id = null,
+        from_name = null, to_name = agents.firstOrNull { it.node_id == (node_id ?: "demo-mac") }?.displayName,
+        from_kind = "pai", to_kind = "device", reply_to_message_id = null,
         description = summary, result_summary = null, created_at = updated_at, created_seq = 1, outcome = null,
-        phase = null, status = status, progress_note = null, attachments = null, need_callback = true)
+        phase = null, status = status, progress_note = null, attachments = null, need_callback = true,
+        title = summary.takeIf { canCancel && it.isNotBlank() })
 
     private fun Message.previewBinding(): Message {
         if (question_card?.kind == "bot-collaboration") return this
@@ -566,7 +574,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         if (!SessionWorker(workerId, worker.str("status")).active) throw ApiFailure(409)
         worker.addProperty("status", "canceled")
         val now = Instant.now().toString()
-        val reply = t("任务已取消", "Task canceled")
+        val reply = t("收到调度反馈", "Dispatch feedback")
         conversations = conversations.copy(sessions = conversations.sessions.map { session ->
             if (worker.str("session_id") != session.id && session.messages.none { it.task_card?.id == workerId ||
                     it.question_card?.worker_decision?.worker_id == workerId }) return@map session
@@ -1343,6 +1351,16 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     return json("task_id" to message.decisionTaskId, "activity_id" to message.id,
                         "approval_id" to message.question_card?.approval_id, "status" to status)
                 }
+                if (sub == "workers" && parts.getOrNull(3) == "cancel" && method == "POST") {
+                    previewSession(id)
+                    val selected = input.strings("activities").toSet()
+                    val targets = list("workers").filter {
+                        it.str("session_id") == id && it.str("status") in listOf("running", "queued") &&
+                            it.str("stop_id").ifBlank { it.str("id") } in selected
+                    }
+                    targets.forEach { cancelWorker(it.str("id")) }
+                    return json("canceled_workers" to targets.size)
+                }
                 if (sub == "stop" && method == "POST") {
                     val session = previewSession(id)
                     val turn = session.activeTurnId?.takeIf { input.str("turn_id").isBlank() || it == input.str("turn_id") }
@@ -1695,7 +1713,6 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             changed(order.origin_session_id)
             return json()
         }
-        if (type == "workers" && sub == "cancel" && method == "POST") return cancelWorker(id)
         if (type == "bots" && sub == "connectors") {
             if (row == null) throw ApiFailure(404)
             return connectorRequest(id, child, parts.getOrNull(4).orEmpty(), method, input)

@@ -61,7 +61,7 @@ protocol WorkspaceRepository: AnyObject {
     func approve(_ state: AppState, sessionID: String, current: ChatMessage, approval: String, task: String, decision: String) async throws -> String
     func answerWorkspace(_ state: AppState, sessionID: String, message: ChatMessage, action: WorkspaceAction, choice: String) async throws
     func cancelCollaboration(_ state: AppState, collaboration: BotCollaboration) async throws
-    func cancelWorker(_ state: AppState, workerID: String) async throws
+    func cancelWorkers(_ state: AppState, sessionID: String, activities: [String]) async throws -> Int
     func didCancelWorker(_ state: AppState, sessionID: String)
     func answerWorker(_ state: AppState, sessionID: String, fields: [String: Any], canceled: Bool, input: String) async throws
     func execute(_ state: AppState, sessionID: String, fields: [String: Any], nodeID: String?, confirm: Bool) async throws

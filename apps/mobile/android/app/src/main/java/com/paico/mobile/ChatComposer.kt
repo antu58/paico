@@ -64,10 +64,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+internal data class DeviceWork(val id: String, val workers: List<SessionWorker>) {
+    val activities = workers.map { it.stop_id ?: it.id }
+    val start = workers.filter { it.status == "running" }.mapNotNull { worker ->
+        worker.started_at?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+    }.minOrNull()
+}
+
 internal data class ConversationBackgroundWork(
     val workers: List<SessionWorker>,
     val collaborations: List<BotCollaboration>
 ) {
+    val devices = workers.groupBy { it.node_id ?: it.id }.map { DeviceWork(it.key, it.value) }.sortedBy { it.id }
     val size get() = workers.size + collaborations.size
     fun isEmpty() = size == 0
     fun isNotEmpty() = !isEmpty()
@@ -211,10 +219,11 @@ internal fun ColumnScope.ChatComposer(
         mentionQuery(input, value.selection.start) else null
     val candidates = query?.let { mentionMatches(workspace.bots, conversation.botId, it, model.display.english()) }.orEmpty()
     fun choose(member: Bot) {
+        val text = value.text.toString()
         val end = value.selection.start
-        val start = end - (query ?: return).length - 1
+        val start = end - (mentionQuery(text, end) ?: return).length - 1
         val replacement = "@" + model.memberName(member) + " "
-        change(TextFieldValue(input.replaceRange(start, end, replacement), TextRange(start + replacement.length)))
+        change(TextFieldValue(text.replaceRange(start, end, replacement), TextRange(start + replacement.length)))
         focusRequester.requestFocus()
     }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -438,36 +447,46 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
     var previous by remember(chat.id) { mutableStateOf(ids) }
     var active by remember(chat.id) { mutableStateOf(if (queue.isEmpty()) "" else "queue") }
     LaunchedEffect(ids) {
-        if (!previous.containsAll(ids)) active = "queue"
+        if (!previous.containsAll(ids) && active != "device") active = "queue"
         previous = ids
     }
-    val items = buildList {
-        work.workers.forEach { worker ->
-            val record = model.workspace.workers.find { it.id == worker.id }
-            val node = model.workspace.nodes.find { it.node_id == record?.node_id }
-            val device = node?.let(model::nodeDisplayName) ?: model.t("设备", "Device")
-            val task = model.workspace.tasks.find { it.id == worker.task_id || it.activities.any { a -> a.id == worker.id } }
-            val title = task?.title.orEmpty().ifBlank {
-                markdownSummary(worker.summary).takeUnless { it == worker.status }.orEmpty()
-            }.ifBlank { record?.task.orEmpty() }.ifBlank { model.t("设备任务", "Device task") }
-            add(ActivityControl(worker.id, "device", device, title, worker.status, node = node, pending = worker.id in model.cancelingWorkers, open = {
-                if (task != null) model.taskDetail = task
-                else model.openActivity(TaskActivity(worker.id, "device_run", worker.status, bot_id = chat.botId, session_id = chat.id))
-            }) { model.cancelWorker(worker.id) })
-        }
-        work.collaborations.forEach { order ->
-            val peer = model.workspace.bots.find { it.id == order.to_bot_id }
-            val name = peer?.let(model::memberName) ?: model.t("派派", "Pai")
-            add(ActivityControl(order.id, "collaboration", name, order.title, order.status, peer = peer, open = {
-                if (chat.messages.any { it.question_card?.collaboration?.id == order.id })
-                    model.openActivity(TaskActivity(order.id, "collaboration", order.status, bot_id = chat.botId, session_id = chat.id))
-                else model.openChat(order.to_bot_id, order.target_session_id)
-            }) { model.cancelCollaboration(order.id) })
+    val count = work.devices.size
+    val title = model.t("$count 台设备在工作", if (count == 1) "1 device at work" else "$count devices at work")
+    val rows = if (active == "collaboration") work.collaborations else emptyList()
+    if (active == "device" && count > 0) {
+        ModalBottomSheet(onDismissRequest = { active = "" }, containerColor = linear.floating) {
+            LinearSheetTopBar(model, title, "device-sheet") { active = "" }
+            LazyColumn(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp)) {
+                items(work.devices, key = { it.id }) { device ->
+                    val name = model.nodeDisplayName(device.id) ?: device.id
+                    Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(name, Modifier.weight(1f).testTag("device-${device.id}"),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val start = device.start
+                        if (start != null) {
+                            val elapsed by produceState(0L, start) {
+                                while (true) {
+                                    value = (java.time.Instant.now().epochSecond - start.epochSecond).coerceAtLeast(0)
+                                    kotlinx.coroutines.delay(1000)
+                                }
+                            }
+                            Text(android.text.format.DateUtils.formatElapsedTime(elapsed), color = linear.secondary)
+                        } else if (device.workers.all { it.status == "queued" }) {
+                            Text(model.t("排队中", "Queued"), color = linear.secondary)
+                        }
+                        StopControl("device-${device.id}", model.t("停止 $name 执行", "Stop $name execution"),
+                            device.activities.none { it in model.cancelingWorkers }) {
+                            model.cancelWorkers(chat.id, device.activities)
+                        }
+                    }
+                }
+            }
         }
     }
-    val rows = items.filter { it.kind == active }
     val queued = if (active == "queue") queue else emptyList()
-    LaunchedEffect(active, rows.isEmpty(), queued.isEmpty()) {
+    LaunchedEffect(active, rows.isEmpty(), queued.isEmpty(), count) {
+        if (active == "device" && count > 0) return@LaunchedEffect
         if (active.isNotEmpty() && rows.isEmpty() && queued.isEmpty()) active = ""
     }
     val dark = linear.dark
@@ -478,7 +497,7 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
                 val line = if (dark) Color.White.copy(alpha = .075f) else Color(0xFF0F172A).copy(alpha = .07f)
                 rows.forEachIndexed { index, item ->
                     if (index > 0) HorizontalDivider(Modifier.padding(end = 12.dp), thickness = .5.dp, color = line)
-                    ControlRow(model, item)
+                    ControlRow(model, chat, item)
                 }
                 queued.forEachIndexed { index, message ->
                     if (rows.isNotEmpty() || index > 0) HorizontalDivider(Modifier.padding(end = 12.dp), thickness = .5.dp, color = line)
@@ -531,20 +550,18 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
             }
             val tabs = buildMap {
                 if (queue.isNotEmpty()) put("queue", model.t("排队中", "Queued") + " · " + queue.size)
-                if (work.workers.isNotEmpty()) put("device", model.t("设备运行中", "Devices running") + " · " + work.workers.size)
+                if (count > 0) put("device", title)
                 if (work.collaborations.isNotEmpty()) put("collaboration", model.t("协作中", "Collaborating") + " · " + work.collaborations.size)
             }
             tabs.forEach { (kind, title) ->
                 val selected = active == kind
                 val tint = when (kind) {
-                    "device" -> linear.warning
                     "collaboration" -> linear.link
                     else -> linear.ink
                 }
                 val color = if (selected) tint else linear.secondary
                 val fill = when {
                     !selected -> idle
-                    kind == "device" -> if (dark) Color(0xFF2D2214) else Color(0xFFFCF1E3)
                     kind == "collaboration" -> if (dark) Color(0xFF20243D) else Color(0xFFEBEEFE)
                     else -> if (dark) Color(0xFF272C38) else Color(0xFFE2E5EE)
                 }
@@ -553,9 +570,9 @@ private fun ActivityBar(model: AppModel, chat: Conversation, work: ConversationB
                 }
                     .padding(vertical = 10.dp).activitySurface(fill).heightIn(min = 28.dp).padding(horizontal = if (compact) 4.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 5.dp)) {
-                    if (kind != "queue") ActivitySpinner()
+                    if (kind == "collaboration") ActivitySpinner()
                     Text(title, color = color, style = labelStyle)
-                    Canvas(Modifier.size(10.dp)) {
+                    if (kind == "device") LinearChevronRight() else Canvas(Modifier.size(10.dp)) {
                         val y = size.height * if (selected) .65f else .35f
                         val mid = Offset(center.x, size.height - y)
                         for (x in listOf(.18f, .82f)) drawLine(color.copy(alpha = .7f), Offset(size.width * x, y), mid, 1.3.dp.toPx(), StrokeCap.Round)
@@ -581,25 +598,22 @@ internal fun ActivitySpinner() {
     }
 }
 
-private data class ActivityControl(
-    val id: String, val kind: String, val name: String, val title: String, val status: String,
-    val node: Node? = null, val peer: Bot? = null,
-    val pending: Boolean = false, val open: () -> Unit, val stop: () -> Unit
-)
-
 @Composable
-private fun ControlRow(model: AppModel, item: ActivityControl) {
-    val device = item.kind == "device"
+private fun ControlRow(model: AppModel, chat: Conversation, item: BotCollaboration) {
+    val name = model.memberName(item.to_bot_id, model.t("派派", "Pai"))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         ActivitySpinner()
-        Text("${item.name} · ${item.title}", maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text("$name · ${item.title}", maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodySmall, color = linear.secondary,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                .testTag(if (device) "running-worker-${item.id}" else "running-collaboration-${item.id}")
-                .clickable(role = Role.Button, onClick = item.open).wrapContentHeight())
-        val label = if (device) model.t("停止 ${item.name} 执行", "Stop ${item.name} execution")
-            else model.t("停止与${item.name}的协作", "Stop collaboration with ${item.name}")
-        StopControl(item.id, label, !item.pending, item.stop)
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("running-collaboration-${item.id}")
+                .clickable(role = Role.Button) {
+                    if (chat.messages.any { it.question_card?.collaboration?.id == item.id })
+                        model.openActivity(TaskActivity(item.id, "collaboration", item.status, bot_id = chat.botId, session_id = chat.id))
+                    else model.openChat(item.to_bot_id, item.target_session_id)
+                }.wrapContentHeight())
+        StopControl(item.id, model.t("停止与${name}的协作", "Stop collaboration with $name"), true) {
+            model.cancelCollaboration(item.id)
+        }
     }
 }
 

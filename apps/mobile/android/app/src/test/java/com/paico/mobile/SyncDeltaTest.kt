@@ -327,14 +327,11 @@ class SyncDeltaTest {
 
     @Test fun toolStepsRejectMalformedOrForeignMessages() {
         fun read(row: JsonObject) = json("items" to listOf(row)).sessionMessages("items", "s")
-        fun title(status: String, active: Boolean = true, english: Boolean = false) =
-            read(tools(1, status)).single().toolSteps!!.single().title(active, english)
-        assertEquals("正在查看设备…", title("running"))
-        assertEquals("已完成 · 查看设备", title("succeeded"))
-        assertEquals("失败 · 查看设备", title("failed"))
-        assertEquals("已取消 · 查看设备", title("running", active = false))
-        assertEquals("Checking devices…", title("running", english = true))
-        assertEquals("Completed · Checking devices", title("succeeded", english = true))
+        for (status in listOf("running", "succeeded", "failed", "canceled")) {
+            val step = read(tools(1, status)).single().toolSteps!!.single()
+            assertEquals("查看设备", step.label)
+            assertEquals("Checking devices", step.label_en)
+        }
         for (status in listOf("succeeded", "failed", "canceled"))
             assertEquals(status, read(tools(1, status)).single().wire().rows("tool_steps").single().str("status"))
         val invalid = listOf(tools(0), tools(13), tools(2, "unknown"),

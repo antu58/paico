@@ -17,6 +17,7 @@ struct MessageResource: Codable, Equatable {
         let error_code: String?
         let retryable: Bool?
         var canvas: CanvasMarker? = nil
+        var timeline: MediaTimeline? = nil
         var preview_kind: String? = nil
 
         var canRetry: Bool {
@@ -87,12 +88,44 @@ struct MessageResource: Codable, Equatable {
 
 // A malformed optional card must not reject its message or the enclosing workspace.
 extension KeyedDecodingContainer {
+    func decodeIfPresent(_ type: MediaTimeline.Type, forKey key: Key) -> MediaTimeline? {
+        try? decode(type, forKey: key)
+    }
+
+    func decodeIfPresent(_ type: [MessageResource].Type, forKey key: Key) -> [MessageResource]? {
+        try? decode(type, forKey: key)
+    }
+
     func decodeIfPresent(_ type: MessageResource.Type, forKey key: Key) -> MessageResource? {
         try? decode(type, forKey: key)
     }
 }
 
+struct MessageResult: Equatable {
+    let card: MessageResource
+    let item: MessageResource.Item
+}
+
 extension ChatMessage {
+    private var linkedItems: [MessageResult] {
+        guard role == "assistant", status == "sent", interrupted != true, let resource_links else { return [] }
+        var links = [MessageResult]()
+        for card in resource_links where card.kind != .transfer && card.valid(for: card.id) && card.status != .cleared {
+            for item in card.versions?.last.map({ [$0] }) ?? card.visibleItems {
+                links.append(MessageResult(card: card, item: item))
+            }
+        }
+        return links
+    }
+
+    var results: [String: MessageResult] {
+        linkedItems.reduce(into: [:]) { $0[$1.card.path + $1.item.suffix] = $1 }
+    }
+
+    var resultImages: [MessageResult] {
+        linkedItems.filter { $0.card.kind == .files && $0.item.previewKind() == .image }
+    }
+
     var resource: MessageResource? {
         guard role == "assistant", let card = resource_card, card.valid(for: id) else { return nil }
         return card

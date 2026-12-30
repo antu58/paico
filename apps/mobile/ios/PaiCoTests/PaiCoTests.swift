@@ -324,33 +324,46 @@ final class ChatCardSummaryTests: XCTestCase {
                                  from_kind: "device", to_kind: "pai", status: "running", outcome: "done",
                                  reply_to_message_id: "source", description: raw, result_summary: raw, need_callback: false)
         XCTAssertTrue(device.isReference)
-        XCTAssertEqual(device.referenceHint(chinese: true), "资料已交给派派整理")
+        device.receipt_source = "reply"
+        device.from_bot_id = "editor"
+        XCTAssertTrue(device.incoming("editor"))
+        device.title = "桌面版预览"
+        XCTAssertEqual(device.line(name: "MacBook Pro", chinese: true).label, "来自 MacBook Pro · 桌面版预览")
         var failed = device
         failed.status = "failed"
-        XCTAssertEqual(failed.displayStatus, "failed")
         failed.outcome = "failed"
-        failed.phase = "succeeded"
-        XCTAssertTrue(failed.referenceHint(chinese: true).contains("重新整理"))
+        failed.reason = "! 未能完成 · 检查执行工具状态和任务要求"
+        XCTAssertEqual(failed.line(name: "MacBook Pro", chinese: true).label, device.line(name: "MacBook Pro", chinese: true).label)
+        var feedback = failed
+        feedback.id = "feedback"
+        feedback.receipt_source = "dispatch"
+        feedback.title = "回执整理"
+        feedback.description = "设备已返回结果，整理回执超时。"
+        XCTAssertEqual(feedback.line(name: "MacBook Pro", chinese: true).label, "来自 调度系统 · MacBook Pro · 回执整理")
+        XCTAssertEqual([failed, feedback].map(\.referenceBody), [raw, feedback.description])
         var peer = device
         peer.from_kind = "pai"
         peer.from_name = "橙子"
-        peer.reply_preview = "### 已核对\n" + String(repeating: "规范", count: 6000)
-        XCTAssertEqual(peer.foldedSummary, "已核对")
-        peer.reply_preview = nil
+        peer.outcome = "failed"
+        XCTAssertTrue(peer.isReference)
+        peer.from_bot_id = "artist"
+        peer.to_bot_id = "editor"
+        peer.peer = .init(session_id: "private", message_id: "row")
+        peer.elapsed_ms = 65_100
+        let decoded = try JSONDecoder().decode(HandoffCard.self, from: JSONEncoder().encode(peer))
+        XCTAssertEqual(decoded.peer?.message_id, "row")
+        XCTAssertEqual(decoded.elapsed_ms, 65_100)
+        XCTAssertEqual(decoded.line(name: "Ella", incoming: decoded.incoming("artist"), chinese: false).label, "To Ella · 桌面版预览")
+        XCTAssertEqual(peer.line(name: "Orange", chinese: false).label, "From Orange · 桌面版预览")
         var queued = peer
         queued.kind = "request"
         queued.status = "pending"
-        queued.outcome = nil
         queued.description = "请核对 token=QA1063CANARY 完成情况。"
-        XCTAssertEqual(queued.foldedSummary, "")
-        queued.request_preview = "请核对 token=[redacted]"
-        XCTAssertEqual(queued.foldedSummary, "请核对 token=[redacted]")
+        XCTAssertTrue(queued.incoming("editor"))
+        XCTAssertFalse(queued.incoming("artist"))
+        XCTAssertEqual(queued.line(name: "橙子", chinese: true).label, "发给 橙子 · 桌面版预览")
+        XCTAssertEqual(queued.line(name: "橙子", incoming: true, chinese: true).label, "来自 橙子 · 桌面版预览")
         XCTAssertEqual(NativeMarkdown.summary("排队中 · [资料](file:///fixture)"), "排队中 · 资料")
-        peer.outcome = "failed"
-        XCTAssertTrue(peer.isReference)
-        XCTAssertEqual(peer.referenceHint(chinese: false), "Work could not be completed")
-        peer.reason = "Permission denied"
-        XCTAssertEqual(peer.referenceHint(chinese: false), "Permission denied")
         var stopped = device
         stopped.kind = "request"
         stopped.from_kind = "pai"
@@ -359,7 +372,7 @@ final class ChatCardSummaryTests: XCTestCase {
         stopped.need_callback = true
         stopped.outcome = nil
         XCTAssertTrue(stopped.isReference)
-        XCTAssertEqual(stopped.referenceHint(chinese: false), "Work stopped")
+        XCTAssertEqual(stopped.line(name: "Mac", chinese: false).label, "To Mac · 桌面版预览")
         var owner = device
         owner.from_kind = "owner"
         XCTAssertFalse(owner.isReference)
@@ -379,7 +392,7 @@ final class ChatCardSummaryTests: XCTestCase {
                 let content = VStack(spacing: 16) {
                     HandoffRow(card: device, jump: { _ in })
                     HandoffRow(card: peer, jump: { _ in })
-                    HandoffRow(card: failed, jump: { _ in })
+                    HandoffRow(card: feedback, jump: { _ in })
                 }.padding(.leading, 48).padding(.trailing, 20).frame(maxWidth: 740)
                     .environmentObject(prefs).environmentObject(app)
                 window.rootViewController = UIHostingController(rootView: content)
@@ -5069,8 +5082,8 @@ final class PaiCoTests: XCTestCase {
             let mode = style == .light ? "Light" : "Dark"
             if scene.traitCollection.horizontalSizeClass == .regular {
                 try await show(Workbench(initialTabs: tabs), style: style)
-                XCTAssertNil(app.activeConversation)
-                capture("Lifecycle empty guide - " + mode)
+                XCTAssertEqual(app.activeConversation, try XCTUnwrap(app.mainSession(bot.id)).id)
+                capture("Lifecycle main conversation - " + mode)
             } else {
                 let draft = try XCTUnwrap(app.newChat(bot.id))
                 try await show(NavigationStack { BotChat(bot: bot, requestedSession: draft) }, style: style)
@@ -5387,12 +5400,6 @@ final class PaiCoTests: XCTestCase {
             let member = try XCTUnwrap(app.workspace.bots.first { !$0.protected })
             var failedMessage = ChatMessage(id: "failed", user: true, content: "Check the release notes")
             failedMessage.status = "failed"; failedMessage.error = preferences.text("模型暂不可用", "Model unavailable")
-            let workers = [
-                SessionWorker(id: "queued", status: "queued", summary: nil, error: nil, updated_at: nil),
-                SessionWorker(id: "done", status: "succeeded", summary: preferences.text("**已审核**发布说明。", "**Reviewed** release notes."), error: nil, updated_at: nil),
-                SessionWorker(id: "failed", status: "failed", summary: nil, error: preferences.text("设备已断开", "Device disconnected"), updated_at: nil),
-                SessionWorker(id: "canceled", status: "canceled", summary: nil, error: nil, updated_at: nil)
-            ]
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let suffix = "\(language.rawValue)-\(style == .dark ? "Dark" : "Light")"
                 try await snapshot("Stage2 navigation " + suffix, style: style, embedNavigation: false) { Workbench() }
@@ -5406,10 +5413,9 @@ final class PaiCoTests: XCTestCase {
                 try await snapshot("Stage2 tasks " + suffix, style: style, embedNavigation: false) { Workbench(initialArea: .tasks) }
                 try await snapshot("Stage2 member information " + suffix, style: style) { BotPanel(bot: member, selectedSession: nil, choose: { _ in }, initialInformation: true).navigationTitle(member.name) }
                 if let task = app.workspace.tasks.first { try await snapshot("Stage2 task details " + suffix, style: style) { TaskDetail(initial: task) } }
-                try await snapshot("Audit worker and retry " + suffix, style: style) {
+                try await snapshot("Audit user retry " + suffix, style: style) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
-                            ForEach(workers) { SessionWorkerCard(worker: $0) }
                             Text(failedMessage.content)
                             FailedMessageActions(sessionID: "mock", message: failedMessage)
                         }.frame(maxWidth: .infinity, alignment: .leading).padding()
@@ -7802,15 +7808,16 @@ final class PaiCoTests: XCTestCase {
                                               "sessions": [session], "workers": workers]
                 for name in ["tasks", "skills", "connectors"] { payload[name] = [] }
                 return (200, HostExample.workspace(payload))
-            case "/api/v1/workers/queued/cancel", "/api/v1/workers/running/cancel", "/api/v1/workers/waiting/cancel":
-                let id = try XCTUnwrap(request.url?.pathComponents.dropLast().last)
+            case "/api/v1/sessions/session/workers/cancel":
+                let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: [String]])
+                let id = try XCTUnwrap(fields["activities"]?.first)
+                XCTAssertEqual(fields, ["activities": [id]])
                 XCTAssertEqual(request.httpMethod, "POST")
                 XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
-                XCTAssertEqual(try JSONSerialization.jsonObject(with: body(request)) as? [String: String], [:])
                 posts.append(id)
                 if reject { return (403, Data()) }
                 statuses[id] = "canceled"
-                return (200, MockProtocol.json(["worker_id": id, "session_id": "session", "status": "canceled"]))
+                return (200, MockProtocol.json(["canceled_workers": 1]))
             case "/api/logout": return (200, Data())
             default: XCTFail("Unexpected request: " + (request.url?.path ?? "")); return (500, Data())
             }
@@ -7826,36 +7833,29 @@ final class PaiCoTests: XCTestCase {
             XCTAssertEqual(session.needs_you, needsYou, file: file, line: line)
         }
         XCTAssertEqual(app.conversations.first?.status, "running")
-        let rejected = await app.cancelWorker(workerID: "queued")
+        let rejected = await app.cancelWorkers(sessionID: "session", activities: ["queued"])
         XCTAssertFalse(rejected)
         XCTAssertEqual(app.workspace.workers.first { $0.id == "queued" }?.status, "queued")
         reject = false
         // On successful cancellation, a brief reload failure must not reopen
         // the affordance or discard the independent waiting decision.
         failSnapshot = true
-        let queued = await app.cancelWorker(workerID: "queued")
+        let queued = await app.cancelWorkers(sessionID: "session", activities: ["queued"])
         XCTAssertTrue(queued)
         try assertCanceled("queued", running: true, needsYou: true)
-        let duplicate = await app.cancelWorker(workerID: "queued")
+        let duplicate = await app.cancelWorkers(sessionID: "session", activities: ["queued"])
         XCTAssertFalse(duplicate)
         XCTAssertEqual(posts, ["queued", "queued"])
         failSnapshot = false
-        let running = await app.cancelWorker(workerID: "running")
+        let running = await app.cancelWorkers(sessionID: "session", activities: ["running"])
         XCTAssertTrue(running)
         try assertCanceled("running", running: false, needsYou: true)
         XCTAssertEqual(app.conversations.first?.pendingWorkerDecisions.count, 1)
         failSnapshot = true
-        let waiting = await app.cancelWorker(workerID: "waiting")
-        XCTAssertTrue(waiting)
-        // Missing delta: close the matching card but retain the last server aggregate.
-        try assertCanceled("waiting", running: false, needsYou: true)
-        XCTAssertEqual(app.conversations.first?.messages.last?.card_status, "canceled")
-        XCTAssertNil(app.conversations.first?.pendingCard)
-        XCTAssertFalse(app.conversations.first?.activeWorkers ?? true)
-        failSnapshot = false
-        await app.refresh()
-        try assertCanceled("waiting", running: false, needsYou: false)
-        XCTAssertEqual(posts, ["queued", "queued", "running", "waiting"])
+        let waiting = await app.cancelWorkers(sessionID: "session", activities: ["waiting"])
+        XCTAssertFalse(waiting)
+        XCTAssertTrue(app.conversations.first?.needs_you == true)
+        XCTAssertEqual(posts, ["queued", "queued", "running"])
         await app.signOut()
     }
 
@@ -8052,18 +8052,17 @@ final class PaiCoTests: XCTestCase {
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
         await app.startPreview(includeWorkerDecisions: true, includeActiveWorkers: true)
         func session(_ id: String) throws -> Conversation { try XCTUnwrap(app.conversations.first { $0.id == id }) }
-        let queued = await app.cancelWorker(workerID: "preview-worker-queued")
+        let queued = await app.cancelWorkers(sessionID: "preview-active-workers", activities: ["preview-worker-queued"])
         XCTAssertTrue(queued)
         XCTAssertEqual(try session("preview-active-workers").status, "running")
         XCTAssertEqual(app.workspace.workers.filter { $0.session_id == "preview-active-workers" }.map(\.status), ["canceled", "running"])
-        let running = await app.cancelWorker(workerID: "preview-worker-running")
+        let running = await app.cancelWorkers(sessionID: "preview-active-workers", activities: ["preview-worker-running"])
         XCTAssertTrue(running)
         XCTAssertEqual(try session("preview-active-workers").status, "idle")
         XCTAssertFalse(try session("preview-active-workers").activeWorkers)
-        let waiting = await app.cancelWorker(workerID: "preview-worker-permission")
-        XCTAssertTrue(waiting)
-        XCTAssertEqual(try session("preview-permission").messages.first?.card_status, "canceled")
-        XCTAssertFalse(try session("preview-permission").needs_you)
+        let waiting = await app.cancelWorkers(sessionID: "preview-permission", activities: ["preview-worker-permission"])
+        XCTAssertFalse(waiting)
+        XCTAssertTrue(try session("preview-permission").needs_you)
         XCTAssertTrue(try session("preview-decision").needs_you)
 
         let bot = try XCTUnwrap(app.workspace.secretary)
@@ -8074,7 +8073,7 @@ final class PaiCoTests: XCTestCase {
         let confirmed = await app.confirmExecution(sessionID: id, nodeID: "preview-mac")
         XCTAssertTrue(confirmed)
         let workerID = try XCTUnwrap(app.workspace.workers.first { $0.session_id == id }?.id)
-        let canceled = await app.cancelWorker(workerID: workerID)
+        let canceled = await app.cancelWorkers(sessionID: id, activities: [workerID])
         XCTAssertTrue(canceled)
         try await Task.sleep(for: .milliseconds(2200))
         XCTAssertEqual(app.workspace.workers.first { $0.id == workerID }?.status, "canceled", "Delayed demo completion must not resurrect canceled work")
@@ -8418,7 +8417,8 @@ final class PaiCoTests: XCTestCase {
         for size in [DynamicTypeSize.large, .xxxLarge] {
             let body = UIHostingController(rootView: UserMessageBody(content: text)
                 .environmentObject(app).environmentObject(app.preferences).dynamicTypeSize(size))
-            let full = UIHostingController(rootView: MarkdownText(content: text).font(.callout).dynamicTypeSize(size))
+            let full = UIHostingController(rootView: MarkdownText(content: text)
+                .environmentObject(app.preferences).font(.callout).dynamicTypeSize(size))
             let wide = CGSize(width: 580, height: 3000)
             let narrow = CGSize(width: 126, height: 3000)
             XCTAssertEqual(body.sizeThatFits(in: wide).height, full.sizeThatFits(in: wide).height, accuracy: 1)
@@ -8461,10 +8461,11 @@ final class PaiCoTests: XCTestCase {
     }
 
     @MainActor func testMarkdownReplyCursorWidth() {
+        let preferences = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
         for size in [DynamicTypeSize.large, .xxxLarge] {
             for source in ["复核本次记录并更新报告", "末尾 `CODE_1020`"] {
-                let end = UIHostingController(rootView: MarkdownText(content: source, reply: true).dynamicTypeSize(size))
-                let live = UIHostingController(rootView: MarkdownText(content: source, reply: true, streaming: true).dynamicTypeSize(size))
+                let end = UIHostingController(rootView: MarkdownText(content: source, reply: true).environmentObject(preferences).dynamicTypeSize(size))
+                let live = UIHostingController(rootView: MarkdownText(content: source, reply: true, streaming: true).environmentObject(preferences).dynamicTypeSize(size))
                 let full = end.sizeThatFits(in: CGSize(width: 1024, height: 999))
                 for width in [full.width, 88] {
                     let limit = CGSize(width: width, height: 999)
@@ -10149,8 +10150,15 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
     func testActivityControlRowsAreScopedToActionableWork() {
         var work = ConversationBackgroundWork()
         XCTAssertTrue(ChatActivity.rows(work: work).isEmpty)
-        work.workers = [.init(id: "b", status: "running")]
-        XCTAssertEqual(ChatActivity.rows(work: work).map(\.id), ["device-b"])
+        work.workers = [.init(id: "a", status: "queued", node_id: "b"),
+                        .init(id: "b", status: "running", node_id: "b", stop_id: "resume", started_at: "2026-12-20T12:30:01Z"),
+                        .init(id: "c", status: "running", node_id: "b", started_at: "2026-12-20T12:29:01Z"),
+                        .init(id: "d", status: "waiting_user", node_id: "b")]
+        let rows = ChatActivity.rows(work: work)
+        XCTAssertEqual(rows.map(\.id), ["device-b"])
+        guard case .device(let group) = rows.first else { return XCTFail() }
+        XCTAssertEqual(group.activities, ["a", "resume", "c"])
+        XCTAssertEqual(group.start, Conversation.parseDate("2026-12-20T12:29:01Z"))
     }
 
     func testRuntimeActivitySessionEventAndLegacySession() throws {
@@ -10847,9 +10855,10 @@ final class GlobalSearchTests: XCTestCase {
         XCTAssertEqual(Area.tabletAreas.map(\.phoneTab), [.bots, .nodes, .me, .me, .me])
         XCTAssertEqual(Area.phoneTabs.map(\.phoneTab), Area.phoneTabs)
         XCTAssertFalse(TaskFilter.needsYou.includes(WorkspaceTask(id: "running", title: "", status: "doing")))
-        XCTAssertTrue(TaskFilter.needsYou.includes(WorkspaceTask(id: "waiting", title: "", status: "needs-you")))
+        XCTAssertFalse(TaskFilter.needsYou.includes(WorkspaceTask(id: "waiting", title: "", status: "needs-you")))
         XCTAssertEqual(TaskFilter.active.map(\.rawValue), ["needs-you", "doing", "todo", "planned"])
-        XCTAssertTrue(TaskFilter.needsYou.includes(WorkspaceTask(id: "legacy", title: "Legacy", status: "blocked")))
+        XCTAssertFalse(TaskFilter.needsYou.includes(WorkspaceTask(id: "legacy", title: "Legacy", status: "blocked")))
+        XCTAssertTrue(TaskFilter.doing.includes(WorkspaceTask(id: "legacy", title: "Legacy", status: "blocked")))
         XCTAssertEqual(Area.notifications.icon, .notifications)
         let storage = SkiffStorage(mode: .isolatedFresh)
         let prefs = Preferences(defaults: storage.defaults)
@@ -11593,6 +11602,27 @@ final class ApprovalContractTests: XCTestCase {
 }
 
 final class TaskCodesTests: XCTestCase {
+    func testHandoffActivity() throws {
+        let data = #"{"id":"a","activity_id":"b","kind":"receipt","created_at":"","created_seq":2,"from_kind":"device","to_kind":"pai","status":"done","description":"","need_callback":false,"receipt_source":"reply"}"#
+        let receipt = try JSONDecoder().decode(HandoffCard.self, from: Data(data.utf8))
+        XCTAssertEqual(receipt.line(name: "Mac", chinese: true).label, "来自 Mac")
+        let first = TaskActivity(id: "a", activity_type: "collaboration", status: "done", summary: "same")
+        var second = first
+        second.id = "b"
+        second.activity_type = "receipt"
+        var task = WorkspaceTask(id: "t", title: "same", status: "done", activities: [first, second])
+        XCTAssertEqual(task.handoffActivity(receipt.activity_id ?? ""), second)
+        XCTAssertEqual(task.handoffActivity("a"), first)
+        XCTAssertNil(task.handoffActivity("missing"))
+        XCTAssertNil(task.handoffActivity(""))
+        task.activities[1].task_id = "other"
+        XCTAssertNil(task.handoffActivity("b"))
+        task.activities[0].activity_id = "b"
+        XCTAssertNil(task.handoffActivity("a"))
+        task.activities = [first, first]
+        XCTAssertNil(task.handoffActivity("a"))
+    }
+
     func testActionableHandoffs() {
         var question = TaskActivity(id: "decision", activity_type: "needs_you", status: "needs-you", bot_id: "b", session_id: "s")
         question.message_id = "card"
@@ -11600,6 +11630,13 @@ final class TaskCodesTests: XCTestCase {
         var task = WorkspaceTask(id: "t", title: "Review", status: "doing", activities: [question, device])
         XCTAssertTrue(TaskFilter.needsYou.includes(task))
         XCTAssertFalse(TaskFilter.doing.includes(task))
+        question.expires_at = "2020-01-01T00:00:00Z"
+        task.activities = [question, device]
+        XCTAssertFalse(TaskFilter.needsYou.includes(task))
+        question.expires_at = nil
+        question.task_epoch = task.epoch + 1
+        task.activities = [question, device]
+        XCTAssertFalse(TaskFilter.needsYou.includes(task))
         question.status = "expired"
         task.activities = [question, device]
         XCTAssertTrue(TaskFilter.doing.includes(task))
@@ -11621,9 +11658,11 @@ final class TaskCodesTests: XCTestCase {
             var done = try XCTUnwrap(task.activities.first)
             done.id = "checked"
             done.status = "succeeded"
-            done.summary = prefs.text("检查完成", "Review complete")
+            done.channel_status = .returned
+            done.summary = "FAIL / NO-GO"
             var failed = done
             failed.id = "offline"
+            failed.channel_status = .disconnected
             failed.status = "failed"
             failed.session_id = nil
             failed.action_title = prefs.text("检查导航和多语言布局", "Check navigation and multilingual layouts")
@@ -11634,7 +11673,12 @@ final class TaskCodesTests: XCTestCase {
             var receipt = TaskActivity(id: "return", activity_type: "receipt", status: "queued",
                                        bot_id: task.bot_id, session_id: task.session_id, updated_at: done.updated_at)
             receipt.source_bot_name = prefs.text("小满", "Robin")
-            task.activities = [done, failed, decision, receipt]
+            receipt.receipt_source = "reply"
+            receipt.channel_status = .returned
+            var blocked = try JSONDecoder().decode(TaskActivity.self, from: Data(#"{"id":"blocked","activity_type":"device_run","status":"failed","summary":"未找到源码","channel_status":"returned","updated_at":""}"#.utf8))
+            XCTAssertEqual(blocked.channel_status, .returned)
+            blocked.action_title = prefs.text("核对项目文件", "Review project files")
+            task.activities = [done, failed, decision, blocked, receipt]
             for style in [UIUserInterfaceStyle.light, .dark] {
                 window.overrideUserInterfaceStyle = style
                 let root = ScrollView { TaskCardView(task: task).padding(10).frame(maxWidth: 740) }

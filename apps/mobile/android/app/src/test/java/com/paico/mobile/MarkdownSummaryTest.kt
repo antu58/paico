@@ -9,6 +9,7 @@ class MarkdownSummaryTest {
         val device = HandoffCard("id", "receipt", "T-136", "task", "Mac", "Ella", "device", "pai",
             "source", raw, raw, "", 2, "done", null, "running", null, null, false)
         assertEquals(true, device.isReference)
+        assertEquals(true, device.copy(from_bot_id = "editor").incoming("editor"))
         assertEquals(null, device.executionLabel(false))
         val max = device.copy(model = "gpt-6.3-astra", thinking = "max")
         assertEquals("gpt-6.3-astra · 最大", max.executionLabel(false))
@@ -16,25 +17,29 @@ class MarkdownSummaryTest {
         val stopped = device.copy(kind = "request", from_kind = "pai", to_kind = "device", status = "canceled",
             need_callback = true, outcome = null)
         assertEquals(true, stopped.isReference)
-        assertEquals("Work stopped", stopped.referenceHint(true))
-        val peer = device.copy(from_kind = "pai", reply_preview = "### 已核对\n" + "规范".repeat(6000))
-        val queued = peer.copy(kind = "request", status = "pending", outcome = null, reply_preview = null,
-            progress_note = "", description = "请核对 token=QA1063CANARY 完成情况。")
-        assertEquals("", queued.foldedSummary)
-        assertEquals("请核对 token=[redacted]", queued.copy(request_preview = "请核对 token=[redacted]").foldedSummary)
+        assertEquals("To Mac", stopped.line("Mac", true).label)
+        val peer = device.copy(from_kind = "pai", title = "复核说明", receipt_source = "reply")
+        val queued = peer.copy(kind = "request", status = "pending", outcome = null, description = "请核对 token=QA1063CANARY 完成情况。")
+        assertEquals("发给 Ella · 复核说明", queued.line("Ella", false).label)
+        assertEquals("来自 Ella · 复核说明", queued.line("Ella", false, incoming = true).label)
         assertEquals("排队中 · 资料", markdownSummary("排队中 · [资料](file:///fixture)"))
         assertEquals(true, peer.isReference)
-        assertEquals("已核对", peer.foldedSummary)
-        assertEquals("核对中", peer.copy(reply_preview = null, kind = "request", outcome = null, result_summary = null,
-            progress_note = "核对中").foldedSummary)
+        val mirror = peer.copy(from_bot_id = "artist", to_bot_id = "editor", elapsed_ms = 65_100L,
+            peer = HandoffPeer("private", "row"))
+        assertEquals("To Ella · 复核说明", mirror.line("Ella", true, mirror.incoming("artist")).label)
+        assertEquals(true, mirror.incoming("editor"))
+        assertEquals(false, mirror.copy(kind = "request").incoming("artist"))
+        assertEquals("row", mirror.peer?.message_id)
+        assertEquals("来自 Ella · 复核说明", peer.line("Ella", false).label)
         assertEquals(false, device.copy(from_kind = "owner").isReference)
-        assertEquals("资料已交给派派整理", device.referenceHint(false))
-        val failed = device.copy(status = "failed")
-        assertEquals("failed", failed.displayStatus)
-        assertEquals(true, failed.copy(outcome = "failed", phase = "succeeded").referenceHint(false).contains("重新整理"))
-        assertEquals("Work could not be completed", device.copy(outcome = "failed").referenceHint(true))
-        assertEquals("Work stopped", device.copy(outcome = "canceled").referenceHint(true))
-        assertEquals("Build failed", device.copy(outcome = "failed", description = "Build failed\n$raw").referenceHint(true))
+        val failed = device.copy(status = "failed", receipt_source = "reply", reason = "! 未能完成 · 检查执行工具状态和任务要求")
+        assertEquals("来自 Mac", failed.line("Mac", false).label)
+        assertEquals("From Mac", failed.copy(outcome = "failed", phase = "succeeded").line("Mac", true).label)
+        assertEquals("来自 调度系统 · Mac", failed.copy(receipt_source = "dispatch").line("Mac", false).label)
+        val feedback = failed.copy(id = "feedback", receipt_source = "dispatch", title = "回执整理", description = "设备已返回结果，整理回执超时。")
+        assertEquals("来自 调度系统 · Mac · 回执整理", feedback.line("Mac", false).label)
+        assertEquals(listOf(raw, feedback.description), listOf(failed, feedback).map { it.referenceBody })
+        assertEquals("收到 反馈 · Mac", device.line("Mac", false).label)
     }
 
     @Test fun cleansActivityTablesAndBareFileLinks() {

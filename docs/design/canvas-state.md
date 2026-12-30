@@ -1,6 +1,6 @@
 # 消息里的作品与状态接力
 
-主人直发的主对话可用 `resources.canvas` 提交标题和完整的单文件 HTML（最多 64 KiB UTF-8）。同一方案用 `message_id` 和 `expected_version` 更新。服务端复用作品事务，提交即通知各端，无需设备任务或文件传输。客户端在正文中隔离运行，按内容调整高度，只在超过上限时内部滚动。主人明确定稿后再派工改业务代码。具名文件和原生控件保留 `resources.artifact`。显式声明的控件由 Core 编译，客户端原生绘制。工作台与授权字段以[画布 v1](../../packages/protocol/message-resources.md#画布-v1)为准。
+`resources.artifact` 以文件名和正文保存小作品（最多 64 KiB UTF-8）。每个新版本写入创作派派宿主的[话题临时目录](../../packages/protocol/message-resources.md#作品存放与版本)，历史正文按原版本只读。主人在原会话修改时带 `message_id` 和 `expected_version`。正文链接打开全屏预览，保留返回与下载。作品的本地脚本仅在自包含检查和预览授权通过后隔离运行。历史原生控件继续按其原始声明和状态处理。工作台与授权字段见[画布 v1](../../packages/protocol/message-resources.md#画布-v1)。
 
 ## 何时展示
 

@@ -1127,38 +1127,36 @@ export function createPreviewApi(
         ? {...m,task_card:{...m.task_card,status:"canceled"}} : m)})), collaborations});
       for (const listener of listeners) listener();
     },
-    async cancelWorker(workerId) {
+    async cancelWorkers(sessionId,activities) {
       const state = load();
       if (!state.account) throw Error("Please sign in");
-      const linked = state.sessions.filter(session => sessionWorkers(session, state.workers).some(w => w.id === workerId)
-        || session.messages.some(m=>m.task_card?.id===workerId && m.task_card.to_kind==="device"));
-      const worker = state.workers.find(w => w.worker_id === workerId) ??
-        linked.flatMap(session=>session.messages).find(m=>m.task_card?.id===workerId)?.task_card;
-      if (!worker) throw Error("Task not found");
-      if (!["pending","queued","running","waiting_user"].includes(worker.status)) return;
-
+      const session=state.sessions.find(s=>s.session_id===sessionId);
+      if (!session) throw Error("Topic not found");
+      const selected = new Set(state.workers.filter(w=>w.session_id===sessionId && w.bot_id===session.bot_id &&
+        isActiveWorker(w.status) && activities.includes(w.stop_id||w.worker_id)).map(w=>w.worker_id));
+      if(!selected.size) return 0;
       const timestamp = now();
-      const workers = state.workers.map(w => w.worker_id === workerId
+      const workers = state.workers.map(w => selected.has(w.worker_id)
         ? {...w, status: "canceled" as const, progress_known: false, detail: ""} : w);
-      const sessions = state.sessions.map(session => {
-        if (!linked.includes(session)) return session;
-        const messages = session.messages.map(message => ({
+      const sessions = state.sessions.map(row => {
+        if (row!==session) return row;
+        const messages = row.messages.map(message => ({
           ...message,
-          ...(message.task_card?.id===workerId ? {task_card:{...message.task_card,status:"canceled",phase:"canceled"}} : {}),
+          ...(message.task_card && selected.has(message.task_card.id) ? {task_card:{...message.task_card,status:"canceled",phase:"canceled"}} : {}),
           ...(!message.card_status && message.question_card?.kind === "worker-decision" &&
-            message.question_card.worker_decision?.worker_id === workerId ? {card_status: "canceled" as const} : {}),
+            selected.has(message.question_card.worker_decision?.worker_id||"") ? {card_status: "canceled" as const} : {}),
         }));
-        const updated = {...session, messages};
-        const active = sessionWorkers(updated, workers).some(w => isActiveWorker(w.status));
-        const needs_you = needsAttention(messages);
-        return {...updated, status: active || messages.some(m => m.status === "sending") ? "running" as const : "idle" as const,
-          needs_you, updated_at: timestamp};
+        const active = sessionWorkers(row, workers).some(w => isActiveWorker(w.status));
+        return {...row, messages, status: active || messages.some(m => m.status === "sending") ? "running" as const : "idle" as const,
+          needs_you:needsAttention(messages), updated_at: timestamp};
       });
       save({...state, workers, sessions});
-      const event: WorkspaceEvent = {event_id: uid("event"), type: "worker.updated", user_id: state.account.user_id,
-        resource_type: "worker", resource_id: workerId, occurred_at: timestamp,
-        payload: linked.length ? {session_id: linked[0].session_id} : {}};
-      for (const listener of listeners) listener(event);
+      for (const worker of selected) {
+        const event: WorkspaceEvent = {event_id: uid("event"), type: "worker.updated", user_id: state.account.user_id,
+          resource_type: "worker", resource_id: worker, occurred_at: timestamp, payload:{session_id:sessionId}};
+        for (const listener of listeners) listener(event);
+      }
+      return selected.size;
     },
     async generateChatSessionTitle(session,signal) {
       signal.throwIfAborted();

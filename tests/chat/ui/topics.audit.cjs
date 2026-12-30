@@ -23,7 +23,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
   const app = platform === "electron", mobile = width < 768;
   const t = (zh, en) => lang === "zh" ? zh : en;
   const name = [platform, width, theme, lang].join("-");
-  const bot=workspace.bots[0].id, user="fixture", now=new Date().toISOString();
+  const bot=workspace.bots[0].id, user="f".repeat(32), now=new Date().toISOString();
   const row=(id,title,status="active")=>({id,user_id:user,bot_id:bot,title,is_main:!status,topic_status:status,
     updated_at:now,last_message_at:now,status:"idle",unread_count:0,messages:[]});
   const height=portrait?872:820;
@@ -71,7 +71,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     if (path === "/oauth2/browser-session") return send({protocol_version:1, active:true});
     if (req.headers.authorization !== "Bearer synthetic") return send({}, 401);
     if(transfer && path.startsWith("/api/v1/attachments/"))return transfer.content(res,path);
-    if (path === "/api/me") return send({subject:"fixture", user_id:"fixture"});
+    if (path === "/api/me") return send({subject:"fixture", user_id:user});
     if (path === "/notifications/stream") {
       clients.add(res);
       res.on("close", () => clients.delete(res));
@@ -186,6 +186,10 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     const proposal=loc(".topic-split"),create=proposal.locator(".primary");
     const editor=loc('dialog[open] input'),save=loc('dialog[open] .primary');
     await loc('[data-auth-state="signed-in"]').waitFor();
+    if(app) {
+      await button(page,t("暂不","Not now")).click();
+      await loc("dialog.host-onboarding").waitFor({state:"hidden"});
+    }
     const tabs=loc(".session-tab"), titles=loc(".session-tab-title"), mainTab=tabs.first();
     const track=loc(".topic-tabs"), opened=track.locator(".session-tab-select"), composer=loc(".composer textarea");
     const selected=id=>loc('.bot-workspace[data-session-id="'+id+'"]').waitFor();
@@ -276,7 +280,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
         workers.push({id:"visit",bot_id:bot,session_id:main.id,task:"整理周末参观计划",engine:"codex",node_id:"mac",updated_at:now,status:"running"});
         await reconnect();
         await still();
-        await loc(".session-runtime").filter({hasText:"设备运行中"}).waitFor();
+        await loc(".session-runtime").filter({hasText:"1 台设备在工作"}).waitFor();
         await shot(id+"-dispatched");
         await scroll.evaluate(el=>{
           const line=el.querySelector("#message-plan15 .message-content");
@@ -369,10 +373,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       const worker=(id,status,session_id)=>({id,bot_id:bot,session_id,task:"核对设计文件",engine:"codex",node_id:"mac",updated_at:now,status});
       workers.push(worker("active","running","row0"),worker("old","cancelled","row0"),worker("older","canceled","row0"));
       await reconnect();
-      await loc(".session-runtime").filter({hasText:"设备运行中"}).waitFor();
-      assert.equal(await loc(".worker-card").count(),1);
-      await loc("#message-active .worker-card").waitFor();
-      assert.equal(await loc("#message-old, #message-older").count(),0);
+      await loc(".session-runtime").filter({hasText:"1 台设备在工作"}).waitFor();
+      assert.equal(await loc("#message-active, #message-old, #message-older").count(),0);
       const work=loc('.pai-motion canvas[data-motion="work"]');
       assert.equal(await work.count(),0);
       topics[1].runtime_activity={running:true,active_turn:false,running_workers:0,active_collaborations:1,pending_receipts:0,queued_messages:0};
@@ -389,7 +391,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       await shot("across");
       workers[0].status="canceled";
       await reconnect();
-      await loc(".session-runtime").filter({hasText:"设备运行中"}).waitFor();
+      await loc(".session-runtime").filter({hasText:"1 台设备在工作"}).waitFor();
       assert(await playing.evaluate(el=>el.isConnected));
       await shot("remaining");
       const collaboration=topics[1].runtime_activity;
@@ -711,6 +713,10 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     await preview.click();
     await loc(".resource-preview pre").filter({hasText:"topic-only"}).waitFor();
     await shot("context");
+    const viewer=loc("dialog.preview-surface:modal");
+    await viewer.waitFor();
+    await page.keyboard.press("Escape");
+    await viewer.waitFor({state:"detached"});
     await loc(".topic-context button").click();
     await loc(".topic-created").waitFor();
     assert.equal(await composer.inputValue(),"Main only");
@@ -741,6 +747,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       const response=await reading;
       const aborted=page.waitForEvent("requestfailed",request=>request===response.request());
       assert.equal(reads,2);
+      await page.keyboard.press("Escape");
+      await viewer.waitFor({state:"detached"});
       await first.locator(".topic-more").click();
       await button(page,t("归档话题","Archive topic")).click();
       await page.waitForFunction(id=>document.querySelector(".bot-workspace")?.dataset.sessionId===id,main.id);

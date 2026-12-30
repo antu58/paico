@@ -4,6 +4,9 @@
 
 本清单覆盖跨端共通的工作台同步、首派创建、通知语义与事件总线契约；四端 UI 与平台交互差异见分端清单。
 
+- [自动] #1084 `TestWorkerRuntimeStop`。同话题按设备合并在跑和排队工作，只停止当前所见，晚到命令不影响另一次派工、其他话题或待答原卡。多台语义不明须先问。
+- [实拍复核] #1084 `tests/tasks/ui/worker-cancel-browser.audit.cjs`、`PaiCoUITests/testCurrentConversationWorkAndBlankTap` 与 `ChatActivityUiTest`。Web、Electron、iOS、Android 核对输入框上方工作台数、桌面居中弹窗、手机底部面板、名称、运行时长与停止按钮。停止一台保留另一台，零台收起，工作区靠事件刷新。
+
 - [自动] #1040 `TestStreamProxyAbort` 和 `TestSSEIdleWriteDeadline` 用回环 HTTP 代理中途断流、空闲超过单帧写入期限后再发心跳。已开流不得追加 JSON 或第二个响应头，空闲等帧不触发写超时。`App.test.tsx` 回放窗口可见且连接完好时反复聚焦、后台恢复和离线重连，只有恢复时重开订阅。`page-server.test.cjs` 用真实桌面转发器中断已开流的网关响应，页面读取立即失败，不能等到看门狗超时。
 - [实拍复核] #1010 `PaiCoUITests/GlobalSearchUITests/testRiverEmptyAndNoMatches` 打开派派信息，核对名称和简介、单行对话模型、更多菜单更换头像及取消、技能和连接器的加号与移除图标及读屏名称。核对未选会话、空通知、无搜索结果的沿河插画和主题切换。手机无派派时只显示一张插画，桌面列表和详情各一张。Android 平板核对中英文模型和档位、主会话空态，无话题加载错误。
 - [自动] `TestJellyFirstPai` 首派专用入口接受艾拉色照片，普通创建保留专属色限制，可用普通照片。

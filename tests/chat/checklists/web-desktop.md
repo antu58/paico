@@ -2,15 +2,19 @@
 
 [模块索引与前置](../index.md) · [测试总索引](../../index.md)
 
+- [自动] #1084 `Handoff.test.tsx` 与 `first-person-cards.audit.cjs --reply-failed` 区分设备原话和调度反馈，核展开、窄屏、深浅与中英文。`ChatReply.audit.cjs` 的 `markdown` 覆盖 320 大字、390、1440 与桌面端，逐项量 1092c 正文行距、段距、小标题和滚动定位。隔离 Electron 配置首次登录时先点本机引导内的「暂不」，核对对话恢复可操作，加载扩展时也一样。
+
+- [自动] #1092c `ResourceFile.test.tsx` 验证已授权消息的图片分组、图注和时间图表。只在本条消息的资源清单取图，其他链接、正文代码、撤权、重绘及切号不带来新读取权。窄屏交互封面铺满预留区域，普通截图保留原图比例。真实触屏横拖曲线跟随，竖滑聊天不改选时。交互暂不可用但仍有原件读取权限时，明确标出静态预览，保留下载和返回，脚本不执行。
+
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
 - [自动] #1040 `BotView.test.tsx`、`chatStreams.test.ts` 与 `reply.audit.cjs` 的 `long-stream` 定点追加大表格和连续列表。增量不反复解析长块，贴底时显示最新内容，上翻后不夺回滚动。结束后恢复完整 Markdown，检查表格展开和列表末行。构建不得混用同一模块的静态与动态导入，复验 `message-resource.audit.cjs chrome light files/batch` 的 ZIP 内容与失败项。
 - [实拍复核] #1040 Chrome 浅色和 Electron 深色各看一次 `long-stream` 的生成中与结束画面，检查光标、换行、表格操作和输入框边界。
-- [实拍复核] 合流后用 `SKIFF_QA_CASE=chrome-1210-light-zh python3 tests/run.py tests/chat/ui/topics.audit.cjs` 和 `chrome-393-dark-zh`，在同一会话放入超长本人消息、方案 C 回复、单行工具步骤、设备卡、待拆任务和截图。展开全文并返回、收放步骤、确认拆题，核对上缘渐隐、三态头像、附件与唯一回执。另用隔离身份并排检查邀请码墙和已授权的运营台，商业版核订单台账。任何串号、越界、页面异常或控制台错误均失败。
+- [实拍复核] 合流后用 `SKIFF_QA_CASE=chrome-1210-light-zh python3 tests/run.py tests/chat/ui/topics.audit.cjs` 和 `chrome-393-dark-zh`，在同一会话放入超长本人消息、方案 C 回复、内部工具事件、单行设备收发、待拆任务和截图。展开全文并返回、展开收发行、确认拆题，核对上缘渐隐、三态头像、附件与唯一回执。另用隔离身份并排检查邀请码墙和已授权的运营台，商业版核订单台账。任何串号、越界、页面异常或控制台错误均失败。
 - [自动] #1029 `BotView.test.tsx -t 'user message lines'` 校验共用 Markdown 缓存时本人消息保留空行和缩进，派派的段落与流式标记独立。
 - [实拍复核] #1029 [长消息入口](../index.md) 的 `reader` 在 Chrome 与 Electron 深浅色各点测一个窗口，另选 `chrome dark 320 en reader` 核大字。改变气泡可用宽度后重新判断，检查渐隐与热区。选取阅读文字，核隔离剪贴板与成功提示。Esc、关闭和遮罩均恢复入口焦点与阅读位置，嵌套表格先关最上层。
-- [自动] #1032 `npm --prefix apps/web test -- App.test.tsx memoryUpdate.test.ts PaiMotion.test.tsx -t 'tool steps'`。只接收当前会话已提交的短标签，拒绝畸形步骤，不带原参数。每轮只占一行，点开才生成明细，失败或取消不报全部完成。旧缓存按所属轮次排序，不重放运行动画。实时出字时不重绘千组历史步骤。当前轮执行中停止思考动画，头像干活，设备接手后恢复静态。
-- [实拍复核] #1032 `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh tool-steps`，另选 `chrome dark 1280 zh`、`electron light 880 zh` 和 `electron dark 1152 en`，末项均为 `tool-steps`。通过回环 SSE 逐步核对三次执行、折叠与展开、无分步正文和独立设备卡，检查深浅色、窄屏热区、头像与输入框边界。用 `chrome dark 320 zh tool-steps` 叠加千条历史，核对换行跟随和浏览旧消息时不抢滚动。
+- [自动] #1032 `npm --prefix apps/web test -- App.test.tsx memoryUpdate.test.ts PaiMotion.test.tsx -t 'tool steps'`。只接收当前会话已提交的短标签，拒绝畸形步骤，不带原参数。工具步骤只影响头像动效，不进入聊天区。旧缓存按所属轮次排序，不重放运行动画。实时出字时不重绘千组历史步骤。当前轮执行中停止思考动画，头像干活，设备接手后恢复静态。
+- [实拍复核] #1032 `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh tool-steps`，另选 `chrome dark 1280 zh`、`electron light 880 zh` 和 `electron dark 1152 en`，末项均为 `tool-steps`。通过回环 SSE 逐步核对三次执行期间不插入步骤或状态卡、设备收发单行和最终正文，检查深浅色、窄屏热区、头像与输入框边界。用 `chrome dark 320 zh tool-steps` 叠加千条历史，核对换行跟随和浏览旧消息时不抢滚动。
 - [自动] #1020 `npm --prefix apps/web test -- BotView.test.tsx components.test.tsx -t 'reply Markdown|folds only long tables|reuses chat Markdown'`。同文复用缓存时只有派派回复显示语言栏、警告和数字列对齐。追加列表、代码时复用前文，块内空行与跨段引用保持完整。代码复制不带光标或按钮，展开与全屏仍保留全部行。
 - [实拍复核] #1020 以 `VITE_MODE=remote VITE_API_BASE=/` 构建 Web 和桌面，按[长回复入口](../index.md)选择 `markdown`。本机逐片推送后上滑，核对阅读位置、上缘渐隐、流式转历史、隔离剪贴板和复制反馈。另选 `chrome dark 320 zh markdown` 检查浏览器最小字号 18px 下的代码横滚、复制热区与长路径。深浅原图分别检查标题、列表、代码、引用和全屏表格，等弹窗淡入结束后再截取表头。
 - [自动] `PaiMotion.test.tsx` 与 `tests/chat/ui/topics.audit.cjs` 核对本派派跨话题的首字、公开工具步骤、后台轮次和协作。派出设备即回到静态成片，各配色与饰品均支持三态，空闲满一分钟后打盹，头顶饰品不裁边。重连不串轮，切话题不重播，遮挡、离线和减少动态时停止。另用 `ChatReply.audit.cjs` 的 thinking、steps、device 回放真实流事件，检查首字、公开步骤、设备派发与回执。
@@ -33,7 +37,7 @@
 - [实拍复核] `tests/chat/ui/reply.audit.cjs` 覆盖 `race`、`receipt`、`question`、`device`、`failure`、`grant`、`decline` 动作，逐张核对五击只发一次、丢回执消退、待答胶囊、失败单条原因与流式原卡即时决策。
 - [实拍复核] `tests/chat/ui/message-resource.audit.cjs` 验证 `transfer/retry` 与 `artifact/version` 等单动作，确认移动仅重试失败项且恶意 SVG 仅展示源码。
 - [实拍复核] `tests/chat/ui/repeat-copy.audit.cjs` 验证 Chrome 浅/窄深与 Electron 深色下连续三次复制仅显示一条顶部提示、上沿不动且草稿与引用保留。
-- [实拍复核] `tests/chat/ui/chat-queue-browser.audit.cjs` 与 `tests/chat/ui/first-person-cards.audit.cjs` 在预览流受控暂停时核对排队、打断、选区与阅读位置，核对失败重发（710）、运行状态浮层与聊天展开执行卡（813）按钮同高、键盘焦点及窄屏换行。设备运行时隐藏空思考，收起列表后不往标签复制状态。
+- [实拍复核] `tests/chat/ui/chat-queue-browser.audit.cjs` 与 `tests/chat/ui/first-person-cards.audit.cjs` 在预览流受控暂停时核对排队、打断、选区与阅读位置，核对失败重发（710）、运行状态浮层与聊天展开设备收发行（813）按钮同高、键盘焦点及窄屏换行。设备运行时隐藏空思考，收起列表后不往标签复制状态。
 - [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs --inspector` 逐图核对详情开合与跨宽度返回时保留草稿、输入焦点和在读消息，Esc 仅关模型子窗，选择历史进入目标会话。
 - [实拍复核] `tests/chat/ui/session-switch-browser.audit.cjs` 与 `apps/web/src/components/HostWorkspace.audit.cjs`（`--models`）核对会话正文隔离、八品牌矢量标与快速闪电标识（标准档无闪电占位）。
 - [实拍复核] `tests/chat/ui/chat-viewport-browser.audit.cjs`、`tests/chat/ui/message-time.audit.cjs`、`tests/chat/ui/desktop-message-time.audit.cjs`、`tests/chat/ui/session-rings.audit.js`、`tests/chat/ui/unused-session-browser.audit.cjs` 与 `tests/chat/ui/history-feedback-browser.audit.cjs` 核对气泡视口、跨日时间、四态状态环（运行中为芒果橙，侧栏宽屏 12px、手机 13px）与未用草稿边界。
@@ -45,10 +49,10 @@
 - [实拍复核] `tests/chat/ui/memory-update.audit.cjs` 逐图检查 Chrome 和 Electron 主会话、话题、中英文深浅色与窄宽大字。「已整理较早对话上下文」或「Earlier context summarized」与记忆胶囊同屏、同色、相对聊天列居中，不裁切，只有静态文字，无数量、时间、头像、动画、操作或加载态。长历史底部和阅读中插入均不抢焦点或主动滚动。
 - [自动] `npm --prefix apps/web test -- hostVectors.test.ts -t 'shared SSE'` 核对 `turn.context` 只存在于宿主帧，对照共享事件样本，旧记忆保存事件不进入设备同步，原有设备、派派、账号和流式消息仍能正常识别，记忆提交后随派派资料刷新时间，信息页不请求正文。
 
-## 文件引用卡异地预览与下载
+## 正文文件的异地预览与下载
 
 - [自动] `apps/desktop/test/chat-files.test.cjs`、`apps/desktop/test/runner-config-ipc.test.cjs` 验证 Electron 同机原件定位、跨节点和非法路径拦截、原件移走与授权撤销错误，不向渲染进程返回路径。
-- [人工必核] UI（视觉橙实施时补齐实拍）：深浅主题逐张核对 Markdown、图片、视频拖动、PDF 和代码全屏预览、超长日志截断提示及 HTML/SVG 源码隔离；不支持类型无预览入口，异地下载与原件一致。Web 只提供异地下载；Electron 同机已授权原件能在系统文件夹定位，换机、撤权或原件移走不打开。
+- [人工必核] 深浅主题逐张核对 Markdown、图片、视频拖动、PDF 和代码全屏预览、超长日志截断提示及普通 HTML 静态隔离与 SVG 源码展示。不支持类型只给说明和下载，异地下载与原件一致。Web 按权限提供预览和下载；Electron 同机已授权原件能在系统文件夹定位，换机、撤权或原件移走不打开。
 
 ## 作品画布
 
@@ -77,15 +81,17 @@
 
 ## 文件引用与全屏阅读
 
+- [实拍复核] #1084 `tests/chat/ui/message-resource.audit.cjs` 的 `files/image`、`files/batch`、`files/boundary`、`artifact/inline` 和 `artifact/legacy` 只从 Markdown 链接或正文图片进入铺满视口的预览页，页面内返回和下载。核对位图仅进入视口才鉴权读取，放大复用原图，普通 HTML 禁脚本，获准自包含作品仅沙箱内可操作。核对当前项原字节和同组多项下载，单项离线不能影响其他项。
+
 - [自动] `ChatAttachments.test.tsx`、`remote.test.ts`：本人和派派的聊天 Markdown 站内附件位图用已登录接口读取，禁止重定向。点击打开同图的独立预览，不跟随外层链接，关闭回到原处。切图和卸载取消读取、释放临时地址，解码失败立即释放并可重试，迟到结果不串图。公开图片、外站、非附件路径不借用鉴权，非位图和危险协议不进入预览。
 - [自动] `platform/gateway/internal/gateway/web_access_test.go`、`serviceWorker.test.ts` 和 `ResourceVideo.test.ts`：已登记来源可预检 Range 并读取分片、截断和文件名响应头，未登记来源无授权；带 Authorization 或 Range 的真实请求不进入壳缓存，仅同源临时视频通道转发至发起页。
 
 - [自动] `ResourceVideo.test.ts` 验证 Service Worker 仅向发起页转交同源视频读取，并保留 nosniff、sandbox 和 private, no-store 保护。
-- [自动] `cd apps/web && npm test -- resourceRequests ResourceFile ResourceVideo` 核对仅按授权类型开放五类，旧卡按需补读一次，未知和 none 隐藏预览。下载无预览参数，预览鉴权不进 URL、禁止重定向。校验 206 起止和总长、416 拒绝、512 MiB 上限及取消。文本最多 1 MiB，按头或原大小提示，舍弃残缺 UTF-8 尾字，HTML/SVG/XML 只显示源码，Markdown 无远端图片、链接、脚本和本地资源。
+- [自动] `cd apps/web && npm test -- resourceRequests ResourceFile ResourceVideo` 核对仅按授权类型开放五类，旧卡按需补读一次，未知和 none 只显示说明与原件下载。下载无预览参数，预览鉴权不进 URL、禁止重定向。校验 206 起止和总长、416 拒绝、512 MiB 上限及取消。文本最多 1 MiB，按头或原大小提示，舍弃残缺 UTF-8 尾字，完整普通 HTML 可在全屏隔离区静态预览与切换源码，截断 HTML、SVG 和 XML 只显示源码，Markdown 无远端图片、链接、脚本和本地资源。
 - [自动] `cd apps/web && npm test -- ResourceFile` 校验桌面同机非空节点和桥接方法，定位只传卡、条目和节点 ID，六类错误中英提示且不补下载。跨机与浏览器只下载原件。同机截断引导打开原件。图片加载中进入全屏，加载完成后保留全屏，解码失败释放临时地址。切号、切会话、离线、撤权、关闭和换文件（含另一张卡）取消读取并清空预览，迟到结果失效。
-- [实拍复核] `tests/chat/ui/message-resource.audit.cjs` 分别运行 chrome、electron 的 files/gallery、files/movie、files/legacy、files/offline 和 files/switch，逐张核对中英深浅、宽窄屏的文件行和全屏标题保留长名扩展名、来源大小、所有操作（含全部下载）至少 44px、加载与失败。五类全屏进退不丢草稿、位置与焦点，窄屏横图放大后主体仍居中、PDF 翻页缩放、视频播放暂停和拖动后画面可见，回环服务记录授权 206 分段与 416、中断，不触达外部。
+- [实拍复核] `tests/chat/ui/message-resource.audit.cjs` 分别运行 chrome、electron 的 files/gallery、files/movie、files/legacy、files/offline 和 files/switch，逐张核对中英深浅、宽窄屏正文链接、全屏标题的长名扩展名和来源，工具栏操作（含同组文件全部下载）至少 44px、加载与失败。五类全屏进退不丢草稿、位置与焦点，窄屏横图放大后主体仍居中、PDF 翻页缩放、视频播放暂停和拖动后画面可见，回环服务记录授权 206 分段与 416、中断，不触达外部。
 - [实拍复核] `tests/chat/ui/message-resource.audit.cjs electron dark files/reveal` 以隔离桥接替身逐图检查同机和异地行、长名、主操作、无路径定位参数与失败提示，同卡异地项走普通下载并核对原字节。
-- [自动] `tests/chat/ui/reply.audit.cjs chrome light 390 zh boundary` 文件卡单项直接展示文件名，未授权预览时只显示下载，卡片无消息回复入口。
+- [自动] `tests/chat/ui/reply.audit.cjs chrome light 390 zh boundary` 历史文件只留文件名链接，预览页才提供下载。未授权的类型不读取预览字节，历史资源行无消息回复入口。
 - [自动] `tests/chat/ui/topics.audit.cjs` 在读取中切换主会话、话题或归档当前话题，已打开预览立即清空，返回时不复用正文。
 - [自动] `apps/desktop/test/runner-config-ipc.test.cjs` 通过真实预加载和主进程验证三项 ID 及 NOT_LOCAL、NOT_FOUND、FILE_CHANGED、ACCESS_REVOKED、NODE_OFFLINE、INTERRUPTED 六种失败，失败不定位、不下载。
 - [人工必核] 接入桌面定位桥接后，用隔离工作目录的原件点击「在文件夹中打开」，确认只定位该原件，移动或撤权后给出准确提示且不产生副本。

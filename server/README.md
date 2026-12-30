@@ -186,7 +186,7 @@ Task 字段：`id,code,bot_id,bot_name,session_id,session_title,title,descriptio
 | update_task | `task_id` 或 `task_code`，另可给 `title,description,summary,status`；仅负责派派，blocked 只读，终态只能由主人通过 reopen 命令重开 |
 | cards.send(to="owner")（兼容 ask_task） | `task_id` 或 `task_code`、`description`（旧接口为 `question`）、可选 `options` 与 `expected_version`，返回带原卡活动的 Task |
 | executions.list / executions.inspect | 主人直发轮查本会话的设备执行、任务、目标和实时进度。activity 为设备执行 ID |
-| executions.cancel / executions.steer | 仅本账号、本派派、本会话。取消排队、执行或待决工作；引导仅对排队和执行生效。待决返回 waiting_user，须由主人处理原卡或明确取消；已结束返回终态与安全摘要。引导不授予权限，不改变父任务、设备和工作区 |
+| executions.cancel / executions.steer | 仅本账号、本派派、本会话。仅按本轮所见 `stop_id` 取消排队和运行中的工作。多设备或同名有歧义先问。引导仅限排队和执行，待决必须由主人处理原卡。已结束返回终态与安全摘要。引导不授予权限，不改变父任务、设备和工作区 |
 | run_on_node / dispatch_worker | 可带 `task_id` 或 `task_code`；省略时优先沿用可信延续轮绑定的任务，否则新建。只能关联 doing，须先开始 |
 | send_to_bot | `task_id` 或 `task_code` 关联本次协作的父任务（同样须先开始）；`target_task_id?` 定向到接单派派的原任务会话，可省略 `to_bot_id`；新单依次使用显式父任务、定向任务，作为父任务必须处于 doing；两者都没有才创建任务；`expect_reply?` 默认为 `true`，单向交办传 `false` |
 | forward_to_session / route_to_active_task_session | `target_task_id?` 或原 `target_session_id/target_worker_id`；转达给同派派另一原会话，父任务活跃即可命中，无需活跃 Worker |
@@ -208,7 +208,11 @@ IM 和 Webhook 统一使用 [入口信任](../docs/okf/integrations/连接器与
 
 [activity_transitions.go](activity_transitions.go) 在账号锁与业务事务内同步执行、协作、原消息和会话待办；[session_pending.go](session_pending.go) 逐卡登记、锁定与结算。`session_messages` 只锚定时间线。`decisions` 保存原卡、公开执行路线和私有提议，结算一次写入状态与答案。客户端只读公开卡片、路线和结果，不能获取私有参数。同一会话可有多张同类卡。独立决策可创建 `decision_only` 任务，满足条件时随卡关闭；单次执行、协作或决策不能自动关闭显式父任务。
 
-[一次性派工](dispatch_task.go)只结算主人聊天自动创建的当代任务。活动、回执、待决与等待结束后，成功为 `done`，失败为 `blocked` 并显示失败摘要，主动取消为 `canceled`。明确继续推进或转为计划、待办后由主人或负责派派结项。
+主人聊天中，显式创建和[派工自动创建](dispatch_task.go)的任务都由创建任务的派派调用 `tasks.update` 明确结项。设备回包只确认通信。服务器不根据正文、执行状态、重派成功或普通答复推断任务完成或受阻，也不因此发出结项提醒。仅当代自动单的设备执行全部取消、无其他在途活动且满足原有取消条件时，任务随之取消。显式接管的任务不随派工取消。原回包在聊天可见且整理超时或中断时，另以调度来源提示一次，原回包和设备执行状态保留。只有本代可答的原问题或有效审批进入待处理。
+
+聊天与侧栏只记录交接。`receipt_source` 区分真实回包 `reply`、系统反馈 `dispatch` 和历史未知。任务动态的 `channel_status` 由 Core 独立投影。`returned` 表示有真实回包，业务结果可为未达成。`undelivered`、`disconnected`、`timeout`、`interrupted`、`receipt_error` 只表示通道异常。取消和证据不足不推断。
+
+`POST /api/v1/sessions/{id}/workers/cancel` 和 `executions.cancel` 的 `activities` 仅接收该会话当前在跑或排队执行的 `stop_id`。重启或续跑后旧标识失效，未选设备和其他会话不受影响。
 
 宿主通过 `tool.call` 申请业务操作。Core 复核原连接、轮次和工具授权。建派与删派用独立 `pai-create`、`pai-delete` 卡，不使用通用执行审批。工具步骤只投射同轮最多 12 个可信标签和状态；旧步骤正文仅消耗帧序号，不进入消息。卡片和日志不复制完整参数。`full_auto` 不扩大 Core 业务权限。 `turn.start` 整帧（含消息和已挂载技能）超过 256 KiB 时停止本轮并在原会话提示精简消息或卸载技能。
 
@@ -392,7 +396,7 @@ BotSession: `id,user_id,bot_id,revision,turn_revision,title,status,runtime_activ
 
 ### 消息资源
 
-[消息资源 v1：三类样例、接口与预览隔离](../packages/protocol/message-resources.md)。主人工作台直发可用 `resources.canvas` 提交标题和自包含 HTML，在当前对话直接预览。回执仅含 `message_id` 和 `rev`，改稿用它们指定原消息和 `expected_version`。按需发现 `resources.files`、`resources.artifact`、`resources.transfer`，仅主人工作台直发和有效的主人设备回执可用。创建、更新以工具操作 ID 去重；传输由主人在消息卡上确认，工具本身不能执行。
+[消息资源 v1](../packages/protocol/message-resources.md) 以 Markdown 正文交付。`resources.files` 引用已有文件，`resources.artifact` 保存或修改小作品。回执的 `markdown` 用于正文，`message_id` 和 `rev` 用于在原会话带 `expected_version` 修改作品。可写请求的受托派派只能新建小作品，设备回执可引用成果。仅本次真实委托链选中的只读成果可沿原回执逐层返回。跨机复制或移动由 `resources.transfer` 单独提议并在原卡确认。
 
 文件每批同源 1–10 个，视频与 PDF 引用每个 ≤512 MiB，其余引用及传输每个 ≤20 MiB。Core 只保存引用与指纹：来源限本会话主人选定的单个文件或已成功设备执行的工作目录（`activity`），不接受目录打包。下载和跨设备复制复用已认证的设备 WebSocket 与接收器，按 64 KiB 分块校验和转发，不在 Core 落盘；既有 WebRTC 由发送客户端发起，不具备远端按引用读取能力。移动逐项要求目标回读校验、授权仍有效、源文件身份和内容未变；提交结果不明不会重放或补删。作品版本独立存储，每版上限 64 KiB、每卡 50 版。
 
@@ -417,6 +421,8 @@ BotSession: `id,user_id,bot_id,revision,turn_revision,title,status,runtime_activ
 会话直传在 `/transfers` 提交 `bot_id` 和 `session_id`，Core 校验目标为本人当前派派在线宿主机。`chat_uploads` 只记录托管副本。节点同时声明 `chat_uploads` 和 `session_cache` 后可接收会话上传和 `delete_upload`。整次清理只下发原会话的目录编号，收到成功回执再销账。本机 `reference` 不进入账本。取消排队时清理不再引用的直传副本。每天核查一次，连续两次未被消息或附件引用的直传副本按同一身份清理，重启重新计时。
 
 `attachment_ids` 最多 5 个，图片总量 ≤40 MiB；文字、附件或设备文件引用至少有一项。草稿可跨端恢复或撤销，必须匹配本人、会话和派派。与用户消息同事务绑定，重试复用原件。PNG、JPEG、WebP、GIF 图片使用 `attachment_ids` 或同会话托管直传回执。裸路径返回 409 `CHAT_IMAGE_UPLOAD_REQUIRED`。托管图片与本轮附件合计最多 5 个，图片总量 ≤40 MiB。宿主按会话和摘要校验原图。未答历史优先保留近期图片，超过剩余容量时传 `omitted_history_images:true`，历史图片不授予派工权限。
+
+传递本轮原图时，同机跨派派使用各自会话里的受管副本，再派重新核权。跨机按原图、接收设备、用途在原问题明确授权一次，答复文字、旧轮引用、他人的图片和普通文件卡都不授权。确认后复核原件、摘要、会话代次、目标能力和连接，结束后仅回收本次副本。交接附件 `managed_copy: true` 表示受管临时文件，只展示文件名，不能用副本代号读取会话附件。
 
 **设备文件引用** `LocalFileRef = {node_id?, device_name, name, path, size_bytes, is_directory}`：`local_files` 最多 10 条，按设备 ID 和路径联合去重。桌面本机或 P2P 接收文件使用设备绝对路径。移除引用不删除设备原件。引用存入用户消息的 `queue_input`，与文字和附件 ID 一起参与幂等检查，接单回执与历史均返回 `local_files`（无引用为 `[]`）。派派收到带设备和路径的元数据，按用户请求委派到对应设备原地处理；文件信息不代表授权。
 

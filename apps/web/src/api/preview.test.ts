@@ -585,20 +585,25 @@ it.each(["queued", "running", "waiting_user"] as const)("cancels a %s Worker and
   const controller = new AbortController(), onEvent = vi.fn();
   const subscription = api.subscribe!(seed.account!.user_id,controller.signal,onEvent);
   try {
-    await expect(api.cancelWorker(id)).resolves.toBeUndefined();
+    await expect(api.cancelWorkers(session.session_id,[id])).resolves.toBe(status==="waiting_user"?0:1);
     let state = await api.load();
     let updated = state.sessions.find(s => s.session_id === session.session_id)!;
     expect(updated).toMatchObject({status:"running",needs_you:true});
+    if(status==="waiting_user"){
+      expect(updated.messages[1].card_status).toBeUndefined();
+      expect(state.workers.find(w=>w.worker_id===id)?.status).toBe("waiting_user");
+      return;
+    }
     expect(updated.messages[1].card_status).toBe("canceled");
     expect(state.workers.find(w=>w.worker_id===id)?.status).toBe("canceled");
     expect(state.sessions.find(s=>s.session_id===otherSession.session_id)).toMatchObject({needs_you:true});
     if (typeof window !== "undefined") expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({type:"worker.updated",resource_id:id}));
     await api.mutate({type:"task.answer",task_id:"another",activity_id:"item-message",expected_version:1,cancel:false,decision:"yes"});
-    await api.cancelWorker("other-active");
+    await api.cancelWorkers(session.session_id,["other-active"]);
     state = await api.load();
     updated = state.sessions.find(s => s.session_id === session.session_id)!;
     expect(updated).toMatchObject({status:"idle",needs_you:false});
-    await expect(api.cancelWorker(id)).resolves.toBeUndefined();
+    await expect(api.cancelWorkers(session.session_id,[id])).resolves.toBe(0);
     expect((await api.load()).sessions.find(s=>s.session_id===session.session_id)).toEqual(updated);
   } finally {
     controller.abort();
@@ -616,7 +621,7 @@ it("retains the confirmed decision card when its resumed queue is canceled and p
   session.status="running";
   const memory=new Map([["skiff.preview.v2",JSON.stringify(state)]]);
   const api=createPreviewApi({getItem:k=>memory.get(k)||null,setItem:(k,v)=>{memory.set(k,v);}},0);
-  await api.cancelWorker(id);
+  await api.cancelWorkers(session.session_id,[id]);
   const updated=(await api.load()).sessions.find(s=>s.session_id===session.session_id)!;
   expect(updated).toMatchObject({status:"idle",needs_you:true});
   expect(updated.messages[1].card_status).toBe("confirmed");
@@ -707,7 +712,7 @@ it("keeps directed collaboration input with its order and stops one device run",
   expect(updated.messages).toEqual([forward]);
   expect(updated.status).toBe("running");
   expect((await api.load()).workers).toHaveLength(3);
-  await api.cancelWorker("worker-web");
+  await api.cancelWorkers(session.session_id,["worker-web"]);
   expect((await api.load()).workers.find(w=>w.worker_id==="worker-web")?.status).toBe("canceled");
 });
 
@@ -846,7 +851,7 @@ it("previews parallel durable tasks, explicitly owned activity, owner operations
   expect((await api.listWorkspaceTasks()).tasks.find(t=>t.id===task.id)?.status).toBe("canceled");
   await api.mutate({type:"task.complete",task_id:"task-preview-docs"});
   expect((await api.listWorkspaceTasks()).tasks.find(t=>t.id==="task-preview-docs")?.status).toBe("done");
-  await api.cancelWorker("worker-stage2");
+  await api.cancelWorkers("session-workspace-stage2",["worker-stage2"]);
   expect((await api.listWorkspaceTasks()).tasks.find(t=>t.id===task.id)?.activities[0].status).toBe("canceled");
 });
 
@@ -934,7 +939,7 @@ it("keeps peer topic titles aligned across Pai in the preview",()=>{
 it("ending a Preview device run or collaboration updates its activity, not the parent task",async()=>{
   const {previewStage2}=await import("./preview"),fixture=previewStage2("zh"),store=new Map([["skiff.preview.v2",JSON.stringify(fixture)]]);
   const api=createPreviewApi({getItem:k=>store.get(k)||null,setItem:(k,v)=>{store.set(k,v);}},0);
-  await api.cancelWorker("worker-stage2");
+  await api.cancelWorkers("session-workspace-stage2",["worker-stage2"]);
   await api.cancelCollaboration("activity-review");
   const task=(await api.load()).tasks!.find(t=>t.id==="task-preview-release")!;
   expect(task.status).toBe("doing");

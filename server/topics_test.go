@@ -282,6 +282,49 @@ func (f topicTest) relay(t *testing.T) {
 	f.action("topics.send", args, 409)
 }
 
+func TestHandoffPerspectives(t *testing.T) {
+	for _, mode := range []string{"reply", "declined", "oneWay", "interrupted"} {
+		t.Run(mode, func(t *testing.T) {
+			f := topicFixture(t, "核对材料")
+			from := f.startTopic("材料")
+			send := f.send(f.sender, f.bots[1], map[string]any{"expect_reply": mode != "oneWay"}, 202)["collaboration"].(map[string]any)
+			to := send["target_session_id"].(string)
+			j, token := f.claim()
+			checkPair := func(card, origin, other string, receipt bool) {
+				t.Helper()
+				f.fact(`WITH entries AS (SELECT `+publicSessionMessageColumns+` FROM session_messages m`+messageDecision+`
+ WHERE m.session_id IN ($3,$4) AND m.role='assistant' AND m.turn_id IS NULL AND m.content='')
+ SELECT FROM entries e JOIN entries peer ON (peer.session_id,peer.id)=(e.task_card#>>'{peer,session_id}',e.task_card#>>'{peer,message_id}')
+ WHERE e.session_id<>peer.session_id AND peer.task_card->>'id'=$2 AND e.task_card->>'id'=$2
+ AND (e.task_card->>'elapsed_ms' IS NOT NULL)=$5 HAVING count(*)=2`, f.p.UserID, card, origin, other, receipt)
+			}
+			checkPair(j.ID, from, to, false)
+			if mode == "declined" {
+				f.tool(token, "reply_collaboration", map[string]any{"collaboration_id": j.ID, "status": "failed", "summary": "没有权限"}, 200)
+				f.finishTopicJob(j, "")
+			} else if mode == "interrupted" {
+				f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{}, modelEmpty)
+			} else {
+				f.finishTopicJob(j, "材料和原始记录一致")
+			}
+			f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND unread_count=0 AND active_turn_id IS NULL
+ AND NOT EXISTS(SELECT FROM notification_intents WHERE visible_session_id=$1)`, to)
+			if mode == "oneWay" || mode == "interrupted" {
+				f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM task_cards c JOIN session_messages m ON m.id=c.id
+ WHERE c.reply_to_card_id=$1 AND m.session_id=$2)`, j.ID, to)
+				return
+			}
+			var receipt string
+			must(f.a.db.QueryRow("SELECT id FROM task_cards WHERE reply_to_card_id=$1", j.ID).Scan(&receipt))
+			checkPair(receipt, to, from, true)
+			f.fact("SELECT FROM task_cards WHERE task_id=$1 HAVING count(*)=2", j.Task)
+			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET deleting_at=now() WHERE id=$1", to)
+			f.fact(`SELECT FROM (SELECT `+publicSessionMessageColumns+` FROM session_messages m`+messageDecision+` WHERE m.session_id=$2) msg
+ WHERE task_card->>'id'=$3 AND task_card->>'peer' IS NULL`, f.p.UserID, from, receipt)
+		})
+	}
+}
+
 func TestCollaborationTopicPreview(t *testing.T) {
 	f := topicFixture(t, "请协作核对项目")
 	origin := f.startTopic("布局复核")
@@ -298,20 +341,20 @@ func TestCollaborationTopicPreview(t *testing.T) {
 			t.Errorf("topic preview = %q, want %q", got, want)
 		}
 	}
-	preview("排队中 · 设置与横排图规范")
+	preview("来自 A · 设置与横排图规范")
 	j, _ := f.claim()
-	preview("进行中 · 设置与横排图规范")
+	preview("来自 A · 设置与横排图规范")
 	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='en-US' WHERE id=$1", f.p.UserID)
-	preview("In progress · 设置与横排图规范")
+	preview("From A · 设置与横排图规范")
 	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='zh-CN' WHERE id=$1", f.p.UserID)
 	body := "已核对两种布局。\n" + strings.Repeat("规范", 6000)
 	if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: body}, nil) {
 		t.Fatal("completion")
 	}
-	preview("已完成 · 设置与横排图规范")
-	f.fact(`SELECT FROM (`+chatSessionSelect+`WHERE id=$1) s WHERE last_message_preview='已完成 · 设置与横排图规范'`, origin)
+	preview("发给 A · 设置与横排图规范")
+	f.fact(`SELECT FROM (`+chatSessionSelect+`WHERE id=$1) s WHERE last_message_preview='来自 B · 设置与横排图规范'`, origin)
 	f.fact(`SELECT FROM (SELECT `+publicSessionMessageColumns+` FROM session_messages m`+messageDecision+`
-		WHERE m.id=$2 AND m.queue_input->>'card_id'=m.id) r WHERE content='' AND task_card->>'reply_preview'='已核对两种布局。'
+		WHERE m.id=$2 AND m.queue_input->>'card_id'=m.id) r WHERE content='' AND NOT task_card::jsonb ? 'reply_preview'
 		AND task_card->>'result_summary' IS NULL`, f.p.UserID, j.ID)
 	f.fact("SELECT FROM task_cards WHERE id=$1 AND result_summary=$2", j.ID, body)
 	exec(f.ctx, f.a.db, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant','下一条')", id(), target)
@@ -323,28 +366,33 @@ func TestCollaborationPreviewPrivacy(t *testing.T) {
 	f := topicFixture(t, "检查交接")
 	f.main()
 	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='zh-CN' WHERE id=$1", f.p.UserID)
-	body := "请核对 token=QA1063CANARY 完成情况。\n仅详情可见"
+	body := "请核对 token=QA1063CANARY 完成情况。\n" + strings.Repeat("资料", 1200) + "仅详情可见"
 	title := "复核 [资料](file:///" + strings.Repeat("路径", 40) + ")"
 	c := f.send(f.sender, f.bots[1], map[string]any{"title": title, "body": body}, 202)["collaboration"].(map[string]any)
 	target := c["target_session_id"]
 	for _, id := range []any{c["id"], c["origin_message_id"]} {
-		var row struct {
-			Card struct {
-				Preview string `json:"request_preview"`
-			} `json:"task_card"`
-		}
-		must(json.Unmarshal(one(f.ctx, f.a.db, "SELECT "+publicSessionMessageColumns+" FROM session_messages m"+messageDecision+" WHERE m.id=$2", f.p.UserID, id), &row))
-		if row.Card.Preview != "请核对 token=[redacted] 完成情况。" {
-			t.Error("expected a scrubbed first line on both anchors")
+		row := one(f.ctx, f.a.db, "SELECT "+publicSessionMessageColumns+" FROM session_messages m"+messageDecision+" WHERE m.id=$2", f.p.UserID, id)
+		if strings.Contains(string(row), "QA1063CANARY") || strings.Contains(string(row), "仅详情可见") || strings.Contains(string(row), "request_preview") {
+			t.Error("a collapsed handoff must not carry a private request")
 		}
 	}
+	req := httptest.NewRequest("GET", "/api/v1/tasks?task_id="+c["task_id"].(string)+"&card_id="+c["id"].(string), nil)
+	rec := httptest.NewRecorder()
+	f.a.listTasks(rec, req.WithContext(context.WithValue(f.ctx, contextKey{}, f.p)))
+	var detail struct {
+		Cards []struct{ Description string }
+	}
+	must(json.Unmarshal(rec.Body.Bytes(), &detail))
+	if len(detail.Cards) != 1 || detail.Cards[0].Description != strings.ReplaceAll(body, "QA1063CANARY", "[redacted]") {
+		t.Error("a single authorized detail must retain the complete redacted request")
+	}
 	f.fact("SELECT FROM task_cards WHERE id=$1 AND description=$2", c["id"], body)
-	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE is_main AND last_message_preview='排队中 · 复核 资料'", target)
-	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE is_main AND last_message_preview='排队中 · 复核 资料'", f.origin)
+	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE is_main AND last_message_preview='来自 A · 复核 资料'", target)
+	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE is_main AND last_message_preview='发给 B · 复核 资料'", f.origin)
 	for raw, want := range map[string]string{
-		"[旧资料](file:///" + strings.Repeat("长", 130) + ")": "排队中 · 旧资料",
-		"FILE:///fixture": "排队中",
-		"[链接](https://example.org) file:///fixture": "排队中 · 链接",
+		"[旧资料](file:///" + strings.Repeat("长", 130) + ")": "来自 A · 旧资料",
+		"FILE:///fixture": "来自 A",
+		"[链接](https://example.org) file:///fixture": "来自 A · 链接",
 	} {
 		exec(f.ctx, f.a.db, "UPDATE task_cards SET title=$2 WHERE id=$1", c["id"], raw)
 		f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE last_message_preview=$2", target, want)
@@ -353,11 +401,11 @@ func TestCollaborationPreviewPrivacy(t *testing.T) {
 
 func TestCollaborationTopicLinks(t *testing.T) {
 	for _, tc := range []struct{ locale, raw, title, preview string }{
-		{"zh-CN", "FILE:///fixture", "协作话题", "排队中"},
-		{"en-US", "file:///project(1)/internal-note.txt", "Collaboration topic", "Queued"},
-		{"zh-CN", "复核 [资料](file:///project(v2)/internal-note.txt)", "复核 资料", "排队中 · 复核 资料"},
-		{"zh-CN", "看 [甲](file:///a(b(c))/报告(1).txt) 和 [乙](https://example.org)", "看 甲 和 乙", "排队中 · 看 甲 和 乙"},
-		{"zh-CN", "看 [甲](file:///a(b(c(d(e))))/" + strings.Repeat("字", 50) + ".txt)", "看 甲", "排队中 · 看 甲"},
+		{"zh-CN", "FILE:///fixture", "协作话题", "来自 A"},
+		{"en-US", "file:///project(1)/internal-note.txt", "Collaboration topic", "From A"},
+		{"zh-CN", "复核 [资料](file:///project(v2)/internal-note.txt)", "复核 资料", "来自 A · 复核 资料"},
+		{"zh-CN", "看 [甲](file:///a(b(c))/报告(1).txt) 和 [乙](https://example.org)", "看 甲 和 乙", "来自 A · 看 甲 和 乙"},
+		{"zh-CN", "看 [甲](file:///a(b(c(d(e))))/" + strings.Repeat("字", 50) + ".txt)", "看 甲", "来自 A · 看 甲"},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
 			f := topicFixture(t, "核对")

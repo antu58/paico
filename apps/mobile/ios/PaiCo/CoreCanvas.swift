@@ -167,6 +167,7 @@ struct CanvasDocument {
     private var last = Date.distantPast
     private var task: Task<Void, Never>?
     private var page: ArtifactPage?
+    func show(_ minute: Int) { page?.show(minute) }
     var view: UIView { page ?? scroll }
     let mode: String
     let lease: CanvasState.Lease
@@ -344,8 +345,16 @@ struct CanvasDocument {
     }
     private var active: Bool { owned && app?.canvasHost === self && app?.activeConversation == scope.session }
 
-    func row(_ id: String) -> ChatMessage? {
-        app?.chatConversation(scope.session)?.messages.first { $0.id == id }
+    func row(_ id: String, replyID: String? = nil) -> ChatMessage? {
+        let reply = replyID ?? watchers[id]?()?.replyID
+        guard var row = app?.chatConversation(scope.session)?.message(reply ?? id) else { return nil }
+        if reply != nil {
+            guard let result = row.results.values.first(where: { $0.card.id == id }),
+                  result.item.canvas?.mode == "standalone" else { return nil }
+            row.id = id
+            row.resource_card = result.card
+        }
+        return row
     }
     func authorize(message: String, item: MessageResource.Item) -> CanvasSurface? {
         defer { ready = nil }
@@ -383,7 +392,7 @@ struct CanvasDocument {
     }
 
     func load(_ id: String, _ controls: MessageResourceControls?, pending: CanvasState.Lease? = nil) {
-        guard let app, active, let message = row(id), let item = message.canvasCandidate, let version = item.version,
+        guard let app, active, let message = row(id, replyID: controls?.replyID), let item = message.canvasCandidate, let version = item.version,
               let card = message.resource, controls?.version == nil, controls?.preview == nil else { return }
         if let controls {
             watchers[id] = { [weak controls] in controls }
@@ -396,7 +405,7 @@ struct CanvasDocument {
             await previous?.value
             guard !Task.isCancelled, self?.active == true else { return }
             do {
-                let bytes = try await app.auth.canvas(card, version: version)
+                let bytes = try await app.auth.canvas(card, version: version, replyID: controls?.replyID)
                 guard let owner = self?.scope else { return }
                 let document = try await Task.detached(priority: .userInitiated) {
                     try CanvasDocument(bytes, scope: owner,
@@ -487,7 +496,27 @@ extension AppState {
     private let source: String
     private var initial: WKNavigation?
     private var closed = false
+    private let loading = UIActivityIndicatorView(style: .medium)
     private let retry = UIButton(type: .system)
+    private var minute: Int?
+
+    func show(_ value: Int) {
+        guard minute != value, !closed else { return }
+        minute = value
+        sendTime()
+    }
+
+    private func sendTime() {
+        guard let minute, !closed, !web.isLoading else { return }
+        web.evaluateJavaScript("window.postMessage({paicoMinute:\(minute)}, '*')")
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        sendTime()
+        // A finished navigation may still show WebKit's empty backing store.
+        webView.callAsyncJavaScript("await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))",
+            arguments: [:], in: nil, in: .defaultClient) { [weak loading] _ in loading?.stopAnimating() }
+    }
 
     init(_ html: String) {
         source = html
@@ -507,6 +536,10 @@ extension AppState {
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(web)
+        loading.frame = bounds
+        loading.autoresizingMask = web.autoresizingMask
+        loading.backgroundColor = .systemBackground
+        addSubview(loading)
         retry.setTitle(Locale.preferredLanguages.first?.hasPrefix("zh") == true ?
             "安全预览失败，重试" : "Safe preview failed. Retry", for: .normal)
         retry.addTarget(self, action: #selector(loadPage), for: .touchUpInside)
@@ -519,6 +552,7 @@ extension AppState {
 
     @objc private func loadPage() {
         retry.isHidden = true
+        loading.startAnimating()
         let rules = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "artifact-offline-v1",
             encodedContentRuleList: rules) { [weak self] list, _ in
@@ -561,12 +595,14 @@ extension AppState {
     }
 
     private func fail() {
+        loading.stopAnimating()
         web.isHidden = true
         retry.isHidden = false
     }
 
     func stop() {
         closed = true
+        loading.stopAnimating()
         web.stopLoading()
         web.removeFromSuperview()
     }

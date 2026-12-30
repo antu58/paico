@@ -902,10 +902,16 @@ struct TaskActivity: Codable, Identifiable, Equatable {
     var source_bot_id: String?
     var source_bot_name: String?
     var reply_to_card_id: String?
+    enum Channel: String, Codable { case returned, undelivered, disconnected, timeout, interrupted, receiptError = "receipt_error" }
+    var channel_status: Channel?
+    var receipt_source: String?
+    var created_at: String?
+    var created_seq: Int64?
 
     func current(in task: WorkspaceTask) -> Bool { task_epoch == nil || task_epoch == task.epoch }
     func reviewable(in task: WorkspaceTask) -> Bool {
-        current(in: task) && activity_type == "needs_you" && status == "needs-you" &&
+        task.isActive && current(in: task) && activity_type == "needs_you" && status == "needs-you" &&
+            (expires_at == nil || Conversation.parseDate(expires_at) > Date()) &&
             !(bot_id ?? "").isEmpty && !(session_id ?? "").isEmpty && id != task.id
     }
     var uniqueKey: String { activity_type + ":" + (activity_id ?? id) }
@@ -930,6 +936,10 @@ struct TaskActivity: Codable, Identifiable, Equatable {
         source_bot_id = try c.decodeIfPresent(String.self, forKey: .source_bot_id)
         source_bot_name = try c.decodeIfPresent(String.self, forKey: .source_bot_name)
         reply_to_card_id = try c.decodeIfPresent(String.self, forKey: .reply_to_card_id)
+        receipt_source = try c.decodeIfPresent(String.self, forKey: .receipt_source)
+        channel_status = try? c.decode(Channel.self, forKey: .channel_status)
+        created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
+        created_seq = try c.decodeIfPresent(Int64.self, forKey: .created_seq)
         activity_type = try c.decode(String.self, forKey: .activity_type)
         activity_id = try c.decodeIfPresent(String.self, forKey: .activity_id)
         decision_kind = try c.decodeIfPresent(String.self, forKey: .decision_kind)
@@ -981,6 +991,14 @@ struct WorkspaceTask: Codable, Identifiable, Equatable {
         return note
     }
     var isActive: Bool { status != "done" && status != "canceled" }
+    func handoffActivity(_ cardID: String) -> TaskActivity? {
+        let matches = activities.filter { $0.id == cardID }
+        guard !cardID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              matches.count == 1, let row = matches.first, (row.activity_id ?? row.id) == cardID,
+              (row.task_id ?? id) == id, ["device_run", "collaboration", "receipt"].contains(row.activity_type)
+        else { return nil }
+        return row
+    }
     var reviews: [TaskActivity] { activities.filter { $0.reviewable(in: self) } }
     var isPlanned: Bool { status == "planned" }
     var isInProgress: Bool { ["doing", "needs-you", "blocked"].contains(status) }
@@ -1035,9 +1053,8 @@ enum TaskFilter: String, CaseIterable, Identifiable {
 
     func includes(_ task: WorkspaceTask) -> Bool {
         if self == .open { return task.isActive }
-        if task.status == "blocked" || (task.isActive && task.activities.contains { $0.reviewable(in: task) }) {
-            return self == .needsYou
-        }
+        if !task.reviews.isEmpty { return self == .needsYou }
+        if task.status == "blocked" || task.status == "needs-you" { return self == .doing }
         return task.status == rawValue
     }
 
@@ -1150,6 +1167,7 @@ struct WorkerDecision: Codable, Equatable {
 }
 struct BotCollaboration: Codable, Identifiable, Equatable {
     var task_id: String? = nil
+    var activity_id: String?
     var id: String
     var kind: String
     var from_bot_id: String
@@ -1181,7 +1199,8 @@ extension Conversation {
     func backgroundWork(workspaceWorkers: [Worker], collaborations: [BotCollaboration]) -> ConversationBackgroundWork {
         let linked = Set(messages.compactMap { $0.task_card?.id ?? $0.workerDecision?.worker_id })
         let rows = workspaceWorkers.filter { $0.session_id == id || ($0.session_id == nil && linked.contains($0.id)) }
-            .map { SessionWorker(task_id: $0.task_id, id: $0.id, status: $0.status, summary: $0.log_summary) }
+            .map { SessionWorker(task_id: $0.task_id, id: $0.id, status: $0.status, summary: $0.log_summary,
+                                 node_id: $0.node_id, stop_id: $0.stop_id, started_at: $0.started_at) }
         return ConversationBackgroundWork(
             workers: rows.filter(\.executing).sorted { $0.id < $1.id },
             collaborations: collaborations.filter { $0.origin_session_id == id && $0.expectsReply && $0.executing }
@@ -1273,11 +1292,13 @@ struct Worker: Codable, Identifiable, Equatable {
     var session_id: String? = nil
     var model: String? = nil
     var thinking: String? = nil
+    var stop_id, started_at: String?
     var active: Bool { SessionWorker.isActive(status) }
 }
 struct SessionWorker: Codable, Identifiable, Equatable {
     var task_id: String? = nil
     var id: String; var status: String; var summary: String?; var error: String?; var updated_at: String?
+    var node_id, stop_id, started_at: String?
     static func isActive(_ status: String) -> Bool { ["queued", "running", "waiting_user"].contains(status) }
     var active: Bool { Self.isActive(status) }
     var executing: Bool { status == "queued" || status == "running" }
@@ -1572,12 +1593,34 @@ struct DeviceFileRef: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+struct HandoffLine {
+    let system: Bool
+    let verb, name, subject: String
+    var label: String { verb + " " + name + (subject.isEmpty ? "" : " · " + subject) }
+
+    init(_ source: String, _ peer: String, _ title: String?, _ zh: Bool) {
+        let incoming = source != "out"
+        let dispatch = source == "dispatch", unknown = source == "unknown"
+        system = dispatch || unknown
+        verb = unknown ? (zh ? "收到" : "Received") : incoming ? (zh ? "来自" : "From") : (zh ? "发给" : "To")
+        name = dispatch ? (zh ? "调度系统" : "Dispatch") : unknown ? (zh ? "反馈" : "Feedback") : peer
+        subject = [system ? peer : "", NativeMarkdown.summary(title ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
 struct HandoffCard: Codable, Identifiable, Equatable {
+    struct Peer: Codable, Equatable {
+        var session_id, message_id: String
+    }
+    var peer: Peer?
+    var elapsed_ms: Int64?
     struct FileRef: Codable, Equatable {
         var kind: String; var ref: String; var display_name: String; var size: Int64
         var task_id: String?
+        var managed_copy: Bool?
     }
     var id: String; var kind: String; var task_code: String?; var task_id: String?
+    var activity_id: String?
     var created_at: String; var created_seq: Int64
     var from_name: String?; var to_name: String?; var from_kind: String; var to_kind: String
     var status: String; var outcome: String?; var phase: String?; var progress_note: String?
@@ -1600,30 +1643,29 @@ struct HandoffCard: Codable, Identifiable, Equatable {
         return kind == "request" && from_kind == "pai" && ["device", "pai"].contains(to_kind)
             && (status == "canceled" || (!need_callback && ["done", "failed"].contains(status)))
     }
-    var request_preview, reply_preview: String?
-    var foldedSummary: String {
-        let text = [reply_preview, reason, active ? progress_note : nil, request_preview]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty } ?? ""
-        let line = text.prefix { !$0.isNewline }
-        return NativeMarkdown.summary(String(line.prefix(120))) + (line.count > 120 ? "…" : "")
-    }
+    var receipt_source: String?
     var referenceBody: String { receipt ? description : result_summary ?? "" }
 
-    var replyFailed: Bool { receipt && from_kind == "device" && status == "failed" && (phase == "succeeded" || outcome == "done") }
+    func incoming(_ current: String?, name: String? = nil) -> Bool {
+        if receipt { return from_kind == "device" || current == nil || from_bot_id != current }
+        return to_kind == "pai" && (to_bot_id.map { $0 == current } ?? (name != nil && name == to_name))
+    }
 
-    func referenceHint(chinese: Bool) -> String {
-        if replyFailed { return chinese ? "请让派派根据设备结果重新整理回复。" : "Ask Pai to try again using the device results." }
-        guard ["failed", "canceled", "cancelled"].contains(displayStatus) else {
-            if !receipt { return chinese ? "结果已返回" : "Results available" }
-            return chinese ? "资料已交给派派整理" : "Results sent to Pai for review"
+    func line(name: String, incoming: Bool? = nil, chinese: Bool) -> HandoffLine {
+        let source = (incoming ?? receipt) ? (receipt ? receipt_source ?? "unknown" : "in") : "out"
+        return HandoffLine(source, name, title, chinese)
+    }
+
+    static func flow(_ source: String, _ name: String, _ title: String?, _ zh: Bool) -> String {
+        let action = switch source {
+        case "out": zh ? "→ 向 \(name) 发起请求" : "→ Request to \(name)"
+        case "in": zh ? "← 收到 \(name) 的请求" : "← Request from \(name)"
+        case "reply": zh ? "← 收到 \(name) 的回执" : "← Reply from \(name)"
+        case "dispatch": zh ? "← 收到调度反馈 · \(name)" : "← Dispatch feedback · \(name)"
+        default: zh ? "← 收到反馈 · \(name)" : "← Feedback · \(name)"
         }
-        let line = (reason ?? referenceBody).prefix { !$0.isNewline }.trimmingCharacters(in: .whitespaces)
-        if !["failed", "canceled", "cancelled"].contains(line.lowercased()),
-           line.range(of: #"^[\p{L}\p{N}][\p{L}\p{N} ，。！？：、,.!?:;-]{0,71}$"#, options: .regularExpression) != nil {
-            return line
-        }
-        if displayStatus == "failed" { return chinese ? "未能完成任务" : "Work could not be completed" }
-        return chinese ? "执行已停止" : "Work stopped"
+        let subject = NativeMarkdown.summary(title ?? "")
+        return subject.isEmpty ? action : action + " · " + subject
     }
     var active: Bool { !receipt && ["pending", "running"].contains(status) }
     var displayStatus: String {
@@ -1767,6 +1809,7 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     }
 
     var resource_card: MessageResource? = nil
+    var resource_links: [MessageResource]?
     var secret_export_card: LegacyHandoffMarker? = nil
     var task_card: HandoffCard? = nil
     var id = UUID().uuidString

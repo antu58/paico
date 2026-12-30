@@ -132,7 +132,7 @@ func failWorkerLeases(ctx context.Context, t *sql.Tx, user string, workers []str
 	}
 	f := protocol.ExecutionFailure(code, 0, userLanguage(ctx, t, user) == region.English).WithDiagnostics(protocol.WorkerDiagnostics{Stage: "reconcile"})
 	exec(ctx, t, `UPDATE workers SET status='failed',log_summary=$3,failure=$4,updated_at=now()
-        WHERE user_id=$1 AND id=ANY($2) AND status IN ('queued','running')`, user, pq.Array(workers), f.Reason, string(mustJSON(f)))
+        WHERE user_id=$1 AND id=ANY($2) AND status IN ('queued','running')`, user, pq.Array(workers), f.Reason, storedFailure(f, "dispatch"))
 	for _, worker := range workers {
 		syncWorker(ctx, t, user, worker)
 	}

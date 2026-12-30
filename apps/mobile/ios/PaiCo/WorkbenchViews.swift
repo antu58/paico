@@ -675,6 +675,7 @@ struct TaskDetail: View {
     @Environment(\.dismiss) private var dismiss
     let initial: WorkspaceTask
     var source: String? = nil
+    var activityID: String?
     var close: (() -> Void)?
     private var task: WorkspaceTask {
         guard let current = state.workspace.tasks.first(where: { $0.id == initial.id }),
@@ -682,9 +683,17 @@ struct TaskDetail: View {
         return current
     }
     var body: some View {
-        ScrollView {
-            TaskCardView(task: task, source: source, close: close)
-                .padding(.horizontal, 20).padding(.bottom, 20).frame(maxWidth: 740)
+        ScrollViewReader { proxy in
+            ScrollView {
+                TaskCardView(task: task, source: source, activityID: activityID, close: close)
+                    .padding(.horizontal, 20).padding(.bottom, 20).frame(maxWidth: 740)
+            }
+            .onAppear {
+                if let activityID { proxy.scrollTo(activityID, anchor: .center) }
+            }
+        }
+        .onChange(of: task.activities) {
+            if let activityID, task.handoffActivity(activityID) == nil { dismiss() }
         }
         .background(SkiffTheme.canvas)
         .navigationTitle(task.code)
@@ -697,49 +706,6 @@ struct TaskDetail: View {
     }
 }
 
-private struct TimelineEntry<Header: View>: View {
-    @EnvironmentObject private var p: Preferences
-    let item: TaskActivity?
-    let jump: (() -> Void)?
-    @ViewBuilder let header: () -> Header
-    @State private var expanded = false
-    @State private var fullHeight: CGFloat = 0
-    @State private var shortHeight: CGFloat = 0
-
-    var body: some View {
-        let content = VStack(alignment: .leading, spacing: 5) {
-            header()
-            if let item, !item.summary.isEmpty, item.summary != item.action_title {
-                let text = Text(verbatim: item.summary).foregroundStyle(SkiffTheme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                text.lineLimit(expanded ? nil : 3)
-                    .background {
-                        text.lineLimit(3).hidden().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shortHeight = $0 }
-                        text.lineLimit(nil).hidden().onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
-                    }
-            }
-        }
-        .padding(.vertical, 13)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .contentShape(Rectangle()).accessibilityElement(children: .combine)
-        VStack(alignment: .leading, spacing: 0) {
-            if let jump, let item {
-                Button(action: jump) { content }.buttonStyle(.plain)
-                    .accessibilityHint(p.text("查看原消息", "View original message"))
-                    .accessibilityIdentifier("task-source-" + item.id)
-            } else { content }
-            if let item, fullHeight > shortHeight + 1, shortHeight > 0 {
-                Button { expanded.toggle() } label: {
-                    Text(expanded ? p.text("收起", "Collapse") : p.text("展开", "Expand"))
-                        .font(.footnote).frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("timeline-toggle-" + item.id)
-            }
-        }
-    }
-}
-
 private struct TaskTimeline: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -747,52 +713,41 @@ private struct TaskTimeline: View {
     let task: WorkspaceTask
     let name: String
     let source: String?
+    let activityID: String?
 
     private func action(_ item: TaskActivity) -> String {
-        switch item.activity_type {
-        case "device_run":
-            let node = state.deviceWorkspace.nodes.first { $0.id == item.node_id }
-            let device = node?.localizedDisplayName(chinese: p.chinese) ?? item.node_alias ?? item.node_name ?? p.text("设备", "device")
-            let title = item.action_title ?? p.text("任务", "a task")
-            return p.text("使用 \(device) 执行\(title)", "ran \(title) on \(device)")
-        case "collaboration":
-            let target = item.target_bot_name ?? p.text("派派", "a Pai")
-            return p.text("与 \(target) 协作", "worked with \(target)")
-        case "receipt":
-            let sender: String
-            if let id = item.node_id {
-                let node = state.deviceWorkspace.nodes.first { $0.id == id }
-                sender = node?.localizedDisplayName(chinese: p.chinese) ?? item.node_alias ?? item.node_name ?? p.text("设备", "a device")
-            } else {
-                let bot = state.workspace.bots.first { $0.id == item.source_bot_id }
-                sender = bot?.displayName(chinese: p.chinese) ?? item.source_bot_name ?? p.text("派派", "a Pai")
-            }
-            return p.text("接收 \(sender) 的回执", "has a report from \(sender)")
-        case "schedule":
-            return p.text("执行定时任务", "ran a scheduled task")
-        default:
-            return item.reviewable(in: task) ? p.text("等待你的确认", "requested confirmation") : p.text("发起确认", "requested a decision")
+        let receipt = item.activity_type == "receipt"
+        if item.activity_type == "schedule" { return p.text("发起定时任务", "Scheduled request") }
+        if item.activity_type == "needs_you" {
+            return item.reviewable(in: task) ? p.text("等待你的确认", "Awaiting your decision") : p.text("发起确认", "Requested a decision")
         }
+        let peer: String
+        if item.activity_type == "device_run" || item.node_id != nil {
+            let node = state.deviceWorkspace.nodes.first { $0.id == item.node_id }
+            peer = node?.localizedDisplayName(chinese: p.chinese) ?? item.node_alias ?? item.node_name ?? p.text("设备", "Device")
+        } else {
+            let id = receipt ? item.source_bot_id : item.target_bot_id
+            let bot = state.workspace.bots.first { $0.id == id }
+            peer = bot?.displayName(chinese: p.chinese) ?? (receipt ? item.source_bot_name : item.target_bot_name) ?? p.text("派派", "Pai")
+        }
+        let issue: String
+        switch item.channel_status {
+        case .undelivered: issue = p.text("请求未送达", "Request not delivered")
+        case .disconnected: issue = p.text("连接中断", "Connection lost")
+        case .timeout: issue = p.text("调用超时", "Call timed out")
+        case .interrupted: issue = p.text("执行通道异常", "Execution channel error")
+        case .receiptError: issue = p.text("回执整理中断", "Reply processing interrupted")
+        default: return HandoffCard.flow(receipt ? item.receipt_source ?? "unknown" : "out", peer, item.action_title, p.chinese)
+        }
+        return (receipt ? "← " : "→ ") + issue + " · " + peer
     }
 
     @ViewBuilder
     private func entry(_ item: TaskActivity?, last: Bool) -> some View {
-        let status = item?.status ?? ""
-        let done = ["done","completed","succeeded","allowed","confirmed","delivered"].contains(status)
         let waiting = item?.reviewable(in: task) == true
-        let ring = done ? SkiffTheme.success : waiting ? SkiffTheme.amber :
-            status == "running" ? SkiffTheme.statusRunning :
-            status == "failed" ? SkiffTheme.danger.opacity(0.8) : SkiffTheme.weak.opacity(0.7)
-        let actor = state.workspace.bots.first { $0.id == item?.bot_id }?.displayName(chinese: p.chinese)
-            ?? (item?.activity_type == "receipt" ? item?.target_bot_name : item?.source_bot_name) ?? name
-        let label: String = {
-            if item?.activity_type == "receipt" && done { return p.text("已接收", "Received") }
-            if status == "waiting_user" { return p.text("等待答复", "Awaiting a reply") }
-            if status == "needs-you" && item?.current(in: task) == false { return p.text("上次提问", "Previous question") }
-            return p.activityStatus(status)
-        }()
-        let title = item.map(action) ?? p.text("创建了任务", "created the task")
-        let suffix = item == nil || (waiting && item?.activity_type == "needs_you") ? "" : " · " + label
+        let title = item.map(action) ?? name + p.text(" 创建了任务", " created the task")
+        let ring = item?.channel_status.map { $0 == .returned ? SkiffTheme.success : SkiffTheme.danger }
+            ?? (waiting ? SkiffTheme.amber : SkiffTheme.weak)
         let jump: (() -> Void)? = item.flatMap { activity in
             guard !(activity.session_id ?? "").isEmpty, !(activity.bot_id ?? "").isEmpty,
                   activity.activity_type != "needs_you" || activity.id != task.id else { return nil }
@@ -801,25 +756,24 @@ private struct TaskTimeline: View {
                 Task { await state.openTaskActivity(activity, returningTo: source) }
             }
         }
-        TimelineEntry(item: item, jump: jump) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(Text(actor).fontWeight(.semibold).foregroundStyle(SkiffTheme.ink)) \(title)\(suffix)")
+        let row = HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(verbatim: title).lineLimit(item != nil && item?.id == activityID ? nil : 1)
                     .foregroundStyle(waiting ? SkiffTheme.amber : SkiffTheme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if jump != nil && waiting {
                     Text(p.text("去处理", "Review")).font(.caption).foregroundStyle(SkiffTheme.amber).fixedSize()
                 }
-                Text(shortTaskTime(item?.updated_at ?? task.created_at, p, clock: true))
+                Text(shortTaskTime(item?.created_at ?? item?.updated_at ?? task.created_at, p, clock: true))
                     .font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.weak).fixedSize()
                 if jump != nil {
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
                 }
-            }
         }
         .font(.subheadline)
-        .multilineTextAlignment(.leading)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(minHeight: 44)
         .padding(.leading, 27)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
         .background(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
                 if !last {
@@ -830,14 +784,36 @@ private struct TaskTimeline: View {
                     .frame(width: 10, height: 10).padding(.leading, 4.5).padding(.top, 17)
             }
         }
+        if let jump, let item {
+            Button(action: jump) { row }.buttonStyle(.plain)
+                .accessibilityHint(p.text("查看原消息", "View original message"))
+                .accessibilityIdentifier("task-source-" + item.id)
+        } else { row }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(p.text("动态", "Activity")).font(.headline).padding(.vertical, 16)
             entry(nil, last: task.activities.isEmpty)
-            let rows = task.activities.sorted { Conversation.parseDate($0.updated_at) < Conversation.parseDate($1.updated_at) }
-            ForEach(rows, id: \.uniqueKey) { item in entry(item, last: rows.last == item) }
+            let rows = task.activities.sorted {
+                (Conversation.parseDate($0.created_at ?? $0.updated_at), $0.created_seq ?? 0, $0.reply_to_card_id == nil ? 0 : 1)
+                    < (Conversation.parseDate($1.created_at ?? $1.updated_at), $1.created_seq ?? 0, $1.reply_to_card_id == nil ? 0 : 1)
+            }
+            ForEach(rows, id: \.uniqueKey) { item in
+                if item.id == activityID {
+                    VStack(alignment: .leading, spacing: 0) {
+                        entry(item, last: rows.last == item)
+                        let summary = NativeMarkdown.summary(item.summary)
+                        let date = Conversation.parseDate(item.created_at ?? item.updated_at)
+                        Text(verbatim: summary.isEmpty ? date.formatted(date: .abbreviated, time: .standard) : summary)
+                            .font(.subheadline).foregroundStyle(SkiffTheme.inkMuted)
+                            .padding(.leading, 27).padding([.trailing, .bottom], 12)
+                            .accessibilityIdentifier("task-expanded-" + item.id)
+                    }
+                    .background(SkiffTheme.muted.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    .id(item.id)
+                } else { entry(item, last: rows.last == item) }
+            }
         }
     }
 }
@@ -921,6 +897,7 @@ struct TaskCardView: View {
     var compact = false
     private var detail: Bool { open == nil }
     var source: String? = nil
+    var activityID: String?
 
     var close: (() -> Void)?
     @State private var draftStatus: String?
@@ -1068,7 +1045,7 @@ struct TaskCardView: View {
                     Text((task.status == "done" ? p.text("完成说明：", "Completion note: ") : p.text("取消原因：", "Cancellation reason: ")) + note)
                 }
                 Divider().padding(.top, 8)
-                TaskTimeline(task: task, name: memberName.isEmpty ? p.text("你", "You") : memberName, source: source)
+                TaskTimeline(task: task, name: memberName.isEmpty ? p.text("你", "You") : memberName, source: source, activityID: activityID)
             }
 
             if !errorText.isEmpty {
@@ -1556,11 +1533,15 @@ struct BotAvatar: View {
 
 private extension Conversation {
     @MainActor func topicPreview(_ p: Preferences) -> String? {
+        if let last = messages.last, last.content.isEmpty, let card = last.task_card {
+            let incoming = card.incoming(bot_id)
+            let name = incoming ? card.from_name : card.to_name
+            let device = card.from_kind == "device" || card.to_kind == "device"
+            let fallback = device ? p.text("设备", "Device") : p.text("派派", "Pai")
+            return card.line(name: name ?? fallback, incoming: incoming, chinese: p.chinese).label
+        }
         let stored = NativeMarkdown.summary(last_message_preview ?? "")
-        if !stored.isEmpty && stored != displayTitle(chinese: p.chinese) { return stored }
-        guard let last = messages.last, last.content.isEmpty, let card = last.task_card else { return nil }
-        let title = NativeMarkdown.summary(card.title ?? "")
-        return p.status(card.displayStatus) + (title.isEmpty ? "" : " · " + title)
+        return stored.isEmpty || stored == displayTitle(chinese: p.chinese) ? nil : stored
     }
 }
 

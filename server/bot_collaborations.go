@@ -81,7 +81,7 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 		if worker != "" {
 			require(exists(ctx, a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND bot_id=$2 AND id=$3", user, call.Bot, safeID(worker)), 403, "task access denied")
 		}
-		items := many(ctx, a.db, `SELECT w.id AS worker_id,w.task_id,i.code AS task_code,w.node_id,COALESCE(NULLIF(n.alias, ''), n.name) AS node_name,w.session_id,w.engine,w.provider,w.model,w.thinking,w.status,left(w.task,240) AS task_summary,CASE WHEN w.session_id=$6 AND w.status IN ('succeeded','failed','canceled') THEN `+cardPreview("w.log_summary")+` END AS log_summary,CASE WHEN w.session_id=$6 THEN w.failure END AS failure,
+		items := many(ctx, a.db, `SELECT w.id AS worker_id,CASE WHEN w.status IN ('queued','running') THEN `+workerStopID+` END AS stop_id,w.task_id,i.code AS task_code,w.node_id,COALESCE(NULLIF(n.alias, ''), n.name) AS node_name,w.session_id,w.engine,w.provider,w.model,w.thinking,w.status,left(w.task,240) AS task_summary,CASE WHEN w.session_id=$6 AND w.status IN ('succeeded','failed','canceled') THEN `+cardPreview("w.log_summary")+` END AS log_summary,CASE WHEN w.session_id=$6 THEN w.failure END AS failure,
 			greatest(0, floor(extract(epoch from (CASE WHEN w.status IN ('queued','running','waiting_user') THEN clock_timestamp() ELSE w.updated_at END)-w.created_at)))::bigint AS elapsed_seconds,
 			w.status='waiting_user' AS needs_you,w.pending_question_id FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
 			LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
@@ -119,7 +119,7 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 				if attachments != "[]" {
 					exec(ctx, t, "UPDATE task_cards SET attachments=$3 WHERE user_id=$1 AND id=$2", user, key, attachments)
 				}
-				completeCollaboration(ctx, t, user, key, status, summary)
+				completeCollaboration(ctx, t, user, key, status, summary, "reply")
 			} else {
 				note := i.str("progress_note")
 				require(note != "" && len([]rune(note)) <= 240, 400, "progress note must be 1 to 240 characters")
@@ -180,6 +180,11 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			return
 		}
 		to = resolvePaiTarget(ctx, t, user, to)
+		if g := call.images; g != nil {
+			require(g.Recipient == to && g.Bot == call.Bot && g.Session == call.Session, 403, "image recipient mismatch")
+			g.check(ctx, t, user)
+			require(exists(ctx, t, `SELECT FROM bots WHERE user_id=$1 AND id=$2 AND host_node_id=$3 AND host_epoch=$4 AND deleted_at IS NULL AND deleting_at IS NULL`, user, to, g.Target, g.Epoch), 409, "image_target_changed")
+		}
 		task := a.resolveTaskAttachment(ctx, t, user, call.Bot, i, nil)
 		call.checkIngressTarget(task)
 		depends, targetTaskID := i.str("depends_on_id"), i.str("target_task_id")
@@ -273,10 +278,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at) VALUES($1,$2,'assistant','',jsonb_build_object('activity_turn_id',$3::text),clock_timestamp())`, message, call.Session, call.Turn)
 			exec(ctx, t, `INSERT INTO task_cards(id,user_id,purpose,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,depends_on_id,root_id,parent_id,depth,title,description,origin,task_id,need_callback,target_task_id,target_worker_id,attachments,grant_ref)
 				VALUES($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),$10,nullif($11,''),$12,$13,$14,$15,nullif($16,''),coalesce($17,true),nullif($18,''),nullif($19,''),$20,nullif($21,''))`, key, user, kind, call.Bot, call.Session, message, to, target, depends, root, parent, depth, title, body, origin, task, expectReply, targetTaskID, worker, cardAttachments(ctx, t, call, i), call.IngressID)
-			// Redact the full request before taking a line or cutting through a credential.
-			safe := a.searchRedact(a.sourceMask(ctx, t, user).text(body))
-			line, _, _ := strings.Cut(strings.TrimSpace(safe), "\n")
-			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'assistant','',clock_timestamp(),jsonb_build_object('card_id',$1::text,'request_preview',$3::text))`, key, target, textPreview(line, 121))
+			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'assistant','',clock_timestamp(),jsonb_strip_nulls(jsonb_build_object('card_id',$1::text,'image_delivery',$3::jsonb)))`, key, target, string(mustJSON(call.images)))
 		}
 		touchTask(ctx, t, user, task, call.Session)
 		setResult(key)
@@ -318,13 +320,33 @@ func collaborationBlocked(ctx context.Context, t *sql.Tx, user, key, session str
 }
 
 // The same CAS is used by cards.finish and a natural model return.
-func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, summary string) {
+func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, summary, source string) {
 	if status == "completed" {
 		status = "done"
 	}
 	var task string
+	var paired bool
 	err := t.QueryRowContext(ctx, `UPDATE task_cards SET status=$3,result_summary=$4
- WHERE user_id=$1 AND id=$2 AND status='running' AND to_kind='pai' RETURNING coalesce(task_id,'')`, user, key, status, summary).Scan(&task)
+ WHERE user_id=$1 AND id=$2 AND status='running' AND to_kind='pai'
+ RETURNING coalesce(task_id,''),need_callback AND from_kind='pai' AND origin='owner_workbench' AND grant_ref IS NULL`,
+		user, key, status, summary).Scan(&task, &paired)
 	mustUnlessNoRows(err)
-	settleDispatch(ctx, t, user, task)
+	if err == nil && status == "done" {
+		returnResults(ctx, t, user, key)
+	} else if err == nil && status == "failed" {
+		// cards.finish can explicitly report a business failure. Record the
+		// source on the recipient's private request, never infer it from prose.
+		exec(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('receipt_source',$3::text)
+ WHERE id=$2 AND queue_input->>'card_id'=$2 AND session_id=(SELECT target_session_id FROM task_cards WHERE user_id=$1 AND id=$2)`, user, key, source)
+	}
+	if paired && (status == "done" || source == "reply") {
+		// The return already exists. Anchor that same edge in its sender's
+		// private topic without a second delivery, model turn or notification.
+		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input)
+ SELECT c.id,c.origin_session_id,'assistant','',c.created_at,jsonb_build_object('card_id',c.id)
+ FROM task_cards c JOIN session_messages m ON m.id=c.origin_message_id
+ WHERE c.user_id=$1 AND c.reply_to_card_id=$2 AND c.origin_session_id IS NOT NULL`, user, key)
+	}
+	retireImages(ctx, t, user)
+	cancelDispatchTask(ctx, t, user, task)
 }

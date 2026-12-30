@@ -93,9 +93,13 @@ func (stops *collaborationStops) cancelBranch(ctx context.Context, t *sql.Tx, p 
 		refreshSessionNeedsYou(ctx, t, p.UserID, c.Session)
 		releaseOrderSession(ctx, t, p.UserID, c.Session)
 	}
+	if len(tree) > 0 {
+		retireImages(ctx, t, p.UserID)
+	}
 }
 
 func (a *app) finishCollaborationStops(ctx context.Context, p actor, stops collaborationStops) {
+	a.flushImageCleanup(ctx, p.UserID)
 	sessions, workers := stops.sessions, stops.workers
 	if len(sessions)+len(workers) == 0 {
 		return

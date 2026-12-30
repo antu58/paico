@@ -88,6 +88,7 @@ var failureText = map[string][4]string{
 	"agent_unhealthy":            {"执行工具未通过体检。", "在「设备 → 该电脑」重新体检或重装。", "The execution tool failed its health check.", "Check or reinstall it under Devices → this computer."},
 	"agent_selection_required":   {"尚未选定执行工具。", "在「设备 → 该电脑」设置默认执行工具。", "No execution tool is selected.", "Select a default tool under Devices → this computer."},
 	"device_offline":             {"电脑当前离线。", "检查电脑连接或选择其他在线电脑。", "The computer is offline.", "Check its connection or choose another online computer."},
+	"image_unsupported":          {"当前执行模型不支持看图。", "请选择支持看图的模型。", "The execution model does not support images.", "Choose a model that accepts images."},
 	"image_unavailable":          {"目标设备无法读取本次消息的原图。", "请确认原图已传到目标设备且仍可用。", "The original image is unavailable on the target device.", "Check that the original is available on that device."},
 	"device_update_required":     {"电脑上的派派协作版本过旧。", "更新派派协作后重试。", "PaiCo is out of date on this computer.", "Update PaiCo and retry."},
 	"device_updating":            {"电脑正在更新。", "更新完成后重试。", "The computer is updating.", "Retry after the update."},
@@ -113,7 +114,7 @@ var failureText = map[string][4]string{
 	"skill_unavailable":          {"任务技能下载或校验失败。", "检查网络和技能版本。", "Task skill download or verification failed.", "Check the network and skill version."},
 	"empty_result":               {"执行工具未返回有效结果。", "检查执行工具的运行状态。", "The execution tool returned no valid result.", "Check the tool status."},
 	"storage_quota_exceeded":     {"个人云空间容量不足。", "释放空间后重试。", "Cloud storage quota exceeded.", "Free up space and retry."},
-	"execution_failed":           {"执行工具未能完成任务。", "检查执行工具状态和任务要求。", "The execution tool could not complete the task.", "Check tool status and task requirements."},
+	"execution_failed":           {"执行工具未能完成任务。", "", "The execution tool could not complete the task.", ""},
 
 	"secret_unavailable":          {"执行所需的设备密钥不可用。", "请在设备上检查密钥名称和授权。", "A required device secret is unavailable.", "Check the secret name and access on the device."},
 	"access_denied":               {"执行时访问被拒绝，任务已结束。", "检查设备上的访问权限后重新发起。", "The task ended because access was denied.", "Check access permissions on the device before resubmitting."},

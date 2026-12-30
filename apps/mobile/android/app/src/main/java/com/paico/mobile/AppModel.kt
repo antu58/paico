@@ -489,7 +489,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
         canvases.keys.toList().filter { it != id && !outbox.has(it) }.forEach { canvases.remove(it)?.close() }
         canvasWindow?.let { window ->
-            val message = book.sessions.find { it.id == window.key.session }?.messages?.find { it.id == window.key.message }
+            val message = book.sessions.find { it.id == window.key.session }?.let(window.key::row)
             val item = message?.resource?.items?.lastOrNull()
             if ((id.isNotEmpty() && id != window.key.session) || message?.canvasEligible != true ||
                 item?.version != window.key.version || item.canvas == null) canvasWindow = null
@@ -892,7 +892,11 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }
     }
-    internal var taskDetail by mutableStateOf<Task?>(null)
+    private var taskTarget by mutableStateOf<Pair<Task, String?>?>(null)
+    internal var taskDetail: Task?
+        get() = taskTarget?.first
+        set(value) { taskTarget = value?.let { it to null } }
+    internal val detailActivityId get() = taskTarget?.second
     private var activePage by mutableStateOf(Page.Bots)
     var page: Page
         get() = activePage
@@ -1665,7 +1669,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         pendingIdentity = pendingIdentity || refreshIdentity
         pendingSessionIds = pendingSessionIds + sessionIds
         if (recoverStreams) pendingSessionIds = pendingSessionIds + outbox.rows.map { it.id } +
-            book.sessions.filter { session -> session.messages.any { it.resource != null } }.map { it.id } +
+            book.sessions.filter { session -> session.messages.any { it.resource != null || it.resourceLinks.isNotEmpty() } }.map { it.id } +
             listOfNotNull(viewedConversation.takeIf(String::isNotBlank))
         invalidations.request()
     }
@@ -1877,7 +1881,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         topics.reconcile(removedBots)
         titleEditor?.let { if (it.current() == null) closeTitleEditor() }
         prepareCanvas()
-        for (session in projectedSessions) canvases[session.id]?.reconcile(session.messages)
+        for (session in projectedSessions) canvases[session.id]?.reconcile(session)
         updateSessionShelf(sessionShelf.reconcile(book.sessions))
         newSessionDrafts = newSessionDrafts.retain(draftAccountScope, next.bots.map { it.id }.toSet())
         projectedSessions.filter { it.deletingAt.isNotEmpty() }.forEach { forgetSends(it.id) }
@@ -1938,7 +1942,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         catch (e: SessionExpired) { if (repository === repo) resetWorkspace() }
         catch (e: Exception) {
             if (repository === repo && historyRequests[id] === request && viewedConversation == id) {
-                if (target != null && searchMessageTarget?.messageId == target) searchMessageTarget = null
+                if (target != null && searchMessageTarget?.messageId == target) {
+                    searchMessageTarget = null
+                    if (e is ApiFailure && (e.status == 403 || e.status == 404)) {
+                        showOperationToast("找不到这条消息", "Message unavailable", error = true)
+                        return
+                    }
+                }
                 error = e
             }
         } finally {
@@ -2044,13 +2054,17 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (repository === repo) locate()
         }
     }
-    internal fun openSourceConversation(botId: String, sessionId: String) {
-        if (book.sessions.any { it.id == sessionId && it.botId == botId }) openChat(botId, sessionId)
+    internal fun openSourceConversation(botId: String, sessionId: String, messageId: String? = null) {
+        fun open() {
+            openChat(botId, sessionId)
+            messageId?.let(::locateMessage)
+        }
+        if (book.sessions.any { it.id == sessionId && it.botId == botId }) open()
         else launchAction {
             val repo = repository ?: return@launchAction
             syncWorkspace(repo, requestedSessions = setOf(sessionId))
             if (repository !== repo) return@launchAction
-            if (book.sessions.any { it.id == sessionId && it.botId == botId }) openChat(botId, sessionId)
+            if (book.sessions.any { it.id == sessionId && it.botId == botId }) open()
             else throw ApiFailure(404)
         }
     }
@@ -2333,11 +2347,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         resourceJobs.clear()
     }
 
-    internal fun resourceRequest(session: String, card: MessageResource, block: suspend (ResourceClient) -> Unit) {
+    internal fun resourceRequest(session: String, card: MessageResource, reply: String? = null, block: suspend (ResourceClient) -> Unit) {
         val repo = repository ?: return
         val client = repo.resources ?: return
         val key = session to card.id
-        if (key in resourceJobs || book.sessions.find { it.id == session }?.message(card.id)?.resource != card) return
+        val message = book.sessions.find { it.id == session }?.message(reply ?: card.id) ?: return
+        if (key in resourceJobs || (if (reply == null) message.resource != card else message.results.values.none { it.card == card })) return
         val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 block(client)
@@ -2498,16 +2513,16 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
     fun cancelCollaboration(id: String) = mutate { cancelCollaboration(id) }
-    fun cancelWorker(workerId: String) {
+    fun cancelWorkers(sessionId: String, activities: List<String>) {
         val repo = repository ?: return
-        if (workerId.isBlank() || workerId in cancelingWorkers) return
+        if (activities.isEmpty() || activities.any { it in cancelingWorkers }) return
         val startedInScene = sceneGeneration
         // Cancel independently of other requests, including a live chat turn.
-        cancelingWorkers = cancelingWorkers + workerId
+        cancelingWorkers = cancelingWorkers + activities
         error = null
         viewModelScope.launch {
             try {
-                repo.cancelWorker(workerId)
+                repo.cancelWorkers(sessionId, activities)
                 syncWorkspace(repo)
             } catch (e: CancellationException) {
                 throw e
@@ -2523,7 +2538,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     if (!suppressMobileError(e, foreground && sceneGeneration == startedInScene)) error = e
                 }
             } finally {
-                if (repository === repo) cancelingWorkers = cancelingWorkers - workerId
+                if (repository === repo) cancelingWorkers = cancelingWorkers - activities.toSet()
             }
         }
     }
@@ -2739,10 +2754,14 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         return page
     }
 
-    internal suspend fun loadTasks(status: String): List<Task> {
+    internal fun openChatActivity(task: Task, id: String) {
+        if (task.handoffActivity(id) != null) taskTarget = task to id
+    }
+
+    internal suspend fun loadTasks(status: String, id: String? = null): List<Task> {
         val repo = repository ?: throw ApiFailure(401)
         try {
-            val tasks = repo.tasks(status = status).tasks
+            val tasks = repo.tasks(status = status, taskId = id).tasks
             if (repository !== repo) throw CancellationException("Workspace changed")
             return tasks
         } catch (e: SessionExpired) {

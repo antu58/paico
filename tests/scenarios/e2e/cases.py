@@ -759,9 +759,9 @@ def drafts(f, bot, sid, prompts, *, managed=False):
         if mid:
             text += '。直接在刚才那张卡上改，保留已有改动和全部交互，不要另建卡片。'
         if 'source' in card:
-            text = ('请实际调用 resources.artifact 发布一份名为 card.html 的作品，标题云朵借阅卡，'
-                    '类型 text/html，不传 canvas 字段。使用下面初稿的完整内容，保留原样式、脚本和所有标记。'
-                    '不能用 Markdown、文字或文件替代工具。')
+            text = ('请实际调用 resources.artifact 保存一份名为 card.html 的作品，'
+                    '使用下面初稿的完整内容，保留原样式、脚本和所有标记。'
+                    '在正文里引用返回的 Markdown 链接。')
             if mid:
                 text += f' 只改{"、".join(card["edits"][:n-1])}。更新传 message_id={mid}，expected_version={n-1}。'
             text += '\n' + card['source']
@@ -770,22 +770,23 @@ def drafts(f, bot, sid, prompts, *, managed=False):
         require(not ack['queued'], '样板投递意外排队')
         f.until(lambda: not f.state(sid)['active_turn_id'], '作品轮未结束', 180)
         messages = f.messages(sid)
-        rows = [m for m in messages if m.get('resource_card')]
+        rows = [(m, c) for m in messages if m.get('reply_to_message_id') == ack['message_id']
+                for c in m.get('resource_links') or [] if c['kind'] == 'artifact']
         f.record(f'v{n} 本轮出错消息数', sum(m['status'] == 'failed' for m in messages
                  if m.get('reply_to_message_id') == ack['message_id'] or m['id'] == ack['message_id']))
-        f.record(f'v{n} 作品卡数', len(rows))
+        f.record(f'v{n} 正文作品数', len(rows))
         f.record(f'v{n} 本轮有正文', int(any(m['role'] == 'assistant' and m.get('content')
                  and m.get('reply_to_message_id') == ack['message_id'] for m in messages)))
         f.check(not f.tasks(sid) and not f.workers(sid) and not any(
             r['from_bot_id'] == bot for r in f.api.get('/collaborations')['items']), f'v{n} 定稿前零任务、派工与交接')
-        require(len(rows) == 1 and rows[0]['session_id'] == sid and rows[0]['role'] == 'assistant',
-                '需要唯一作品，不能是纯文字或另起卡片')
+        require(len(rows) == 1 and rows[0][0]['session_id'] == sid and rows[0][0]['role'] == 'assistant',
+                '本轮需要唯一正文作品链接')
         f.record(f'v{n} 投递到结束且作品可回读毫秒', round((time.monotonic() - began) * 1000))
-        item = rows[0]['resource_card']
-        mid = mid or rows[0]['id']
-        f.record(f'v{n} 当前作品版本数', len(item.get('versions', [])))
-        require(item['kind'] == 'artifact' and mid == rows[0]['id'] == item['id']
-                and [v['version'] for v in item['versions']] == list(range(1, n+1)), '作品位置或连续版本不符')
+        message, item = rows[0]
+        mid = mid or item['id']
+        f.record(f'v{n} 当前作品版本', item['rev'])
+        require(mid == item['id'] and [v['version'] for v in item['versions']] == [n]
+                and f'](/api/v1/message-resources/{mid}/versions/{n})' in message['content'], '作品位置或版本链接不符')
         latest = item['versions'][-1]
         f.check(item['rev'] == n and latest['mime_type'] == 'text/html', f'v{n} 作品是 HTML 并原位更新')
         path = f'/message-resources/{mid}/versions/'
@@ -795,7 +796,7 @@ def drafts(f, bot, sid, prompts, *, managed=False):
             denied.append(n)
             f.record(f'v{n} 带预览声明', 0)
             continue
-        resource = f.api.get(path + str(n) + '/canvas')
+        resource = f.api.get(path + str(n) + '/canvas?reply_id=' + message['id'])
         body = f.artifact(mid, n)
         digest = hashlib.sha256(body).hexdigest()
         f.check(resource['owner'] == f.owner and resource['session_id'] == sid and resource['version'] == n

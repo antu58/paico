@@ -3,6 +3,8 @@ package com.paico.mobile
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.gson.JsonElement
@@ -35,7 +37,7 @@ class WorkerCancellationUiTest {
                     historyStarted.complete(Unit)
                     releaseHistory.await()
                 }
-                if (path == "/api/v1/workers/w-queued/cancel" && method == "POST") cancelReceived.complete(Unit)
+                if (path == "/api/v1/sessions/s-3/workers/cancel" && method == "POST") cancelReceived.complete(Unit)
                 return result
             }
         }
@@ -44,11 +46,15 @@ class WorkerCancellationUiTest {
         compose.waitUntil(10_000) { model.preview && !model.busy }
         try {
             compose.runOnIdle { model.openChat("bot-1", "s-3") }
-            compose.waitUntil(10_000) { model.busy && historyStarted.isCompleted }
+            compose.waitUntil(10_000) { model.viewedConversation == "s-3" && !model.busy }
+            val history = compose.runOnIdle { model.viewModelScope.launch { model.loadHistory("s-3") } }
+            compose.waitUntil(10_000) { historyStarted.isCompleted }
             compose.onNodeWithTag("runtime-device").performClick()
-            compose.onNodeWithTag("stop-w-queued").assertIsDisplayed().assertIsEnabled().performClick()
+            compose.onNodeWithTag("stop-device-demo-linux").assertIsDisplayed().assertIsEnabled().performClick()
             compose.waitUntil(10_000) { cancelReceived.isCompleted }
-            assertTrue(model.busy)
+            assertTrue(history.isActive)
+            releaseHistory.complete(Unit)
+            compose.waitUntil(10_000) { history.isCompleted }
         } finally {
             releaseHistory.complete(Unit)
         }
@@ -56,8 +62,8 @@ class WorkerCancellationUiTest {
             !model.busy && model.workspace.workers
                 .single { it.id == "w-queued" }.status == "canceled"
         }
-        compose.onNodeWithTag("stop-w-queued").assertDoesNotExist()
-        compose.onNodeWithTag("stop-w-running").assertIsEnabled()
+        compose.onNodeWithTag("stop-device-demo-linux").assertDoesNotExist()
+        compose.onNodeWithTag("stop-device-demo-mac").assertIsEnabled()
     }
 
     private fun verify(language: Language, appearance: Appearance) {
@@ -79,10 +85,11 @@ class WorkerCancellationUiTest {
 
         val memberName = model.memberName(model.workspace.bots.single { it.id == "bot-1" })
         compose.onNodeWithTag("message-m-3-worker").assertIsDisplayed()
-        compose.onAllNodes(hasText(memberName) and hasAnyAncestor(hasTestTag("message-m-3-worker")), useUnmergedTree = true).assertCountEquals(1)
+        compose.onAllNodes(hasText(memberName) and hasAnyAncestor(hasTestTag("message-m-3-worker")), useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithTag("activity-toggle-w-running").assertTextContains(if (english) "To Mac Studio" else "发给 Mac Studio", substring = true)
         compose.onNodeWithText(if (english) "I'll follow up on the document review." else "我会跟进资料检查的进展。").assertIsDisplayed()
-        val queued = compose.onNodeWithTag("stop-w-queued")
-        val running = compose.onNodeWithTag("stop-w-running")
+        val queued = compose.onNodeWithTag("stop-device-demo-linux")
+        val running = compose.onNodeWithTag("stop-device-demo-mac")
         var axis: Float? = null
         for (id in listOf("request", "reply", "next", "worker", "worker-reply")) {
             val user = id == "request" || id == "next"
@@ -90,6 +97,10 @@ class WorkerCancellationUiTest {
             if (id == "worker") copy.assertDoesNotExist() else {
                 copy.assertContentDescriptionEquals(if (english) "Copy" else "复制")
                     .assertTouchTarget()
+            }
+            if (id == "worker") {
+                compose.onNodeWithTag("message-time-m-3-$id", useUnmergedTree = true).assertDoesNotExist()
+                continue
             }
             val tag = if (user) "message-m-3-$id" else "message-body-m-3-$id"
             val body = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
@@ -113,15 +124,18 @@ class WorkerCancellationUiTest {
         compose.onNodeWithTag("runtime-device").performClick()
         queued.assertIsDisplayed().assertIsEnabled().assert(hasContentDescription(label, substring = true))
         running.assertIsDisplayed().assertIsEnabled().assert(hasContentDescription(label, substring = true))
+        shot("devices")
         queued.performClick()
         compose.waitUntil(10_000) { model.workspace.workers.single { it.id == "w-queued" }.status == "canceled" }
         queued.assertDoesNotExist()
         running.assertIsDisplayed().assertIsEnabled()
         assertEquals("running", session().status)
+        compose.onNodeWithTag("runtime-device").assertTextContains(if (english) "1 device at work" else "1 台设备在工作")
+        shot("remaining")
         running.performClick()
         compose.waitUntil(10_000) { session().status == "idle" && model.workspace.workers.filter { it.session_id == "s-3" }.all { it.status == "canceled" } }
         running.assertDoesNotExist()
-        compose.onNodeWithTag("running-close").assertDoesNotExist()
+        compose.onNodeWithTag("device-sheet").assertDoesNotExist()
         assertEquals(2, session().messages.count { it.task_card?.status == "canceled" })
         shot("settled")
 
@@ -129,6 +143,7 @@ class WorkerCancellationUiTest {
         compose.waitUntil(10_000) { model.viewedConversation == "s-audit-worker" && !model.busy }
         compose.onAllNodesWithContentDescription(label).assertCountEquals(0)
         compose.onNodeWithTag("runtime-device").assertDoesNotExist()
+        compose.onNodeWithText(if (english) "Shared documents reviewed." else "已检查全部共享资料。", substring = true).assertDoesNotExist()
         compose.onNodeWithTag("activity-toggle-w-preview").performClick()
         compose.onNodeWithText(if (english) "Shared documents reviewed." else "已检查全部共享资料。").assertIsDisplayed()
         shot("legacy")

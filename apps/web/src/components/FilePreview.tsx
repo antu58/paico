@@ -10,24 +10,24 @@ import {ResourceVideo} from "./ResourceVideo";
 
 type Props = {
   id:string; file:ResourceFile; title:string; client:ResourceClient; local:boolean; zh:boolean;
-  reason:(code:string)=>string; close:()=>void;
+  actions?:React.ReactNode; reason:(code:string)=>string; close:()=>void;
 };
 
-const FileMarkdown=memo(function FileMarkdown({text}:{text:string}) {
+export const FileMarkdown=memo(function FileMarkdown({text}:{text:string}) {
   return <div className="markdown">
     <Markdown skipHtml disallowedElements={["a","img"]} unwrapDisallowed>{text}</Markdown>
   </div>;
 });
 
 // The surrounding card is keyed by account, conversation, revision and device access.
-export function FilePreview({id,file,title,client,local,zh,reason,close}: Props) {
+export function FilePreview({id,file,title,client,local,zh,reason,close,actions}: Props) {
   const [data,setData]=useState<{text?:string;image?:string;truncated:boolean}>();
   const [failure,fail]=useState("");
   const kind=previewKind(file);
   const t=(cn:string,en:string)=>zh ? cn : en;
   const read=(start:number,end:number,signal:AbortSignal)=>client.range(id,file,start,end,signal);
   useLayoutEffect(()=>{
-    if (kind==="pdf" || kind==="video" || failure) return;
+    if (!kind || kind==="pdf" || kind==="video" || failure) return;
     const controller=new AbortController();
     let image:string|undefined;
     const valid=()=>!controller.signal.aborted && client.current();
@@ -41,10 +41,11 @@ export function FilePreview({id,file,title,client,local,zh,reason,close}: Props)
       if(image) URL.revokeObjectURL(image);
     };
   },[failure]);
-  const surface={title,zh,close,filename:true};
+  const surface={title,zh,close,filename:true,actions};
   const loading=<span role="status">{t("读取中…","Loading…")}</span>;
   return <div className="resource-preview file-preview">
-    {failure ? <PreviewSurface {...surface}><span role="alert">{reason(failure)}</span></PreviewSurface>
+    {!kind ? <PreviewSurface {...surface}><span>{t("下载后查看此文件","Download to view this file")}</span></PreviewSurface>
+      : failure ? <PreviewSurface {...surface}><span role="alert">{reason(failure)}</span></PreviewSurface>
       : kind==="pdf" ? <PdfPreview {...surface} size={file.size_bytes} read={read} fail={fail}/>
       : kind==="image" ? <ImagePreview {...surface} src={data?.image} onError={()=>fail("UNSUPPORTED")}/>
       : data?.text && !data.truncated && /\.html?$/i.test(title) ? <TextPreview {...surface} text={data.text}/>

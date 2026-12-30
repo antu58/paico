@@ -203,7 +203,10 @@ func TestToolIntentReclaimAndIndependentCalls(t *testing.T) {
 	}
 	d.releaseOutputs(f.ctx, time.Now().Add(time.Second))
 	f.fact("SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content<>'')=1 AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant' AND content='')=2", f.origin)
-	f.fact("SELECT 1 WHERE (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='user')=0 AND (SELECT count(*) FROM session_messages WHERE session_id=$1 AND role='assistant')=1", target)
+	f.fact(`SELECT FROM session_messages m LEFT JOIN task_cards c ON c.id=m.id
+ WHERE m.session_id=$1 HAVING count(*)=2 AND bool_and(m.role='assistant' AND m.content='' AND m.turn_id IS NULL)
+ AND count(*) FILTER (WHERE c.id=$2 AND c.kind='request')=1
+ AND count(*) FILTER (WHERE c.reply_to_card_id=$2 AND c.kind='receipt')=1`, target, first)
 	exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1", f.origin, turn)
 	if send(digest("new rpc id")) == first {
 		t.Fatal("independent collaboration lost")

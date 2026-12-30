@@ -5,7 +5,7 @@ description: >-
   Use to design, build or review minimal cool-gray AI collaboration interfaces on Web, Electron, iOS, iPadOS and Android, including streaming chat, async decisions, device and account settings.
 license: MIT
 metadata:
-  version: "2.2.0"
+  version: "2.3.0"
   display_name: "PaiCo设计风格"
   publisher: antu58
 ---
@@ -16,7 +16,7 @@ metadata:
 
 ## 方案与定稿
 
-视觉派派在主对话用 `resources.canvas` 展示界面、对比方案或动效。每次交付一份自包含 HTML，可用内联 CSS、SVG 和本地 JavaScript。修改同一方案时沿用消息和版本。主人明确定稿前，只在对话中打磨，不启动设备任务或改业务代码。定稿后再派工逐端实现和验证。
+交付用 Markdown 正文。`resources.files` 引用现有文件，`resources.artifact` 保存或修改小作品。文件和网页用返回的链接，图片直接嵌入，图注写清差别。授权的自包含 HTML 可在全屏预览中使用本地脚本。修改同一方案时沿用消息和版本。主人明确定稿前，只在对话中打磨，不启动设备任务或改业务代码。定稿后再派工逐端实现和验证。
 
 ## 先定层级
 

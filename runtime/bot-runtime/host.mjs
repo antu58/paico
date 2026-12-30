@@ -612,10 +612,6 @@ async function run({executable,script,turn,memory,codex}){
   if(pi){
     for(const name of ['web_search','fetch_content','memory','memory.remember','memory.forget','skills.read','pais.create','pais.delete','suggest_topic_split'])
       if(contracts[name])core[name]=contracts[name];
-    if(contracts['resources.canvas']){
-      const {description,required}=contracts['resources.canvas'];
-      core['resources.canvas']={description,required};
-    }
     if(contracts['tasks.list'])core['tasks.list']=contracts['tasks.list'].description;
     if(routes.length){
       const {required,properties,description}=contracts['cards.send'];

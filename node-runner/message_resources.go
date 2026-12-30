@@ -21,12 +21,21 @@ func (d *deviceOperations) handleResource(m protocol.Message) {
 			defer func() { <-d.probeReaders }()
 			reply := protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID}
 			switch m.Resource.Op {
+			case "put_artifact", "read_artifact":
+				reply.Error = d.config.sessionStore().Artifact(m, &reply, nil)
 			case "session_cache_size", "clear_session_cache":
 				size, err := d.config.sessionStore().Cache(m)
 				if err != nil {
 					reply.Error = "INTERRUPTED"
 				} else {
 					reply.Resource = &protocol.ResourceRPC{Op: m.Resource.Op, Identity: m.Resource.Identity, SizeBytes: size}
+				}
+			case "read_upload":
+				data, err := d.config.sessionStore().ReadUploadChunk(m)
+				if err != nil {
+					reply.Error = "ACCESS_REVOKED"
+				} else {
+					reply.Data = data
 				}
 			case "delete_upload":
 				if err := d.deleteUpload(m); err != nil {

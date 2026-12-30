@@ -57,7 +57,14 @@ func TestWorkerControl(t *testing.T) {
 	exec(f.ctx, f.a.db, "INSERT INTO bots(host_node_id,user_id,id,name,avatar_file_id,avatar_filename) VALUES('fixture-host',$1,$2,'Foreign','seed','seed.webp')", foreign.UserID, otherBot)
 	foreignSession := f.a.createChatSession(f.ctx, f.a.db, foreign, otherBot, "Foreign")
 	outsider := collaborationFixture{ctx: f.ctx, a: f.a, p: foreign}
-	for _, w := range []string{outsider.worker(foreignSession, otherBot, "fixture-host", "running"), f.worker(other, f.bots[1], "desk", "running"), f.worker(f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "Elsewhere"), f.bots[0], "desk", "queued")} {
+	denied := []string{outsider.worker(foreignSession, otherBot, "fixture-host", "running"), f.worker(other, f.bots[1], "desk", "running"), f.worker(f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "Elsewhere"), f.bots[0], "desk", "queued")}
+	stop := func(ids ...string) float64 {
+		return f.action(f.sender, "executions.cancel", map[string]any{"activities": ids}, 200)["canceled_workers"].(float64)
+	}
+	if stop(denied...) != 0 {
+		t.Fatal("batch escaped current conversation")
+	}
+	for _, w := range denied {
 		use("steer", w, "stop", 403)
 		use("cancel", w, "", 403)
 		use("inspect", w, "", 403)
@@ -99,8 +106,11 @@ func TestWorkerControl(t *testing.T) {
 		f.fact("SELECT FROM workers WHERE id=$1 AND status=$2 AND failure IS NULL AND log_summary NOT LIKE '%stale%'", w, status)
 		f.fact("SELECT 1 FROM worker_commands WHERE worker_id=$1 HAVING count(*)=1", w)
 		f.fact("SELECT 1 FROM ("+chatCardProjection+") p WHERE p.id=$1 AND p.progress_note<>''", w)
-		if r := use("cancel", w, "", 200); r["status"] != "canceled" {
-			t.Fatal(r)
+		if stop(old, w) != 0 {
+			t.Fatal("stale stop reached resumed worker")
+		}
+		if stop(cmd.DecisionID, cmd.DecisionID) != 1 {
+			t.Fatal("current stop did not cancel exactly once")
 		}
 		must(ws.ReadJSON(&cmd))
 		if cmd.Type != protocol.WorkerCancel || cmd.WorkerID != w {
@@ -118,7 +128,10 @@ func TestWorkerControl(t *testing.T) {
 		t.Fatal(r)
 	}
 	f.fact("SELECT 1 FROM workers WHERE id=$1 AND pending_question_id IS NOT NULL AND resume_history='[]'", w)
-	use("cancel", w, "", 200)
+	if stop(w) != 0 || use("cancel", w, "", 200)["accepted"] != false {
+		t.Fatal("device stop consumed an owner decision")
+	}
+	f.fact("SELECT FROM workers WHERE id=$1 AND status='waiting_user'", w)
 	connectProgressFixture(t, f, "legacy", false)
 	legacy := f.worker(f.origin, f.bots[0], "legacy", "running")
 	if r := use("steer", legacy, "only inspect", 200); r["reason"] != "device_unavailable_or_update_required" || r["accepted"] != false {

@@ -191,15 +191,20 @@ data class TaskActivity(val id: String, val activity_type: String, val status: S
                            val approval_id: String? = null, val expires_at: String? = null,
                            val revision: Long? = null, val decision_id: String? = null,
                            val task_epoch: Long? = null, val reply_to_card_id: String? = null,
-                           val source_bot_id: String? = null, val source_bot_name: String? = null) {
+                           val source_bot_id: String? = null, val source_bot_name: String? = null,
+                           val receipt_source: String? = null, val channel_status: String? = null,
+                           val created_at: String = "", val created_seq: Long = 0) {
     fun current(task: Task) = task_epoch == null || task_epoch == task.epoch
-    fun reviewable(task: Task) = current(task) && activity_type == "needs_you" && status == "needs-you" &&
+    fun reviewable(task: Task) = task.active && current(task) && activity_type == "needs_you" && status == "needs-you" &&
+        (expires_at == null || runCatching { Instant.parse(expires_at).isAfter(Instant.now()) }.getOrDefault(false)) &&
         !bot_id.isNullOrBlank() && !session_id.isNullOrBlank() && id != task.id
     companion object {
         fun from(row: JsonObject) = TaskActivity(
             id = row.str("id"), activity_type = row.str("activity_type"), status = row.str("status"),
             task_epoch = row.str("task_epoch").toLongOrNull(), reply_to_card_id = row.str("reply_to_card_id").ifBlank { null },
             source_bot_id = row.str("source_bot_id").ifBlank { null }, source_bot_name = row.str("source_bot_name").ifBlank { null },
+            receipt_source = row.str("receipt_source").ifBlank { null }, channel_status = row.str("channel_status").ifBlank { null },
+            created_at = row.str("created_at"), created_seq = row.str("created_seq").toLongOrNull() ?: 0,
             summary = row.str("summary"),
             task_id = row.str("task_id").ifBlank { null }, bot_id = row.str("bot_id").ifBlank { null },
             session_id = row.str("session_id").ifBlank { null }, node_id = row.str("node_id").ifBlank { null },
@@ -226,8 +231,16 @@ data class Task(val id: String,
         "canceled" -> cancel_reason
         else -> ""
     }.trim().takeIf { it.isNotEmpty() && it != summary.trim() }
+    fun handoffActivity(cardId: String): TaskActivity? = activities.singleOrNull { it.id == cardId }?.takeIf {
+        cardId.isNotBlank() && (it.activity_id ?: it.id) == cardId && (it.task_id ?: id) == id &&
+            it.activity_type in listOf("device_run", "collaboration", "receipt")
+    }
     val reviews get() = activities.filter { it.reviewable(this) }
-    val group get() = if (status == "blocked" || active && activities.any { it.reviewable(this) }) "needs-you" else status
+    val group get() = when {
+        activities.any { it.reviewable(this) } -> "needs-you"
+        status == "blocked" || status == "needs-you" -> "doing"
+        else -> status
+    }
     val planned get() = status == "planned"
     val inProgress get() = status in setOf("doing", "needs-you", "blocked")
     fun matches(query: String) = code.contains(query.trim(), ignoreCase = true) ||
@@ -309,7 +322,8 @@ data class Skill(val id: String, val name: String, val description: String = "",
 }
 data class Worker(val id: String, val bot_id: String, val task: String, val status: String, val node_id: String,
                   val engine: String, val log_summary: String = "", val model: String? = null, val thinking: String? = null,
-                  val session_id: String? = null, val task_id: String? = null, val updated_at: String? = null, val user_id: String? = null) {
+                  val session_id: String? = null, val task_id: String? = null, val updated_at: String? = null, val user_id: String? = null,
+                  val stop_id: String? = null, val started_at: String? = null) {
     val active get() = status == "queued" || status == "running" || status == "waiting_user"
 }
 data class Connector(val id: String, val name: String, val kind: String, val enabled: Boolean,
@@ -390,13 +404,15 @@ data class WorkerDecision(val worker_id: String, val question_id: String, val ki
 data class BotCollaboration(val id: String, val title: String, val status: String, val to_bot_id: String,
                             val origin_session_id: String, val target_session_id: String,
                             val progress_note: String = "", val result_summary: String = "", val error_message: String = "",
-                            val expect_reply: Boolean = true, val task_id: String? = null, val from_bot_id: String = "") {
+                            val expect_reply: Boolean = true, val task_id: String? = null, val from_bot_id: String = "",
+                            val activity_id: String? = null) {
     val active get() = status in setOf("queued", "running", "waiting_user")
     fun affectsSession(id: String) = target_session_id == id || (origin_session_id == id && expect_reply)
     companion object {
         fun from(row: JsonObject) = BotCollaboration(row.str("id"), row.str("title"), row.str("status"), row.str("to_bot_id"),
             row.str("origin_session_id"), row.str("target_session_id"), row.str("progress_note"), row.str("result_summary"), row.str("error_message"),
-            row.get("expect_reply")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true, row.str("task_id").ifBlank { null }, row.str("from_bot_id"))
+            row.get("expect_reply")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean ?: true, row.str("task_id").ifBlank { null }, row.str("from_bot_id"),
+            row.str("activity_id").ifBlank { null })
     }
 }
 private fun JsonObject.plain(key: String) = get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString.orEmpty()
@@ -473,7 +489,8 @@ data class Attachment(val id: String, val filename: String, val mime_type: Strin
                       val size_bytes: Long, val kind: String, val content_url: String?, val deleting: Boolean = false,
                       val cleared: Boolean = false)
 data class SessionWorker(val id: String, val status: String, val summary: String = "",
-                         val error: String = "", val updated_at: String = "", val task_id: String? = null) {
+                         val error: String = "", val updated_at: String = "", val task_id: String? = null,
+                         val node_id: String? = null, val stop_id: String? = null, val started_at: String? = null) {
     val canCancel get() = status == "queued" || status == "running"
     val active get() = canCancel || status == "waiting_user"
 }
@@ -507,8 +524,27 @@ data class MessageSource(val kind: String, val channel: String = "", val bot_nam
 data class EngineSwitch(val from_engine: String, val to_engine: String, val to_model: String = "")
 enum class ApprovalState { Pending, Offline, Submitting, Invalid, Expired, Allowed, Denied }
 
-data class HandoffFile(val kind: String, val ref: String, val display_name: String, val size: Long, val task_id: String?)
+data class HandoffFile(val kind: String, val ref: String, val display_name: String, val size: Long, val task_id: String?, val managed_copy: Boolean = false)
 data class ReportPage(val text: String, val next_offset: Long, val report_chars: Long)
+data class HandoffPeer(val session_id: String, val message_id: String)
+
+class HandoffLine(source: String?, peer: String, title: String?, english: Boolean) {
+    val incoming = source != "out"
+    val system = source == "dispatch" || source == null || source == "unknown"
+    val verb = when {
+        system && source != "dispatch" -> if (english) "Received" else "收到"
+        incoming -> if (english) "From" else "来自"
+        else -> if (english) "To" else "发给"
+    }
+    val name = when {
+        source == "dispatch" -> if (english) "Dispatch" else "调度系统"
+        system -> if (english) "Feedback" else "反馈"
+        else -> peer
+    }
+    val subject = listOfNotNull(peer.takeIf { system }, markdownSummary(title.orEmpty()).takeIf { it.isNotEmpty() }).joinToString(" · ")
+    val label get() = "$verb $name" + if (subject.isEmpty()) "" else " · $subject"
+}
+
 data class HandoffCard(
     val id: String, val kind: String, val task_code: String?, val task_id: String?,
     val from_name: String?, val to_name: String?, val from_kind: String, val to_kind: String,
@@ -517,13 +553,16 @@ data class HandoffCard(
     val progress_note: String?, val attachments: List<HandoffFile>?, val need_callback: Boolean,
     val reason: String? = null, val output_report_id: String? = null,
     val title: String? = null, val from_bot_id: String? = null, val to_bot_id: String? = null,
-    val model: String? = null, val thinking: String? = null, val reply_preview: String? = null, val request_preview: String? = null
+    val model: String? = null, val thinking: String? = null, val receipt_source: String? = null,
+    val peer: HandoffPeer? = null, val elapsed_ms: Long? = null, val activity_id: String? = null
 ) {
-    val foldedSummary: String get() {
-        val line = listOfNotNull(reply_preview, reason, if (active) progress_note else null, request_preview)
-            .firstOrNull { it.isNotBlank() }.orEmpty().trim().lineSequence().first()
-        return markdownSummary(line.take(120)) + if (line.length > 120) "…" else ""
-    }
+    fun incoming(current: String?, name: String? = null) =
+        if (receipt) from_kind == "device" || current == null || from_bot_id != current
+        else to_kind == "pai" && (to_bot_id?.let { it == current } ?: (name != null && name == to_name))
+
+    fun line(name: String, english: Boolean, incoming: Boolean = receipt) =
+        HandoffLine(if (!incoming) "out" else if (receipt) receipt_source else "in", name, title, english)
+
     fun executionLabel(english: Boolean): String? {
         val name = model?.takeIf { it.isNotBlank() } ?: return null
         val level = thinking?.takeIf { it.isNotBlank() }?.let { thinkingLabel(it, english) }
@@ -535,26 +574,19 @@ data class HandoffCard(
             (status == "canceled" || (!need_callback && status in listOf("done", "failed")))
     val referenceBody get() = if (receipt) description else result_summary.orEmpty()
 
-    val replyFailed get() = receipt && from_kind == "device" && status == "failed" && (phase == "succeeded" || outcome == "done")
-
-    fun referenceHint(english: Boolean): String {
-        if (replyFailed) return if (english) "Ask Pai to try again using the device results." else "请让派派根据设备结果重新整理回复。"
-        if (displayStatus !in listOf("failed", "canceled", "cancelled")) {
-            if (!receipt) return if (english) "Results available" else "结果已返回"
-            return if (english) "Results sent to Pai for review" else "资料已交给派派整理"
-        }
-        val line = (reason ?: referenceBody).lineSequence().first().trim()
-        if (line.lowercase() !in listOf("failed", "canceled", "cancelled") &&
-            line.matches(Regex("""[\p{L}\p{N}][\p{L}\p{N} ，。！？：、,.!?:;-]{0,71}"""))) return line
-        if (displayStatus == "failed") return if (english) "Work could not be completed" else "未能完成任务"
-        return if (english) "Work stopped" else "执行已停止"
-    }
     val active get() = !receipt && status in listOf("running", "pending")
-    val displayStatus get() = when (val value = if (receipt && status == "failed") status else outcome ?: phase ?: status) {
-        "done" -> "succeeded"
-        "pending" -> "queued"
-        else -> value
+}
+
+internal fun handoffText(source: String?, name: String, title: String?, english: Boolean): String {
+    val action = when (source) {
+        "out" -> if (english) "→ Request to $name" else "→ 向 $name 发起请求"
+        "in" -> if (english) "← Request from $name" else "← 收到 $name 的请求"
+        "reply" -> if (english) "← Reply from $name" else "← 收到 $name 的回执"
+        "dispatch" -> if (english) "← Dispatch feedback · $name" else "← 收到调度反馈 · $name"
+        else -> if (english) "← Feedback · $name" else "← 收到反馈 · $name"
     }
+    val subject = markdownSummary(title.orEmpty())
+    return if (subject.isBlank()) action else "$action · $subject"
 }
 
 data class MessageQuote(val message_id: String, val role: String? = null, val content: String? = null, val answered: Boolean = false)
@@ -570,7 +602,8 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val replyKind: String? = null, val quote: MessageQuote? = null, val awaitingClaim: Boolean? = null,
                    val canvasAck: JsonArray? = null, val canvasEligible: Boolean = false, val memoryUpdate: MemoryUpdate? = null,
                    val topicCard: TopicCard? = null, val summarizedMessages: Long? = null,
-                   val position: Long? = null, val thinkingMillis: Long? = null, val toolSteps: List<ToolStep>? = null) {
+                   val position: Long? = null, val thinkingMillis: Long? = null, val toolSteps: List<ToolStep>? = null,
+                   val resourceLinks: List<MessageResource> = emptyList()) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
         topicCard is TopicCard.Split && activityTurnId == turn ||
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" &&
@@ -636,6 +669,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
         "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "retryable" to retryable, "awaiting_claim" to awaitingClaim, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "memory_update" to memoryUpdate, "local_files" to localFiles).apply {
             summarizedMessages?.let { add("context_compaction", json("summarized_messages" to it)) }
             toolSteps?.let { add("tool_steps", gson.toJsonTree(it)) }
+            if (resourceLinks.isNotEmpty()) add("resource_links", gson.toJsonTree(resourceLinks.map { it.wire() }))
             when (val card = topicCard) {
                 is TopicCard.Context -> add("topic_context", json("source_session_id" to card.source, "proposal_id" to card.proposal, "context_summary" to card.summary))
                 is TopicCard.Split -> add("topic_split", json("proposal_id" to card.proposal, "status" to card.status, "title" to card.title,
@@ -658,9 +692,15 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                 MessageQuote(it.str("message_id"), it.str("role").ifBlank { null }, it.str("content").ifBlank { null }, it.str("answered") == "true")
             }, row.str("awaiting_claim").toBooleanStrictOrNull(),
             row.get("canvas_ack")?.takeIf { it.isJsonArray && it.asJsonArray.size() in 1..3 }?.asJsonArray,
-            row.obj("resource_card") != null && row.str("status") == "sent" && canvasRow(row), topicCard = TopicCard.from(row),
+            (row.obj("resource_card") != null || row.has("resource_links")) && canvasRow(row), topicCard = TopicCard.from(row),
             position = row.str("position").toLongOrNull()?.takeIf { it > 0 },
-            thinkingMillis = row.str("thinking_ms").toLongOrNull()?.takeIf { it >= 0 })
+            thinkingMillis = row.str("thinking_ms").toLongOrNull()?.takeIf { it >= 0 },
+            resourceLinks = if (row.str("role") == "assistant" && row.str("status") == "sent") row.get("resource_links")
+                ?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { value ->
+                    val link = value.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+                    MessageResource.parse(link, link.str("id"))?.takeIf { it.kind != "transfer" && it.status != "cleared" }
+                }.orEmpty()
+            else emptyList())
     }
 }
 
@@ -738,7 +778,8 @@ internal fun chatTimeline(messages: List<Message>, live: Message?): List<Message
 internal fun Conversation.workerRows(workspaceWorkers: Map<String, Worker>): Map<String, SessionWorker> {
     val linked = messages.mapNotNull { it.task_card?.id ?: it.question_card?.worker_decision?.worker_id }.toSet()
     return workspaceWorkers.filterValues { it.session_id == id || it.session_id == null && it.id in linked }
-        .mapValues { (_, w) -> SessionWorker(w.id, w.status, w.log_summary, task_id = w.task_id) }
+        .mapValues { (_, w) -> SessionWorker(w.id, w.status, w.log_summary, task_id = w.task_id,
+            node_id = w.node_id, stop_id = w.stop_id, started_at = w.started_at) }
 }
 
 private fun List<Message>.uniqueMessages(): List<Message> {
@@ -1094,9 +1135,8 @@ class Repository(
         return objectAt("/sessions/${enc(sessionId)}/workspace-action", "POST", fields)
     }
     suspend fun cancelCollaboration(id: String) { request("/collaborations/${enc(id)}/cancel", "POST", json()) }
-    suspend fun cancelWorker(workerId: String) {
-        request("/workers/${enc(workerId)}/cancel", "POST")
-    }
+    suspend fun cancelWorkers(sessionId: String, activities: List<String>) =
+        objectAt("/sessions/${enc(sessionId)}/workers/cancel", "POST", json("activities" to activities)).get("canceled_workers").asInt
     /** A conflict containing a new route is a new question, not a failed dispatch to retry automatically. */
     suspend fun confirmExecution(id: String, message: Message, confirmation: ExecutionConfirmation): ExecutionRoute? {
         try {

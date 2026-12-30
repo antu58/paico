@@ -95,6 +95,10 @@ const mapMessage = (m: Row): Message => ({awaiting_claim:m.awaiting_claim,client
   topic_split:m.topic_split,topic_context:m.topic_context,topic_message:m.topic_message,
   reply_kind:m.reply_kind,quote:m.quote,attachment_count:m.attachment_count,canvas_ack:m.role==="user"?m.canvas_ack:undefined,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
+  resource_links:m.role==="assistant"&&Array.isArray(m.resource_links)?m.resource_links.flatMap((raw:Row)=>{
+    const card=parseResourceCard(raw,raw?.id);
+    return card && card.kind!=="transfer" ? [card] : [];
+  }):undefined,
   task_card:m.task_card??undefined,secret_export_card:m.secret_export_card ? true : undefined,role:m.role,engine_switch:m.engine_switch??null,source:m.source??null,turn_id:m.turn_id,interrupted:m.interrupted,reply_to_message_id:m.reply_to_message_id,retryable:m.retryable,activity_turn_id:m.activity_turn_id,content:typeof m.content==="string"?m.content:"",attachments:m.attachments||undefined,local_files:m.local_files?.length?m.local_files:undefined,status:m.status,error:m.error,card_status:m.card_status,thinking:m.thinking,question_card:m.question_card||undefined,execution_route:m.execution_route||undefined,created_at:m.created_at});
 function publicSteps(rows: unknown): ToolStep[] | undefined {
   if (!Array.isArray(rows) || !rows.length || rows.length > 12) return;
@@ -216,8 +220,8 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     let client=canvases.get(id);
     if(!client?.state.active(owner,id)){
       client=coreCanvas(base,owner,id,current,work=>{
-        const m=cache.sessions.find(s=>s.session_id===id)?.messages.find(m=>m.message_id===work.message_id);
-        return !!m && canvasSpec(m)?.version===work.version;
+        return !!cache.sessions.find(s=>s.session_id===id)?.messages.some(m=>
+          canvasSpec(m,work.message_id)?.version===work.version);
       },canvasDigests);
       canvases.set(id,client);
     }
@@ -803,7 +807,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       schedule_limits: snapshot.schedule_limits ?? previous.schedule_limits,
       notifications: snapshot.notifications?.filter(n => n.status === "pending") ?? previous.notifications,
       workers: workers ? workers.filter(w => !w.user_id || w.user_id === userId).map((w) => ({
-        worker_id: w.id, updated_at:w.updated_at,
+        worker_id: w.id, updated_at:w.updated_at, started_at:w.started_at, stop_id:w.stop_id,
         session_id: w.session_id,
         task_id: w.task_id,
         node_id: w.node_id,
@@ -1336,8 +1340,9 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     async cancelCollaboration(id) {
       await write("/collaborations/" + encodeURIComponent(id) + "/cancel", "POST");
     },
-    async cancelWorker(workerId) {
-      await write("/workers/" + encodeURIComponent(workerId) + "/cancel", "POST");
+    async cancelWorkers(session,activities) {
+      const result=await write("/sessions/" + encodeURIComponent(session) + "/workers/cancel","POST",{activities});
+      return result.canceled_workers;
     },
     retryNotification: id => request(path("/notifications/" + encodeURIComponent(id) + "/retry"), "POST"),
     dismissNotification: id => request(path("/notifications/" + encodeURIComponent(id) + "/dismiss"), "POST"),

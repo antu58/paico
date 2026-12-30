@@ -2,6 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor @Observable final class MessageResourceControls {
+    var replyID: String?
+    var source = false
     var surface: CanvasSurface?
     var readCanvas: Task<Void, Never>?
     var conflict = false
@@ -10,7 +12,6 @@ import UniformTypeIdentifiers
     var fileTypes: [String: String]?
     var filePreview: FilePreview?
     var preview: ResourcePreview?
-    var downloads: [MessageResource.Item] = []
     var confirming: MessageResource?
     var work: Task<Void, Never>?
 
@@ -28,7 +29,6 @@ import UniformTypeIdentifiers
         work?.cancel()
         work = nil
         confirming = nil
-        downloads = []
         preview = nil
     }
 
@@ -87,7 +87,10 @@ import UniformTypeIdentifiers
 extension AppState {
     func isCurrent(_ card: MessageResource, _ sessionID: String, _ owner: UUID) -> Bool {
         guard !preview, session != nil, draftGeneration == owner,
-              let row = chatConversation(sessionID)?.messages.first(where: { $0.id == card.id })?.resource else { return false }
+              let chat = chatConversation(sessionID) else { return false }
+        guard let row = chat.message(card.id)?.resource else {
+            return chat.visibleHistory.messages.contains { $0.results.values.contains { $0.card == card } }
+        }
         // A refreshed canvas marker is metadata, not a different artifact revision.
         return card.kind == .artifact ? row.kind == .artifact && row.rev == card.rev && row.status != .cleared : row == card
     }
@@ -150,20 +153,19 @@ struct MessageResourceView: View {
 
     private var available: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Group {
-                switch card.kind {
-                case .files: files
-                case .transfer: transfer
-                case .artifact: artifact
-                }
-            }.disabled(working)
-            if working {
+            if card.kind == .transfer {
+                transfer.disabled(working)
+                if working { ProgressView().controlSize(.small) }
+            } else if let versions = card.versions, let item = versions.first(where: { $0.version == controls.version }) ?? versions.last {
                 HStack {
-                    ProgressView().controlSize(.small)
-                    if card.kind != .transfer {
-                        Button(p.text("取消", "Cancel")) { controls.stop() }.frame(minHeight: 44)
-                    }
+                    link(item)
+                    if versions.count > 1 { versionMenu(item, versions) }
                 }
+            } else {
+                ForEach(rows, id: \.key) { link($0) }
+                    .task(id: state.activeConversation == sessionID && state.networkAvailable != false ? card.rev : nil) {
+                        await controls.refreshFiles(card, state: state, sessionID: sessionID, owner: owner)
+                    }
             }
         }
         .font(.subheadline)
@@ -176,19 +178,6 @@ struct MessageResourceView: View {
             controls.fileTypes = nil
             controls.errors = [:]
             controls.version = nil
-        }
-        .fileImporter(isPresented: Binding(get: { !controls.downloads.isEmpty }, set: { _ in }),
-                      allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
-            let items = controls.downloads
-            controls.downloads = []
-            guard !items.isEmpty, state.isCurrent(card, sessionID, owner) else { return }
-            guard case .success(let folders) = result, let folder = folders.first else {
-                state.showLocalToast(zh: "无法访问所选目录", en: "Could not access this folder", resourceType: "message", resourceID: card.id, error: true)
-                return
-            }
-            controls.read(items, card: card, state: state, sessionID: sessionID, owner: owner, folder: folder)
-        } onCancellation: {
-            controls.downloads = []
         }
         .alert(p.text("确认移动？", "Move files?"), isPresented: Binding(
             get: { controls.confirming != nil }, set: { if !$0 { controls.confirming = nil } }
@@ -203,58 +192,13 @@ struct MessageResourceView: View {
         }
     }
 
-    private func open(_ item: MessageResource.Item) {
-        present(ResourceRoute(sessionID: sessionID, card: card, item: item, owner: owner, kind: controls.fileKind(item)))
-    }
-
-    private func offline(_ item: MessageResource.Item) -> Bool {
-        state.deviceWorkspace.nodes.first { $0.id == item.node_id }?.online == false
-    }
-
-    private var files: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(rows, id: \.key) { item in
-                let kind = controls.fileKind(item)
-                let unavailable = state.networkAvailable == false || offline(item)
-                HStack(spacing: 8) {
-                    Image(systemName: kind?.symbol ?? "doc").font(.title3)
-                        .foregroundStyle(LinearStyle.muted).accessibilityHidden(true)
-                    Button { open(item) } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(verbatim: item.name).underline(kind != nil).lineLimit(1).truncationMode(.middle)
-                            caption(size(item.size_bytes) + " · " + (item.device_name ?? ""))
-                        }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    }.buttonStyle(.plain).disabled(kind == nil || unavailable)
-                    icon(p.text("下载", "Download"), "arrow.down.to.line", item) { controls.downloads = [item] }
-                        .disabled(unavailable)
-                }
-                if unavailable { errorLabel("NODE_OFFLINE") }
-                else if let code = controls.errors[item.key] { errorLabel(code) }
-            }
-            if rows.count > 1 {
-                actionButton(p.text("全部下载", "Download all")) { controls.downloads = rows }
-                    .disabled(state.networkAvailable == false)
-            }
+    private func link(_ item: MessageResource.Item) -> some View {
+        Button {
+            present(ResourceRoute(sessionID: sessionID, card: card, item: item, owner: owner, kind: controls.fileKind(item)))
+        } label: {
+            Text(verbatim: item.name).underline().lineLimit(1).truncationMode(.middle).frame(minHeight: 44)
         }
-        .task(id: state.activeConversation == sessionID && state.networkAvailable != false ? card.rev : nil) {
-            await controls.refreshFiles(card, state: state, sessionID: sessionID, owner: owner)
-        }
-    }
-
-    @ViewBuilder private var artifact: some View {
-        let versions = card.versions ?? []
-        if let item = versions.first(where: { $0.version == controls.version }) ?? versions.last {
-            HStack(spacing: 8) {
-                Image(systemName: "doc.text").foregroundStyle(LinearStyle.muted)
-                Button { open(item) } label: {
-                    Text(verbatim: item.name).underline().lineLimit(1).truncationMode(.middle)
-                        .frame(minHeight: 44)
-                }.buttonStyle(.plain).accessibilityIdentifier("resource-open-" + card.id)
-                if versions.count > 1 { versionMenu(item, versions) }
-                icon(p.text("下载", "Download"), "arrow.down.to.line", item) { controls.downloads = [item] }
-            }
-            if let code = controls.errors[item.key] { errorLabel(code) }
-        }
+        .accessibilityIdentifier("resource-open-" + (card.kind == .files ? item.key : card.id))
     }
 
     private func versionMenu(_ item: MessageResource.Item, _ versions: [MessageResource.Item]) -> some View {
@@ -278,13 +222,6 @@ struct MessageResourceView: View {
 
     private func size(_ bytes: Int64) -> String {
         bytes.formatted(.byteCount(style: .file, spellsOutZero: false).locale(p.locale))
-    }
-
-    private func icon(_ label: String, _ name: String, _ item: MessageResource.Item, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: name).font(.system(size: 16, weight: .regular)).foregroundStyle(LinearStyle.muted)
-                .frame(width: 44, height: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(label + " " + item.name)
     }
 
     private func actionButton(_ title: String, primary: Bool = false, action: @escaping () -> Void) -> some View {
@@ -427,6 +364,9 @@ extension CanvasHost {
 
 struct CanvasMount: UIViewRepresentable {
     let surface: CanvasSurface
+    var minute: Int?
     func makeUIView(context: Context) -> UIView { surface.view }
-    func updateUIView(_ view: UIView, context: Context) {}
+    func updateUIView(_ view: UIView, context: Context) {
+        if let minute { (surface as? CanvasPanel)?.show(minute) }
+    }
 }

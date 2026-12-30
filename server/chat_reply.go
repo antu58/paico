@@ -21,10 +21,10 @@ type chatModelReply struct {
 	normalBudget    int
 	thinkingMS      *int64
 	streamed        bool
-	settleDevice    func() bool
 	historyAudience string
 	background      bool
 	reported        []string
+	resources       resultRefs
 	Text            string `json:"text"`
 	Thinking        string `json:"thinking"`
 }

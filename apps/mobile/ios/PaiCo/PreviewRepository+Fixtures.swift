@@ -3,7 +3,7 @@ import SwiftUI
 extension HandoffCard {
     static func previewDevice(_ id: String, task: String, status: String) -> Self {
         .init(id: id, kind: "request", created_at: Conversation.now(), created_seq: 1,
-              from_kind: "pai", to_kind: "device", status: status, description: task, need_callback: true)
+              from_kind: "pai", to_kind: "device", status: status, description: task, need_callback: true, title: task)
     }
 }
 
@@ -573,6 +573,7 @@ extension PreviewRepository {
             node_id: "preview-mac", node_name: macName, node_alias: macAlias, updated_at: at
         )
         runActivity.message_id = "workspace-stage2-request"
+        runActivity.action_title = runActivity.summary
         let collabActivity = TaskActivity(
             id: "activity-stage2-review", activity_type: "collaboration", status: "running",
             summary: t("正在复核交付范围", "Reviewing release scope"),
@@ -636,7 +637,8 @@ extension PreviewRepository {
         // Running worker linked to task-preview-release (and running on preview-codex -> triggers 409 ACTIVE_WORKERS_EXIST for disable_device_agent!)
         let stage2Worker = Worker(task_id: runActivity.task_id, id: runActivity.id, bot_id: botID, task: tasks[0].title,
                                   status: "running", node_id: "preview-mac", engine: "codex",
-                                  log_summary: runActivity.summary, session_id: sharedSessionID)
+                                  log_summary: runActivity.summary, session_id: sharedSessionID,
+                                  started_at: Date.now.addingTimeInterval(-83).ISO8601Format())
         state.workspace.workers.upsert(stage2Worker)
 
         let reviewCollab = BotCollaboration(
@@ -671,6 +673,7 @@ extension PreviewRepository {
         var reqMsg = ChatMessage(id: "workspace-stage2-request", user: true,
                                  content: t("更新会议纪要技能并推进发布验收。", "Update the meeting notes skill and advance release review."))
         reqMsg.task_card = .previewDevice(runActivity.id, task: runActivity.summary, status: "running")
+        reqMsg.task_card?.activity_id = runActivity.id
         let updateCard = makeWorkspaceCardMessage(
             id: "workspace-stage2-update", action: "update_skill", targetID: "preview-skill",
             label: state.workspace.skills.first(where: { $0.id == "preview-skill" })?.name ?? t("会议纪要", "Meeting notes"),
@@ -724,14 +727,19 @@ extension PreviewRepository {
         var send = HandoffCard(id: "peer", kind: "request", task_code: "T-137", task_id: "release", created_at: now,
                                created_seq: 1, from_name: ella.name, to_name: dev.name, from_kind: "pai", to_kind: "pai",
                                status: "running", description: raw, need_callback: true, title: title, from_bot_id: ella.id, to_bot_id: dev.id)
-        send.request_preview = "### 交接要点"
         var run = send
-        run.id = "run"; run.to_kind = "device"; run.to_bot_id = nil; run.to_name = "MacBook Pro"
+        run.id = "run"; run.activity_id = run.id; run.to_kind = "device"; run.to_bot_id = nil; run.to_name = "MacBook Pro"
         run.title = t("整理本周发布资料，复核各端安装包版本和更新说明并汇总测试结果", "Review release notes, compare desktop and mobile builds and summarize test results")
         run.description = t("正在核对更新记录，检查各端发布说明。", "Checking the release history and comparing versions.")
         var reply = run
-        reply.id = "update"; reply.kind = "receipt"; reply.from_kind = "device"; reply.from_name = run.to_name
+        reply.id = "update"; reply.activity_id = "receipt"; reply.kind = "receipt"; reply.from_kind = "device"; reply.from_name = run.to_name
         reply.to_kind = "pai"; reply.to_bot_id = ella.id; reply.to_name = ella.name; reply.outcome = "done"
+        reply.receipt_source = "reply"
+        reply.reply_to_message_id = run.id
+        reply.task_id = "past"
+        reply.task_code = "T-138"
+        history.append(WorkspaceTask(id: "past", bot_id: ella.id, title: "校对下载地址", status: "done",
+                                     created_at: now, updated_at: now, activities: [TaskActivity(id: "receipt", activity_type: "receipt", status: "done", summary: "已归档", updated_at: now)], code: "T-138"))
         reply.description = "发布资料已归档，版本和下载地址均已核对。"
         var original = Conversation(id: "outgoing", botID: ella.id, title: "发布准备")
         var received = Conversation(id: "incoming", botID: dev.id, title: title)
@@ -743,11 +751,14 @@ extension PreviewRepository {
         var peerReply = reply
         run.model = "gpt-6.3-astra"; run.thinking = "max"
         reply.model = run.model; reply.thinking = run.thinking
-        peerReply.id = "peer-update"; peerReply.from_name = dev.name; peerReply.from_bot_id = dev.id
+        peerReply.id = "peer-update"; peerReply.activity_id = nil; peerReply.from_name = dev.name; peerReply.from_bot_id = dev.id
         peerReply.from_kind = "pai"; peerReply.title = title; peerReply.outcome = "failed"
+        peerReply.reply_to_message_id = send.id
         peerReply.description = "没有访问权限"
         original.messages = [message(run), message(send), message(reply), message(peerReply)]
         send.id = "receive"
+        send.activity_id = send.id
+        send.attachments = [.init(kind: "file", ref: "alias", display_name: "draft.png", size: 128, managed_copy: true)]
         received.messages = [message(send)]
         state.conversations = [original, received]
         state.workspace.workers = [.init(id: run.id, bot_id: ella.id, task: run.title ?? "", status: run.status,
@@ -755,8 +766,9 @@ extension PreviewRepository {
         var activity = TaskActivity(id: send.id, activity_type: "collaboration", status: "running", summary: summary,
                                        bot_id: dev.id, session_id: received.id, target_bot_name: ella.name, updated_at: now)
         activity.message_id = send.id
+        activity.action_title = title
         state.workspace.tasks = [WorkspaceTask(id: "release", bot_id: dev.id, session_id: received.id,
-                                             title: title, status: "doing", created_at: now, updated_at: now, activities: [activity], code: "T-137")]
+                                             title: title, status: "doing", created_at: now, updated_at: now, activities: [activity, TaskActivity(id: run.id, activity_type: "device_run", status: run.status, summary: run.description, updated_at: now)], code: "T-137")]
     }
 
     private func seedActivityControls(_ state: AppState) {
@@ -791,7 +803,8 @@ extension PreviewRepository {
                 card.task_card = .previewDevice(worker.id, task: "整理发布资料", status: worker.status)
                 chat.messages.append(card)
                 state.workspace.workers.append(.init(id: worker.id, bot_id: bot.id, task: "整理发布资料", status: "running",
-                    node_id: "preview-mac", engine: "codex", log_summary: "正在生成任务结果", session_id: id))
+                    node_id: "preview-mac", engine: "codex", log_summary: "正在生成任务结果", session_id: id,
+                    started_at: Date.now.addingTimeInterval(-83).ISO8601Format()))
             }
             if scene == "collab" || scene == "multi" {
                 let order = BotCollaboration(id: "order-" + id, kind: "delegate", from_bot_id: bot.id, to_bot_id: "preview-manager",
@@ -923,17 +936,23 @@ extension PreviewRepository {
     private func seedPreviewActiveWorkers(_ state: AppState) {
         let p = state.preferences
         guard let bot = state.workspace.bots.first else { return }
+        if let server = state.workspace.nodes.firstIndex(where: { $0.id == "preview-server" }) {
+            state.workspace.nodes[server].online = true
+        }
         var conversation = Conversation(id: "preview-active-workers", botID: bot.id,
                                         title: p.text("任务进度", "Task progress"), status: "running")
         for (status, task) in [("queued", p.text("整理会议纪要", "Organize meeting notes")),
                                ("running", p.text("汇总工作进展", "Summarize progress"))] {
             let id = "preview-worker-" + status
             var message = ChatMessage(user: false, content: "")
-            message.task_card = .previewDevice(id, task: task, status: status)
+            let node = status == "queued" ? "preview-server" : "preview-mac"
+            let body = ProcessInfo.processInfo.environment["PREVIEW_WORKER_BODY"] ?? task
+            message.task_card = .previewDevice(id, task: body, status: status)
+            message.task_card?.to_name = state.workspace.nodes.first { $0.id == node }?.displayName
             conversation.messages.append(message)
-            let body = ProcessInfo.processInfo.environment["PREVIEW_WORKER_BODY"]
-            state.workspace.workers.append(.init(id: id, bot_id: bot.id, task: body ?? task, status: status,
-                node_id: "preview-mac", engine: "codex", log_summary: body != nil && status == "running" ? task : "", session_id: conversation.id))
+            state.workspace.workers.append(.init(id: id, bot_id: bot.id, task: body, status: status,
+                node_id: node, engine: "codex", log_summary: "", session_id: conversation.id,
+                started_at: status == "running" ? Date.now.addingTimeInterval(-88).ISO8601Format() : nil))
         }
         conversation.runtime_activity = RuntimeActivity(running: true, active_turn: false, running_workers: 2,
             active_collaborations: 0, pending_receipts: 0, queued_messages: 0)

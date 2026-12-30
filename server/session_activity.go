@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/lib/pq"
 )
 
 // Called under the user lock, before stopping the model so its normal
@@ -43,11 +44,42 @@ func cancelWorkers(ctx context.Context, t *sql.Tx, user, cause, scope string, ar
 	return nodes, len(jobs)
 }
 
-func (a *app) stopWorkers(ctx context.Context, t *sql.Tx, user, cause, scope string, args ...any) {
-	nodes, _ := cancelWorkers(ctx, t, user, cause, scope, args...)
+func (a *app) stopWorkers(ctx context.Context, t *sql.Tx, user, cause, scope string, args ...any) int {
+	nodes, count := cancelWorkers(ctx, t, user, cause, scope, args...)
 	for _, node := range nodes {
 		onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), user, node) })
 	}
+	return count
+}
+
+// Every resume has a new question ID. A stale panel can never cancel a
+// later attempt, a newly dispatched sibling, or a pending owner decision.
+const workerStopID = `coalesce(nullif(w.resume_history->-1->>'question_id',''),w.id)`
+
+func (a *app) stopSelectedWorkers(ctx context.Context, p actor, session string, raw json.RawMessage, call *callContext) map[string]any {
+	var ids []string
+	require(json.Unmarshal(raw, &ids) == nil && len(ids) > 0, 400, "select activities to stop")
+	for _, id := range ids {
+		safeID(id)
+	}
+	var count int
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, p.UserID)
+		var bot string
+		if call != nil {
+			require(call.pass().direct && call.Session == session, 403, "activity outside cancellation scope")
+			requireWorkspaceTurn(ctx, t, *call)
+			bot = call.Bot
+		} else {
+			err := t.QueryRowContext(ctx, `SELECT bot_id FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND deleting_at IS NULL`, p.UserID, p.Subject, session).Scan(&bot)
+			require(err != sql.ErrNoRows, 404, "session not found")
+			must(err)
+		}
+		count = a.stopWorkers(ctx, t, p.UserID, "execution_canceled", `w.session_id=$2 AND w.bot_id=$3 AND w.status IN ('queued','running')
+		 AND `+workerStopID+`=ANY($4) AND EXISTS(SELECT FROM agent_nodes n WHERE n.user_id=w.user_id AND n.id=w.node_id AND n.owner_subject=$5)`,
+			session, bot, pq.Array(ids), p.Subject)
+	})
+	return map[string]any{"canceled_workers": count}
 }
 
 const sameWorkerTask = `(w.id=$2 OR (w.task_id,w.task_epoch)=(SELECT task_id,task_epoch FROM workers WHERE user_id=$1 AND id=$2))`

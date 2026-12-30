@@ -77,129 +77,86 @@ class MemberInteractionUiTest {
             compose.runOnIdle { compose.activity.window.insetsController?.hide(android.view.WindowInsets.Type.ime()) }
             if (!wide) compose.onNodeWithContentDescription("Back to list").performClick()
         }
+        ready { model.memberShortcuts("bot-1").size == 4 && model.memberShortcuts("bot-2").isNotEmpty() }
         val initial = model.selection
 
         member("secretary").assertTextContains("Ella")
-        compose.onNodeWithTag("member-indicator-secretary", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithTag("new-chat-secretary").assertDoesNotExist()
-        compose.onNodeWithTag("member-fold-count-secretary", useUnmergedTree = true).assertDoesNotExist()
+        verifyHeading("secretary")
         verifyHeading("bot-1")
+        compose.onNodeWithTag("compose-bot-1").assertDoesNotExist()
         compose.onAllNodes(hasAnyAncestor(hasTestTag("member-list")) and
             (hasText("ⓘ") or hasContentDescription("Pai Details:", substring = true)),
             useUnmergedTree = true).assertCountEquals(0)
-        verifyHeading("bot-1")
-        compose.onNodeWithTag("new-chat-bot-1").assertDoesNotExist()
-        reveal(hasText("Requirements review")).assertIsDisplayed()
         verifyHeading("bot-2")
         reveal(hasText("Delivery review")).assertIsDisplayed()
-        reveal(hasText("Requirements review")).assertIsDisplayed()
+        reveal(hasText("Review in progress")).assertIsDisplayed()
         assertEquals(initial, model.selection)
-        compose.waitForIdle()
         captureUxScreenshot("members-dark")
         compose.runOnIdle { model.changeAppearance(Appearance.light) }
         compose.waitForIdle()
         captureUxScreenshot("members-light")
 
-        verifyHeading("bot-1")
-        verifyHeading("bot-2")
-        reveal(hasText("Delivery review")).assertIsDisplayed()
-        reveal(hasText("Requirements review")).assertIsDisplayed()
-        assertEquals(initial, model.selection)
-
-        // Open a concrete session, then use the only member-details entry in the chat header.
-        assertTrue(model.memberShortcuts("bot-1").size > 4)
+        // Topic shortcuts are capped at four. Connector sessions stay out of the list.
         compose.onNodeWithTag("conversation-row-s-1").assertDoesNotExist()
-        reveal(hasTestTag("conversation-row-s-2")).performClick()
-        ready { model.selection == Selection("bot-1", "s-2") }
+        reveal(hasTestTag("conversation-row-s-3")).performClick()
+        ready { model.selection == Selection("bot-1", "s-3") }
         compose.onNodeWithTag("composer-input").assertIsNotFocused()
-        assertNull(model.composerFocusRequest)
         compose.openChatHistory()
-        compose.onNodeWithTag("member-details").assertIsDisplayed()
-        compose.onNodeWithText("Chat history").assertIsSelected()
-        compose.onNodeWithText("Archived design").performScrollTo().assertIsDisplayed()
-        assertEquals(Selection("bot-1", "s-2"), model.selection)
+        compose.onNodeWithText("Topics").assertIsSelected()
+        compose.onNodeWithTag("topic-add").assertIsDisplayed()
+        assertEquals(Selection("bot-1", "s-3"), model.selection)
         compose.onNodeWithText("Info").performClick()
         compose.onNodeWithTag("add-member-skills").performScrollTo().assertIsDisplayed()
-        compose.waitForIdle()
         captureUxScreenshot("details-light")
         compose.runOnIdle { model.changeAppearance(Appearance.dark) }
         compose.waitForIdle()
         captureUxScreenshot("details-dark")
         compose.closeChatMemberDetails()
 
+        // Opening a Pai always selects Main. Only the explicit + creates a topic.
         backToList()
-        reveal(hasText("Delivery review")).assertIsDisplayed()
-
-        // Explicit new-conversation action on a member with history.
+        member("bot-1").performClick()
+        ready { model.selection.conversation == "preview-main-bot-1" }
         val prior = model.book.sessions.map { it.id }.toSet()
-        reveal(hasText("Delivery review")).assertIsDisplayed()
-        reveal(hasTestTag("compose-bot-2")).performClick()
-        compose.onNodeWithTag("composer-input").assertIsFocused()
-        ready { model.selection.bot == "bot-2" && model.selection.conversation !in prior }
-        assertNotNull(model.activeSessionDraft)
-        assertEquals(prior, model.book.sessions.map { it.id }.toSet())
+        compose.openChatHistory()
+        compose.onNodeWithTag("topic-add").performClick()
+        compose.onNodeWithTag("topic-title").performTextReplacement("Layout review")
+        compose.onNodeWithTag("topic-confirm").performClick()
+        ready { model.selection.bot == "bot-1" && model.selection.conversation !in prior }
+        if (compose.onAllNodesWithTag("member-details").fetchSemanticsNodes().isNotEmpty()) compose.closeChatMemberDetails()
+        val topic = model.selection
+        compose.onNodeWithTag("composer-input").performClick().performTextInput("draft marker")
+        compose.onNodeWithTag("composer-input").assertTextContains("draft marker")
+        compose.waitForChatKeyboard()
+        captureUxScreenshot("topic-draft")
         backToList()
-        verifyHeading("bot-2")
-        verifyHeading("bot-1")
-        reveal(hasTestTag("compose-bot-1")).performClick()
-        ready { model.activeSessionDraft?.key?.botId == "bot-1" }
-        val pendingDraft = model.selection
-        compose.onNodeWithTag("composer-input").assertIsFocused().performTextInput("draft marker")
-        compose.waitUntil(5_000) {
-            compose.activity.window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
-        }
-        captureUxScreenshot("pattern-b-pen-focus")
-        backToList()
-        verifyHeading("bot-1")
-        reveal(hasTestTag("conversation-row-s-2")).assertIsDisplayed()
-        reveal(hasTestTag("compose-bot-1")).performClick()
-        ready { model.selection == pendingDraft && model.composerFocusRequest == null }
-        compose.onNodeWithTag("composer-input").assertIsFocused().assertTextContains("draft marker")
-        assertEquals(prior, model.book.sessions.map { it.id }.toSet())
-        backToList()
-
-        // No sessions: the member row opens a new conversation without a duplicate plus.
-        member("secretary").assertTextContains("Ella")
-        compose.onNodeWithTag("member-indicator-secretary", useUnmergedTree = true).assertDoesNotExist()
-        compose.onNodeWithTag("new-chat-secretary").assertDoesNotExist()
-        compose.onNodeWithTag("member-fold-count-secretary", useUnmergedTree = true).assertDoesNotExist()
-        assertTrue(model.book.sessions.none { it.botId == "secretary" })
         member("secretary").performClick()
-        ready { model.selection.bot == "secretary" && model.selection.conversation.isNotBlank() }
-        assertNotNull(model.activeSessionDraft)
-        compose.onNodeWithTag("composer-input").assertIsFocused()
-        assertTrue(model.book.sessions.none { it.botId == "secretary" })
-        val first = model.selection.conversation
-        compose.openChatHistory()
-        compose.onNodeWithTag("member-details").assertIsDisplayed()
-        compose.onNodeWithText("Chat history").assertIsSelected()
-        assertEquals(first, model.selection.conversation)
-        compose.closeChatMemberDetails()
-        if (wide) compose.onNodeWithTag("tablet-new-chat").performClick()
-        else compose.onNodeWithContentDescription("New conversation").performClick()
-        ready { model.selection.bot == "secretary" && model.selection.conversation == first }
+        ready { model.selection.conversation == "preview-main-secretary" }
+        assertTrue(model.memberShortcuts("secretary").isEmpty())
+        backToList()
+        member("bot-1").performClick()
+        ready { model.selection.conversation == "preview-main-bot-1" }
+        compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-${topic.conversation}"))
+        compose.onNodeWithTag("session-tab-${topic.conversation}").performClick()
+        ready { model.selection == topic }
+        compose.onNodeWithTag("composer-input").assertTextContains("draft marker")
         backToList()
 
-        // Active workers protect their sessions from deletion. Settle them before
-        // removing the visible history (the production deletion guard stays intact).
-        model.workspace.workers.filter { it.bot_id == "bot-1" && it.active }.forEach { worker ->
-                compose.runOnIdle { model.cancelWorker(worker.id) }
-                ready { model.workspace.workers.none { it.id == worker.id && it.active } }
-            }
-        // A deliberately closed connector remains in history, not the default shortcuts.
-        model.book.sessions.filter { it.botId == "bot-1" && it.id != "s-4" }.map { it.id }.forEach { id ->
-            compose.runOnIdle { model.deleteConversation(id) }
-            ready { model.book.sessions.none { it.id == id } }
+        // Settle only the selected worker sessions before deleting those topics.
+        val runs = model.workspace.workers.filter { it.bot_id == "bot-1" && it.active }.groupBy { it.session_id }
+        assertEquals(2, runs.size)
+        for ((id, workers) in runs) {
+            val session = requireNotNull(id)
+            compose.runOnIdle { model.openChat("bot-1", session) }
+            ready { model.viewedConversation == session }
+            compose.runOnIdle { model.cancelWorkers(session, workers.map { it.stop_id ?: it.id }) }
+            ready { model.workspace.workers.none { it.session_id == session && it.active } }
+            compose.runOnIdle { model.deleteConversation(session) }
+            ready { model.book.sessions.none { it.id == session } }
         }
-        member("bot-1").assertIsDisplayed()
-        compose.runOnIdle {
-            model.closeSessionTab(pendingDraft)
-            model.openChat("bot-1")
-        }
-        ready { model.selection.bot == "bot-1" && model.activeSessionDraft != null }
-        assertNull(model.pendingNewChat("bot-1"))
+        compose.runOnIdle { model.openChat("bot-1") }
+        ready { model.selection.conversation == "preview-main-bot-1" }
         assertTrue(model.book.sessions.any { it.id == "s-4" })
-        compose.openChatHistory()
-        compose.onNodeWithText("Archived design").performScrollTo().assertIsDisplayed()
+        assertTrue(model.book.sessions.any { it.id == topic.conversation })
     }
 }
