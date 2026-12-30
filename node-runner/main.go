@@ -1735,6 +1735,9 @@ func main() {
 		}
 		defer lock.Close()
 	}
+	if runtime.GOOS == "windows" {
+		c.recoverShortChats()
+	}
 	if *detached {
 		if tokens.local.DeviceType != "desktop" {
 			log.Fatal("detached control requires a desktop profile")

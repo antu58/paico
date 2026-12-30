@@ -6,6 +6,7 @@
 
 - [自动] #1053、#1070 `node --test runtime/bot-runtime/host.test.mjs` 模拟普通 Windows 用户无符号链接权限，私有目录只接收登录资料，带条目标识的完成帧能交付短答，缺标识时拒绝。
 - [自动] `TestSessionCacheChatProcess` 在 Windows 带空格的长会话路径中连续启动宿主，子进程用解析后的真实路径启动；逐次隔离登录资料，作品计入原会话。进程退出前后清缓存均无残留。
+- [自动] `TestShortChatRecovery`、`TestShortChatOwner`、`TestShortChatRetry` 回放文件短暂占用和节点异常退出。重启只回收有归属且已解锁的短目录，保留原会话作品，跳过在用目录、链接和无标记目录。
 - [人工必核] Windows 普通权限、无开发者模式，从带空格和中文的解压目录启动；首次登录、断网重连和连续两次心跳无终端闪现。核对登录后同渠道模型可发首条消息，关窗可恢复、托盘退出及强杀主进程后无关联子进程。
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。

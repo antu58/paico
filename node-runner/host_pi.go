@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -190,7 +189,25 @@ func (c config) startChat(e engine, d protocol.TurnStartPayload, pooled bool) (*
 	}
 	var dir string
 	var release func()
-	if temp != nil && runtime.GOOS != "windows" {
+	if runtime.GOOS == "windows" {
+		if temp != nil {
+			temp.Close()
+		}
+		var lock *os.File
+		dir, lock, err = c.shortChat(d)
+		if err != nil {
+			return nil, err
+		}
+		release = func() {
+			state, err := os.OpenRoot(c.StateDir)
+			if err != nil {
+				lock.Close()
+				return
+			}
+			defer state.Close()
+			c.releaseShortChat(state, filepath.Base(dir), lock)
+		}
+	} else if temp != nil {
 		// Never share a process's fixed image filenames, even within one
 		// session. Keep generated files until an explicit cleanup.
 		name := ".pai-" + rand.Text()
@@ -206,36 +223,11 @@ func (c config) startChat(e engine, d protocol.TurnStartPayload, pooled bool) (*
 			temp.Close()
 		}
 	} else {
-		// Windows limits CreateProcessW's working directory. Codex also
-		// resolves junctions before opening SQLite, so use a real short path.
 		dir, err = os.MkdirTemp(c.StateDir, ".pai-")
 		if err != nil {
-			if temp != nil {
-				temp.Close()
-			}
 			return nil, err
 		}
-		release = func() {
-			if temp == nil {
-				os.RemoveAll(dir)
-				return
-			}
-			defer temp.Close()
-			// Keep generated files in the original session, never its login.
-			if os.RemoveAll(filepath.Join(dir, "profile")) != nil {
-				log.Print("chat cleanup: private profile removal failed")
-				return
-			}
-			if os.Remove(dir) == nil {
-				return
-			}
-			if err := os.Rename(dir, filepath.Join(temp.Name(), filepath.Base(dir))); os.IsNotExist(err) {
-				// The cache generation was cleared while this process was idle.
-				os.RemoveAll(dir)
-			} else if err != nil {
-				log.Print("chat cleanup: session cache transfer failed")
-			}
-		}
+		release = func() { os.RemoveAll(dir) }
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, c.HostNode, c.HostModule)
