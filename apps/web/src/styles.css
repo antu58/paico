@@ -3448,6 +3448,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   .login-brand { margin-bottom: 20px; }
 }
 .markdown img { max-width: 100%; height: auto; }
+.markdown .attachment-image { display: inline-grid; max-width: 100%; vertical-align: middle; border: 0; }
 .chat-area, .message-content, .panel-scroll, .detail-inner { min-width: 0; }
 .compact-row, .section-heading { min-width: 0; }
 .metadata, .description, .info-grid strong, .notice, .field small { overflow-wrap: anywhere; }

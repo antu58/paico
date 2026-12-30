@@ -8,9 +8,10 @@ extension View {
         if !enabled {
             self
         } else if #available(iOS 26.0, *) {
-            safeAreaBar(edge: .top, spacing: 0) { bar() }
+            // Keep the gap outside the bar's hit area as messages scroll behind it.
+            safeAreaBar(edge: .top, spacing: 4) { bar() }
         } else {
-            safeAreaInset(edge: .top, spacing: 0) {
+            safeAreaInset(edge: .top, spacing: 4) {
                 bar().background { LegacyChatEdge() }
             }
         }

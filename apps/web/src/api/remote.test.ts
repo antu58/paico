@@ -569,7 +569,10 @@ describe("chat attachment wire contract",()=>{
         expect((init.headers as Record<string,string>)["Content-Type"]).toBeUndefined();
         return form.get("file") instanceof File&&(form.get("file") as File).size===8?Response.json(attachment):Response.json({code:"CLOUD_STORAGE_QUOTA_EXCEEDED"},{status:413});
       }
-      if(path==="/api/v1/attachments/attachment-id/content")return new Response(bytes,{headers:{"Content-Type":"image/png"}});
+      if(path==="/api/v1/attachments/attachment-id/content"){
+        expect(init.redirect).toBe("error");
+        return new Response(bytes,{headers:{"Content-Type":"image/png"}});
+      }
       if(path==="/api/v1/bots/bot/chat") {
         const body=JSON.parse(String(init.body));
         if(body.local_files){

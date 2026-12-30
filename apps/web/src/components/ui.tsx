@@ -1,10 +1,11 @@
 import { usePaiPresence } from "./PaiPresence";
 import { useCopyText } from "./useCopyText";
-import { Children, isValidElement, memo, type ReactNode, useMemo, useEffect, useRef, useState } from "react";
+import { Children, isValidElement, memo, type ComponentProps, type ReactNode, useContext, useMemo, useEffect, useRef, useState } from "react";
 import { ChevronDown, Copy, Maximize2 } from "lucide-react";
 import type { Root, Element } from "hast";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { Modal } from "./overlays";
+import { AttachmentImage, ChatImageApi } from "./ChatAttachments";
 import remarkGfm from "remark-gfm";
 import type { Parser, Plugin } from "unified";
 import type { Bot } from "../api/models";
@@ -220,8 +221,20 @@ function plainLines() {
   };
 }
 
+function MarkdownImage({src,alt,title}:ComponentProps<"img">) {
+  const api=useContext(ChatImageApi);
+  if(api && typeof src==="string") {
+    // Pass only an attachment ID to the authenticated client, never a Markdown URL.
+    const path=src.startsWith(location.origin+"/") ? src.slice(location.origin.length) : src;
+    const id=/^\/api\/v1\/attachments\/([a-zA-Z0-9_-]+)\/content$/.exec(path)?.[1];
+    if(id)return <AttachmentImage key={id} api={api} attachment={{id,filename:alt||title||""}}/>;
+  }
+  return <img src={src||undefined} alt={alt} title={title}/>;
+}
+
 const MarkdownPart = memo(function MarkdownPart({content,reply,readOnly,preserveLines,lang="zh",streaming,cache,preview}:MarkdownProps & {preview?:boolean}) {
   const components = useMemo<Components>(()=>({
+    img: MarkdownImage,
     a: ({children,href}) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
     pre: ({children}) => <CopyBlock reply={reply} lang={lang}>{children}</CopyBlock>,
     table: ({children}) => preview

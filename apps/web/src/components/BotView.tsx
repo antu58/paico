@@ -92,7 +92,7 @@ import type { LocalTurn } from "../api/localChatTurns";
 import { PastedText, type AttachmentDraft } from "../api/attachmentDrafts";
 import { isChatImage } from "../api/deviceFiles";
 import { maxAttachmentBytes, attachmentErrorMessage, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
-import { DraftAttachments, MessageAttachments } from "./ChatAttachments";
+import { ChatImageApi, DraftAttachments, MessageAttachments } from "./ChatAttachments";
 import { canvasSpec } from "../api/canvasHost";
 import { MessageResource } from "./MessageResource";
 import type { ResourceCard } from "../api/messageResources";
@@ -1016,7 +1016,7 @@ export function BotView({
                 </Empty> : <Empty title={zh?"正在载入对话…":"Loading chat…"}/>
               )
             )}
-            {session&&<ChatHistory key={session.session_id} rows={timeline}
+            {session&&<ChatImageApi.Provider value={attachmentApi}><ChatHistory key={session.session_id} rows={timeline}
               anchor={jumpRow?.message_id ?? positions.get(session.session_id)?.row?.slice("message-".length)}>{m=>{
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
               if (m.tool_steps?.length)
@@ -1144,7 +1144,7 @@ export function BotView({
                   </div>
                 </div>
               )}{decisionWorker && workerRow(decisionWorker)}</Fragment>;
-            }}</ChatHistory>}
+            }}</ChatHistory></ChatImageApi.Provider>}
             {standalone.length>0 && <aside aria-label={zh?"设备执行":"Device activity"}>
               {standalone.map(workerRow)}
             </aside>}

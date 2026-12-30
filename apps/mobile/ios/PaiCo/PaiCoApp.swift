@@ -1793,7 +1793,6 @@ struct SessionTabBar: View {
                 }
                 .padding(.horizontal, 8)
                 .frame(height: 44)
-                .padding(.bottom, 4)
             }
         }
         .frame(maxWidth: .infinity)

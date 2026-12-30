@@ -44,6 +44,88 @@ function drop(file:File) {
   host.querySelector(".composer")!.dispatchEvent(event);
 }
 
+function markdownChat() {
+  const state=previewSeed(),noop=()=>{},ok=async()=>true;
+  const api=createPreviewApi({getItem:()=>null,setItem:noop},0);
+  const read=vi.spyOn(api,"attachmentContent").mockResolvedValue(photo);
+  const render=async(content:string,role:"assistant"|"user"="assistant")=>{
+    const session={...state.sessions.find(s=>s.session_id===scope.session_id)!,
+      messages:[{role,content,message_id:"inline",created_at:"2026-01-01T00:00:00Z"}]};
+    await act(async()=>root.render(<BotView state={state} bot={state.bots[0]} session={session} sessions={[session]}
+      composerDraft={{read:()=>"",setText:noop,subscribe:()=>noop}} selectSession={noop} mutate={ok}
+      cancelWorker={ok} cancelCollaboration={ok} send={ok} outbox={[]} retryLocal={ok} chatOperation={ok}
+      attachmentApi={api} attachmentDrafts={[]} draftSessionIds={[]} uploadFiles={async()=>{}} removeAttachment={noop}
+      attachmentError={noop} openList={noop} openNode={noop} panel={false} panelLayout="inline" requestDeleteMember={noop} setPanel={noop}/>));
+  };
+  return {read,render};
+}
+
+it.each(["assistant","user"] as const)("previews authorized chat Markdown images for %s and releases their object URLs",async role=>{
+  const {read,render}=markdownChat();
+  const content="![说明](/api/v1/attachments/photo-1/content)";
+  await render(content,role);
+  expect(read).toHaveBeenCalledWith("photo-1",expect.any(AbortSignal));
+  const image=host.querySelector<HTMLImageElement>('.markdown img[alt="说明"]')!;
+  const url=image.src;
+  expect(url).toMatch(/^blob:/);
+  act(()=>image.click());
+  const dialog=document.querySelector("dialog.attachment-preview-modal")!;
+  expect(dialog.parentElement).toBe(document.body);
+  expect(dialog.querySelector("img")?.src).toBe(url);
+  await render(content+" 继续",role);
+  expect(document.querySelector("dialog")).toBe(dialog);
+  expect(read).toHaveBeenCalledTimes(1);
+  act(()=>dialog.dispatchEvent(new Event("cancel",{cancelable:true})));
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(revokeUrl).not.toHaveBeenCalled();
+  await render(content.replace("photo-1","photo-2"),role);
+  expect(revokeUrl).toHaveBeenCalledWith(url);
+  const next=host.querySelector<HTMLImageElement>(".markdown img")!.src;
+  expect(next).not.toBe(url);
+  act(()=>root.render(null));
+  expect(revokeUrl).toHaveBeenCalledWith(next);
+  expect(revokeUrl).toHaveBeenCalledTimes(2);
+});
+
+it("keeps chat Markdown authorization scoped to attachment bitmaps and drops stale reads",async()=>{
+  const {read,render}=markdownChat();
+  const content="![说明](/api/v1/attachments/photo-1/content)";
+  let finish!:(blob:Blob)=>void;
+  read.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+  await render(content);
+  expect(read).toHaveBeenCalledOnce();
+  await render("![站标](/favicon.png) ![外站](https://example.org/api/v1/attachments/id/content) "+
+    "![伪路径](//example.org/api/v1/attachments/id/content) ![越界](/api/v1/attachments/..%2Fid/content) "+
+    "![其他](/api/v1/attachments/id/content/more) ![危险](javascript:alert(1))");
+  expect(read.mock.calls[0][1]?.aborted).toBe(true);
+  await act(async()=>finish(photo));
+  expect(read).toHaveBeenCalledOnce();
+  expect(createUrl).not.toHaveBeenCalled();
+  expect(host.querySelector('img[alt="站标"]')?.getAttribute("src")).toBe("/favicon.png");
+  expect(host.querySelector('img[src^="javascript:"]')).toBeNull();
+  read.mockResolvedValueOnce(new Blob(["<svg/>"],{type:"image/svg+xml"}));
+  await render(content);
+  expect(createUrl).not.toHaveBeenCalled();
+  expect(host.querySelector(".markdown img")).toBeNull();
+  await act(async()=>button("重试图片 说明").click());
+  expect(host.querySelector(".markdown img")?.getAttribute("src")).toMatch(/^blob:/);
+});
+
+it("releases an undecodable chat Markdown image before retry and keeps its preview inside the app",async()=>{
+  const {read,render}=markdownChat();
+  await render(`[![山景](${location.origin}/api/v1/attachments/ridge/content)](https://example.org)`);
+  expect(read).toHaveBeenCalledWith("ridge",expect.any(AbortSignal));
+  const image=host.querySelector<HTMLImageElement>(".markdown img")!;
+  const url=image.src;
+  act(()=>image.dispatchEvent(new Event("error")));
+  expect(revokeUrl).toHaveBeenCalledWith(url);
+  await act(async()=>button("重试图片 山景").click());
+  const click=new MouseEvent("click",{bubbles:true,cancelable:true});
+  act(()=>host.querySelector(".markdown img")!.dispatchEvent(click));
+  expect(click.defaultPrevented).toBe(true);
+  expect(document.querySelector("dialog img")?.getAttribute("src")).toMatch(/^blob:/);
+});
+
 it("opens a multi-file picker, pastes and drops files, cancels drafts, sends only an image, previews in the portal and frees storage on session deletion",async()=>{
   const data=new Map<string,string>(),api=createPreviewApi({getItem:k=>data.get(k)||null,setItem:(k,v)=>{data.set(k,v);}},0);
   const sendSpy=vi.fn(),notify=vi.fn(),seed=previewSeed();

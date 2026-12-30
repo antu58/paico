@@ -77,6 +77,7 @@
 
 ## 文件引用与全屏阅读
 
+- [自动] `ChatAttachments.test.tsx`、`remote.test.ts`：本人和派派的聊天 Markdown 站内附件位图用已登录接口读取，禁止重定向。点击打开同图的独立预览，不跟随外层链接，关闭回到原处。切图和卸载取消读取、释放临时地址，解码失败立即释放并可重试，迟到结果不串图。公开图片、外站、非附件路径不借用鉴权，非位图和危险协议不进入预览。
 - [自动] `platform/gateway/internal/gateway/web_access_test.go`、`serviceWorker.test.ts` 和 `ResourceVideo.test.ts`：已登记来源可预检 Range 并读取分片、截断和文件名响应头，未登记来源无授权；带 Authorization 或 Range 的真实请求不进入壳缓存，仅同源临时视频通道转发至发起页。
 
 - [自动] `ResourceVideo.test.ts` 验证 Service Worker 仅向发起页转交同源视频读取，并保留 nosniff、sandbox 和 private, no-store 保护。

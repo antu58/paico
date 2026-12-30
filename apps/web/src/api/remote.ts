@@ -1359,7 +1359,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     },
     async attachmentContent(id, signal) {
       // Only construct a first-party URL from the attachment ID. No token in a URL.
-      const response = await authorizedFetch(base.replace(/\/$/, "") + path("/attachments/" + encodeURIComponent(id) + "/content"), {signal});
+      const response = await authorizedFetch(base.replace(/\/$/, "") + path("/attachments/" + encodeURIComponent(id) + "/content"), {signal,redirect:"error"});
       if (!response.ok) throw Error(copy("无法读取附件", "Could not read the attachment."));
       return response.blob();
     },

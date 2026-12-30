@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useEffect, useState, type ReactNode } from "react";
 import { Download, FileCode2, FileText, Image as ImageIcon, RefreshCw, LoaderCircle, X } from "lucide-react";
 import type { Attachment, SkiffApi } from "../api/models";
 import type { AttachmentDraft } from "../api/attachmentDrafts";
@@ -9,37 +9,42 @@ import { Filename, ImagePreview, TextPreview, PreviewSurface } from "./PreviewSu
 import { PdfPreview } from "./FilePreview";
 
 type ContentApi = Pick<SkiffApi,"attachmentContent">;
+export const ChatImageApi = createContext<ContentApi | null>(null);
 
-export function useAttachmentImage(api: ContentApi, attachment?: Attachment, file?: File) {
+function useAttachmentImage(api: ContentApi, key?: string | File) {
   const [image,setImage]=useState<{url:string;key:string|File}|undefined>();
-  const [failed,setFailed]=useState(false);
-  const [attempt,setAttempt]=useState(0);
-  const key=attachment?.id||file;
+  const [failedKey,setFailedKey]=useState<string|File>();
+  const failed=key!==undefined&&failedKey===key;
   useEffect(()=>{
-    setImage(undefined);setFailed(false);
+    setImage(undefined);
+    if(!key||failed)return;
     const controller=new AbortController();
     let objectUrl: string | undefined;
     const setBlob=(blob:Blob)=>{
-      if(controller.signal.aborted||!key)return;
+      if(controller.signal.aborted)return;
+      if(!imageMimeTypes.has(blob.type)){setFailedKey(key);return;}
       objectUrl=URL.createObjectURL(blob);
       setImage({url:objectUrl,key});
     };
-    if(attachment?.kind==="image") {
-      void api.attachmentContent(attachment.id,controller.signal).then(setBlob).catch(()=>{
-        if(!controller.signal.aborted)setFailed(true);
+    if(typeof key==="string") {
+      void api.attachmentContent(key,controller.signal).then(setBlob).catch(()=>{
+        if(!controller.signal.aborted)setFailedKey(key);
       });
-    } else if(file&&imageMimeTypes.has(file.type))setBlob(file);
+    } else setBlob(key);
     return ()=>{controller.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
-  },[api,attachment?.id,file,attempt]);
-  return { url: !failed&&image?.key===key?image?.url:undefined, failed, markFailed:()=>setFailed(true), retry:()=>setAttempt(a=>a+1) };
+  },[api,key,failed]);
+  return { url: !failed&&image?.key===key?image?.url:undefined, failed, markFailed:()=>setFailedKey(key), retry:()=>setFailedKey(undefined) };
 }
 
-export function AttachmentImage({attachment,file,api,compact=false}:{attachment?:Attachment;file?:File;api:ContentApi;compact?:boolean}) {
-  const {url,failed,markFailed,retry}=useAttachmentImage(api,attachment,file);
+export function AttachmentImage({attachment,file,api,compact=false}:{attachment?:Pick<Attachment,"id"|"filename">;file?:File;api:ContentApi;compact?:boolean}) {
+  const {url,failed,markFailed,retry}=useAttachmentImage(api,attachment?.id||file);
   const [open,setOpen]=useState(false);
   const name=attachment?.filename||file?.name||"图片";
   return <>
-    <button type="button" className={"attachment-image"+(compact?" compact":"")} aria-label={failed?`重试图片 ${name}`:`预览图片 ${name}`} title={failed?"图片加载失败，点击重试":name} disabled={!url&&!failed} onClick={()=>failed?retry():setOpen(true)}>
+    <button type="button" className={"attachment-image"+(compact?" compact":"")} aria-label={failed?`重试图片 ${name}`:`预览图片 ${name}`} title={failed?"图片加载失败，点击重试":name} disabled={!url&&!failed} onClick={event=>{
+      event.preventDefault(); // A Markdown image can itself be the label of a link.
+      if(failed)retry();else setOpen(true);
+    }}>
       {url?<img src={url} alt={name} onError={markFailed}/>:<span className="attachment-placeholder">{failed?<><RefreshCw size={16}/><small>加载失败 · 重试</small></>:<LoaderCircle className="attachment-spinner" size={17}/>}</span>}
     </button>
     {url && <ImagePreview key={url} src={url} title={name} zh={document.documentElement.lang!=="en"} thumbnailOpen={open} close={()=>setOpen(false)}/>}
