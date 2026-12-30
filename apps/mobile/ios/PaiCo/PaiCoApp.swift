@@ -1232,7 +1232,7 @@ struct Workbench: View {
                         .frame(height: 48)
                     }
                     .frame(height: 54, alignment: .bottom)
-                    .padding(.top, 6)
+                    .padding(.top, 2)
                     if let active = tabs.active, !settingUp {
                         SessionTabBar(active: active) { openTab(active.botID, $0) }
                     }
@@ -1753,6 +1753,7 @@ struct SessionTabBar: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @Environment(\.workbenchTabs) private var shared
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var local = SessionTabs()
     let active: SessionTab
     let choose: (String) -> Void
@@ -1831,16 +1832,22 @@ struct SessionTabBar: View {
             Text(title)
                 .font(.footnote.weight(selected ? .semibold : .regular))
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.muted)
+                .foregroundStyle(selected ? SkiffTheme.tabInk : SkiffTheme.inkMuted)
                 .lineLimit(1)
                 .padding(.horizontal, 10)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: 44, minHeight: 32)
                 .background {
-                    if selected {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(SkiffTheme.hover).frame(height: 34)
-                    }
+                    // ChatEdge already blurs the moving pixels behind every tab.
+                    let shape = RoundedRectangle(cornerRadius: 7)
+                    let tint = selected ? SkiffTheme.tabSelected : SkiffTheme.tabTint
+                    shape.fill(reduceTransparency ? (selected ? SkiffTheme.selectionBg : SkiffTheme.card) : tint)
+                        .shadow(color: .black.opacity(0.08), radius: 1, y: 1)
+                        .overlay(shape.strokeBorder(
+                            LinearGradient(colors: [SkiffTheme.tabHighlight, SkiffTheme.hairlineBorder, SkiffTheme.tabHighlight.opacity(0.35)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
                 }
+                .padding(.bottom, 4)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

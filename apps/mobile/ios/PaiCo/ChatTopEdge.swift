@@ -7,12 +7,13 @@ extension View {
     func chatTopBar<Bar: View>(enabled: Bool = true, @ViewBuilder bar: () -> Bar) -> some View {
         if !enabled {
             self
-        } else if #available(iOS 26.0, *) {
-            // Keep the gap outside the bar's hit area as messages scroll behind it.
-            safeAreaBar(edge: .top, spacing: 4) { bar() }
         } else {
-            safeAreaInset(edge: .top, spacing: 4) {
-                bar().background { LegacyChatEdge() }
+            // Only the backdrop extends below the bar. Keep the gap tappable.
+            let header = bar().background { ChatEdge().padding(.bottom, -36) }
+            if #available(iOS 26.0, *) {
+                safeAreaBar(edge: .top, spacing: 4) { header }
+            } else {
+                safeAreaInset(edge: .top, spacing: 4) { header }
             }
         }
     }
@@ -37,7 +38,7 @@ extension View {
     }
 }
 
-private struct LegacyChatEdge: View {
+private struct ChatEdge: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
@@ -46,14 +47,18 @@ private struct LegacyChatEdge: View {
                 SkiffTheme.canvas
             } else {
                 Rectangle().fill(.ultraThinMaterial)
-                    .mask(LinearGradient(stops: [
-                        .init(color: .black, location: 0.32),
-                        .init(color: .black.opacity(0.84), location: 0.60),
-                        .init(color: .black.opacity(0.18), location: 0.88),
-                        .init(color: .clear, location: 1)
-                    ], startPoint: .top, endPoint: .bottom))
-                Rectangle().fill(.thinMaterial)
-                    .mask(LinearGradient(colors: [.black, .clear, .clear], startPoint: .top, endPoint: .bottom))
+                if #unavailable(iOS 26.0) {
+                    Rectangle().fill(.thinMaterial)
+                        .mask(LinearGradient(colors: [.black, .clear, .clear], startPoint: .top, endPoint: .bottom))
+                }
+            }
+        }
+        .mask(alignment: .bottom) {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.black.opacity(reduceTransparency ? 1 : 0.24), .black],
+                               startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.86))
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 36)
             }
         }
         .ignoresSafeArea(.container, edges: .top)

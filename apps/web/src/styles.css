@@ -1082,11 +1082,16 @@ code {
 /* Header rows keep their intrinsic flex sizes. Only the transcript extends behind them. */
 .chat-area > :is(.compact-chat-heading, .session-tabs, .session-channel, .host-issue) { z-index: 2; }
 .chat-area > .compact-chat-heading { background: transparent; }
-.chat-top-boundary { position: relative; flex: none; height: 0; z-index: 1; pointer-events: none; }
+/* Reserve a soft edge below the controls, included in the measured reading anchor. */
+.chat-top-boundary { position: relative; flex: none; height: 0; margin-top: 16px; z-index: 1; pointer-events: none; }
 .chat-top-edge { position: absolute; inset: auto 0 0; height: var(--chat-top, 0px); }
+.chat-top-edge::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(var(--bg), color-mix(in srgb, var(--bg) 50%, transparent) 56%, transparent);
+}
 .chat-top-edge > i { position: absolute; inset: 0; }
-.chat-top-edge > i:nth-child(1) { --radius: 1.5px; --start: 67%; --end: 100%; }
-.chat-top-edge > i:nth-child(2) { --radius: 3px; --start: 44%; --end: 86%; }
+.chat-top-edge > i:nth-child(1) { --radius: 3px; --start: 82%; --end: 100%; }
+.chat-top-edge > i:nth-child(2) { --radius: 4px; --start: 55%; --end: 88%; }
 .chat-top-edge > i:nth-child(3) { --radius: 6px; --start: 19%; --end: 66%; }
 .chat-top-edge > i:nth-child(4) { --radius: 12px; --start: 0%; --end: 43%; }
 .chat-top-edge > i {
@@ -1099,10 +1104,10 @@ code {
   mask-image: var(--mask);
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .chat-top-edge { background: var(--bg); }
+  .chat-top-edge { background: linear-gradient(var(--bg) calc(100% - 16px), transparent); }
 }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
-  .chat-top-edge { background: var(--bg); }
+  .chat-top-edge { background: linear-gradient(var(--bg) calc(100% - 16px), transparent); }
   .chat-top-edge > i { display: none; }
 }
 @media (max-width: 767px) {
@@ -3765,7 +3770,7 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .workspace-brand:hover { background: var(--hover); }
 .workspace-titlebar .icon-button { width: var(--titlebar-action-size); height: var(--titlebar-action-size); }
 .workspace-titlebar-actions { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
-.session-tabs { display: flex; align-items: center; justify-content: center; gap: 4px; flex: none; min-width: 0; height: 38px; margin-bottom: 5px; padding-inline: 10px; -webkit-app-region: no-drag; }
+.session-tabs { display: flex; align-items: center; justify-content: center; gap: 4px; flex: none; min-width: 0; height: 36px; padding-inline: 10px; -webkit-app-region: no-drag; }
 .topic-tabs {
   display: flex;
   align-items: center;
@@ -3798,18 +3803,42 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
     .topic-tabs::after { content: ""; right: 0; margin-left: -10px; background: linear-gradient(to left, var(--bg), transparent); }
   }
 }
-.session-tab { display: flex; align-items: center; position: relative; min-width: 0; max-width: min(200px, 100cqw - 110px); flex: none; height: 32px; border-radius: 10px; color: var(--muted); font-weight: 400; }
-.session-tab + .session-tab { margin-inline-start: 4px; }
-.session-tab:not(.active):hover {
-  background: var(--hover);
-  color: var(--ink-muted);
+.session-tab {
+  display: flex; align-items: center; position: relative; min-width: 0; max-width: min(200px, 100cqw - 110px); flex: none;
+  height: 32px; border-radius: 7px; color: var(--ink-muted); font-weight: 400;
+  --tab-fill: var(--surface);
+  --tab-glass: light-dark(#ffffff47, #27293263);
+  background: var(--tab-fill);
+  box-shadow: 0 1px 2px -1px light-dark(#1d2f4826, #0004), 0 1px 1px light-dark(#1629450c, #0002);
 }
+.session-tab + .session-tab { margin-inline-start: 4px; }
 .session-tab.active {
-  background: color-mix(in srgb, var(--text) 7%, transparent);
-  color: var(--text);
+  --tab-fill: var(--selection-bg);
+  --tab-glass: light-dark(#e5ebffa1, #525ea44d);
+  color: light-dark(#3f4cb9, #c3ccff);
   font-weight: 550;
 }
-.session-tab :focus-visible { outline-offset: -2px; border-radius: 5px; }
+.session-tab:not(.active):hover {
+  --tab-fill: var(--hover);
+  --tab-glass: color-mix(in srgb, var(--hover) 65%, transparent);
+}
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  @media (not (prefers-reduced-transparency: reduce)) and (not (forced-colors: active)) {
+    .session-tab {
+      /* Keep light labels legible when a bright image scrolls behind a dark tab. */
+      background: linear-gradient(var(--tab-glass) 0 0), light-dark(transparent, #08090a77);
+      -webkit-backdrop-filter: blur(4px) saturate(1.19);
+      backdrop-filter: blur(4px) saturate(1.19);
+    }
+    .session-tab::before {
+      content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+      background: linear-gradient(125deg, light-dark(#ffffffa6, #ffffff24), var(--chat-hairline), light-dark(#ffffff3b, #ffffff0d));
+      mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
+      mask-composite: exclude;
+    }
+  }
+}
+.session-tab :focus-visible { outline-offset: -2px; border-radius: inherit; }
 .session-tab-select { display: flex; align-items: center; min-width: 0; flex: auto; height: 100%; padding-inline: 12px; text-align: left; user-select: none; -webkit-touch-callout: none; }
 
 .all-session-row .session-status-ring.complete-read {
@@ -4026,6 +4055,7 @@ button.runtime-title:hover { color:var(--text); }
   }
   .chat-shell:not(.browser-shell) .chat-heading { flex: none; translate: -50% 0; }
   .chat-shell:not(.browser-shell) .session-tabs { justify-content: flex-start; }
+  .chat-shell:not(.browser-shell) .chat-sidebar .sidebar-scroll { scrollbar-color: var(--line) transparent; }
   .browser-shell > .rail { padding-top: calc(var(--pane-top) + 11px); }
   .chat-shell:not(.browser-shell) > .main-area:not(.offline-main) { grid-column: -2 / -1; grid-row: 1 / -1; }
   .app-shell > .context-sidebar, .bot-workspace > .bot-panel {
@@ -4922,7 +4952,6 @@ button.structured-task-link:hover { background:var(--hover); }
   .session-tabs { height: 44px; }
 }
 @media (max-width: 767px), (any-pointer: coarse) {
-  .session-tab { height: 34px; }
   .session-tab-select { min-width:44px; height:44px; }
   .agent-menu .session-tab-close { min-height:44px; }
   .chat-sidebar { --sidebar-action-size: 44px; --sidebar-member-height: 44px; }
@@ -4930,7 +4959,7 @@ button.structured-task-link:hover { background:var(--hover); }
 @media (min-width: 768px) and (not (any-pointer: coarse)) {
   .chat-sidebar { --sidebar-avatar-size: 28px; --sidebar-name-size: 14px; }
 }
-@media (min-width: 768px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+@media (min-width: 768px) and (hover: hover) and (pointer: fine) {
   .chat-sidebar .sidebar-pai-main:not(.selected):hover { background: var(--hover); }
 }
 @media (prefers-reduced-motion: reduce) {

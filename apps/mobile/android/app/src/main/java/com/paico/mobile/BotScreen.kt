@@ -222,7 +222,7 @@ internal fun BotScreen(model: AppModel, wide: Boolean, dual: WorkspaceFold? = nu
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         var topEdge by remember { mutableStateOf(0.dp) }
                         Column(Modifier.chatHeaderEdge { topEdge = it }
-                            .then(if (wide) Modifier.testTag("session-tab-bar").padding(top = 8.dp) else Modifier)) {
+                            .then(if (wide) Modifier.testTag("session-tab-bar").padding(top = 4.dp) else Modifier)) {
                             ChatHeader(model, bot, conversation, wide, paused = overlay || model.canvasWindow != null,
                                 back = if (!wide) ::backToList else if (showMemberList || overlay) null else ({
                                     if (pinned) {

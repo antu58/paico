@@ -344,6 +344,13 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       await heading.tap();
       assert(!await loc(".mobile-nav").isVisible());
     }
+    async function dismissSetup() {
+      if(!app)return;
+      await loc(".host-onboarding .ghost").click();
+      await loc(".toast-close").click();
+      await loc(".toast").waitFor({state:"detached"});
+    }
+    await dismissSetup();
     await create.waitFor();
     assert.equal(await page.getByText("compatibility text",{exact:true}).count(),0);
     assert.equal(await loc(".sidebar-compose,.workspace-titlebar-actions .session-more,.compact-chat-heading .session-more,.session-tabs [data-status]").count(),0);
@@ -355,7 +362,24 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       return Math.abs(rect(".assistant-message .message-content").left-box.left)<1 &&
         Math.abs(rect(".user-bubble").right-box.right)<1 && Math.abs(title.left+title.right-(el.closest(".browser-shell") ? box.left+box.right : innerWidth))<2;
     }));
+    if(count)assert(await loc(".session-tabs").evaluate((strip,mobile)=>{
+      const edge=strip.parentElement.querySelector(".chat-top-edge").getBoundingClientRect();
+      const row=strip.getBoundingClientRect();
+      return row.height===(mobile ? 44 : 36) && edge.bottom>row.bottom &&
+        [...strip.querySelectorAll(".session-tab")].every(tab=>{
+          const style=getComputedStyle(tab);
+          return style.backdropFilter.includes("blur(4px)") && style.backgroundImage.includes("gradient") &&
+            style.borderRadius==="7px" && tab.offsetHeight===32;
+        });
+    },mobile),"Individual frosted tabs and a separate reading edge");
     if(count && !mobile && platform==="electron"){
+      const sidebar=loc(".chat-sidebar");
+      assert.match(await sidebar.locator(".sidebar-scroll").evaluate(el=>getComputedStyle(el).scrollbarColor),/rgba\(0, 0, 0, 0\)$/);
+      const dark=theme==="dark";
+      assert.deepEqual(await sidebar.evaluate(el=>[getComputedStyle(el).backgroundColor,getComputedStyle(el).borderRadius,
+        getComputedStyle(el.querySelector(".selected")).backgroundColor,getComputedStyle(document.querySelector(".main-area")).backgroundColor]),
+        dark ? ["rgb(16, 17, 20)","16px","rgb(29, 32, 38)","rgb(8, 9, 10)"] :
+          ["rgb(248, 249, 251)","16px","rgb(238, 240, 244)","rgb(255, 255, 255)"]);
       const main=await mainTab.boundingBox(),area=await loc(".chat-area").boundingBox();
       assert.equal(main.x-area.x,10);
     }else if(count === 1)assert(await loc(".session-tabs").evaluate(el=>{
@@ -405,6 +429,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       workers[0].status="running";
       topics[1].runtime_activity=collaboration;
       await page.reload();
+      await dismissSetup();
       await work.waitFor();
       await shot("reload");
       await page.emulateMedia({reducedMotion:"reduce"});
@@ -479,8 +504,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       assert(await list.evaluate(el=>el.scrollTop>0));
       await shot("returned");
       assert.equal(await more.locator(".lucide-ellipsis").count(),1);
-      const strip=await loc(".session-tabs").boundingBox();
-      assert((await list.boundingBox()).y>=strip.y+strip.height+4);
+      const strip=await loc(".session-tabs").boundingBox(), edge=await loc(".chat-top-edge").boundingBox();
+      assert(edge.y+edge.height>=strip.y+strip.height+4);
       await tap(tab(0));await selected(main.id);
     }
     if(mobile && count<=1){
