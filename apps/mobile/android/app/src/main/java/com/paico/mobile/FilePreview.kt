@@ -48,7 +48,11 @@ internal fun Response.checkPreview(kind: String, size: Long, range: LongRange?) 
     }
     if (!valid) throw ApiFailure(415, json("code" to "UNSUPPORTED"))
     if (range == null) require(code == 200)
-    else if (code != 206 || header("Content-Range") != "bytes ${range.first}-${range.last}/$size" ||
+    else checkRange(size, range)
+}
+
+internal fun Response.checkRange(size: Long, range: LongRange) {
+    if (code != 206 || header("Content-Range") != "bytes ${range.first}-${range.last}/$size" ||
         header("Accept-Ranges") != "bytes" || body?.contentLength() != range.last - range.first + 1)
         throw ApiFailure(code, json("code" to "INTERRUPTED"))
 }
@@ -95,12 +99,16 @@ internal fun fileMarkdown(source: String): List<MarkdownNode> {
 }
 
 // Native decoders call this synchronously on their own threads. Keep at most one range.
-internal class PreviewRanges(private val client: ResourceClient, private val card: MessageResource,
-                             private val item: ResourceItem) : Closeable {
+internal class PreviewRanges(val size: Long, private val fetch: suspend (LongRange) -> ByteArray) : Closeable {
+    constructor(client: ResourceClient, card: MessageResource, item: ResourceItem) : this(item.size_bytes, { range ->
+        val data = ByteArray((range.last - range.first + 1).toInt())
+        client.readPreview(card, item, range) { input, _ -> DataInputStream(input).readFully(data) }
+        data
+    })
+
     private val job = SupervisorJob()
     private var start = 0L
     private var chunk = ByteArray(0)
-    val size get() = item.size_bytes
 
     @Synchronized fun read(position: Long, target: ByteArray, offset: Int, count: Int): Int {
         job.ensureActive()
@@ -108,13 +116,8 @@ internal class PreviewRanges(private val client: ResourceClient, private val car
         if (position >= size) return -1
         if (position !in start until start + chunk.size) {
             val length = minOf(size - position, rangeSize.toLong()).toInt()
-            val next = ByteArray(length)
-            try {
-                runBlocking(job) {
-                    client.readPreview(card, item, position until position + length) { input, _ ->
-                        DataInputStream(input).readFully(next)
-                    }
-                }
+            val next = try {
+                runBlocking(job) { fetch(position until position + length).also { require(it.size == length) } }
             } catch (e: Exception) {
                 close()
                 throw e

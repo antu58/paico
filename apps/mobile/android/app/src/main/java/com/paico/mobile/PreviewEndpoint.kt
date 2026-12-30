@@ -605,6 +605,9 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
         val match = Regex("^/api/v1/attachments/([a-zA-Z0-9-]+)/content$").matchEntire(path) ?: throw ApiFailure(404)
         return attachments[match.groupValues[1]]?.bytes?.copyOf() ?: throw ApiFailure(404)
     }
+    override suspend fun attachmentRange(path: String, size: Long, range: LongRange): ByteArray =
+        attachmentContent(path).also { require(it.size.toLong() == size) }.copyOfRange(range.first.toInt(), range.last.toInt() + 1)
+
     override suspend fun uploadUserAvatar(bytes: ByteArray, mimeType: String, filename: String): JsonObject {
         val cleanMime = mimeType.substringBefore(';').trim().lowercase()
         if (bytes.size > MAX_USER_AVATAR_UPLOAD_BYTES) throw ApiFailure(413, json("error" to "avatar input too large"))
@@ -1321,22 +1324,21 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                     "attachments" to files.map { it.metadata }, "messages" to conversations.sessions.first { it.id == session }.messages.takeLast(2).map { it.wire() })
             }
             if (parts[0] == "sessions") {
-                if (sub.substringBefore('?') == "cache") {
+                if (sub.substringBefore('?') == "history") {
                     val session = previewSession(id)
                     val files = attachments.filterValues { it.session == id }
-                    val version = files.keys.sorted().joinToString("-", prefix = "preview")
-                    if (method == "GET") return json("size_bytes" to files.values.sumOf { it.bytes.size.toLong() },
-                        "version" to version, "estimated" to false)
-                    if (method != "DELETE" || sub != "cache?version=$version")
-                        throw ApiFailure(409, json("code" to "SESSION_CACHE_CHANGED"))
+                    val version = sha256((session.wire().toString() + files.keys.sorted()).byteInputStream())
+                    if (method == "GET") return json("version" to version)
+                    if (method != "DELETE" || sub != "history?version=$version")
+                        throw ApiFailure(409, json("code" to "SESSION_HISTORY_CHANGED"))
                     if (session.status == "running" || list("workers").any { it.str("session_id") == id && it.decode<Worker>().active })
-                        throw ApiFailure(409, json("code" to "SESSION_CACHE_BUSY"))
+                        throw ApiFailure(409, json("code" to "TOPIC_BUSY"))
                     removeAttachments { it.session == id }
-                    updatePreviewSession(session.copy(messages = session.messages.map { message ->
-                        message.copy(attachments = message.attachments.map { it.copy(content_url = null, cleared = true) })
-                    }))
+                    val through = (session.revision ?: session.messages.size.toLong()) + 1
+                    updatePreviewSession(session.copy(messages = emptyList(), preview = "", window = null, unreadCount = 0,
+                        beforeCursor = "", revision = through, historyClearedThrough = through, draft_attachments = emptyList()))
                     changed(id)
-                    return json("pending" to false)
+                    return json("history_cleared_through" to through, "pending" to false)
                 }
                 if (sub == "approvals" && method == "POST") {
                     val message = pendingDecision(id, input, "agent-approval")

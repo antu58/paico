@@ -62,6 +62,7 @@ func (src artifactSource) request(ctx context.Context, p actor, n *nodeConn, op 
 }
 
 func (a *app) readArtifact(ctx context.Context, p actor, rec resourceRecord, v int) string {
+	require(rec.Card.Versions[v-1].Status != "cleared", 410, "artifact removed")
 	src, ok := rec.Artifacts[v]
 	if !ok {
 		var body string
@@ -73,6 +74,7 @@ func (a *app) readArtifact(ctx context.Context, p actor, rec resourceRecord, v i
 	n := a.artifactHost(ctx, a.db, p, src)
 	body := string(src.request(ctx, p, n, "read_artifact", nil))
 	require(int64(len(body)) == rec.Card.Versions[v-1].Size && digest(body) == src.Hash, 409, "FILE_CHANGED: artifact changed")
-	require(time.Now().Before(p.Expires) && a.artifactHost(ctx, a.db, p, src) == n && exists(ctx, a.db, `SELECT`+resourceScope+` AND m.queue_input#>>'{resource_card,rev}'=$4`, p.UserID, p.Subject, rec.Card.ID, strconv.Itoa(rec.Card.Rev)), 403, "ACCESS_REVOKED: artifact changed")
+	require(time.Now().Before(p.Expires) && a.artifactHost(ctx, a.db, p, src) == n && exists(ctx, a.db, `SELECT`+resourceScope+` AND m.queue_input#>>'{resource_card,rev}'=$4
+	 AND m.queue_input->'artifact_sources'->($5::text) IS NOT NULL`, p.UserID, p.Subject, rec.Card.ID, strconv.Itoa(rec.Card.Rev), strconv.Itoa(v)), 403, "ACCESS_REVOKED: artifact changed")
 	return body
 }

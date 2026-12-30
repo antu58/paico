@@ -26,6 +26,8 @@
         C88903000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeatLoginView.swift; sourceTree = "<group>"; };
         C88000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Topics.swift; sourceTree = "<group>"; };
         B88000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicViews.swift; sourceTree = "<group>"; };
+        B89100000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaStore.swift; sourceTree = "<group>"; };
+        B89200000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageViews.swift; sourceTree = "<group>"; };
         C85800000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionTitleEditor.swift; sourceTree = "<group>"; };
         E50200000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageResourceView.swift; sourceTree = "<group>"; };
         E88100000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilePreview.swift; sourceTree = "<group>"; };
@@ -40,6 +42,8 @@
         C88903000000000000000002 = { isa = PBXBuildFile; fileRef = C88903000000000000000001; };
         C88000000000000000000002 = { isa = PBXBuildFile; fileRef = C88000000000000000000001; };
         B88000000000000000000002 = { isa = PBXBuildFile; fileRef = B88000000000000000000001; };
+        B89100000000000000000002 = { isa = PBXBuildFile; fileRef = B89100000000000000000001; };
+        B89200000000000000000002 = { isa = PBXBuildFile; fileRef = B89200000000000000000001; };
         C85800000000000000000002 = { isa = PBXBuildFile; fileRef = C85800000000000000000001; };
         E50200000000000000000002 = { isa = PBXBuildFile; fileRef = E50200000000000000000001; };
         E88100000000000000000002 = { isa = PBXBuildFile; fileRef = E88100000000000000000001; };
@@ -351,6 +355,8 @@
                 C88903000000000000000001,
                 C88000000000000000000001,
                 B88000000000000000000001,
+                B89100000000000000000001,
+                B89200000000000000000001,
                 C85800000000000000000001,
                 E50200000000000000000001,
                 E88100000000000000000001,
@@ -645,6 +651,8 @@
                 C88903000000000000000002,
                 C88000000000000000000002,
                 B88000000000000000000002,
+                B89100000000000000000002,
+                B89200000000000000000002,
                 C85800000000000000000002,
                 E50200000000000000000002,
                 E88100000000000000000002,

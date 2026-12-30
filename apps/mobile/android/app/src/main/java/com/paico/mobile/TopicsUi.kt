@@ -208,63 +208,52 @@ internal fun TopicMessageCard(model: AppModel, row: Conversation, card: TopicCar
     }
 }
 
-internal data class SessionCleanup(val repo: Repository, val id: String, val deleting: Boolean, val bytes: Long,
-                                  val estimated: Boolean, val version: String)
+internal data class SessionCleanup(val repo: Repository, val session: Conversation, val version: String? = null)
 
 @Composable
-internal fun SessionActions(model: AppModel, session: Conversation, details: Boolean = false) {
+internal fun SessionActions(model: AppModel, session: Conversation) {
     var menu by remember(session.id) { mutableStateOf(false) }
-    var cleanup by remember(model.draftAccountScope, session.id) { mutableStateOf<SessionCleanup?>(null) }
-    val title = sessionTitle(model, session)
-    fun preview(deleting: Boolean) {
-        menu = false
-        model.requestSessionCleanup(session, deleting) { cleanup = it }
-    }
+    var cleanup by remember(model.activeRepository, session) { mutableStateOf<SessionCleanup?>(null) }
     Box {
-        val tag = if (details) "session-actions" else "session-cache-menu"
-        LinearIconAction("⋯", model.t("会话操作", "Conversation actions") + " · " + title,
-            Modifier.testTag("$tag-${session.id}"), enabled = !model.busy, tint = linear.muted) { menu = true }
+        LinearIconAction("⋯", model.t("话题操作", "Topic actions") + " · " + sessionTitle(model, session),
+            Modifier.testTag("session-actions-${session.id}"), enabled = !model.busy, tint = linear.muted) { menu = true }
         LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (details) {
-                EditTitleItem(model, session) { menu = false }
-                if (session.unread) LinearDropdownItem(model.t("标记已读", "Mark read"),
-                    { menu = false; model.markRead(session.id) }, enabled = !model.busy)
-                val active = session.topicStatus == "active"
-                LinearDropdownItem(if (active) model.t("归档", "Archive") else model.t("重新激活", "Reactivate"),
-                    { menu = false; model.topics.archive(session) },
-                    Modifier.testTag("topic-archive-${session.id}"), enabled = session.id !in model.topics.pending)
-            }
-            LinearDropdownItem(model.clearCacheLabel(), { preview(false) })
-            if (session.isMain == false && session.topicStatus == "active") LinearDropdownItem(model.t("删除话题", "Delete topic"), { preview(true) }, danger = true)
+            EditTitleItem(model, session) { menu = false }
+            if (session.unread) LinearDropdownItem(model.t("标记已读", "Mark read"),
+                { menu = false; model.markRead(session.id) }, enabled = !model.busy)
+            val active = session.topicStatus == "active"
+            LinearDropdownItem(if (active) model.t("归档", "Archive") else model.t("重新激活", "Reactivate"),
+                { menu = false; model.topics.archive(session) },
+                Modifier.testTag("topic-archive-${session.id}"), enabled = session.id !in model.topics.pending)
+            if (session.isMain == false && active) LinearDropdownItem(model.t("删除话题", "Delete topic"), {
+                menu = false
+                model.activeRepository?.let { cleanup = SessionCleanup(it, session) }
+            }, danger = true)
         }
     }
-    SessionCleanupDialog(model, title, cleanup) { cleanup = null }
+    cleanup?.let { SessionCleanupDialog(model, it) { cleanup = null } }
 }
 
-internal fun AppModel.clearCacheLabel() = t("清理会话缓存", "Clear chat cache")
-
 @Composable
-internal fun SessionCleanupDialog(model: AppModel, title: String, cleanup: SessionCleanup?, dismiss: () -> Unit) {
-    cleanup?.let { request ->
-        val size = fileSizeLabel(request.bytes)
-        val sizeText = if (request.estimated) model.t("预计可释放", "Estimated space") else model.t("可释放空间", "Space to free")
-        val action = if (request.deleting)
-            model.t("将永久删除「$title」的聊天记录、上传的附件和生成的临时文件，保留记忆。",
-                "Messages, uploads and temporary files in “$title” will be permanently deleted. Memory will stay.")
-        else model.t("仅清理「$title」中上传的附件和生成的临时文件，保留聊天记录和记忆。",
-            "Only uploads and temporary files in “$title” will be cleared. Messages and memory will stay.")
-        LinearDialog(dismiss, title = { Text(if (request.deleting) model.t("删除话题", "Delete topic") else model.clearCacheLabel()) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("$sizeText $size", color = linear.ink, fontWeight = FontWeight.SemiBold)
-                    Text(action + model.t("不影响项目代码和另存到其他位置的文件。", " Project code and files saved elsewhere are unaffected."))
-                    if (request.estimated) Text(model.t("离线设备将在上线后自动清理。", "Files will be cleared when the device reconnects."))
-                }
-            }, confirmButton = {
-                LinearDangerButton({ dismiss(); model.confirmSessionCleanup(request) },
-                    Modifier.testTag("session-cleanup-confirm"), enabled = !model.busy) {
-                    Text(if (request.deleting) model.t("确认删除", "Delete") else model.t("确认清理", "Clear"))
-                }
-            }, dismissButton = { LinearTextButton(dismiss) { Text(model.t("取消", "Cancel")) } })
-    }
+internal fun SessionCleanupDialog(model: AppModel, request: SessionCleanup, dismiss: () -> Unit) {
+    val row = request.session
+    val member = model.workspaceBots.find { it.id == row.botId && it.deletingAt.isEmpty() } ?: return
+    if (request.repo !== model.activeRepository || row != model.topics.session(row.id)) return
+    val name = model.memberName(member)
+    val title = sessionTitle(model, row)
+    val delete = request.version == null
+    LinearDialog(dismiss, title = { Text(if (delete) model.t("删除话题？", "Delete topic?") else model.t("清空聊天记录？", "Clear chat history?")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(model.t("$name ·「$title」", "$name · “$title”"), color = linear.ink, fontWeight = FontWeight.SemiBold)
+                Text(if (delete) model.t("将删除该话题，同步清空所有设备上该话题的聊天记录和相应缓存，无法恢复。离线设备下次上线时补清。保留其他话题和${name}的长期记忆。",
+                    "This permanently deletes the topic, its messages and cached files on all devices, including offline devices when they reconnect. Other topics and $name’s long-term memory will stay.")
+                else model.t("所有设备上这个话题的聊天记录和相应缓存都会清空，无法恢复。离线设备下次上线时补清。保留该话题和${name}的长期记忆。",
+                    "Messages and cached files will be permanently cleared on all devices, including offline devices when they reconnect. The topic and $name’s long-term memory will stay."))
+            }
+        }, confirmButton = {
+            TextButton({ dismiss(); model.confirmSessionCleanup(request) }, Modifier.testTag("session-cleanup-confirm"), enabled = !model.busy) {
+                Text(if (delete) model.t("删除话题", "Delete topic") else model.t("清空记录", "Clear history"), color = linear.danger)
+            }
+        }, dismissButton = { LinearTextButton(dismiss) { Text(model.t("取消", "Cancel")) } })
 }

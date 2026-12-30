@@ -33,7 +33,8 @@ internal class CanvasWindow(val key: CanvasKey, val player: MediaPlayhead? = nul
 // A host is tied to one authenticated repository, owner and conversation. It never accepts document bytes.
 internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClient,
                           private val owner: String, val state: CanvasSession,
-                          private val validateWindow: (CanvasKey, String?) -> Unit, val current: () -> Boolean) {
+                          private val validateWindow: (CanvasKey, String?) -> Unit, private val media: MediaStore? = null,
+                          val current: () -> Boolean) {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
     private val surfaces = mutableMapOf<String, Surface>()
     private val slots = Semaphore(2)
@@ -191,6 +192,7 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
             loading = true
             reading = scope.launch {
                 try {
+                    val token = media?.generation
                     val data = slots.withPermit {
                         withTimeout(5000) {
                             val raw = client.request(key)
@@ -202,6 +204,11 @@ internal class CanvasHost(parent: CoroutineScope, private val client: CanvasClie
                     ensureActive()
                     if (!current() || surfaces[key.message] !== this@Surface) return@launch
                     check(data.expires > System.currentTimeMillis() && (doc == null || doc?.hash == data.hash))
+                    if (data.html != null && media != null && media.generation == token) {
+                        val ref = MediaRef(key.session, requireNotNull(message.resource), item)
+                        media.load(ref, true) { data.html.encodeToByteArray() }
+                        if (!current() || surfaces[key.message] !== this@Surface) return@launch
+                    }
                     val fresh = CanvasGrant(key, this@Surface, UUID.randomUUID().toString(), "core", mode, data.expires)
                     if (mode == "isolated") {
                         flush()
@@ -305,7 +312,7 @@ internal fun CanvasOverlay(model: AppModel, chat: Conversation) {
                 var error by remember { mutableStateOf(false) }
                 if (text == null) LaunchedEffect(window) {
                     try {
-                        text = withContext(Dispatchers.IO) { requireNotNull(model.fileClient).preview(message.resource, item).text }
+                        text = withContext(Dispatchers.IO) { requireNotNull(model.fileClient).preview(message.resource, item, model.media, chat.id).text }
                     } catch (e: CancellationException) { throw e }
                     catch (_: Exception) { error = true }
                 }

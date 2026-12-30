@@ -11,7 +11,7 @@ export function canvasSpec(message:Message,id=message.message_id):Spec|undefined
       message.execution_route || message.source || (message.attachment_count??0)!==0 || message.attachments?.length || message.local_files?.length ||
       card?.kind!=="artifact" || card.status==="cleared" || card.id!==id) return;
   const last=card.versions.at(-1);
-  if (!last || !Number.isSafeInteger(last.version) || last.version<1 || last.version>50 || !Number.isSafeInteger(last.size_bytes) || last.mime_type!=="text/html" || !/\.html?$/i.test(last.name) ||
+  if (!last || last.status || !Number.isSafeInteger(last.version) || last.version<1 || last.version>50 || !Number.isSafeInteger(last.size_bytes) || last.mime_type!=="text/html" || !/\.html?$/i.test(last.name) ||
       last.size_bytes<1 || last.size_bytes>65536) return;
   const c=last.canvas as Partial<Spec> & {schema?:number;complete?:boolean;kind?:string} | undefined;
   if (c?.schema!==1 || c.complete!==true || !Array.isArray(c.assets) || c.assets.length>4 ||

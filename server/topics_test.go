@@ -555,9 +555,9 @@ func TestTopicReturn(t *testing.T) {
 				f.request("PATCH", "sessions/"+origin+"/topic", map[string]string{"status": "archived"}, 200)
 			case "clear":
 				f.a.gatewayIP = "127.0.0.1"
-				url := "/api/v1/sessions/" + origin + "/cache?version=" + cacheVersion(f.ctx, f.a.db, f.p.UserID, origin)
-				callPlatformAs(t, f.a, f.p.Subject, "DELETE", url, "clearSessionCache", "", false, 200)
-				f.fact("SELECT FROM session_messages WHERE session_id=$1 AND role='user'", origin)
+				url := "/api/v1/sessions/" + origin + "/history?version=" + historyVersion(f.ctx, f.a.db, f.p.UserID, origin)
+				callPlatformAs(t, f.a, f.p.Subject, "DELETE", url, "clearSessionHistory", "", false, 200)
+				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1)", origin)
 			case "delete", "before_claim":
 				api := foregroundTestAPI{t, f.a, f.p, f.bots[0], origin}
 				api.call(f.a.deleteChatSession, "DELETE", origin, "", "", 204)

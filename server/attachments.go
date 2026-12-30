@@ -6,12 +6,14 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -204,21 +206,41 @@ func (a *app) attachmentContent(w http.ResponseWriter, r *http.Request) {
 	p, ctx, key := who(r), r.Context(), safeID(r.PathValue("id"))
 	meta := readAttachmentMeta(ctx, a.db, p.UserID, key, false)
 	require(!meta.Deleting, 404, "附件正在删除")
-	content, err := a.readAttachmentObject(ctx, meta)
+	require(meta.Object.valid() && meta.Size > 0 && meta.Size <= maxAttachmentBytes, 503, "invalid attachment metadata")
+	w.Header().Set("Cache-Control", "private, no-store")
+	start, end, status := responseRange(w, r, meta.Size)
+	if status == 416 {
+		return
+	}
+	var interval, contentRange string
+	if status == 206 {
+		interval = fmt.Sprintf("bytes=%d-%d", start, end-1)
+		contentRange = fmt.Sprintf("bytes %d-%d/%d", start, end-1, meta.Size)
+	}
+	token, err := a.attachmentToken(ctx)
+	require(err == nil, 503, "attachment content unavailable")
+	resp, err := openManagedFile(ctx, token, meta.Object.ID, interval)
 	if attachmentMissing(err) {
 		fail(404, "attachment not found")
 	}
 	require(err == nil, 503, "attachment content unavailable")
+	defer resp.Body.Close()
+	require(resp.StatusCode == status && resp.Header.Get("Content-Range") == contentRange && (resp.ContentLength < 0 || resp.ContentLength == end-start), 503, "attachment content size mismatch")
+	if status == 206 {
+		w.Header().Set("Content-Range", contentRange)
+	}
 	// Never present arbitrary HTML, SVG or script as inline same-origin content.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox")
-	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Length", strconv.FormatInt(end-start, 10))
 	w.Header().Set("Vary", "Authorization")
 	w.Header().Set("Content-Type", meta.MimeType)
 	if meta.Kind != "image" {
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": meta.Filename}))
 	}
-	_, _ = w.Write(content)
+	w.WriteHeader(status)
+	// A short stream remains truncated. Never append an error document.
+	_, _ = io.CopyN(w, resp.Body, end-start)
 }
 
 // Pin a single connection and acquire the same account lock used by all

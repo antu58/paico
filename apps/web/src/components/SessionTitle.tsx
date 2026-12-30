@@ -1,11 +1,11 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Eraser, MoreHorizontal, Pencil, Sparkles } from "lucide-react";
+import { MoreHorizontal, Pencil, Sparkles } from "lucide-react";
 import type { Session, SkiffApi, Workspace } from "../api/models";
 import { validTopicTitle } from "../api/topics";
 import { TopicStatusAction } from "./TopicStatusAction";
 import { sessionDisplayTitle } from "../api/sessions";
 import { DialogSurface, Popover } from "./overlays";
-import { clearLabel, SessionCacheDialog } from "./SessionCache";
+import { StorageContext, type StorageActions } from "./Storage";
 import "./SessionTitle.css";
 
 type Language = "zh" | "en";
@@ -13,20 +13,17 @@ type TitleApi = Pick<SkiffApi, "generateChatSessionTitle" | "updateChatSession">
 const editLabel = (lang: Language) => lang === "zh" ? "编辑话题标题" : "Edit topic title";
 const actions = (lang: Language) => lang === "zh" ? "话题操作" : "Topic actions";
 const TitleActions = createContext<{
-  cache: SkiffApi["sessionCache"];
   canOpen: (session:Session)=>boolean;
-  clear: (session:Session)=>void;
   canEdit: (session: Session) => boolean;
   open: (session: Session, anchor?: HTMLElement) => void;
   anchor?: HTMLElement;
 } | null>(null);
 
-export function SessionTitles({state, temporary, lang, api, saved, cleared, children}: {
-  state: Workspace; temporary: (id:string)=>boolean; lang: Language; api: TitleApi & Pick<SkiffApi,"sessionCache">;
-  cleared?:(session:Session,pending:boolean)=>void;
+export function SessionTitles({state, temporary, lang, api, saved, cleared, filesCleared, deletePai, deleteTopic, children}: Pick<StorageActions,"cleared"|"filesCleared"|"deletePai"|"deleteTopic"> & {
+  state: Workspace; temporary: (id:string)=>boolean; lang: Language; api: TitleApi & Pick<SkiffApi,"sessionHistory"|"topics">;
   saved: (original: Session, updated: Session)=>void; children: ReactNode;
 }) {
-  const [target,setTarget] = useState<{id:string; bot:string; owner:string; anchor?:HTMLElement;clear?:boolean}>();
+  const [target,setTarget] = useState<{id:string; bot:string; owner:string; anchor?:HTMLElement}>();
   const bots = new Set(state.bots.filter(b=>!b.deleting_at && (!b.setup_status || b.setup_status==="ready")).map(b=>b.bot_id));
   const sessions = new Map(state.sessions.filter(s=>s.session_id && !s.deleting_at && bots.has(s.bot_id) &&
     (s.is_main || s.topic_status) &&
@@ -34,29 +31,25 @@ export function SessionTitles({state, temporary, lang, api, saved, cleared, chil
     !temporary(s.session_id)).map(s=>[s.session_id,s]));
   const selected = target && target.owner===state.account?.user_id && sessions.get(target.id)?.bot_id===target.bot
     ? sessions.get(target.id) : undefined;
-  const current = target?.anchor || target?.clear || selected?.topic_status==="active" ? selected : undefined;
+  const current = target?.anchor || selected?.topic_status==="active" ? selected : undefined;
   const close = () => setTarget(undefined);
   useLayoutEffect(()=>{ if(target && !current) close(); },[target,current]);
   const anchor = useRef<HTMLElement>(null);
   anchor.current = target?.anchor ?? null;
   const canOpen = (s:Session) => !state.offline && sessions.get(s.session_id)?.bot_id===s.bot_id;
   const canEdit = (s:Session) => s.is_main===false && s.topic_status==="active" && canOpen(s);
-  function clear(s:Session) {
-    if(state.account && canOpen(s))setTarget({id:s.session_id,bot:s.bot_id,owner:state.account.user_id,clear:true});
-  }
   function open(s:Session, trigger?:HTMLElement) {
     if(state.account && (trigger?canOpen(s):canEdit(s)))setTarget(trigger && target?.anchor===trigger ? undefined :
       {id:s.session_id,bot:s.bot_id,owner:state.account.user_id,anchor:trigger});
   }
-  return <TitleActions.Provider value={{canEdit,canOpen,cache:api.sessionCache,clear,open,anchor:target?.anchor}}>
-    {children}
-    {target && current && (target.clear ?
-      <SessionCacheDialog key={target.id} api={api.sessionCache} session={current} zh={lang==="zh"} cleared={cleared} close={close}/> :
-      target.anchor ?
+  return <TitleActions.Provider value={{canEdit,canOpen,open,anchor:target?.anchor}}>
+    <StorageContext.Provider value={{state,lang,history:api.sessionHistory,topics:api.topics,temporary,cleared,filesCleared,deletePai,deleteTopic}}>
+      {children}
+    </StorageContext.Provider>
+    {target && current && (target.anchor ?
       <Popover key={target.id} anchor={anchor} placement="below" close={close} label={actions(lang)} className="agent-menu">
         <EditTitleAction session={current} lang={lang} beforeEdit={()=>target.anchor?.focus({preventScroll:true})}/>
         {!current.is_main && <TopicStatusAction session={current} lang={lang} done={close}/>}
-        <ClearCacheAction session={current} lang={lang} done={close}/>
       </Popover> :
       canEdit(current) && <SessionTitleEditor key={target.id} session={current} api={api} lang={lang} close={close} saved={saved} offline={state.offline}/>)}
   </TitleActions.Provider>;
@@ -66,18 +59,10 @@ export function useTitleMenu() {
   return useContext(TitleActions);
 }
 
-export function ClearCacheAction({session,lang,done,icon=true}:{session:Session;lang:Language;done:()=>void;icon?:boolean}){
-  const menu=useTitleMenu();
-  if(!menu?.cache || !menu.canOpen(session))return null;
-  return <button type="button" className="edit-title-action" onClick={()=>{done();menu.clear(session);}}>
-    {icon && <Eraser size={15} aria-hidden/>}{clearLabel(lang==="zh")}
-  </button>;
-}
-
 export function SessionMore({session,lang}:{session:Session;lang:Language}) {
   const titles=useContext(TitleActions);
   const trigger=useRef<HTMLButtonElement>(null);
-  if(!titles?.canOpen(session) || (!titles.canEdit(session) && !titles.cache))return null;
+  if(!titles?.canOpen(session) || session.is_main)return null;
   return <button ref={trigger} type="button" className="icon-button session-more" title={actions(lang)}
     aria-label={actions(lang)+" "+sessionDisplayTitle(session,lang)}
     aria-expanded={titles.anchor===trigger.current}

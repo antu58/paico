@@ -592,6 +592,32 @@ describe("chat attachment wire contract",()=>{
     await api.load();const image=await api.uploadAttachment(new File([bytes],"photo.png",{type:"image/png"}),{bot_id:"bot",session_id:"session",target_node_id:"host"});
     expect(image).toEqual(attachment);
     expect(new Uint8Array(await (await api.attachmentContent(image.id)).arrayBuffer())).toEqual(bytes);
+    const span={start:2,end:6,size:8};
+    fetcher.mockImplementationOnce(async(_,init)=>{
+      expect(new Headers(init.headers).get("Range")).toBe("bytes=2-6");
+      return new Response(bytes.slice(2,7),{status:206,headers:{
+        "Accept-Ranges":"bytes","Content-Range":"bytes 2-6/8","Content-Length":"5"}});
+    });
+    expect(new Uint8Array(await (await api.attachmentContent(image.id,undefined,span)).arrayBuffer())).toEqual(bytes.slice(2,7));
+    const invalid:Record<string,string>[]=[{"Content-Range":"bytes 2-6/8"},{"Content-Range":"bytes 2-6/9","Accept-Ranges":"bytes"}];
+    for(const headers of invalid){
+      fetcher.mockResolvedValueOnce(new Response(bytes.slice(2,7),{status:206,headers:{...headers,"Content-Length":"5"}}));
+      await expect(api.attachmentContent(image.id,undefined,span)).rejects.toThrow();
+    }
+    fetcher.mockResolvedValueOnce(new Response(bytes.slice(2,7),{status:206}));
+    await expect(api.attachmentContent(image.id)).rejects.toThrow();
+    const large=new Response(bytes,{headers:{"Content-Length":"3145728","Content-Type":"image/png"}});
+    const wrong=new Response(bytes,{headers:{"Content-Length":"9","Content-Type":"application/pdf"}});
+    for(const response of [large,wrong]){
+      const cancel=vi.spyOn(response.body!,"cancel");
+      fetcher.mockResolvedValueOnce(response);
+      const result=api.attachmentContent(image.id,undefined,"inline");
+      if(response===large)await expect(result).rejects.toMatchObject({message:"TOO_LARGE",size:3145728});
+      else await expect(result).rejects.toThrow();
+      expect(cancel).toHaveBeenCalledOnce();
+    }
+    fetcher.mockResolvedValueOnce(Response.json({code:"NODE_OFFLINE"},{status:409}));
+    await expect(api.attachmentContent(image.id)).rejects.toThrow("NODE_OFFLINE");
     await expect(api.uploadAttachment(new File(["large"],"photo.png"),{bot_id:"bot",session_id:"session",target_node_id:"host"})).rejects.toThrow("存储空间不足");
     const state=await api.send({session_id:"session",content:"",agent_id:"",attachment_ids:[image.id]},()=>{});
     expect(state.sessions[0].messages[0].attachments).toEqual([image]);

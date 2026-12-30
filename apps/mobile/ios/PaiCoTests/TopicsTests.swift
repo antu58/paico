@@ -740,9 +740,9 @@ import XCTest
         XCTAssertNil(state.sessionCleanup)
         var deletes = 0
         MockProtocol.respond = { req in
-            XCTAssertEqual(req.url?.path, "/api/v1/sessions/main/cache")
+            XCTAssertEqual(req.url?.path, "/api/v1/sessions/main/history")
             if req.httpMethod == "GET" {
-                return (200, MockProtocol.json(["size_bytes": 2_621_440, "estimated": true, "version": "before"]))
+                return (200, MockProtocol.json(["version": "before"]))
             }
             XCTAssertEqual(req.httpMethod, "DELETE")
             XCTAssertEqual(req.url?.query, "version=before")
@@ -751,9 +751,9 @@ import XCTest
         }
         await state.requestSessionCleanup(main)
         let request = try XCTUnwrap(state.sessionCleanup)
-        XCTAssertEqual(request.info.size_bytes, 2_621_440)
-        XCTAssertTrue(state.cleanupMessage(request).contains(ByteCountFormatter.string(fromByteCount: 2_621_440, countStyle: .file)))
-        XCTAssertTrue(request.info.estimated)
+        XCTAssertEqual(request.version, "before")
+        XCTAssertTrue(state.cleanupMessage(request).contains(state.preferences.text("所有设备", "every device")))
+        XCTAssertTrue(state.cleanupMessage(request).contains(state.preferences.text("长期记忆", "long-term memory")))
         await state.confirmSessionCleanup(request)
         XCTAssertEqual(deletes, 1)
         guard case .http(409, "SESSION_CACHE_BUSY") = state.error as? SkiffError else {
@@ -763,6 +763,57 @@ import XCTest
         state.draftGeneration = UUID()
         await state.confirmSessionCleanup(request)
         XCTAssertEqual(deletes, 1)
+    }
+
+    func testHistoryClearAfterMissedEventsAndLateReceipt() async throws {
+        let state = try await fixture()
+        var row = try XCTUnwrap(state.chatConversation("main"))
+        var message = try XCTUnwrap(row.messages.first)
+        message.position = 4
+        row.revision = 4
+        row.messages = [message]
+        row.window = .init(history: ChatHistory([message]), before: "old", after: nil)
+        let i = try XCTUnwrap(state.conversations.firstIndex { $0.id == "main" })
+        state.conversations[i] = row
+        let ref = MediaRef("main", "one")
+        _ = try await state.media.load(ref, html: true) { Data("<p>old</p>".utf8) }
+        var delta = self.row("main")
+        delta["revision"] = 12
+        delta["history_cleared_through"] = 11
+        delta["changed_message_ids"] = ["new"]
+        delta["messages"] = [["id": "new", "position": 12, "role": "user", "content": "hello"]]
+        var fresh = try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(delta))
+        fresh.applyMessageChanges(to: row)
+        var snap = state.syncBase
+        snap.sessions[i] = fresh
+        snap.sessionChanges = ["main"]
+        try await state.applySnapshot(snap)
+        state.mergeAdmission(.init(session_id: "main", session: row, message: message), sessionID: "main", observedTurn: nil)
+        XCTAssertEqual(state.chatConversation("main")?.messages.map(\.id), ["new"])
+        XCTAssertNil(state.chatConversation("main")?.window)
+        XCTAssertTrue(state.draftText(for: "main").isEmpty)
+        XCTAssertEqual(state.media.bytes, 0)
+        XCTAssertNotNil(state.chatConversation("old"))
+    }
+
+    func testAttachmentRequiresMatchingRange() async throws {
+        let state = try await fixture()
+        let file = Attachment(id: "report", filename: "report.pdf", mime_type: "application/pdf", size_bytes: 99,
+                              kind: "file", content_url: "/api/v1/attachments/report/content")
+        defer { MockProtocol.responseHeaders = [:] }
+        for (code, span, valid) in [(206,"bytes 4-7/99",true), (200,"bytes 4-7/99",false), (206,"bytes 0-3/99",false)] {
+            MockProtocol.responseHeaders = ["Accept-Ranges": "bytes", "Content-Range": span, "Content-Length": "4"]
+            MockProtocol.respond = { req in
+                XCTAssertEqual(req.value(forHTTPHeaderField: "Range"), "bytes=4-7")
+                XCTAssertEqual(req.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+                return (code, Data("abcd".utf8))
+            }
+            do {
+                let data = try await state.repository.attachmentBytes(file, range: 4..<8)
+                XCTAssertTrue(valid)
+                XCTAssertEqual(data, Data("abcd".utf8))
+            } catch { XCTAssertFalse(valid) }
+        }
     }
 
     func testTopicPageRestoresMissingOwnerBeforeArchive() async throws {
@@ -1038,6 +1089,64 @@ extension TopicsTests {
 }
 
 final class SessionCacheTests: XCTestCase {
+    @MainActor func testStoredMediaLRUReopenAndRevoke() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var store = MediaStore(directory: root, limit: 16)
+        var row = Conversation(id: "s", botID: "b")
+        row.revision = 8
+        store.bind(account: "first", rows: [row], sources: ["pc","second"])
+        let a = MediaRef("s","a",source:"second"), b = MediaRef("s","b"), c = MediaRef("s","c",source:"pc")
+        var calls = 0
+        func fetch() async -> Data { calls += 1; return Data("<p>a</p>".utf8) }
+        for ref in [a,b,a,c] { _ = try await store.load(ref, html: true, read: fetch) }
+        XCTAssertEqual(calls, 3)
+        XCTAssertFalse(store.contains(b))
+        XCTAssertEqual(store.bytes, 16)
+        store = MediaStore(directory: root, limit: 16)
+        store.bind(account: "first", rows: [row], sources: ["second"])
+        XCTAssertTrue(store.contains(a))
+        XCTAssertFalse(store.contains(c))
+        XCTAssertEqual(try store.clear([row]), 8)
+        store = MediaStore(directory: root, limit: 16)
+        store.bind(account: "first", rows: [row], sources: ["second"])
+        var picture = ChatMessage(user: false, content: "image")
+        picture.position = 8
+        XCTAssertTrue(store.manual(a, message: picture))
+        picture.position = 9
+        XCTAssertFalse(store.manual(a, message: picture))
+        _ = try await store.load(a, html: true, read: fetch)
+        store.bind(account: "second", rows: [row], sources: ["second"])
+        XCTAssertEqual(store.bytes, 0)
+        XCTAssertFalse(store.contains(a))
+        _ = try await store.load(a) { Data("%PDF-this".utf8) }
+        _ = try await store.load(b, html: true) { Data(repeating: 65, count: 17) }
+        XCTAssertEqual(store.bytes, 0)
+        do {
+            _ = try await store.load(a, html: true) {
+                _ = try store.clear([row])
+                return Data("old".utf8)
+            }
+            XCTFail("A late response repopulated the cache")
+        } catch is CancellationError {}
+        XCTAssertEqual(store.bytes, 0)
+        do {
+            _ = try await store.load(a, html: true) {
+                store.bind(account: "second", rows: [row], sources: [])
+                return Data("stale".utf8)
+            }
+            XCTFail("A response crossed revocation")
+        } catch is CancellationError {}
+        do {
+            _ = try await store.load(a, html: true, read: fetch)
+            XCTFail("Revoked source was read")
+        } catch is CancellationError {}
+        _ = try await store.load(b, html: true, read: fetch)
+        store.reset()
+        XCTAssertEqual(store.bytes, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("ChatMedia").path))
+    }
+
     func testClearedFilesDoNotRequireAnAddressOrStartACanvas() throws {
         let messages = try JSONDecoder().decode([ChatMessage].self, from: Data(#"""
         [{"id":"m","role":"user","content":"正文保留","attachments":[
@@ -1056,6 +1165,13 @@ final class SessionCacheTests: XCTestCase {
         XCTAssertEqual(messages[0].attachments?.map(\.filename), ["照片.png", "说明.pdf"])
         XCTAssertEqual(messages[1].resource?.versions?.last?.name, "活动页.html")
         XCTAssertNil(messages[1].canvasCandidate)
+        let old = try JSONDecoder().decode(ChatMessage.self, from: Data(#"""
+            {"id":"web","role":"assistant","content":"预览","status":"sent","resource_card":{
+             "schema":1,"id":"web","rev":2,"title":"预览","kind":"artifact",
+             "versions":[{"name":"活动页.html","mime_type":"text/html","size_bytes":99,"version":1}]}}
+            """#.utf8))
+        XCTAssertEqual([messages[1]].mergingResources(from: [old]).first?.resource?.status, .cleared)
+        XCTAssertEqual([old].mergingResources(from: [messages[1]]).first?.resource?.status, .cleared)
         XCTAssertEqual(messages[2].resource?.visibleItems.map(\.name), ["项目.py"])
     }
 }

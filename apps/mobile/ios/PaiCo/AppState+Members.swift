@@ -223,7 +223,7 @@ extension AppState {
         workspace.bots.removeAll { ids.contains($0.id) }
         for id in ids { workspace.botDetails.removeValue(forKey: id) }
         for c in conversations where ids.contains(c.botID) {
-            clearDrafts(sessionID: c.id)
+            forgetHistory(c.id)
         }
         conversations.removeAll { ids.contains($0.botID) }
         if let activeConversation, chatConversation(activeConversation) == nil { self.activeConversation = nil; conversationOwner = nil }

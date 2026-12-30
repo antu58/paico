@@ -6,10 +6,19 @@ import (
 )
 
 const (
-	ResourceRequest = "resource_request"
-	ResourceResult  = "resource_result"
-	ResourceChunk   = 64 << 10
+	SessionFiles       = "session_files"
+	SessionFilesResult = "session_files_result"
+	ResourceRequest    = "resource_request"
+	ResourceResult     = "resource_result"
+	ResourceChunk      = 64 << 10
 )
+
+// Only the authenticated desktop connection may manage its own directories.
+type SessionFileInfo struct {
+	Size    int64  `json:"size_bytes"`
+	Version string `json:"version,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
 
 // Only seekable file references can exceed the transfer and upload limit.
 func ResourceMedia(name string) (kind, mime string) {

@@ -1,3 +1,4 @@
+import {StorageEntry,StorageView} from "./Storage";
 import { ServiceMark, agentModelMark } from "./ServiceMark";
 import { HostModels } from "./ModelPicker";
 import { AgentHelp } from "./AgentHelp";
@@ -59,17 +60,24 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
   const managed = !!physical && live===physical;
   const pending = baseline?.owned && !live && (!!physical || !connection);
   const title = managed || (computer && pending) ? (lang==="zh" ? "设备" : "Devices") : hostDeviceName(node,lang);
+  const [storage,setStorage]=useState("");
+  const local=desktop?.isDesktop && node.local && node.device_type==="desktop";
+  const opened=local && storage===node.node_id;
+  const entry=local && !opened && <StorageEntry open={()=>setStorage(node.node_id)}/>;
   return <div className="detail-view">
+    {opened && <StorageView origin={hostDeviceName(node,lang)} close={()=>{
+      setStorage("");requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>(".node-detail-scroll .storage-entry")?.focus({preventScroll:true}));
+    }}/>}
     {mobile && <DetailHeader title={title} openList={openList} notificationEntry={<>{notificationEntry}{slot}</>}/>}
-    <div className="detail-scroll node-detail-scroll"><div className="detail-inner">
+    <div className="detail-scroll node-detail-scroll" style={opened?{display:"none"}:undefined}><div className="detail-inner">
       {/* A targeted SSE refresh suspends commands (including portalled menus), not the controls' appearance. */}
       <div className="node-detail-main" aria-busy={pending} onSubmitCapture={pending ? e=>{e.preventDefault();e.stopPropagation();} : undefined}
         onClickCapture={pending ? e=>{e.preventDefault();e.stopPropagation();} : undefined}>
         {physical ? <DeviceDetail key={JSON.stringify([state.account?.user_id,node.node_id,node.created_at,authGeneration()])}
-          {...props} node={node} device={physical} pending={!managed} interrupted={!!connection}/> :
-          <DeviceSummary {...props} actions={slot} node={node} connection={connection} device={connection ? cached : device}>
+          {...props} storageEntry={entry} node={node} device={physical} pending={!managed} interrupted={!!connection}/> :
+          <><DeviceSummary {...props} actions={slot} node={node} connection={connection} device={connection ? cached : device}>
             {cloud && <DeviceActionsTarget.Provider value={actions}>{cloud}</DeviceActionsTarget.Provider>}
-          </DeviceSummary>}
+          </DeviceSummary>{entry}</>}
       </div>
       {((computer && node.accepting_work!==false) || cloud) && <DeviceSecretsSection node={node} lang={lang} offline={offline} userId={state.account?.user_id}/>}
     </div></div>
@@ -77,6 +85,7 @@ export function NodeView(props:Omit<React.ComponentProps<typeof DeviceDetail>,"d
 }
 
 function DeviceDetail({
+  storageEntry,
   node,
   device,
   pending,
@@ -89,6 +98,7 @@ function DeviceDetail({
 }: {
   node: Node;
   device: Device;
+  storageEntry?:React.ReactNode;
   pending: boolean;
   interrupted: boolean;
   state: Workspace;
@@ -173,6 +183,7 @@ function DeviceDetail({
           {((device.online && ["desktop","server"].includes(device.device_type)) || storageAction) &&
             <DeviceDisks node={node} lang={lang} pending={!connected} quiet={interrupted}
               action={storageAction}/>}
+          {storageEntry}
           {writable && <FolderPermissionsSetting lang={lang}/>}
           {!paused && <>
           {(modelDefaults || device.effective_chat_model || device.effective_worker_model) && <HostModels node={device} lang={lang} pending={pending}/>}

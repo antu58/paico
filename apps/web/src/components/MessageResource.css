@@ -111,3 +111,11 @@
   .preview-toolbar:has(.preview-origin) { flex-wrap:wrap; row-gap:0; }
   .preview-origin { order:1; flex-basis:100%; max-width:none; margin: -2px 0 5px 46px; }
 }
+
+.reload-picture {display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;
+  background:var(--surface);color:var(--muted);font-size:12px;min-height:44px;width:100%;height:100%;text-align:center}
+.reload-picture small {font-size:12px;color:var(--text)}
+.attachment-image:not(.compact):has(.reload-picture),.media-picture:has(.reload-picture) {
+  width:min(260px,100%);aspect-ratio:260/113;border:0;cursor:pointer;border-radius:12px
+}
+.inline-result-image:has(.reload-picture)>svg {display:none}

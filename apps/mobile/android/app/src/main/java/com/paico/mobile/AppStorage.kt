@@ -24,6 +24,7 @@ internal class AppStorage private constructor(private val context: Context, priv
     private val testCache = File(context.cacheDir, "skiff-test")
     val attachments = if (scope == null) File(context.cacheDir, "chat-attachments")
         else File(testCache, "chat-attachments/$scope")
+    val media = if (scope == null) File(context.cacheDir, "chat-media") else File(testCache, "chat-media/$scope")
     val avatars = if (scope == null) File(context.cacheDir, "skiff_bot_avatars")
         else File(testCache, "avatars/$scope")
     val userAvatars = if (scope == null) File(context.cacheDir, "user-avatars")
@@ -41,7 +42,7 @@ internal class AppStorage private constructor(private val context: Context, priv
         sessionFile.parentFile?.deleteRecursively()
         context.deleteSharedPreferences(prefName("settings"))
         context.deleteSharedPreferences(prefName("attachment-drafts"))
-        listOf(attachments, avatars, userAvatars, p2p).forEach { it.deleteRecursively() }
+        listOf(attachments, media, avatars, userAvatars, p2p).forEach { it.deleteRecursively() }
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(sessionAlias) }
     }
 

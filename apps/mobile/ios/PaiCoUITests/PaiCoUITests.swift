@@ -185,43 +185,80 @@ final class PaiCoUITests: XCTestCase {
         let name = (pad ? "ipad-" : "ios-") + theme + "-"
         let row = app.buttons["skiff-member-row-preview-bot"]
         XCTAssertTrue(row.waitForExistence(timeout: 15))
-        XCTAssertFalse(app.buttons["session-cache-menu-preview-main-preview-bot"].exists)
+        func tap(_ identifier: String) {
+            let button = app.buttons[identifier].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 6), identifier)
+            button.tap()
+        }
+        func back() { app.navigationBars.buttons.firstMatch.tap() }
         row.tap()
-        let details = app.buttons["skiff-chat-member-details"]
-        XCTAssertTrue(details.waitForExistence(timeout: 6))
+        let image = app.buttons["chat-attachment-image"].firstMatch
+        XCTAssertTrue(image.waitForExistence(timeout: 8))
+        if !pad { back() }
+        if pad { tap("skiff-rail-nodes") } else { app.tabBars.buttons["设备"].tap() }
+        tap("skiff-node-row-preview-ios")
+        XCTAssertTrue(app.buttons["storage-entry"].waitForExistence(timeout: 6))
+        screenshot(name + "device")
+        tap("storage-entry")
+        let clear = app.buttons["storage-clear"].firstMatch
+        XCTAssertTrue(clear.waitForExistence(timeout: 6))
+        XCTAssertTrue(clear.isEnabled)
+        screenshot(name + "storage")
+        clear.tap()
+        XCTAssertFalse(clear.isEnabled)
+        let toast = app.staticTexts["skiff-operation-toast"].firstMatch
+        XCTAssertTrue(toast.waitForNonExistence(timeout: 5))
+        tap("storage-pai-preview-bot")
+        let main = "storage-topic-preview-main-preview-bot"
+        XCTAssertTrue(app.buttons[main].waitForExistence(timeout: 6))
+        screenshot(name + "topics")
+        tap(main)
+        XCTAssertTrue(app.buttons["storage-history"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["storage-clear"].isEnabled)
+        screenshot(name + "detail")
+        back(); back(); back()
+        if !pad { back() }
+        if pad { tap("skiff-rail-bots") } else {
+            app.tabBars.buttons["对话"].tap()
+            row.tap()
+        }
+        let old = app.buttons["storage-picture-placeholder"]
+        XCTAssertTrue(old.waitForExistence(timeout: 6))
+        screenshot(name + "placeholder")
+        old.tap()
+        XCTAssertTrue(image.waitForExistence(timeout: 6))
+        image.tap()
+        tap("attachment-more")
+        XCTAssertTrue(app.buttons["下载"].firstMatch.waitForExistence(timeout: 3))
+        screenshot(name + "download")
+        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.6)).tap()
+        tap("退出全屏")
         let menu = app.buttons["skiff-member-more"]
-        if !menu.exists { details.tap() }
-        XCTAssertTrue(menu.waitForExistence(timeout: 6))
-        menu.tap()
-        let clear = app.buttons["清理会话缓存"].firstMatch
-        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        if !menu.exists { tap("skiff-chat-member-details") }
+        tap("skiff-member-more")
+        XCTAssertTrue(app.buttons["storage-manage"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["删除话题"].firstMatch.exists)
         screenshot(name + "menu")
-        clear.tap()
-        let confirm = app.alerts.buttons["确认清理"]
+        tap("storage-manage")
+        tap(main)
+        tap("storage-history")
+        let confirm = app.alerts.buttons["清空记录"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 6))
-        XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS '项目代码'")).firstMatch.exists)
+        XCTAssertTrue(app.alerts.staticTexts.containing(NSPredicate(format: "label CONTAINS '长期记忆'")).firstMatch.exists)
         screenshot(name + "confirm")
         confirm.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 4))
-        if pad { details.tap() } else { app.navigationBars.buttons.firstMatch.tap() }
-        let cards = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'session-cleared-file'"))
-        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 6))
-        XCTAssertGreaterThanOrEqual(cards.count, 4)
-        XCTAssertTrue(cards.element(boundBy: 0).label.contains("文件已清理"))
-        XCTAssertTrue(app.staticTexts["skiff-operation-toast"].waitForNonExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["storage-history"].isEnabled)
         screenshot(name + "cleared")
-        app.buttons["skiff-chat-member-details"].tap()
-        app.buttons["话题"].firstMatch.tap()
-        let actions = app.buttons["skiff-topic-actions-pattern-read"]
-        XCTAssertTrue(actions.waitForExistence(timeout: 6))
-        actions.tap()
-        XCTAssertTrue(clear.waitForExistence(timeout: 4))
-        app.buttons["删除话题"].firstMatch.tap()
-        XCTAssertTrue(app.alerts.buttons["确认删除"].waitForExistence(timeout: 5))
+        XCTAssertTrue(toast.waitForNonExistence(timeout: 5))
+        back(); back()
+        tap("话题")
+        tap("skiff-topic-actions-pattern-read")
+        tap("删除话题")
+        XCTAssertTrue(app.alerts.buttons["删除话题"].waitForExistence(timeout: 5))
         screenshot(name + "delete")
         app.alerts.buttons["取消"].tap()
-        XCTAssertTrue(actions.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["skiff-topic-actions-pattern-read"].waitForExistence(timeout: 4))
     }
 
     @MainActor func testTopicNavigation() {

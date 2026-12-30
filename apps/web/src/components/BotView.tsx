@@ -75,8 +75,8 @@ import { SystemNote } from "./MemoryUpdate";
 import { ActivityBar, type Activity } from "./ActivityBar";
 import { SessionChannel } from "./SessionChannel";
 import { TopicPanel } from "./SessionList";
-import { ClearCacheAction } from "./SessionTitle";
-import { mainSession } from "../api/topicDirectory";
+import { MessageMedia } from "./ChatAttachments";
+import { StorageView } from "./Storage";
 import { topicCard, topicReadOnly } from "../api/topics";
 import { TopicCard } from "./TopicCard";
 import { ChatHistory } from "./ChatHistory";
@@ -268,7 +268,7 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
 }) {
   const zh=lang==="zh",[tab,setTab]=useState<"info"|"sessions">("info"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
   const [menuOpen,setMenuOpen]=useState(false), menuAnchor=useRef<HTMLButtonElement>(null);
-  const main=menuOpen && mainSession(sessions,bot.bot_id);
+  const [storage,setStorage]=useState(false);
   const initialValue=useRef("");
   const [editing,setEditing]=useState<"name"|"summary">(),[value,setValue]=useState(""),[editError,setEditError]=useState(""),[saving,setSaving]=useState(false);
   const {show} = useToast();
@@ -323,16 +323,19 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
   const connectors = connectorApi && openConnectorSession && <MemberConnectors phone={phone} key={bot.bot_id} botId={bot.bot_id} snapshot={bot.connectors} api={connectorApi} lang={lang}
         syncVersion={connectorSyncVersion} unavailable={unavailable} openSession={openConnectorSession}/>;
   return <aside className={phone?"bot-panel phone-pai":"bot-panel"} aria-label={zh?"派派详情":"Pai Details"}>
-    {phone&&<header><strong>{zh?"派派详情":"Pai Details"}</strong>
+    {storage && <StorageView botId={bot.bot_id} origin={zh?"派派信息":"Pai info"} close={()=>{
+      setStorage(false); requestAnimationFrame(()=>menuAnchor.current?.focus({preventScroll:true}));
+    }}/>}
+    {!storage && phone&&<header><strong>{zh?"派派详情":"Pai Details"}</strong>
       <IconButton className="panel-close" label={zh?"返回":"Back"} onClick={close}><ChevronLeft size={21}/></IconButton>
     </header>}
-    <div className="tabs">
+    <div className="tabs" style={storage?{display:"none"}:undefined}>
       <button className={tab==="info"?"active":""} aria-pressed={tab==="info"} onClick={()=>setTab("info")}>{zh?"信息":"Info"}</button>
       <button className={tab==="sessions"?"active":""} aria-pressed={tab==="sessions"} onClick={()=>setTab("sessions")}>{zh?"话题":"Topics"}</button>
       {!desktop&&!phone&&!showClose&&<PanelToggle lang={lang} side="right" open toggle={close}/>}
       {showClose&&!phone&&<IconButton className="panel-close" label={zh?"折叠派派详情":"Close Pai Details"} onClick={close}><X size={18} strokeWidth={1.5}/></IconButton>}
     </div>
-    <div className="panel-scroll">{tab==="sessions"?<TopicPanel botId={bot.bot_id} offline={!!unavailable} draftPreviews={draftPreviews} bots={state.bots} sessions={sessions} selected={selectedSession} mutate={mutate} draftSessionIds={draftSessionIds} lang={lang}/>:<>
+    <div className="panel-scroll" style={storage?{display:"none"}:undefined}>{tab==="sessions"?<TopicPanel botId={bot.bot_id} offline={!!unavailable} draftPreviews={draftPreviews} bots={state.bots} sessions={sessions} selected={selectedSession} mutate={mutate} draftSessionIds={draftSessionIds} lang={lang}/>:<>
       <div className="member-profile">
           <div className="member-profile-heading"><strong title={memberDisplayName(bot,lang)}>{memberDisplayName(bot,lang)}</strong>
             <PaiStatus info bot={bot} lang={lang}/>
@@ -344,7 +347,7 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
             <button aria-label={zh?"更换头像":"Change avatar"} onClick={()=>{setMenuOpen(false);setAvatarOpen(true);}}>{zh?"更换头像":"Change avatar"}</button>
             <button onClick={()=>edit("summary")}>{zh?"编辑简介":"Edit summary"}</button>
             <div className="node-menu-divider"/>
-            {main && <ClearCacheAction session={main} lang={lang} icon={false} done={()=>setMenuOpen(false)}/>}
+            <button onClick={()=>{setMenuOpen(false);setStorage(true);}}>{desktop?(zh?"管理聊天记录与文件":"Manage chats and files"):(zh?"管理聊天记录":"Manage chat history")}</button>
             <button className="danger" onClick={()=>{setMenuOpen(false);requestDeleteMember(bot);}}>{zh?"删除":"Delete"} </button>
           </Popover>}
       </div>
@@ -541,6 +544,7 @@ export function BotView({
   const [dragging,setDragging]=useState(false);
   const fileInput=useRef<HTMLInputElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const imageApi=useMemo(()=>({owner:state.account?.user_id??"",api:attachmentApi}),[state.account?.user_id,attachmentApi]);
   const markdownCache = useMemo(chatMarkdownCache, [state.account?.user_id]);
   const collaborationById = new Map(state.collaborations?.map(c => [c.id, c]));
   const activeWorkers = state.workers.filter(w=>session && w.session_id===session.session_id && w.bot_id===bot.bot_id && isActiveWorker(w.status));
@@ -972,7 +976,7 @@ export function BotView({
                 </Empty> : <Empty title={zh?"正在载入对话…":"Loading chat…"}/>
               )
             )}
-            {session&&<ChatImageApi.Provider value={attachmentApi}><ChatHistory key={session.session_id} rows={timeline}
+            {session&&<ChatImageApi.Provider value={imageApi}><ChatHistory key={JSON.stringify([imageApi.owner,session.session_id])} rows={timeline}
               anchor={jumpRow?.message_id ?? positions.get(session.session_id)?.row?.slice("message-".length)}>{m=>{
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
               if (isSystemNote(m))
@@ -1018,7 +1022,8 @@ export function BotView({
                 reply={target ? ()=>selectReply(m) : undefined} question={target?.kind==="question"}
                 sending={m.status === "queued" || local?.failed === false}/>;
               const rowKey=m.role==="user"&&m.client_message_id?"intent:"+m.client_message_id:m.message_id;
-              return <Fragment key={rowKey}>{m.role==="system" ? <div className="date-rule" data-message-id={m.message_id}><span>{m.content}</span></div> : m.role === "user" ? (
+              return <MessageMedia.Provider key={rowKey} value={{owner:session.user_id||imageApi.owner,session:session.session_id,
+                position:m.position,created:m.created_at,attachments:m.attachments}}>{m.role==="system" ? <div className="date-rule" data-message-id={m.message_id}><span>{m.content}</span></div> : m.role === "user" ? (
                 <div id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} data-local-send={local?(local.failed?"failed":"sending"):undefined} className="user-message" role="group" aria-label={m.source ? undefined : zh?"我":"Me"}>
                   <div className="user-content">
                     <div className="user-bubble">
@@ -1100,7 +1105,7 @@ export function BotView({
                     {timestamp}
                   </div>
                 </div>
-              )}</Fragment>;
+              )}</MessageMedia.Provider>;
             }}</ChatHistory></ChatImageApi.Provider>}
           </div>
         </div>

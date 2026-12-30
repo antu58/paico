@@ -106,6 +106,8 @@ export type RuntimeActivity = {
   queued_messages: number;
 };
 export type Session = ChatDefaults & {
+  created_at?: string;
+  history_cleared_through?: number;
   revision?: number;
   turn_revision?: number;
   // Historical pages are separate from the live tail until the reader returns.
@@ -491,13 +493,12 @@ export type ActiveChatStream = {
 };
 export type RunnerStartup = "pending" | "ready" | "failed";
 
-export type SessionCacheInfo = {size_bytes:number;estimated:boolean;version:string};
 export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   readonly seats?: import("./seats").SeatSession;
   topics?: import("./topics").TopicClient;
-  sessionCache?: {
-    get(session:Session): Promise<SessionCacheInfo>;
-    clear(session:Session,version:string): Promise<{pending:boolean}>;
+  sessionHistory?: {
+    get(session:Session): Promise<string>;
+    clear(session:Session,version:string): Promise<{pending:boolean;history_cleared_through:number}>;
   };
   hostCommands?: ReturnType<typeof import("./hostCommands").hostCommands>;
   readonly hosts?: import("./hostSync").HostSync;
@@ -544,7 +545,7 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   updateChatSession(session: Session, title: string, signal: AbortSignal): Promise<Session>;
   uploadAttachment(file: File, context?: AttachmentContext): Promise<Attachment>;
   deleteAttachment(id: string): Promise<void>;
-  attachmentContent(id: string, signal?: AbortSignal): Promise<Blob>;
+  attachmentContent(id: string, signal?: AbortSignal, request?:"inline"|{start:number;end:number;size:number}): Promise<Blob>;
   paiPreview?(session:string, ref:Required<DecisionRef>, revision:number):Promise<string>;
   canvas?(owner:string,session:string): import("./canvasHost").CanvasClient | undefined;
   resourceClient?(userId: string): import("./resourceRequests").ResourceClient;

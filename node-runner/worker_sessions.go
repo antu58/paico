@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+
+	"github.com/antu58/paico/packages/host"
 )
 
 var sessionIDPattern = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$")
@@ -93,13 +95,25 @@ func saveWorkerSession(c config, id, engine, ref string, usage *usageCounts, bin
 	body, _ := json.Marshal(workerSession{Engine: engine, Ref: ref, Usage: usage, Binding: binding})
 	return writePrivateFile(c.StateDir, sessionRefPath(c, id), body)
 }
-func cleanupWorkerSessions(c config, id string) {
-	if validID.MatchString(id) {
-		if dir, err := privateStatePath(c.StateDir, workerSessionDir(c, id), false); err == nil {
-			_ = os.RemoveAll(dir)
-		}
-		removePrivateState(c.StateDir, sessionRefPath(c, id))
+func cleanupWorkerSessions(c config, id string) error {
+	if !validID.MatchString(id) {
+		return os.ErrPermission
 	}
+	dir, err := host.ManagedDirectory(c.StateDir, false, "worker-sessions")
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err = dir.RemoveAll(id); err != nil {
+		return err
+	}
+	if err = dir.Remove(id + ".json"); os.IsNotExist(err) {
+		return nil
+	}
+	return err
 }
 
 const unrecoverableSession = "无法确认原任务会话，请先核实执行结果"

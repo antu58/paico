@@ -36,6 +36,7 @@ type nodeConn struct {
 	TrustedCloud          bool
 	host                  *hostLink
 	workerImages          bool
+	storageRequests       atomic.Int32
 	sessionArtifacts      bool
 	chatUploads           bool
 	messageResources      bool
@@ -496,6 +497,17 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 					a.decideSeat(ctx, p, nil, "seatReady", nil, m.RequestID)
 				}
 			}
+		case protocol.SessionFiles:
+			if caps.DeviceType != "desktop" || !n.chatUploads || n.host == nil || m.ConnectionID != n.generation ||
+				!validID.MatchString(m.RequestID) || !validID.MatchString(m.SessionID) || m.NodeID != "" || m.UserID != "" || m.BotID != "" || len(m.Payload) > 128 {
+				continue
+			}
+			if n.storageRequests.Add(1) > 4 {
+				n.storageRequests.Add(-1)
+				_ = n.sendControl(protocol.Message{Type: protocol.SessionFilesResult, ConnectionID: n.generation, RequestID: m.RequestID, Payload: mustJSON(protocol.SessionFileInfo{Error: "BUSY"})})
+				continue
+			}
+			go a.sessionFiles(ctx, n, m)
 		case "update_status":
 			if caps.DeviceType == "desktop" {
 				a.updateProgress(ctx, p, nid, n, m)

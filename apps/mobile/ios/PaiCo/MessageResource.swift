@@ -38,6 +38,15 @@ struct MessageResource: Codable, Equatable {
     let operation, target_node_id, target_name: String?
     let status: Status?
 
+    private var retired: Int {
+        (items ?? versions ?? []).filter { $0.status == .cleared }.count + (status == .cleared ? 1 : 0)
+    }
+
+    func supersedes(_ old: MessageResource?) -> Bool {
+        guard let old else { return true }
+        return rev > old.rev || rev == old.rev && retired > old.retired
+    }
+
     private static func safeID(_ id: String) -> Bool {
         !id.isEmpty && id != "." && id != ".." && id.rangeOfCharacter(from:
             CharacterSet(charactersIn: "/\\%?#").union(.controlCharacters)) == nil
@@ -111,7 +120,7 @@ extension ChatMessage {
         guard role == "assistant", status == "sent", interrupted != true, let resource_links else { return [] }
         var links = [MessageResult]()
         for card in resource_links where card.kind != .transfer && card.valid(for: card.id) && card.status != .cleared {
-            for item in card.versions?.last.map({ [$0] }) ?? card.visibleItems {
+            for item in card.versions?.last.map({ [$0] }) ?? card.visibleItems where item.status != .cleared {
                 links.append(MessageResult(card: card, item: item))
             }
         }
@@ -137,7 +146,7 @@ extension Array where Element == ChatMessage {
         var latest = [String: MessageResource]()
         for rows in [current, self] {
             for message in rows where message.resource_card != nil {
-                if let card = message.resource, card.rev > (latest[card.id]?.rev ?? 0) {
+                if let card = message.resource, card.supersedes(latest[card.id]) {
                     latest[card.id] = card
                 }
             }
@@ -199,23 +208,27 @@ extension MessageResource.Item {
     // Only a single leaf name may enter the folder explicitly chosen by the user.
     func save(_ data: Data, in folder: URL) throws {
         guard size_bytes == data.count else { throw SkiffError.http(0, "INTERRUPTED") }
-        let delimiters = CharacterSet(charactersIn: "/\\:").union(.controlCharacters)
-        let clean = name.components(separatedBy: delimiters).joined(separator: "_")
-            .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
-        let ext = (clean as NSString).pathExtension
-        let suffix = ext.isEmpty || ext.utf8.count > 32 ? "" : "." + ext
-        var base = suffix.isEmpty ? clean : String(clean.dropLast(suffix.count))
-        if base.utf8.count > 200 { base = String(decoding: base.utf8.prefix(197), as: UTF8.self) }
-        if base.isEmpty { base = "File" }
-        for n in 0...999 {
-            try Task.checkCancellation()
-            let leaf = base + (n == 0 ? "" : " (\(n))") + suffix
-            let file = folder.appendingPathComponent(leaf, isDirectory: false)
-            do {
-                try data.write(to: file, options: .withoutOverwriting)
-                return
-            } catch CocoaError.fileWriteFileExists { continue }
-        }
-        throw SkiffError.storage
+        try saveDownload(data, as: name, in: folder)
     }
+}
+
+func saveDownload(_ data: Data, as name: String, in folder: URL) throws {
+    let delimiters = CharacterSet(charactersIn: "/\\:").union(.controlCharacters)
+    let clean = name.components(separatedBy: delimiters).joined(separator: "_")
+        .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+    let ext = (clean as NSString).pathExtension
+    let suffix = ext.isEmpty || ext.utf8.count > 32 ? "" : "." + ext
+    var base = suffix.isEmpty ? clean : String(clean.dropLast(suffix.count))
+    if base.utf8.count > 200 { base = String(decoding: base.utf8.prefix(197), as: UTF8.self) }
+    if base.isEmpty { base = "File" }
+    for n in 0...999 {
+        try Task.checkCancellation()
+        let leaf = base + (n == 0 ? "" : " (\(n))") + suffix
+        let file = folder.appendingPathComponent(leaf, isDirectory: false)
+        do {
+            try data.write(to: file, options: .withoutOverwriting)
+            return
+        } catch CocoaError.fileWriteFileExists { continue }
+    }
+    throw SkiffError.storage
 }

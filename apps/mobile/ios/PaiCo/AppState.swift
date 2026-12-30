@@ -94,6 +94,7 @@ final class AppState: ObservableObject {
     var inviteHint: (code: String, expiry: Date)?
     @Published var conversations: [Conversation] = [] {
         didSet {
+            if conversations.count != oldValue.count && workspace.account != nil { bindMedia() }
             (canvasHost as? CoreCanvasHost)?.prune()
             reconcileCollapsedConversations()
             stopBlockedThinking()
@@ -264,6 +265,7 @@ final class AppState: ObservableObject {
     @Published var showsGlobalSearch = false
     @Published var searchMessageJump: SearchMessageJump?
     @Published var avatarPool: [AvatarAsset] = []
+    let media: MediaStore
     let avatarCache: BotAvatarCache
     let userAvatarCache: UserAvatarCache
     @Published var userAvatarBusy = false
@@ -312,6 +314,7 @@ final class AppState: ObservableObject {
                            acceptLanguage: { preferences.acceptLanguage },
                            isForeground: { [scene] in scene.active })
         transfers = DeviceTransferController(defaults: preferences.defaults, storage: storage)
+        media = MediaStore(directory: storage.cachesDirectory)
         avatarCache = BotAvatarCache(directory: storage.cachesDirectory.appendingPathComponent("SkiffBotAvatars", isDirectory: true))
         userAvatarCache = UserAvatarCache(directory: storage.cachesDirectory.appendingPathComponent("UserAvatars", isDirectory: true))
         auth.http.seats.state = self

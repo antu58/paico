@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"net/http"
 	"strings"
 	"time"
 
@@ -32,21 +31,49 @@ const cloudUpload = `EXISTS (SELECT FROM agent_nodes n WHERE (n.user_id,n.id)=(u
 // A scoped cleanup key is deliberately not a bot ID. Never send one in
 // HostSync.Cleanup, where a bare bot ID retires the entire primary.
 func retireSessionDirectories(ctx context.Context, t *sql.Tx, user, bot, session string) {
+	// A terminal worker can have an undelivered result, a private native
+	// session or both. Bind cleanup to its immutable ID before a cascade.
 	exec(ctx, t, `WITH retired AS (
-		DELETE FROM session_intent_receipts WHERE user_id=$1 AND bot_id=$2 AND ($3='' OR session_id=$3)
-		AND scope='session-cache' RETURNING user_id,bot_id,session_id,intent_key,result_id
-	), delegated AS (DELETE FROM chat_uploads u USING retired d WHERE `+directoryUpload+`)
+		SELECT id,user_id,node_id,bot_id,session_id FROM workers WHERE user_id=$1 AND bot_id=$2 AND session_id IS NOT NULL
+		AND ($3='' OR session_id=$3) AND status NOT IN `+collaborationActive+`
+	), revoked AS (
+		UPDATE workers w SET session_ref='',resume_history='[]',session_id=NULL
+		FROM retired r WHERE (w.user_id,w.id)=(r.user_id,r.id)
+	), commands AS (
+		DELETE FROM worker_commands c USING retired w WHERE (c.user_id,c.worker_id)=(w.user_id,w.id) AND c.command_type='worker_resume'
+	)
 	INSERT INTO host_bot_cleanup(user_id,node_id,bot_id)
-	SELECT user_id,intent_key,bot_id||':'||session_id||':'||result_id FROM retired`, user, bot, session)
-	// Pre-upgrade cloud copies still need their individual digest receipts.
+		SELECT w.user_id,w.node_id,w.bot_id||':'||w.session_id||':worker:'||w.id FROM retired w
+		JOIN agent_nodes n ON (w.user_id,w.node_id)=(n.user_id,n.id) WHERE n.device_type IN ('desktop','server')
+		ON CONFLICT DO NOTHING`, user, bot, session)
+	retireDirectories(ctx, t, user, bot, session, "")
+	// Only a history deletion retires pre-upgrade cloud copies.
 	exec(ctx, t, `UPDATE chat_uploads u SET deleting=true FROM bot_sessions s WHERE (s.user_id,s.id)=(u.user_id,u.session_id)
 		AND s.user_id=$1 AND s.bot_id=$2 AND ($3='' OR s.id=$3)`, user, bot, session)
+}
+
+func retireDirectories(ctx context.Context, t *sql.Tx, user, bot, session, node string) {
+	// A visible reply can reference an invisible source card or an attachment
+	// in a different conversation. Refresh only those dependent messages.
+	exec(ctx, t, `WITH origins AS (
+		SELECT m.id FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
+		 WHERE s.user_id=$1 AND s.bot_id=$2 AND ($3='' OR s.id=$3)
+		 AND (m.queue_input ?| ARRAY['resource_card','local_files','cleared_attachments'] OR m.attachment_count>0))
+		UPDATE session_messages m SET queue_input=m.queue_input FROM bot_sessions s
+		WHERE s.id=m.session_id AND s.user_id=$1 AND m.queue_input ?| ARRAY['topic_files','resource_refs']
+		AND (m.queue_input->>'topic_files' IN (SELECT id FROM origins) OR m.queue_input->'resource_refs' ?| ARRAY(SELECT id FROM origins))`, user, bot, session)
+	exec(ctx, t, `WITH retired AS (
+		DELETE FROM session_intent_receipts WHERE user_id=$1 AND bot_id=$2 AND ($3='' OR session_id=$3)
+		AND scope='session-cache' AND ($4='' OR intent_key=$4) RETURNING user_id,bot_id,session_id,intent_key,result_id
+	), delegated AS (DELETE FROM chat_uploads u USING retired d WHERE `+directoryUpload+` RETURNING u.*),
+	forgotten AS (DELETE FROM session_intent_receipts d USING delegated u WHERE `+imageCopy+`)
+	INSERT INTO host_bot_cleanup(user_id,node_id,bot_id)
+	SELECT user_id,intent_key,bot_id||':'||session_id||':'||result_id FROM retired`, user, bot, session, node)
 }
 
 type cacheDirectory struct {
 	Node string
 	Key  string
-	Size int64
 }
 
 func (a *app) cacheRPC(ctx context.Context, user, bot, session, node, key, op string) (size int64, ok bool) {
@@ -76,14 +103,23 @@ func (a *app) cleanupDirectories(ctx context.Context, user, node string) {
 	must(json.Unmarshal(many(ctx, a.db, `SELECT node_id AS node,bot_id AS key FROM host_bot_cleanup
 	WHERE user_id=$1 AND ($2='' OR node_id=$2) AND strpos(bot_id,':')>0`, user, node), &pending))
 	for _, row := range pending {
-		ids := strings.Split(row.Key, ":")
-		if len(ids) != 3 {
-			continue
-		}
-		if _, ok := a.cacheRPC(ctx, user, ids[0], ids[1], row.Node, ids[2], "clear_session_cache"); ok {
-			exec(ctx, a.db, `DELETE FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2 AND bot_id=$3`, user, row.Node, row.Key)
-		}
+		a.cleanupDirectory(ctx, user, row.Node, row.Key)
 	}
+}
+
+func (a *app) cleanupDirectory(ctx context.Context, user, node, key string) bool {
+	ids := strings.Split(key, ":")
+	op := "clear_session_cache"
+	if len(ids) == 4 && ids[2] == "worker" {
+		op = "retire_worker_session"
+	} else if len(ids) != 3 {
+		return false
+	}
+	if _, ok := a.cacheRPC(ctx, user, ids[0], ids[1], node, ids[len(ids)-1], op); !ok {
+		return false
+	}
+	exec(ctx, a.db, `DELETE FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2 AND bot_id=$3`, user, node, key)
+	return true
 }
 
 const cacheBusy = "SESSION_CACHE_BUSY: 会话正在执行，请等回复和设备任务完成后再清理。"
@@ -101,102 +137,47 @@ func (a *app) requireCacheIdle(ctx context.Context, q querier, user, session str
 	}
 }
 
-// Bind confirmation to the exact conversation and its admitted files. A
-// delayed DELETE cannot retire a later upload, turn or recreated session.
-func cacheVersion(ctx context.Context, q querier, user, session string) string {
-	var key string
-	must(q.QueryRowContext(ctx, `SELECT concat_ws(':',s.created_at,s.turn_revision,
-		(SELECT string_agg(id,',' ORDER BY id) FROM chat_uploads WHERE user_id=s.user_id AND session_id=s.id AND NOT deleting),
-		(SELECT string_agg(v.message_id||':'||v.version,',' ORDER BY v.message_id,v.version) FROM artifact_versions v
-		 JOIN session_messages m ON v.message_id=m.id WHERE v.user_id=s.user_id AND m.session_id=s.id),
-		(SELECT string_agg(result_id,',' ORDER BY result_id) FROM session_intent_receipts WHERE user_id=s.user_id AND session_id=s.id AND scope='session-cache'))
-		FROM bot_sessions s WHERE user_id=$1 AND id=$2`, user, session).Scan(&key))
-	return digest(session + ":" + key)
-}
-
-func (a *app) sessionCache(w http.ResponseWriter, r *http.Request) {
-	a.requireOwner(r)
-	ctx, p, session := r.Context(), who(r), safeID(r.PathValue("id"))
-	w.Header().Set("Cache-Control", "private, no-store")
-	owner := func(q querier) string {
-		bot := lookupConversationBot(ctx, q, p, session, internalConversation)
-		require(bot != "", 403, topicDenied)
-		return bot
-	}
-	if r.Method == http.MethodGet {
-		bot := owner(a.db)
-		version := cacheVersion(ctx, a.db, p.UserID, session)
-		var size int64
-		must(a.db.QueryRowContext(ctx, `SELECT coalesce(sum(octet_length(v.body)),0) FROM artifact_versions v
-			JOIN session_messages m ON m.id=v.message_id WHERE v.user_id=$1 AND m.session_id=$2`, p.UserID, session).Scan(&size))
-		// Offline estimates exclude pre-upgrade receipts in the transfer
-		// directory, even if this node has since created a managed generation.
-		var dirs []cacheDirectory
-		must(json.Unmarshal(many(ctx, a.db, `WITH dirs AS (
-			SELECT * FROM session_intent_receipts WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND scope='session-cache')
-			SELECT d.intent_key AS node,d.result_id AS key,coalesce(sum(u.size_bytes),0) AS size
-			FROM dirs d LEFT JOIN chat_uploads u ON `+directoryUpload+` AND NOT u.deleting AND u.saved_path IS NOT NULL
-			GROUP BY d.intent_key,d.result_id
-			UNION ALL SELECT u.node_id,'',sum(u.size_bytes) FROM chat_uploads u
-			WHERE u.user_id=$1 AND u.session_id=$3 AND NOT u.deleting AND u.saved_path IS NOT NULL AND `+cloudUpload+`
-			AND NOT EXISTS(SELECT FROM dirs d WHERE `+directoryUpload+`) GROUP BY u.node_id`, p.UserID, bot, session), &dirs))
-		estimated := false
-		for _, d := range dirs {
-			if n, ok := a.cacheRPC(ctx, p.UserID, bot, session, d.Node, d.Key, "session_cache_size"); ok {
-				size += n
-			} else {
-				size += d.Size
-				estimated = true
-			}
-		}
-		jsonOut(w, 200, map[string]any{"size_bytes": size, "estimated": estimated, "version": version})
-		return
-	}
-	version := strictQuery(r, "version").Get("version")
-	var bot string
-	a.withChatDeletion(ctx, p.UserID, func(conn *sql.Conn) {
-		bot = owner(conn)
-		a.requireCacheIdle(ctx, conn, p.UserID, session)
-		require(version == cacheVersion(ctx, conn, p.UserID, session), 409, "SESSION_CACHE_CHANGED: 会话文件已变化，请重新确认。")
-		a.deleteAttachmentFiles(ctx, conn, p.UserID, session, false)
-		tx(ctx, conn, func(t *sql.Tx) {
-			clearSessionResources(ctx, t, p.UserID, session)
-			retireSessionDirectories(ctx, t, p.UserID, bot, session)
-			exec(ctx, t, `UPDATE bot_sessions SET topic_key=CASE WHEN NOT is_main THEN $3 END,updated_at=clock_timestamp()
-				WHERE user_id=$1 AND id=$2`, p.UserID, session, id())
-		})
-		a.invalidateHost(p, "", bot, session)
-	})
-	pending := exists(ctx, a.db, `SELECT FROM host_bot_cleanup WHERE user_id=$1 AND bot_id LIKE $2
-		UNION ALL SELECT FROM chat_uploads WHERE user_id=$1 AND session_id=$3 AND deleting`, p.UserID, bot+":"+session+":%", session)
-	jsonOut(w, 200, map[string]any{"pending": pending})
-}
-
 // Withdraw only files that have a receipt on this session's device. Project
 // references and delivered copies never acquire ownership through a filename.
-func clearSessionResources(ctx context.Context, t *sql.Tx, user, session string) {
+func retireLocalSessionFiles(ctx context.Context, t *sql.Tx, user, bot, session, node string) {
+	require(node != "" && session != "", 403, topicDenied)
+	const localUploads = ` FROM chat_uploads u JOIN session_intent_receipts d ON d.scope='session-cache' AND ` + directoryUpload + `
+		WHERE u.user_id=$1 AND u.session_id=$2 AND u.node_id=$3 AND u.node_id=f->>'node_id'`
 	exec(ctx, t, `WITH files AS (
 		SELECT m.id,jsonb_agg(CASE WHEN f->>'source'='transferred' AND EXISTS(
-			SELECT FROM chat_uploads u WHERE u.user_id=$1 AND u.session_id=$2 AND u.node_id=f->>'node_id' AND u.saved_path=f->>'path')
+			SELECT `+localUploads+` AND u.saved_path=f->>'path')
 			THEN f||'{"cleared":true,"path":""}' ELSE f END ORDER BY n) AS items
 		FROM session_messages m, jsonb_array_elements(m.queue_input->'local_files') WITH ORDINALITY AS x(f,n)
 		WHERE m.session_id=$2 GROUP BY m.id)
 		UPDATE session_messages m SET queue_input=jsonb_set(m.queue_input,'{local_files}',files.items) FROM files
-		WHERE m.id=files.id AND m.queue_input->'local_files'<>files.items`, user, session)
+		WHERE m.id=files.id AND m.queue_input->'local_files'<>files.items`, user, session, node)
 	exec(ctx, t, `WITH cards AS (
 		SELECT m.id,jsonb_agg(CASE WHEN EXISTS(
-			SELECT FROM chat_uploads u WHERE u.user_id=$1 AND u.session_id=$2 AND u.node_id=f->>'node_id'
+			SELECT `+localUploads+`
 			AND u.saved_path=m.queue_input->'resource_sources'->(n::int-1)->>'Path')
 			THEN f||'{"status":"cleared","retryable":false}' ELSE f END ORDER BY n) AS items
 		FROM session_messages m, jsonb_array_elements(m.queue_input#>'{resource_card,items}') WITH ORDINALITY AS x(f,n)
 		WHERE m.session_id=$2 AND m.queue_input#>>'{resource_card,kind}'='files' GROUP BY m.id)
 		UPDATE session_messages m SET queue_input=jsonb_set(jsonb_set(m.queue_input,'{resource_card,items}',cards.items),
 		'{resource_card,rev}',to_jsonb((m.queue_input#>>'{resource_card,rev}')::int+1)) FROM cards
-		WHERE m.id=cards.id AND m.queue_input#>'{resource_card,items}'<>cards.items`, user, session)
-	exec(ctx, t, `DELETE FROM artifact_versions v USING session_messages m WHERE v.user_id=$1 AND v.message_id=m.id AND m.session_id=$2`, user, session)
-	exec(ctx, t, `UPDATE session_messages SET queue_input=jsonb_set(jsonb_set(queue_input #- '{resource_card,versions,-1,canvas}',
-		'{resource_card,status}','"cleared"'),'{resource_card,rev}',to_jsonb((queue_input#>>'{resource_card,rev}')::int+1)) WHERE session_id=$1 AND queue_input#>>'{resource_card,kind}'='artifact'
-		AND queue_input#>>'{resource_card,status}' IS DISTINCT FROM 'cleared'`, session)
+		WHERE m.id=cards.id AND m.queue_input#>'{resource_card,items}'<>cards.items`, user, session, node)
+	// Keep version numbers stable when a newer version lives on another host.
+	// Historical database versions have no artifact_sources entry.
+	exec(ctx, t, `WITH works AS (
+		SELECT m.id,jsonb_agg(CASE WHEN d.result_id IS NULL THEN v ELSE
+			(v-'canvas'-'timeline')||'{"status":"cleared"}' END ORDER BY n) AS versions,
+			array_agg(n::text) FILTER (WHERE d.result_id IS NOT NULL) AS removed
+		FROM session_messages m
+		CROSS JOIN LATERAL jsonb_array_elements(m.queue_input#>'{resource_card,versions}') WITH ORDINALITY AS x(v,n)
+		LEFT JOIN session_intent_receipts d ON d.user_id=$1 AND d.bot_id=$2 AND d.session_id=$3 AND d.intent_key=$4
+			AND d.scope='session-cache' AND m.queue_input->'artifact_sources'->(n::text) @>
+				jsonb_build_object('node_id',d.intent_key,'cache_id',d.result_id)
+		WHERE m.session_id=$3 AND m.queue_input ? 'artifact_sources' GROUP BY m.id)
+		UPDATE session_messages m SET queue_input=jsonb_set(jsonb_set(m.queue_input,'{resource_card,versions}',w.versions),
+			'{artifact_sources}',(m.queue_input->'artifact_sources')-w.removed)
+		FROM works w WHERE w.id=m.id AND w.removed IS NOT NULL`, user, bot, session, node)
+	retireDirectories(ctx, t, user, bot, session, node)
+	exec(ctx, t, "UPDATE bot_sessions SET updated_at=now() WHERE user_id=$1 AND id=$2", user, session)
 	exec(ctx, t, `UPDATE session_messages m SET queue_input=queue_input-'retryable' WHERE m.session_id=$1
 		AND m.queue_input ? 'failed_source' AND EXISTS(SELECT FROM session_messages src WHERE src.session_id=$1
 		AND src.id=m.queue_input->>'failed_source' AND (src.queue_input ? 'cleared_attachments' OR src.queue_input->'local_files' @> '[{"cleared":true}]'))`, session)

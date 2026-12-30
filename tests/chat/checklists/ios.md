@@ -108,3 +108,8 @@
 
 - [自动] `WorkspaceDeltaStreamTests.testConversationOrder`、`testThinkingScope`、`testDeviceWork` 覆盖未见旧轮、重连等待采样、后台设备不遮挡前台、跨轮原卡、按服务端位置排序、旧摘要与终态竞争、停止后不复活。
 - [自动] `GlobalSearchTests.testAuthenticatedSearchAndUnloadedHistoryWireContract` 检查按原消息 ID 定位，窗口与最新消息独立，返回前不清除最新消息的未读标记。
+
+## 存储与缓存
+
+- [自动] #1093 `SessionCacheTests` 验证小图与轻量网页按账号和版本隔离、按容量及最近使用淘汰，退出、换号、撤权、断线补清不留旧副本。在途下载迟到不回填，清理前旧图滚入零正文请求，点按只取一次，之后新图滚入自动加载。
+- [实拍复核] #1093 `PaiCoUITests/testSessionCacheLight`、`PaiCoUITests/testSessionCacheDark` 核对本机设备详情的「存储与缓存」入口、派派信息直达话题清单、按派派与话题选择、两种清理范围、全端确认、老图占位、点按后的「正在加载…」和来源离线提示、全屏更多菜单下载，覆盖中英深浅色与宽窄屏。iPhone、iPad 分别检查前后台切换、系统分享保存和本地受管目录，不能代删电脑文件。

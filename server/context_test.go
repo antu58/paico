@@ -709,7 +709,7 @@ func selectionJourney(t *testing.T, window int, interrupt bool) {
 	next(protocol.TurnCommitted)
 	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_compaction' HAVING count(*)=2`, f.origin)
 	// No hot process or in-memory candidate survives the new device.
-	f.clearContextCache()
+	f.clearSessionFiles()
 	f.a.contextPlans.Delete(f.origin)
 	previous := m
 	f.a.connectTestHostID(t, f.p, "second-host")

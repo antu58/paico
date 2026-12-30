@@ -46,6 +46,7 @@ import { randomUUID } from "node:crypto";
 import { loginLink } from "./login-link";
 import { createPageServer } from "./page-server";
 import { openRunner, quitRunner, stopInstance, type Runner } from "./runner-lifecycle";
+import { MediaStore } from "./media-store";
 import { SkillCacheControl } from "./skill-cache";
 import { FolderPermissions } from "./folder-permissions";
 import {
@@ -202,7 +203,7 @@ let runnerConfig:
 let runnerMessage = "";
 const nodeUpdate = new NodeUpdate(line => runner?.socket.write(line), () => !!runner);
 const skillCache = new SkillCacheControl();
-const fileReplies = new Map<string, (paths?: string[]) => void>();
+const fileReplies = new Map<string, (result?: unknown) => void>();
 
 function localRunner(user: unknown) {
   if (!runner?.socket.writable || !runnerConfig || runnerConfig.user_id !== user ||
@@ -235,12 +236,14 @@ function toolboxStatus(user: unknown, node: unknown) {
   return result;
 }
 
-function fileRequest(child: Socket, action: "select"|"check"|"reveal", paths: string[] = []) {
-  return new Promise<string[]>((resolve, reject) => {
+function fileRequest(child: Socket, action: "select"|"check"|"reveal", paths: string[]): Promise<string[]>;
+function fileRequest(child: Socket, action: "session", request: {session_id:string; version:string}): Promise<unknown>;
+function fileRequest(child: Socket, action: string, data: string[] | {session_id:string; version:string}) {
+  return new Promise<unknown>((resolve, reject) => {
     const id = randomUUID().replaceAll("-", "");
     const fail = () => finish();
-    const timer = setTimeout(fail, 5000);
-    function finish(result?: string[]) {
+    const timer = setTimeout(fail, action === "session" ? 25000 : 5000);
+    function finish(result?: unknown) {
       clearTimeout(timer);
       child.off("close", fail);
       fileReplies.delete(id);
@@ -249,7 +252,7 @@ function fileRequest(child: Socket, action: "select"|"check"|"reveal", paths: st
     }
     child.once("close", fail);
     fileReplies.set(id, finish);
-    child.write(JSON.stringify({files:{id,action,paths}})+"\n", err => { if(err) fail(); });
+    child.write(JSON.stringify({files:{id,action,...(Array.isArray(data)?{paths:data}:data)}})+"\n", err => { if(err) fail(); });
   });
 }
 
@@ -394,6 +397,15 @@ async function startRunner() {
       }
       return;
     }
+    if (line.startsWith("SKIFF_SESSION_FILES ")) {
+      const match = /^SKIFF_SESSION_FILES ([a-f0-9]{32}) (.+)$/.exec(line);
+      if (match && child === runner?.socket) try {
+        const {size_bytes,version,error} = JSON.parse(match[2]);
+        if (Number.isSafeInteger(size_bytes) && size_bytes >= 0 &&
+          (!version || /^[a-f0-9]{64}$/.test(version))) fileReplies.get(match[1])?.({size_bytes,version,error});
+      } catch { /* invalid reply times out */ }
+      return;
+    }
     if (line.startsWith("SKIFF_FILES ")) {
       if (child === runner?.socket) try {
         const {id,ok,paths} = JSON.parse(line.slice("SKIFF_FILES ".length));
@@ -521,6 +533,11 @@ function installIpc() {
       return code === "ACCESS_REVOKED" || code === "NOT_FOUND" ? code : "INTERRUPTED";
     }
   }, false, true);
+  media.install((channel,fn)=>handle(channel,fn,false,true),async()=>{
+    const current=await accountProfile();
+    if(current!==profile || !authStore.publicSession())throw Error("Login changed");
+    return {server:gateway(),owner:current.user};
+  });
   handle("skiff:auth-session",()=>authStore.restore());
   handle("skiff:auth-state",()=>authStore.authState());
   handle("skiff:auth-retry-restore",()=>authStore.retryRestore());
@@ -528,7 +545,9 @@ function installIpc() {
     await stopRunner();
     pushNotices.clear();
     resetProfile();
-    return authStore.store(value);
+    const result=authStore.store(value);
+    forgetMedia();
+    return result;
   },true,true);
   handle("skiff:auth-refresh",(token?:string)=>authStore.refresh(token));
   handle("skiff:auth-account-token",(rejectedToken?:string)=>authStore.accountToken(rejectedToken));
@@ -661,6 +680,11 @@ function installIpc() {
     profile && clearUserAvatarCache(join(profile.root,"user-avatars"), userId, keepSha256),
   );
   handle("skiff:runner-status", async () => { if (authStore.publicSession()) await accountProfile(); return status(); });
+  handle("skiff:session-files", (user: string, session_id: string, version = "") => {
+    if (typeof session_id !== "string" || !/^[a-f0-9]{32}$/.test(session_id) ||
+        typeof version !== "string" || version && !/^[a-f0-9]{64}$/.test(version)) throw Error("Invalid session");
+    return fileRequest(localRunner(user), "session", {session_id, version});
+  }, false, true);
   handle("skiff:toolbox-status", toolboxStatus, false, true);
   handle("skiff:skill-cache-stats", async () => skillCache.run(runnerBinary(), (await accountProfile()).root, runner?.socket ?? null, false), true);
   handle("skiff:skill-cache-clear", async () => skillCache.run(runnerBinary(), (await accountProfile()).root, runner?.socket ?? null, true), true);
@@ -975,6 +999,12 @@ const sessionData = storagePolicy.sessionData ||
   mkdtempSync(join(tmpdir(), "skiff-desktop-session-"));
 mkdirSync(sessionData, { recursive: true, mode: 0o700 });
 app.setPath("sessionData", sessionData);
+// Persistent partitions live under userData. An unsigned development session
+// uses the existing disposable directory and never opens a persistent cache.
+const media=new MediaStore(sessionData);
+function forgetMedia(){
+  try {media.forget();} catch {console.warn("Could not clear desktop media cache");}
+}
 if (storagePolicy.useMockKeychain) {
   app.commandLine.appendSwitch("use-mock-keychain");
   app.once("quit", () => {
@@ -1062,7 +1092,7 @@ if (!primaryInstance) {
       await applyProxy();
       authStore=new AuthSessionStore(storagePolicy.authFile,safeStorage,()=>connection,(url,init)=>net.isOnline()?desktopSession().fetch(url,init):Promise.reject(Error("Network offline")), (value:PublicSession|null)=>{
         if(value&&runnerConfig){runnerConfig.token=value.token;if(runner?.socket.writable)runner.socket.write(JSON.stringify({token:value.token})+"\n");}
-        if (!value) { resetProfile(); void withRunnerLock(()=>stopRunner()).catch(()=>{}); }
+        if (!value) { forgetMedia(); resetProfile(); void withRunnerLock(()=>stopRunner()).catch(()=>{}); }
         if(window&&!window.isDestroyed()&&new URL(window.webContents.getURL()||"about:blank").origin===trustedOrigin)window.webContents.send("skiff:auth-session-changed",value);
       }, (value:DesktopAuthState)=>{
         if(window&&!window.isDestroyed()&&new URL(window.webContents.getURL()||"about:blank").origin===trustedOrigin)window.webContents.send("skiff:auth-state-changed",value);

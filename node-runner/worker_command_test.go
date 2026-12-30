@@ -251,3 +251,61 @@ func TestDurableWorkerReconcileDropsQueuedCommand(t *testing.T) {
 }
 
 func highLoad(context.Context) (float64, float64) { return 95, -1 }
+
+func TestRetireWorkerSession(t *testing.T) {
+	c, j, _ := localFixture(t, "zcode", "")
+	conn, _ := workerSocket(t)
+	q := workerQueue{config: c, conn: conn, cache: &cache{root: filepath.Join(c.StateDir, "skill-cache")}, ctx: t.Context(), running: map[string]context.CancelCauseFunc{}}
+	req := protocol.Message{UserID: c.UserID, NodeID: c.NodeID, BotID: strings.Repeat("c", 32), SessionID: strings.Repeat("d", 32), Resource: &protocol.ResourceRPC{Op: "retire_worker_session", Identity: j.ID}}
+	mustWrite := func(path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	profile := workerSessionDir(c, j.ID)
+	mustWrite(filepath.Join(profile, "native"))
+	mustWrite(sessionRefPath(c, j.ID))
+	mustWrite(q.receipt(j.ID, "old"))
+	other := workerSessionDir(c, strings.Repeat("f", 32))
+	mustWrite(filepath.Join(other, "safe"))
+	if err := os.Symlink(other, filepath.Join(profile, "link")); err != nil && !os.IsPermission(err) {
+		t.Fatal(err)
+	}
+	if err := saveCommandState(c, j.ID, workerCommandState{Records: []workerCommandRecord{{WorkerID: j.ID, Job: &j, Outcome: &protocol.Message{WorkerID: j.ID}}}}); err != nil {
+		t.Fatal(err)
+	}
+	wrong := req
+	wrong.UserID = strings.Repeat("e", 32)
+	if q.retireSession(wrong) == nil {
+		t.Fatal("foreign account accepted")
+	}
+	q.running[j.ID] = func(error) {}
+	if q.retireSession(req) == nil {
+		t.Fatal("running worker retired")
+	}
+	delete(q.running, j.ID)
+	if _, err := os.Stat(sessionRefPath(c, j.ID)); err != nil {
+		t.Fatal("denial deleted archive")
+	}
+	for range 2 {
+		if err := q.retireSession(req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{profile, sessionRefPath(c, j.ID), q.receipt(j.ID, "old")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("worker sidecar remains")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(other, "safe")); err != nil {
+		t.Fatal("followed a foreign link")
+	}
+	state, err := loadCommandState(c, j.ID)
+	if err != nil || !state.Canceled || len(state.Records) != 0 {
+		t.Fatal("replay could restore old worker")
+	}
+}

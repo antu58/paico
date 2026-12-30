@@ -1,87 +1,183 @@
-import { createContext, useEffect, useState, type ReactNode } from "react";
-import { Download, FileCode2, FileText, Image as ImageIcon, RefreshCw, LoaderCircle, X } from "lucide-react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { FileCode2, FileText, Image as ImageIcon, RefreshCw, LoaderCircle, X } from "lucide-react";
 import type { Attachment, SkiffApi } from "../api/models";
 import type { AttachmentDraft } from "../api/attachmentDrafts";
 import { formatStorage } from "../api/storage";
-import { imageMimeTypes } from "../api/attachments";
+import { imageMimeTypes, maxMessageImageBytes } from "../api/attachments";
 import { DialogSurface } from "./overlays";
-import { Filename, ImagePreview, TextPreview, PreviewSurface } from "./PreviewSurface";
+import {inlineImageLimit, mediaCache, useMediaValue, type MediaScope} from "../api/mediaCache";
+import { ResourceVideo } from "./ResourceVideo";
+import { DownloadMenu, Filename, ImagePreview, TextPreview, PreviewSurface } from "./PreviewSurface";
 import { PdfPreview } from "./FilePreview";
 
 type ContentApi = Pick<SkiffApi,"attachmentContent">;
-export const ChatImageApi = createContext<ContentApi | null>(null);
+export const ChatImageApi = createContext<{owner:string;api:ContentApi} | null>(null);
 
-function useAttachmentImage(api: ContentApi, key?: string | File) {
-  const [image,setImage]=useState<{url:string;key:string|File}|undefined>();
-  const [failedKey,setFailedKey]=useState<string|File>();
-  const failed=key!==undefined&&failedKey===key;
-  useEffect(()=>{
-    setImage(undefined);
-    if(!key||failed)return;
-    const controller=new AbortController();
-    let objectUrl: string | undefined;
-    const setBlob=(blob:Blob)=>{
-      if(controller.signal.aborted)return;
-      if(!imageMimeTypes.has(blob.type)){setFailedKey(key);return;}
-      objectUrl=URL.createObjectURL(blob);
-      setImage({url:objectUrl,key});
-    };
-    if(typeof key==="string") {
-      void api.attachmentContent(key,controller.signal).then(setBlob).catch(()=>{
-        if(!controller.signal.aborted)setFailedKey(key);
-      });
-    } else setBlob(key);
-    return ()=>{controller.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
-  },[api,key,failed]);
-  return { url: !failed&&image?.key===key?image?.url:undefined, failed, markFailed:()=>setFailedKey(key), retry:()=>setFailedKey(undefined) };
+type MessageScope=MediaScope & {attachments?:Attachment[]};
+export const MessageMedia=createContext<MessageScope|undefined>(undefined);
+
+function download(url:string,name:string){
+  const link=document.createElement("a");
+  link.href=url;link.download=name;link.click();
 }
 
-export function AttachmentImage({attachment,file,api,compact=false}:{attachment?:Pick<Attachment,"id"|"filename">;file?:File;api:ContentApi;compact?:boolean}) {
-  const {url,failed,markFailed,retry}=useAttachmentImage(api,attachment?.id||file);
+export function ReloadPicture({zh,error}:{zh:boolean;error:string}){
+  if(error==="loading")return <span className="reload-picture" role="status">
+    <LoaderCircle className="attachment-spinner" size={17}/>{zh?"正在加载…":"Loading…"}</span>;
+  const offline=error==="NODE_OFFLINE",missing=error==="NOT_FOUND"||error==="FILE_CHANGED";
+  return <span className="reload-picture" role="status"><ImageIcon size={23} strokeWidth={1.5}/>
+    {offline?(zh?"来源电脑离线，稍后再试":"Source computer offline. Try later."):missing?(zh?"找不到原图":"Original unavailable"):
+      error==="manual"?(zh?"点击重新加载":"Tap to reload"):null}
+    {error!=="manual" && !missing && <small>{zh?"重试":"Retry"}</small>}
+  </span>;
+}
+
+type PhotoProps={attachment?:Pick<Attachment,"id"|"filename"> & {size_bytes?:number};file?:File;api:ContentApi;compact?:boolean};
+export function AttachmentImage(props:PhotoProps) {
+  const scope=useContext(MessageMedia);
+  const owner=useContext(ChatImageApi)?.owner;
+  const epoch=useMediaValue("revision");
+  if(scope && scope.owner!==owner)return null;
+  return <Photo key={scope?epoch+":"+(props.attachment?.id??""):"draft"} {...props} scope={scope}/>;
+}
+
+function Photo({attachment,file,api,compact,scope}:PhotoProps & {scope?:MessageScope}){
+  const [url,setURL]=useState<string>();
+  const [error,fail]=useState("");
+  const [attempt,request]=useState(0);
   const [open,setOpen]=useState(false);
-  const name=attachment?.filename||file?.name||"图片";
+  const target=useRef<HTMLButtonElement>(null);
+  const id=attachment?.id,name=attachment?.filename||file?.name||"图片";
+  const zh=document.documentElement.lang!=="en";
+  const [detected,setDetected]=useState<number>();
+  const size=detected??attachment?.size_bytes??scope?.attachments?.find(a=>a.id===id)?.size_bytes??0;
+  const large=!file && size>inlineImageLimit,visible=!large||open;
+  useEffect(()=>{
+    if(!visible)return;
+    const controller=new AbortController();
+    const {signal}=controller;
+    async function load(){
+      fail("");
+      try{
+        const read=async()=>{
+          if(size>maxMessageImageBytes)throw Error("TOO_LARGE");
+          if(!large){
+            const image=await api.attachmentContent(id!,signal,"inline");
+            signal.throwIfAborted();
+            if(!imageMimeTypes.has(image.type))throw Error("UNSUPPORTED");
+            return image;
+          }
+          const parts:Blob[]=[];
+          for(let start=0;start<size;start+=1024**2){
+            const end=Math.min(start+1024**2,size)-1;
+            const part=await api.attachmentContent(id!,signal,{start,end,size});
+            signal.throwIfAborted();
+            if(part.size!==end-start+1||!imageMimeTypes.has(part.type))throw Error("UNSUPPORTED");
+            parts.push(part);
+          }
+          return new Blob(parts,{type:parts[0].type});
+        };
+        const blob=file??(mediaCache&&scope?await mediaCache.load(scope,"a/"+id,read,large||attempt>0):await read());
+        if(signal.aborted)return;
+        if(!blob){fail("manual");return;}
+        if(!imageMimeTypes.has(blob.type))throw Error("UNSUPPORTED");
+        setURL(URL.createObjectURL(blob));
+      } catch(e){
+        if(signal.aborted)return;
+        const error=e as Error & {size?:number};
+        if(error.message==="TOO_LARGE" && error.size)setDetected(error.size);
+        else fail(error.message||"INTERRUPTED");
+        setOpen(false);
+      }
+    }
+    let observer:IntersectionObserver|undefined;
+    if(!large && id && scope && !attempt && typeof IntersectionObserver!=="undefined"){
+      observer=new IntersectionObserver(rows=>{
+        if(rows.some(row=>row.isIntersecting)){observer?.disconnect();void load();}
+      });
+      observer.observe(target.current!);
+    }else if(id||file)void load();
+    return ()=>{observer?.disconnect();controller.abort();};
+  },[api,id,file,attempt,visible,size]);
+  useEffect(()=>()=>{if(url)URL.revokeObjectURL(url);},[url]);
+  const label=error==="manual"?(zh?"点击重新加载 ":"Reload image "):error?(zh?"重试图片 ":"Retry image "):(zh?"预览图片 ":"Preview image ");
   return <>
-    <button type="button" className={"attachment-image"+(compact?" compact":"")} aria-label={failed?`重试图片 ${name}`:`预览图片 ${name}`} title={failed?"图片加载失败，点击重试":name} disabled={!url&&!failed} onClick={event=>{
-      event.preventDefault(); // A Markdown image can itself be the label of a link.
-      if(failed)retry();else setOpen(true);
-    }}>
-      {url?<img src={url} alt={name} onError={markFailed}/>:<span className="attachment-placeholder">{failed?<><RefreshCw size={16}/><small>加载失败 · 重试</small></>:<LoaderCircle className="attachment-spinner" size={17}/>}</span>}
+    <button ref={target} type="button" className={"attachment-image"+(compact?" compact":"")} aria-label={label+name}
+      title={name} disabled={!large&&!url&&!error} onClick={event=>{
+        event.preventDefault();
+        if(error&&!large)request(n=>n+1);else setOpen(true);
+      }}>
+      {error?<ReloadPicture zh={zh} error={error}/>:large?
+        <span className="reload-picture"><ImageIcon size={23}/>{zh?"点击查看大图":"Open large image"}</span>:url?<img src={url} alt={name} onError={()=>{
+        setURL(undefined);
+        if(scope && id)mediaCache?.discard(scope,"a/"+id);
+        fail("UNSUPPORTED");
+      }}/>:
+        attempt?<ReloadPicture zh={zh} error="loading"/>:<span className="attachment-placeholder"><LoaderCircle className="attachment-spinner" size={17}/></span>}
     </button>
-    {url && <ImagePreview key={url} src={url} title={name} zh={document.documentElement.lang!=="en"} thumbnailOpen={open} close={()=>setOpen(false)}/>}
+    {(url||large&&open) && !error && <ImagePreview src={url} title={name} zh={zh} thumbnailOpen={open}
+      close={()=>{setOpen(false);if(large)setURL(undefined);}}
+      actions={url && <DownloadMenu zh={zh} onDownload={()=>download(url,name)}/>}/>}
+
   </>;
 }
 
 export function AttachmentFile({attachment,api,onError,zh=true}:{attachment:Attachment;api:ContentApi;onError:(message:string)=>void;zh?:boolean}) {
   const [open,setOpen]=useState(false);
-  const [file,setFile]=useState<{blob:Blob;text?:string}>();
-  const name=attachment.filename;
-  const pdf=/\.pdf$/i.test(name);
+  const [text,setText]=useState<string>();
+  const [downloading,busy]=useState(false);
+  const job=useRef<AbortController|undefined>(undefined);
+  const {filename:name,size_bytes:size,id}=attachment;
+  const pdf=/\.pdf$/i.test(name),video=/\.(mp4|mov|webm)$/i.test(name);
+  const readable=attachment.mime_type.startsWith("text/") || /\.(txt|md|html?|json|csv|log)$/i.test(name);
+  const scope=useContext(MessageMedia);
+  const read=async(start:number,end:number,signal:AbortSignal)=>{
+    const blob=await api.attachmentContent(id,signal,{start,end,size});
+    return {bytes:new Uint8Array(await blob.arrayBuffer()),type:blob.type};
+  };
   useEffect(()=>{
     if(!open)return;
     const controller=new AbortController();
     const {signal}=controller;
-    void api.attachmentContent(attachment.id,signal).then(async blob=>{
-      const text=pdf?undefined:await blob.slice(0,1024*1024).text();
-      if(!signal.aborted)setFile({blob,text:text?.includes("\0")?undefined:text});
-    }).catch(error=>{if(!signal.aborted){setOpen(false);onError(String(error));}});
-    return ()=>controller.abort();
-  },[open,attachment.id]);
-  const close=()=>{setOpen(false);setFile(undefined);};
-  const props={title:name,filename:true,zh,close,actions:file&&<button aria-label={zh?"下载":"Download"} onClick={()=>{
-    const link=document.createElement("a");
-    link.href=URL.createObjectURL(file.blob);
-    link.download=name; link.click();
-    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-  }}><Download size={16}/></button>};
+    if(!pdf&&!video&&readable){
+      const get=async()=>{
+        const range=size>1024*1024?{start:0,end:1024*1024-1,size}:undefined;
+        const load=async()=>{
+          const b=await api.attachmentContent(id,signal,range);
+          return !range && /\.html?$/i.test(name)?b.slice(0,b.size,"text/html"):b;
+        };
+        const blob=mediaCache && scope && !range && /\.html?$/i.test(name)
+          ?await mediaCache.load(scope,"a/"+id,load,true):await load();
+        const value=await blob?.text();
+        if(!signal.aborted)setText(value?.includes("\0")?"":value);
+      };
+      void get().catch(error=>{if(!signal.aborted){setOpen(false);onError(String(error));}});
+    }
+    return ()=>{controller.abort();job.current?.abort();};
+  },[open,id]);
+  const close=()=>{setOpen(false);setText(undefined);};
+  const fail=()=>{close();onError(zh?"无法预览文件":"Preview unavailable");};
+  async function save(){
+    if(job.current)return;
+    const controller=new AbortController();
+    job.current=controller;busy(true);
+    try{
+      const blob=await api.attachmentContent(id,controller.signal);
+      if(controller.signal.aborted)return;
+      const url=URL.createObjectURL(blob);
+      download(url,name);setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch{if(!controller.signal.aborted)onError(zh?"下载失败":"Download failed");}
+    finally{job.current=undefined;busy(false);}
+  }
+  const props={title:name,filename:true,zh,close,actions:<DownloadMenu zh={zh} busy={downloading} onDownload={()=>void save()}/>};
   return <>
     <button type="button" className="attachment-file file-link" onClick={()=>setOpen(true)} aria-label={(zh?"预览文件 ":"Preview file ")+name}>
-      <FileText size={17}/><Filename name={name}/><small>{formatStorage(attachment.size_bytes)}</small>
+      <FileText size={17}/><Filename name={name}/><small>{formatStorage(size)}</small>
     </button>
-    {open && (file && pdf
-      ? <PdfPreview {...props} size={file.blob.size} read={async(start,end)=>({bytes:new Uint8Array(await file.blob.slice(start,end+1).arrayBuffer())})}
-          fail={()=>{close();onError(zh?"无法预览 PDF":"Could not preview PDF");}}/>
-      : file?.text!==undefined ? <TextPreview {...props} text={file.text} truncated={file.blob.size>1024*1024}/>
-      : <PreviewSurface {...props}>{file?(zh?"不支持此预览":"Preview unavailable"):(zh?"读取中…":"Loading…")}</PreviewSurface>)}
+    {open && (pdf?<PdfPreview {...props} size={size} read={read} fail={fail}/>
+      :video?<PreviewSurface {...props}><ResourceVideo size={size} read={read} fail={fail} zh={zh}/></PreviewSurface>
+      :text!==undefined?<TextPreview {...props} text={text} truncated={size>1024*1024}/>
+      :<PreviewSurface {...props}>{readable?(zh?"读取中…":"Loading…"):(zh?"下载后查看此文件":"Download to view this file")}</PreviewSurface>)}
   </>;
 }
 

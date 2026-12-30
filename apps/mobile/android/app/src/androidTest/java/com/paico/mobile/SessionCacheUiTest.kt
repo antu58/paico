@@ -6,7 +6,11 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
+import android.graphics.Bitmap
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicInteger
+import androidx.test.espresso.Espresso.pressBack
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -22,19 +26,36 @@ class SessionCacheUiTest {
         val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
         val preview = PreviewEndpoint(false)
         val topic = Conversation("plan", "bot-1", "冬季活动", userId = "preview", isMain = false, topicStatus = "active", beforeCursor = "")
+        val png = ByteArrayOutputStream().also { out ->
+            val image = Bitmap.createBitmap(480, 208, Bitmap.Config.ARGB_8888)
+            image.eraseColor(0xff4658ae.toInt())
+            android.graphics.Canvas(image).drawText("WINTER", 40f, 128f, android.graphics.Paint().apply {
+                color = android.graphics.Color.WHITE
+                textSize = 64f
+            })
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, out))
+            image.recycle()
+        }.toByteArray()
+        val reads = AtomicInteger()
+        var offline = false
+        var newer = false
         var deletes = 0
-        fun main() = Conversation("main", "bot-1", userId = "preview", isMain = true, beforeCursor = "",
-            messages = JsonParser.parseString("""[
-              {"id":"design","role":"user","content":"帮我把活动海报做成网页。","status":"sent","attachments":[
-                {"id":"poster","filename":"冬日市集海报.png","kind":"image","size_bytes":39000,"mime_type":"image/png","cleared":true},
-                {"id":"notes","filename":"十二月冬季创意市集活动策划及展位安排.pdf","kind":"file","size_bytes":310,"mime_type":"application/pdf","cleared":${deletes > 0}}],
-                "local_files":[{"node_id":"desk","device_name":"电脑","name":"排版.py","path":"","size_bytes":30,"cleared":true}]},
-              {"id":"web","role":"assistant","content":"活动页已做好。","status":"sent",
-                "resource_card":{"id":"web","kind":"artifact","schema":1,"title":"活动页","rev":2,"status":"cleared",
-                  "versions":[{"version":1,"name":"冬日市集.html","mime_type":"text/html","size_bytes":90,
-                  "canvas":{"schema":1,"kind":"html","mode":"standalone","complete":true,"assets":[]}}]}}]""")
-                .asJsonArray.map { Message.from(it.asJsonObject) })
+        fun image(id: String, position: Long) = Message("assistant", "![冬日市集](/api/v1/attachments/$id/content)", "m-$id",
+            attachments = listOf(Attachment(id, "冬日市集.png", "image/png", png.size.toLong(), "image", "/api/v1/attachments/$id/content")),
+            position = position)
+        val row = Conversation("main", "bot-1", userId = "preview", isMain = true, beforeCursor = "",
+            messages = listOf(Message("user", "帮我把活动海报做成网页。", "design"), image("poster", 2)), revision = 2)
+        fun main() = when {
+            deletes > 0 -> row.copy(messages = emptyList(), revision = 4, historyClearedThrough = 4)
+            newer -> row.copy(messages = row.messages + image("new", 3), revision = 3)
+            else -> row
+        }
         val endpoint = object : Endpoint by preview {
+            override suspend fun attachmentContent(path: String): ByteArray {
+                reads.incrementAndGet()
+                if (offline) throw ApiFailure(503, json("code" to "NODE_OFFLINE"))
+                return png
+            }
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 if (path.contains("/topics?")) {
                     val bot = path.split('/')[4]
@@ -42,13 +63,13 @@ class SessionCacheUiTest {
                         "items" to if (bot == "bot-1" && path.contains("status=active")) listOf(topic.wire()) else emptyList<JsonObject>(),
                         "has_more" to false)
                 }
-                if (path.substringBefore('?') in listOf("/api/v1/sessions/main/cache", "/api/v1/sessions/plan/cache")) {
+                if (path.substringBefore('?') == "/api/v1/sessions/main/history") {
                     if (method == "DELETE") {
-                        assertEquals("/api/v1/sessions/main/cache?version=v1", path)
+                        assertEquals("/api/v1/sessions/main/history?version=v1", path)
                         deletes++
-                        return json("pending" to false)
+                        return json("pending" to true, "history_cleared_through" to 4)
                     }
-                    return json("size_bytes" to 1572864, "version" to "v1")
+                    return json("version" to "v1")
                 }
                 if (path.startsWith("/api/v1/sessions/main/messages?")) return json("items" to main().wire().rows("messages"))
                 return preview.request(path, method, body).also {
@@ -72,33 +93,83 @@ class SessionCacheUiTest {
         }
         compose.waitUntil(10_000) { !model.loading && !model.busy }
         compose.runOnIdle { model.changeLanguage(Language.zh); model.enterPreview(endpoint) }
-        await("session-cache-menu-plan")
-        tag("session-cache-menu-main").assertDoesNotExist()
-        tag("session-cache-menu-plan").performClick()
+        await("member-row-bot-1")
+        tag("member-row-bot-1").performClick()
+        await("chat-markdown-image")
+        compose.waitUntil(10_000) { model.media.bytes == png.size.toLong() }
+        val local = compose.runOnIdle { model.page = Page.Nodes; requireNotNull(model.nodeOperations).localNode }
+        await("node-row-$local")
+        tag("node-row-$local").performScrollTo().performClick()
+        await("storage-entry")
+        tag("storage-entry").performScrollTo()
+        shot("entry")
+        tag("storage-entry").performClick()
+        await("storage-clear")
+        shot("home")
+        val before = reads.get()
+        tag("storage-clear").performClick()
+        compose.waitUntil(10_000) { model.media.bytes == 0L }
+        tag("storage-clear").assertIsNotEnabled()
+        tag("storage-member-bot-1").performScrollTo().performClick()
+        await("storage-topic-main")
+        shot("topics")
+        tag("storage-topic-main").performClick()
+        await("storage-files")
+        tag("storage-files").assertIsNotEnabled()
+        shot("detail")
+        repeat(3) { pressBack(); compose.waitForIdle() }
+        compose.runOnIdle { model.page = Page.Bots; model.openChat("bot-1", "main") }
+        await("picture-reload")
+        assertEquals(before, reads.get())
+        shot("manual")
+        offline = true
+        compose.onAllNodesWithTag("picture-reload").onFirst().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("重试").fetchSemanticsNodes().isNotEmpty() }
+        shot("offline")
+        compose.runOnIdle { offline = false; newer = true; model.refresh() }
+        compose.waitUntil(15_000) { !model.busy && model.book.sessions.first { it.id == "main" }.revision == 3L }
+        await("chat-markdown-image")
+        await("picture-reload")
+        shot("mixed")
+        compose.onAllNodesWithTag("picture-reload").onFirst().performClick()
+        compose.waitUntil(10_000) { model.media.bytes == 2L * png.size }
+        compose.onAllNodesWithTag("chat-markdown-image").onLast().performTouchInput { click() }
+        await("resource-zoom")
+        await("resource-download")
+        tag("resource-download").performClick()
+        await("download-file")
+        shot("download")
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("download-file").fetchSemanticsNodes().isEmpty() }
+        pressBack()
+        compose.openChatMemberDetails("详情")
+        tag("member-more").performClick()
+        await("storage-manage")
+        shot("menu")
+        tag("storage-manage").performClick()
+        await("storage-topic-main")
+        tag("storage-topic-main").performClick()
+        await("storage-history")
+        tag("storage-history").performClick()
+        await("session-cleanup-confirm")
+        shot("confirm")
+        compose.onNodeWithText("取消").performClick()
+        assertEquals(0, deletes)
+        tag("storage-history").performClick()
+        await("session-cleanup-confirm")
+        tag("session-cleanup-confirm").performClick()
+        compose.waitUntil(10_000) { !model.busy && deletes == 1 && model.media.bytes == 0L }
+        compose.onNodeWithText("暂无聊天记录").assertIsDisplayed()
+        shot("cleared")
+        repeat(2) { pressBack(); compose.waitForIdle() }
+        compose.onNodeWithText("话题").performClick()
+        await("session-actions-plan")
+        tag("session-actions-main").assertDoesNotExist()
+        tag("session-actions-plan").performClick()
         compose.onNodeWithText("删除话题").performClick()
         await("session-cleanup-confirm")
         shot("delete")
         compose.onNodeWithText("取消").performClick()
-        tag("member-row-bot-1").performClick()
-        compose.openChatMemberDetails("详情")
-        tag("member-more").performClick()
-        compose.onNodeWithText("删除话题").assertDoesNotExist()
-        compose.onNodeWithText("清理会话缓存").assertIsDisplayed()
-        shot("menu")
-        compose.onNodeWithText("清理会话缓存").performClick()
-        await("session-cleanup-confirm")
-        compose.onNodeWithText("1.5 MiB", substring = true).assertIsDisplayed()
-        shot("confirm")
-        tag("session-cleanup-confirm").performClick()
-        compose.waitUntil(10_000) { !model.busy && deletes == 1 }
-        compose.closeChatMemberDetails("收起")
-        await("session-cleared-file")
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("session-cleared-file").fetchSemanticsNodes().size == 4 }
-        compose.onAllNodesWithTag("session-cleared-file").assertAll(hasClickAction().not())
-        compose.onNodeWithText("帮我把活动海报做成网页。").assertIsDisplayed()
-        // The Compose tree can precede the platform navigation transition.
-        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation.waitForIdle(800, 5000)
-        shot("cleared")
         assertEquals(1, deletes)
     }
 }

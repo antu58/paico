@@ -442,6 +442,13 @@ extension AppState {
         if let previousTurn, previousTurn != observedTurn && previousTurn != summary.active_turn_id { return false }
         if let responseTurn = summary.active_turn_id, liveChatStreams.isFinished(sessionID, turn: responseTurn) { return false }
         var next = summary
+        if !next.sameHistory(as: local), next.history_cleared_through != nil {
+            forgetHistory(sessionID)
+            conversations[i] = next
+            bindMedia()
+            return true
+        }
+        next.history_cleared_through = local.history_cleared_through
         next.messages = local.messages
         next.window = local.window
         next.next_before_cursor = local.next_before_cursor
@@ -459,6 +466,8 @@ extension AppState {
     func mergeAdmission(_ result: ChatResponse, sessionID: String, observedTurn: String?) {
         guard result.session_id == sessionID, let message = result.message,
               let i = conversations.firstIndex(where: { $0.id == sessionID }) else { return }
+        if let through = conversations[i].history_cleared_through,
+           (message.position ?? result.session?.revision ?? 0) <= through { return }
         if message.user, let quote = message.quote, quote.answered == true,
            let source = conversations[i].messages.firstIndex(where: { $0.id == quote.message_id && $0.awaitingReply }) {
             conversations[i].messages[source].card_status = "confirmed"

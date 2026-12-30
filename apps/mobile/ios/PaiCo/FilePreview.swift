@@ -108,9 +108,11 @@ final class FilePreview {
         guard state.isCurrent(card, sessionID, owner), state.activeConversation == sessionID,
               state.transportAccount?.user_id == account else { return "ACCESS_REVOKED" }
         let current = state.deviceWorkspace.nodes.first { $0.id == item.node_id }
-        guard state.networkAvailable != false, current?.online != false else { return "NODE_OFFLINE" }
         if let device, current == nil ||
             (device.owned == true && current?.owned != true) { return "ACCESS_REVOKED" }
+        if state.networkAvailable == false || current?.online == false {
+            return state.media.contains(MediaRef(sessionID, card, item)) ? nil : "NODE_OFFLINE"
+        }
         return nil
     }
 
@@ -131,10 +133,19 @@ final class FilePreview {
                     content = .video(video)
                     return
                 }
-                let (data, response) = try await state.auth.filePreview(card, item: item, kind: kind) { self.issue == nil }
+                var response: HTTPURLResponse?
+                func read() async throws -> Data {
+                    let result = try await state.auth.filePreview(card, item: item, kind: kind) { self.issue == nil }
+                    response = result.1
+                    return result.0
+                }
+                let data: Data
+                if kind == .image || item.isHTML && item.size_bytes <= Self.textLimit {
+                    data = try await state.media.load(MediaRef(sessionID, card, item), html: item.isHTML, read: read)
+                } else { data = try await read() }
                 try Task.checkCancellation()
                 let truncated = item.size_bytes > Self.textLimit || data.count > Self.textLimit ||
-                    response.value(forHTTPHeaderField: "X-Preview-Truncated")?.lowercased() == "true"
+                    response?.value(forHTTPHeaderField: "X-Preview-Truncated")?.lowercased() == "true"
                 let result = try await Self.decode(data, kind: kind, truncated: truncated)
                 guard !Task.isCancelled, issue == nil else { return }
                 content = result
@@ -162,6 +173,17 @@ final class FilePreview {
         return value
     }
 
+    nonisolated static func raster(_ data: Data, edge: Int) throws -> CGImage {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let id = CGImageSourceGetType(source) as String?, Kind.image.accepts(UTType(id)?.preferredMIMEType),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: edge
+              ] as CFDictionary) else { throw SkiffError.http(415, "UNSUPPORTED") }
+        return image
+    }
+
     private nonisolated static func decode(_ data: Data, kind: Kind, truncated: Bool) async throws -> Content {
         switch kind {
         case .markdown, .text:
@@ -172,15 +194,7 @@ final class FilePreview {
                   let document = CGPDFDocument(provider), document.isUnlocked, document.numberOfPages > 0
             else { throw SkiffError.http(415, "UNSUPPORTED") }
             return .pdf(document)
-        case .image:
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let id = CGImageSourceGetType(source) as String?, kind.accepts(UTType(id)?.preferredMIMEType),
-                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 4096
-                  ] as CFDictionary) else { throw SkiffError.http(415, "UNSUPPORTED") }
-            return .image(image)
+        case .image: return .image(try raster(data, edge: 4096))
         case .video: throw SkiffError.invalidInput
         }
     }

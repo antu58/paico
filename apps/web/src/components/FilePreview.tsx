@@ -1,7 +1,7 @@
 import {memo, useLayoutEffect, useRef, useState} from "react";
 import Markdown from "react-markdown";
 import {ChevronLeft, ChevronRight} from "lucide-react";
-import type {PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask} from "pdfjs-dist";
+import type {PDFDocumentProxy, RenderTask} from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.mjs?worker&url";
 import {previewKind, type ResourceFile} from "../api/messageResources";
 import type {ResourceClient} from "../api/resourceRequests";
@@ -79,7 +79,7 @@ export function PdfPreview({read,size,fail,...surface}:PdfProps) {
   useLayoutEffect(()=>{
     const controller=new AbortController();
     const {signal}=controller;
-    let task:PDFDocumentLoadingTask|undefined;
+    let release:(()=>void)|undefined;
     const reject=()=>{if(!signal.aborted)fail("UNSUPPORTED");};
     void import("pdfjs-dist").then(async pdf=>{
       if(signal.aborted)return;
@@ -90,12 +90,18 @@ export function PdfPreview({read,size,fail,...surface}:PdfProps) {
           if(!signal.aborted)range.onDataRange(begin,bytes);
         }).catch(e=>{if(!signal.aborted)fail(e.message || "INTERRUPTED");});
       };
-      task=pdf.getDocument({range,disableStream:true,disableAutoFetch:true,rangeChunkSize:256*1024,
+      // Terminate a pending range reader directly. A parser waiting on an
+      // aborted range cannot finish the document shutdown handshake.
+      const worker=new pdf.PDFWorker({verbosity:0});
+      release=()=>worker.destroy();
+      const task=pdf.getDocument({worker,range,disableStream:true,disableAutoFetch:true,rangeChunkSize:256*1024,
         useWasm:false,enableXfa:false,verbosity:0});
       const document=await task.promise;
-      if(!signal.aborted)setDoc(document);
+      if(signal.aborted)return;
+      release=()=>void task.destroy().finally(()=>worker.destroy());
+      setDoc(document);
     }).catch(reject);
-    return ()=>{controller.abort();void task?.destroy();};
+    return ()=>{controller.abort();release?.();};
   },[]);
   useLayoutEffect(()=>{
     if(!doc)return;

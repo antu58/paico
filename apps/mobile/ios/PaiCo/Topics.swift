@@ -220,6 +220,11 @@ extension AppState {
             guard next[i].botID == row.botID, next[i].user_id == nil || next[i].user_id == row.user_id,
                   next[i].is_main == nil || next[i].is_main == row.is_main else { throw SkiffError.invalidResponse }
             if row.older(than: next[i]) { continue }
+            if !row.sameHistory(as: next[i]), row.history_cleared_through != nil {
+                next[i] = row
+                forgetHistory(row.id)
+                continue
+            }
             if next[i].messages.isEmpty, next[i].next_before_cursor == nil, !row.messages.isEmpty {
                 next[i].messages = row.messages
                 next[i].next_before_cursor = row.next_before_cursor
@@ -234,7 +239,7 @@ extension AppState {
                 next[i].title = title
             }
         }
-        if conversations != next { conversations = next }
+        if conversations != next { conversations = next; bindMedia() }
     }
 
     func createTopic(_ bot: String, title: String) async throws -> String {
@@ -368,82 +373,93 @@ extension AppState {
 }
 
 struct SessionCleanup {
-    struct Info: Decodable {
-        let size_bytes: Int64
-        let estimated: Bool
-        let version: String
-    }
     let row: Conversation
-    let info: Info
-    let deleting: Bool
+    let version: String?
     let owner: UUID
+    var deleting: Bool { version == nil }
 }
 
 extension AppState {
     func requestSessionCleanup(_ row: Conversation, deleting: Bool = false) async {
-        guard let current = chatConversation(row.id), current.botID == row.botID,
+        guard let current = chatConversation(row.id), current.botID == row.botID, current.deleting_at == nil,
               !deleting || current.is_main != true else { return }
         let owner = draftGeneration
         await perform {
-            let info: SessionCleanup.Info
-            if preview {
-                let files = current.messages.flatMap { $0.attachments ?? [] } + drafts(for: row.id).compactMap(\.attachment)
-                info = .init(size_bytes: files.filter { $0.cleared != true }.reduce(0) { $0 + $1.size_bytes },
-                             estimated: false, version: "preview")
-            } else {
-                info = try await topicRequest(current.botID, path: sessionPath(current.id, suffix: "/cache"))
+            var version: String?
+            if !deleting {
+                struct Confirmation: Decodable { let version: String }
+                let info: Confirmation = preview ? .init(version: "preview") :
+                    try await topicRequest(current.botID, path: sessionPath(current.id, suffix: "/history"))
+                guard !info.version.isEmpty else { throw SkiffError.invalidResponse }
+                version = info.version
             }
-            guard info.size_bytes >= 0, !info.version.isEmpty, owner == draftGeneration else { throw SkiffError.invalidResponse }
-            sessionCleanup = SessionCleanup(row: current, info: info, deleting: deleting, owner: owner)
+            guard owner == draftGeneration, let fresh = chatConversation(row.id), fresh.sameHistory(as: current),
+                  fresh.revision == current.revision else { throw CancellationError() }
+            sessionCleanup = SessionCleanup(row: current, version: version, owner: owner)
         }
     }
 
     func confirmSessionCleanup(_ request: SessionCleanup) async {
         let id = request.row.id
-        guard request.owner == draftGeneration, let row = chatConversation(id), row.botID == request.row.botID else { return }
-        if request.deleting { await deleteConversation(row); return }
+        guard request.owner == draftGeneration, let row = chatConversation(id),
+              row.sameHistory(as: request.row), row.revision == request.row.revision else { return }
+        guard let version = request.version else { await deleteConversation(row); return }
         await perform {
             guard !drafts(for: id).contains(where: \.pending) else { throw SkiffError.http(409, "SESSION_CACHE_BUSY") }
-            var pending = false
-            if preview {
-                endpoint.discardFiles(self, sessionID: id)
-                if let i = conversations.firstIndex(where: { $0.id == id }) {
-                    conversations[i].messages = row.messages.map { message in
-                        var item = message
-                        item.attachments = message.attachments?.map {
-                            var file = $0
-                            file.content_url = nil
-                            file.cleared = true
-                            return file
-                        }
-                        return item
-                    }
+            struct Receipt: Decodable { let pending: Bool; let history_cleared_through: Int }
+            let path = sessionPath(id, suffix: "/history?version=" + HTTPClient.segment(version))
+            let receipt: Receipt = preview ? Receipt(pending: false, history_cleared_through: (row.revision ?? 0) + 1) :
+                try await topicRequest(row.botID, path: path, method: "DELETE")
+            let through = receipt.history_cleared_through
+            guard through > 0, request.owner == draftGeneration,
+                  let i = conversations.firstIndex(where: { $0.id == id && $0.botID == row.botID }) else { return }
+            var next = conversations[i]
+            if (next.history_cleared_through ?? 0) < through {
+                forgetHistory(id)
+                next.history_cleared_through = through
+                next.messages.removeAll { ($0.position ?? 0) <= through }
+                next.window = nil
+                next.next_before_cursor = nil
+                if (next.revision ?? 0) <= through {
+                    next.revision = through
+                    next.last_message_at = nil
+                    next.last_message_preview = nil
+                    next.unread_count = 0
+                    next.needs_you = false
+                    next.draft_attachments = nil
+                    next.history_pending = nil
                 }
-            } else {
-                struct Receipt: Decodable { let pending: Bool }
-                let path = sessionPath(id, suffix: "/cache?version=" + HTTPClient.segment(request.info.version))
-                let receipt: Receipt = try await topicRequest(row.botID, path: path, method: "DELETE")
-                pending = receipt.pending
+                conversations[i] = next
+                bindMedia()
             }
-            attachmentDrafts[id] = nil
-            if canvasHost?.state.scope.session == id { canvasHost = nil }
-            if !preview { try await reload(sessionIDs: [id]) }
-            showLocalToast(zh: pending ? "设备上线后将自动释放空间" : "会话缓存已清理",
-                           en: pending ? "Space will be freed when the device reconnects" : "Chat cache cleared",
+            if !preview { requestSync(workspace: true, transfers: false, immediate: true) }
+            showLocalToast(zh: receipt.pending ? "已清空聊天记录，离线设备上线后补清" : "已清空聊天记录，话题已保留",
+                           en: receipt.pending ? "History cleared. Offline devices will clear it on reconnect." : "Chat cleared. Topic kept.",
                            resourceType: "session", resourceID: id)
         }
     }
 
+    func forgetHistory(_ id: String) {
+        if sessionCleanup?.row.id == id { sessionCleanup = nil }
+        loadingHistory[id] = nil
+        topics.reading[id] = nil
+        if searchMessageJump?.sessionID == id { searchMessageJump = nil }
+        clearDrafts(sessionID: id)
+        media.remove(id)
+    }
+
+    func bindMedia() {
+        guard let account = workspace.account else { media.reset(); return }
+        media.bind(account: gateway.origin + "\n" + account.user_id, rows: conversations,
+                   sources: Set(workspace.nodes.filter { $0.owned != false }.map(\.id)))
+    }
+
     func cleanupMessage(_ request: SessionCleanup) -> String {
-        let info = request.info, row = request.row
-        let name = row.is_main == true ? preferences.text("主会话", "Main") : row.displayTitle(chinese: preferences.chinese)
-        let size = ByteCountFormatter.string(fromByteCount: info.size_bytes, countStyle: .file)
-        let sizeText = info.estimated ? preferences.text("预计可释放", "Estimated space") : preferences.text("可释放空间", "Space to free")
-        let action = request.deleting ? deleteConfirmationMessage(row) : preferences.text(
-            "仅清理「\(name)」中上传的附件和生成的临时文件，保留聊天记录和记忆。",
-            "Only uploads and temporary files in “\(name)” will be cleared. Messages and memory will stay.")
-        return sizeText + " " + size + "\n\n" + action +
-            preferences.text("不影响项目代码和另存到其他位置的文件。", " Project code and files saved elsewhere are unaffected.") +
-            (info.estimated ? preferences.text("\n离线设备将在上线后自动清理。", "\nUnavailable devices will clear their files when they reconnect.") : "")
+        let row = request.row
+        let pai = workspace.bots.first { $0.id == row.botID }?.displayName(chinese: preferences.chinese) ?? preferences.text("派派", "Pai")
+        let title = row.displayTitle(chinese: preferences.chinese)
+        return pai + " · " + preferences.text("「\(title)」", title) + "\n\n" + (request.deleting ? deleteConfirmationMessage(row) :
+            preferences.text("所有设备上这个话题的聊天记录和相应缓存都会清空，无法恢复。离线设备下次上线时补清。保留该话题和\(pai)的长期记忆。",
+                             "This permanently clears the chat and its caches on every device. Offline devices clear them on reconnect. The topic and long-term memory stay."))
     }
 }

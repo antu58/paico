@@ -124,19 +124,19 @@ func TestTopicSplitDevice(t *testing.T) {
 			must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &late})))
 			next(protocol.TurnCommitted)
 			api := foregroundTestAPI{t, a, f.p, f.bots[0], topic}
-			clearCache := func(session string, want int) {
+			clearHistory := func(session string, want int) {
 				t.Helper()
 				a.gatewayIP = "127.0.0.1"
-				url := "/api/v1/sessions/" + session + "/cache"
-				preview := platformObject(t, callPlatformAs(t, a, f.p.Subject, "GET", url, "getSessionCache", "", false, 200))
-				r := callPlatformAs(t, a, f.p.Subject, "DELETE", url+"?version="+preview["version"].(string), "clearSessionCache", "", false, want)
+				url := "/api/v1/sessions/" + session + "/history"
+				preview := platformObject(t, callPlatformAs(t, a, f.p.Subject, "GET", url, "getSessionHistory", "", false, 200))
+				r := callPlatformAs(t, a, f.p.Subject, "DELETE", url+"?version="+preview["version"].(string), "clearSessionHistory", "", false, want)
 				if want == 409 && !strings.Contains(r.Body.String(), "SESSION_CACHE_BUSY") {
 					t.Fatal("running worker must protect its original cache")
 				}
 			}
 			if phase == "running" {
-				clearCache(topic, 409)
-				clearCache(main, 409)
+				clearHistory(topic, 409)
+				clearHistory(main, 409)
 			}
 			if phase == "stop" {
 				api.call(a.stopChatSession, "POST", main, `{"scope":"all"}`, "", 200)
@@ -154,7 +154,7 @@ func TestTopicSplitDevice(t *testing.T) {
 				f.fact(`SELECT FROM event_outbox WHERE type='message.created' AND resource_id=$1 AND payload->>'session_id'=$2 AND payload->>'operation'='update'`, anchor["id"], topic)
 			}
 			if phase == "running" {
-				clearCache(main, 200)
+				clearHistory(main, 200)
 			}
 			page := f.request("GET", "bots/"+f.bots[0]+"/topics", nil, 200)
 			activity(page["main_session"].(map[string]any), left, 0)

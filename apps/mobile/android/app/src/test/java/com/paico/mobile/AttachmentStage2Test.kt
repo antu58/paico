@@ -107,6 +107,12 @@ class AttachmentStage2Test {
                         exchange.responseHeaders.set("Location", "http://127.0.0.1:${foreign.address.port}/")
                         exchange.sendResponseHeaders(302, -1)
                     }
+                    exchange.requestHeaders.getFirst("Range") == "bytes=1-3" -> {
+                        exchange.responseHeaders.set("Accept-Ranges", "bytes")
+                        exchange.responseHeaders.set("Content-Range", "bytes 1-3/${png.size}")
+                        exchange.sendResponseHeaders(206, 3)
+                        exchange.responseBody.write(png, 1, 3)
+                    }
                     exchange.requestMethod == "POST" -> {
                         multipart += exchange.requestHeaders.getFirst("Content-Type").orEmpty()
                         multipart += String(exchange.requestBody.readBytes(), Charsets.ISO_8859_1)
@@ -140,6 +146,9 @@ class AttachmentStage2Test {
             val repo = Repository(client, "test")
             val valid = Attachment("image", "photo.png", "image/png", png.size.toLong(), "image", "/api/v1/attachments/image/content")
             listOf(async { repo.attachmentContent(valid) }, async { repo.attachmentContent(valid) }).awaitAll().forEach { assertArrayEquals(png, it) }
+            assertArrayEquals(png.copyOfRange(1, 4), repo.attachmentRange(valid, 1L..3L))
+            assertTrue(runCatching { repo.attachmentRange(valid.copy(size_bytes = valid.size_bytes + 1), 1L..3L) }.isFailure)
+            assertTrue(runCatching { repo.attachmentRange(valid, 2L..4L) }.isFailure)
             assertEquals(1, refreshes.get())
             assertEquals("rotated", store.value?.refresh)
             assertTrue(headers.contains("Bearer expired-on-server"))

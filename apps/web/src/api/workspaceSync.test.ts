@@ -4,6 +4,18 @@ import {emptySession} from "./sessions";
 import {previewSeed} from "./seed";
 import {reconcileWorkspace,sameSnapshot,mergeSessionDelta,mergeChatReceipt,mergeMessageChanges} from "./workspaceSync";
 describe("SSE snapshot reconciliation",()=>{
+ it("drops both loaded windows and stale receipts across an offline history clear",()=>{
+   const m={message_id:"deleted",position:1,role:"assistant" as const,created_at:"",content:"old"};
+   const old={...emptySession("chat","pai"),revision:3,messages:[m],historyFocus:{messages:[m]},next_before_cursor:"past"};
+   const next={...emptySession("chat","pai"),revision:9,history_cleared_through:7,messages:[{...m,message_id:"new",position:8}]};
+   const updated=mergeMessageChanges(old,next,["new"]);
+   expect(updated.messages).toEqual(next.messages);
+   expect(updated.historyFocus).toBeUndefined();
+   expect(updated.next_before_cursor).toBeUndefined();
+   expect(mergeMessageChanges(updated,old)).toBe(updated);
+   const state={...previewSeed(),sessions:[updated]};
+   expect(mergeChatReceipt(state,old,m)).toBe(state);
+ });
  it("keeps paged history only on an overlapping full resync of the same revision",()=>{
    const rows=["earlier","latest"].map(message_id=>({message_id,role:"assistant" as const,created_at:"",content:message_id}));
    const old={...emptySession("chat","pai"),revision:5,messages:rows,next_before_cursor:"older"};

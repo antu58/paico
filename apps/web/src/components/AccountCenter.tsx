@@ -1,3 +1,5 @@
+import {StorageEntry, StorageView} from "./Storage";
+import {desktop} from "../desktop";
 import { useCooldown } from "./useCooldown";
 import {HostExtension, type HostExtensions} from "./HostExtensions";
 import { PersonalInvite } from "./PersonalInvite";
@@ -82,8 +84,12 @@ export function AccountCenter({hostSlots,account,lang,preview,close,signOut,dele
   const operationsHref = profile && operationsUrl(profile, preview);
   const date=(value?:string)=>value?new Date(value).toLocaleDateString(lang==="zh"?"zh-CN":"en-US"):t("—","—");
   const nickname = profile?.name?.trim() || profile?.email?.split("@")[0] || profile?.phone || account.email?.split("@")[0] || account.user_id;
-  return <Modal className="account-center-modal profile-canvas profile-dialog" title={t("账号中心","Account Center")} close={close} closeLabel={t("关闭","Close")}>
-    <section className="account-center-content">
+  const [storage,setStorage]=useState(false);
+  return <Modal className={"account-center-modal profile-canvas profile-dialog"+(storage?" storage-account":"")} title={t("账号中心","Account Center")} close={close} closeLabel={t("关闭","Close")}>
+    {storage && <StorageView origin={t("账号中心","Account Center")} close={()=>{
+      setStorage(false);requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>(".account-center-content .storage-entry")?.focus({preventScroll:true}));
+    }}/>}
+    <section className="account-center-content" style={storage?{display:"none"}:undefined}>
       {profile ? <>
         <div className="profile-card">
           <div className="account-name-row">
@@ -117,6 +123,7 @@ export function AccountCenter({hostSlots,account,lang,preview,close,signOut,dele
             </div>;
           })}
         </div>
+        {!desktop && <StorageEntry open={()=>setStorage(true)}/>}
         {!preview && <PersonalInvite key={profile.id} request={request} lang={lang}/>}
         {operationsHref && <a className="profile-card profile-item account-operations-link" href={operationsHref} target="_blank" rel="noopener noreferrer">{t("管理后台","Operations")}<ExternalLink size={14}/></a>}
       </> : !error && <p className="muted">{t("加载中…","Loading…")}</p>}

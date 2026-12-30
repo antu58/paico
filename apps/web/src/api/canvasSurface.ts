@@ -1,3 +1,4 @@
+import {mediaCache} from "./mediaCache";
 import { authorizedFetch, getAuth } from "./auth";
 import { readResourceBytes } from "./resourceRequests";
 import { CanvasState, canvasJSON, type Saved, type Work } from "./canvasState";
@@ -203,6 +204,7 @@ export function coreCanvas(base:string,owner:string,session:string,current:()=>b
       let timer:ReturnType<typeof setTimeout>,readingNow=false,invalidated=false;
       const read=()=>limited(async()=>{
         check(current() && latest(spec) && !signal.aborted);
+        const generation=mediaCache?.revision();
         const started=Date.now();
         const data:ResponseData=await exchange(base,spec,AbortSignal.any([signal,AbortSignal.timeout(5000)]));
         const validated=validateSurface(data,spec,owner,session,instance,started);
@@ -212,6 +214,9 @@ export function coreCanvas(base:string,owner:string,session:string,current:()=>b
           check(bytes.length===spec.size_bytes && bytes.length<=65536);
           const hash=await crypto.subtle.digest("SHA-256",bytes);
           check(Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("")===data.sha256);
+          // The lease and verified digest are always fresh. Only source bytes may be reused.
+          if(mediaCache && current() && latest(spec) && !signal.aborted && generation===mediaCache.revision() && mediaCache.active(owner,session))
+            await mediaCache.load({owner,session,created:""},"v/"+id+"/"+spec.version,async()=>new Blob([bytes],{type:"text/html"}),true);
         }
         const pictures=new Map<string,HTMLCanvasElement>();
         for (const asset of data.assets) {

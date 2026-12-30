@@ -698,7 +698,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             resourceLinks = if (row.str("role") == "assistant" && row.str("status") == "sent") row.get("resource_links")
                 ?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { value ->
                     val link = value.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
-                    MessageResource.parse(link, link.str("id"))?.takeIf { it.kind != "transfer" && it.status != "cleared" }
+                    MessageResource.parse(link, link.str("id"))?.takeIf { it.kind != "transfer" }
                 }.orEmpty()
             else emptyList())
     }
@@ -827,7 +827,11 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
                         val runtimeActivity: RuntimeActivity? = null,
                         val beforeCursor: String? = null, val userId: String = "",
                         val isMain: Boolean? = null, val topicStatus: String? = null,
-                        val revision: Long? = null, val turnRevision: Long? = null, val window: MessageWindow? = null) {
+                        val revision: Long? = null, val turnRevision: Long? = null, val window: MessageWindow? = null,
+                        val createdAt: String = "", val historyClearedThrough: Long = 0, val historyPending: Boolean = false) {
+    fun sameHistory(other: Conversation) = id == other.id && botId == other.botId &&
+        (createdAt.isBlank() || other.createdAt.isBlank() || createdAt == other.createdAt) &&
+        historyClearedThrough == other.historyClearedThrough
     val visibleMessages get() = window?.messages ?: messages
     val earlierCursor get() = window?.before ?: beforeCursor
     fun message(id: String) = messages.firstOrNull { it.id == id } ?: window?.messages?.firstOrNull { it.id == id }
@@ -843,7 +847,8 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
     fun updateCards(change: (Message) -> Message) = copy(messages = messages.map(change),
         window = window?.copy(messages = window.messages.map(change)))
     fun olderThan(old: Conversation?) = old != null && old.id == id && old.botId == botId &&
-        old.revision != null && (revision ?: -1) < old.revision
+        (createdAt.isBlank() || old.createdAt.isBlank() || createdAt == old.createdAt) &&
+        (historyClearedThrough < old.historyClearedThrough || old.revision != null && (revision ?: -1) < old.revision)
     internal fun olderReceiptThan(old: Conversation): Boolean {
         if (old.revision != null || revision != null) return olderThan(old)
         return runCatching { Instant.parse(old.updatedAt) > Instant.parse(updatedAt) }.getOrDefault(false)
@@ -860,7 +865,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
     @Transient val latest = if (lastMessageAt.isBlank()) Instant.MIN else runCatching { Instant.parse(lastMessageAt) }.getOrDefault(Instant.MIN)
     fun wire() = json("id" to id, "bot_id" to botId, "title" to title, "status" to status,
         "user_id" to userId, "is_main" to isMain, "topic_status" to topicStatus,
-        "revision" to revision, "turn_revision" to turnRevision,
+        "revision" to revision, "turn_revision" to turnRevision, "created_at" to createdAt, "history_cleared_through" to historyClearedThrough,
         "unread_count" to unreadCount, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
         "updated_at" to updatedAt, "next_before_cursor" to beforeCursor, "last_message_preview" to preview, "messages" to messages.map { message ->
             message.wire().apply { if (message.hasSystemPill || message.toolSteps != null || message.position != null) addProperty("session_id", id) }
@@ -874,6 +879,8 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
             isMain = row["is_main"]?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean,
             topicStatus = row.str("topic_status").ifBlank { null },
             revision = row.str("revision").toLongOrNull()?.takeIf { it > 0 },
+            historyPending = row.str("history_pending") == "true", createdAt = row.str("created_at"),
+            historyClearedThrough = row.str("history_cleared_through").toLongOrNull() ?: 0,
             turnRevision = row.str("turn_revision").toLongOrNull()?.takeIf { it >= 0 },
             beforeCursor = row.str("next_before_cursor").takeIf { row.has("next_before_cursor") && !row.get("next_before_cursor").isJsonNull }, messages = row.sessionMessages("messages", row.str("id")).uniqueMessages(),
             status = row.str("status", "idle"), unreadCount = row.str("unread_count").toIntOrNull() ?: 0,
@@ -951,7 +958,7 @@ internal fun mergeWorkspace(previous: Workspace, snapshot: JsonObject, full: Boo
             val row = Conversation.from(data)
             val old = known[row.id]
             if (row.olderThan(old)) return@map requireNotNull(old)
-            if (old == null || old.botId != row.botId || !data.has("changed_message_ids")) return@map row.mergeTopicState(old).mergeResources(old)
+            if (old == null || !row.sameHistory(old) || !data.has("changed_message_ids")) return@map row.mergeTopicState(old).mergeResources(old)
             val changed = data.strings("changed_message_ids").toSet()
             val updates = row.messages.filter { it.id in changed }.associateBy { it.id }
             val remaining = updates.toMutableMap()
@@ -1312,10 +1319,26 @@ class Repository(
     suspend fun uploadAttachment(botId: String, sessionId: String, hostId: String, filename: String, mimeType: String, bytes: ByteArray, clientUploadId: String = UUID.randomUUID().toString()) =
         endpoint.uploadAttachment(botId, sessionId, hostId, filename, mimeType, bytes, clientUploadId).decode<Attachment>()
     suspend fun deleteAttachment(id: String) = delete("attachments", id)
+    private fun contentPath(attachment: Attachment): String {
+        require(!attachment.deleting && !attachment.cleared)
+        return requireNotNull(attachment.content_url).also { require(it == "/api/v1/attachments/${enc(attachment.id)}/content") }
+    }
     suspend fun attachmentContent(attachment: Attachment): ByteArray {
-        require(!attachment.deleting)
-        require(!attachment.cleared && attachment.content_url == "/api/v1/attachments/${enc(attachment.id)}/content")
-        return endpoint.attachmentContent(attachment.content_url)
+        val path = contentPath(attachment)
+        if (attachment.kind != "image" || attachment.size_bytes <= 2 shl 20) return endpoint.attachmentContent(path)
+        require(attachment.size_bytes <= MAX_ATTACHMENT_BYTES)
+        val image = ByteArray(attachment.size_bytes.toInt())
+        for (start in image.indices step (1 shl 20)) {
+            val end = minOf(start + (1 shl 20), image.size)
+            val part = endpoint.attachmentRange(path, attachment.size_bytes, start.toLong() until end.toLong())
+            require(part.size == end - start)
+            part.copyInto(image, start)
+        }
+        return image
+    }
+    internal suspend fun attachmentRange(attachment: Attachment, range: LongRange): ByteArray {
+        require(range.first >= 0 && range.last in range.first until attachment.size_bytes && range.last - range.first < (1 shl 20))
+        return endpoint.attachmentRange(contentPath(attachment), attachment.size_bytes, range)
     }
     suspend fun recommendedSkills() = rows("/recommended-skills").map(RecommendedSkill::from)
     suspend fun recommendedSkill(id: String) = RecommendedSkill.from(objectAt("/recommended-skills/${enc(id)}"))
@@ -1416,9 +1439,9 @@ class Repository(
         }
         request("/sessions/${enc(id)}/state", "PATCH", payload)
     }
-    internal suspend fun sessionCache(id: String) = objectAt("/sessions/${enc(id)}/cache")
-    internal suspend fun clearSessionCache(id: String, version: String) =
-        objectAt("/sessions/${enc(id)}/cache?version=${enc(version)}", "DELETE").str("pending") == "true"
+    internal suspend fun historyVersion(id: String) = objectAt("/sessions/${enc(id)}/history").str("version").also { require(it.isNotBlank()) }
+    internal suspend fun clearSessionHistory(id: String, version: String) =
+        objectAt("/sessions/${enc(id)}/history?version=${enc(version)}", "DELETE").str("history_cleared_through").toLong().also { require(it > 0) }
     suspend fun deleteConversation(id: String) { request("/sessions/${enc(id)}", "DELETE") }
     suspend fun chat(bot: String, message: String, conversation: String, execute: Boolean = false, agent: Agent? = null, attachmentIds: List<String> = emptyList()): String =
         chatDelivery(bot, message, conversation, execute, agent, attachmentIds).str("text")

@@ -62,8 +62,10 @@ class StorageIsolationUiTest {
                 assertNotEquals(outer.sessionAlias, once.sessionAlias)
                 assertNull(SecureSession(once).read())
                 assertTrue(once.settings().all.isEmpty())
-                val draft = Attachment("test-draft", "fixture.txt", "text/plain", 3, "file", "")
-                val draftFile = AttachmentDraftStore(once).write("fixture", "subject", "session", draft, byteArrayOf(1, 2, 3))
+                val draftFile = File(once.attachments, "camera/fixture.jpg").apply {
+                    parentFile!!.mkdirs()
+                    writeBytes(byteArrayOf(1, 2, 3))
+                }
                 assertTrue(draftFile.toPath().startsWith(once.attachments.toPath()))
                 val authority = context.packageName + ".attachments"
                 assertEquals(EXPECTED_UI_TEST_APP_ID + ".attachments", authority)

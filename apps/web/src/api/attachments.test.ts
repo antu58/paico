@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPreviewApi } from "./preview";
 import { previewSeed } from "./seed";
 import { maxAttachmentBytes } from "./attachments";
-import { needsDeleteConfirmation } from "./sessions";
 afterEach(() => vi.unstubAllGlobals());
 
 const createApi = () => {
@@ -29,7 +28,6 @@ describe("preview chat attachment lifecycle",()=>{
     const sent=await api.send({session_id:context.session_id,content:"",agent_id:"",attachment_ids:[image.id,file.id]},()=>{});
     const session=sent.sessions.find(s=>s.session_id===context.session_id)!;
     expect(session.messages.find(m=>m.role==="user")).toMatchObject({content:"",attachments:[image,file]});
-    expect(needsDeleteConfirmation(session)).toBe(true);
     expect(session.draft_attachments).toEqual([]);
     await expect(api.deleteAttachment(image.id)).rejects.toThrow("已发送");
     const restored=createPreviewApi(storage,0);

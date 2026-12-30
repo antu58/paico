@@ -1,9 +1,22 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, Minus, Plus, X } from "lucide-react";
+import { ArrowLeft, Download, MoreHorizontal, Minus, Plus, X } from "lucide-react";
 import { createPortal } from "react-dom";
-import { registerDialog } from "./overlays";
+import { Popover, registerDialog } from "./overlays";
 import { desktop } from "../desktop";
 import "./PreviewSurface.css";
+
+export function DownloadMenu({zh,onDownload,busy,children}:{zh:boolean;onDownload:()=>void;busy?:boolean;children?:ReactNode}){
+  const [open,setOpen]=useState(false);
+  const anchor=useRef<HTMLButtonElement>(null);
+  const more=zh?"更多":"More";
+  return <><button type="button" aria-label={more} aria-expanded={open} ref={anchor} disabled={busy} onClick={()=>setOpen(!open)}>
+    <MoreHorizontal size={19}/></button>
+    {open && <Popover label={more} anchor={anchor} placement="below" className="agent-menu" close={()=>setOpen(false)}>
+      <button type="button" onClick={()=>{setOpen(false);onDownload();}}><Download size={16}/>{zh?"下载":"Download"}</button>
+      {children && <div onClick={()=>setOpen(false)}>{children}</div>}
+    </Popover>}
+  </>;
+}
 
 export function Filename({name}: {name: string}) {
   const dot = name.lastIndexOf(".");

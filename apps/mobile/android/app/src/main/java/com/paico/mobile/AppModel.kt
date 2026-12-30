@@ -222,6 +222,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal var clipboard: AppClipboard = SystemClipboard(application)
     internal val storage = AppStorage.current(application)
     private val settings = storage.settings()
+    init {
+        // Discard obsolete opened-file copies without touching camera/upload drafts.
+        storage.attachments.listFiles()?.filter { it.isDirectory && it.name.matches(Regex("[a-f0-9]{64}")) }
+            ?.forEach { it.deleteRecursively() }
+        storage.draftPreferences().edit().clear().apply()
+    }
     var messageSize by mutableIntStateOf(settings.getInt("messageSize", 100))
         private set
     fun changeMessageSize(size: Int) {
@@ -502,7 +508,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     if (window.hash != null && window.hash != hash) canvasWindow = null
                     else window.hash = hash
                 }
-            }) {
+            }, media) {
                 repository === repo && workspace.canvasEnabled && workspace.account?.user_id == account.user_id &&
                     draftAccountScope == state.account && viewedConversation == id && foreground && toolNetworkAvailable &&
                     client.expires > System.currentTimeMillis()
@@ -568,17 +574,19 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun composerText(target: Selection) = sessionDraft(target)?.text ?: realTextDrafts[target.conversation].orEmpty()
     // Preserve the existing Android saved-state behavior for *real* conversations
     // only. Draft IDs and their text never cross this boundary.
-    internal fun exportRealComposerText(): List<String> = listOf(draftAccountScope, "v3") +
+    internal fun exportRealComposerText(): List<String> = listOf(draftAccountScope, "v4") +
         realTextDrafts.filter { (id, text) -> text.isNotBlank() && book.sessions.any { it.id == id } }.flatMap { (id, text) ->
-            listOf(id, text)
+            listOf(id, text, book.sessions.first { it.id == id }.historyClearedThrough.toString())
         }
     internal fun importRealComposerText(saved: List<String>) {
         if (saved.firstOrNull() != draftAccountScope) return
         // Legacy v2 rows also carried a single intent key and content signature. Ignore both.
         val version = saved.getOrNull(1)
-        val width = if (version == "v2") 4 else 2
-        val restored = saved.drop(if (version == "v2" || version == "v3") 2 else 1).chunked(width).filter { row ->
-            row.size == width && row[1].isNotBlank() && row[0] !in textRevisions && book.sessions.any { it.id == row[0] }
+        val width = when (version) { "v4" -> 3; "v2" -> 4; else -> 2 }
+        val restored = saved.drop(if (version in setOf("v2", "v3", "v4")) 2 else 1).chunked(width).filter { row ->
+            row.size == width && row[1].isNotBlank() && row[0] !in textRevisions && book.sessions.any {
+                it.id == row[0] && it.historyClearedThrough == (if (version == "v4") row[2].toLongOrNull() else 0L)
+            }
         }.associate { row ->
             row[0] to row[1]
         }
@@ -614,12 +622,18 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (mutation) actionRevision++
         val updated = book.sessions.map { row ->
             val incoming = changes.remove(row.id)?.takeIf { it.botId == row.botId } ?: return@map row
-            if (mutation && row.messages.isEmpty() && incoming.messages.isNotEmpty() && !incoming.olderThan(row)) return@map incoming
+            if (incoming.olderThan(row)) return@map row
+            if (!row.sameHistory(incoming)) {
+                forgetHistory(row.id)
+                return@map incoming
+            }
+            if (mutation && row.messages.isEmpty() && incoming.messages.isNotEmpty()) return@map incoming
             row.copy(isMain = incoming.isMain, topicStatus = incoming.topicStatus,
                 userId = incoming.userId, title = incoming.title, closedAt = incoming.closedAt)
         } + changes.values
         val selected = book.sessions.find { it.id == selection.conversation }
         book = book.copy(sessions = updated)
+        bindMedia()
         if (updated.any { it.archivedSince(selected) }) selectBot(selection.bot)
         topics.reconcile(emptySet())
         if (selection.conversation.isBlank()) topics.main(selection.bot)?.let { updateSelection(Selection(it.botId, it.id)) }
@@ -763,7 +777,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         if (member.id != botId) throw ApiFailure(404)
                         if (repository !== repo) throw CancellationException("Workspace changed")
                         if (!allowConversation()) return@withLock
-                        val previous = book.sessions.find { it.id == sessionId && it.botId == botId }
+                        val previous = book.sessions.find { it.id == sessionId && it.botId == botId }?.takeIf {
+                            session.sameHistory(it).also { same -> if (!same) forgetHistory(it.id) }
+                        }
                         val source = if (session.olderThan(previous)) requireNotNull(previous) else session
                         val loaded = (if (messageId != null && (page.before.isNotEmpty() || page.after.isNotEmpty())) {
                             source.copy(messages = previous?.messages.orEmpty(), beforeCursor = previous?.beforeCursor,
@@ -774,6 +790,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         if (workspace.bots.none { it.id == botId }) workspace = workspace.copy(bots = workspace.bots + member)
                         workspace = workspace.copy(sessions = workspace.sessions.filterNot { it.id == sessionId } + loaded)
                         book = book.copy(sessions = book.sessions.filterNot { it.id == sessionId } + loaded)
+                        bindMedia()
                         reconcileDrafts(book.sessions)
                         openChat(botId, sessionId)
                         searchMessageTarget = messageId?.let { SearchMessageTarget(sessionId, it, ++searchTargetSequence) }
@@ -786,7 +803,23 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             throw e
         }
     }
-    private val draftStore = AttachmentDraftStore(storage)
+    internal val media = MediaStore(storage.media)
+    private fun bindMedia() {
+        val account = workspace.account ?: return
+        media.bind("$draftAccountScope|${account.user_id}", book.sessions, workspace.nodes.filter { it.owned != false }.mapTo(mutableSetOf()) { it.node_id })
+    }
+
+    private fun forgetHistory(id: String) {
+        historyRequests.remove(id)
+        resourceJobs.filterKeys { it.first == id }.values.forEach { it.cancel() }
+        liveChatStreams = liveChatStreams.retire(id)
+        forgetSends(id)
+        clearSessionAttachments(id)
+        realTextDrafts = realTextDrafts - id
+        textRevisions.remove(id)
+        lastEditedHistory.values.removeAll { it == id }
+        if (viewedConversation == id) { readingEarlier = false; searchMessageTarget = null }
+    }
     private var attachmentDrafts by mutableStateOf<Map<String, List<AttachmentDraft>>>(emptyMap())
     private val cancelledUploads = mutableSetOf<String>()
     private var deletingAttachments by mutableStateOf(emptySet<String>())
@@ -1179,7 +1212,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         is IntegrityFailure -> t("文件 SHA-256 校验失败，请重试。", "File SHA-256 verification failed. Retry.")
         is ApiFailure -> when (val code = e.body.str("code").ifBlank { e.body.str("error") }) {
             "SESSION_CACHE_BUSY" -> t("派派或设备正在执行任务，请等执行完成后再清理。", "Wait for the Pai or device to finish before clearing files.")
-            "SESSION_CACHE_CHANGED" -> t("会话文件已变化，请重新确认。", "Chat files changed. Review the size again.")
+            "SESSION_HISTORY_CHANGED" -> t("聊天记录已变化，请重新确认。", "Chat history changed. Review it again.")
             "ATTACHMENT_TOO_LARGE" -> t("单个附件不能超过 20 MiB。", "An attachment cannot exceed 20 MiB.")
             "CHAT_IMAGE_SIZE_EXCEEDED" -> t("每条消息的图片合计不能超过 40 MiB。", "Images cannot exceed 40 MiB per message.")
             "CHAT_ATTACHMENT_LIMIT" -> t("每条消息最多添加 5 个附件。", "Add up to 5 attachments per message.")
@@ -1500,7 +1533,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         liveChatStreams = LiveChatStreams()
         deferredInvalidation = false
         nodeOperations?.close(); nodeOperations = null
-        workspace.account?.let { account -> if (!preview) draftStore.clear(gateway.canonical, account.subject) }
+        media.reset()
         attachmentDrafts = emptyMap()
         cancelledUploads.clear(); deletingAttachments = emptySet()
         uploadEpoch++; outgoingChatTransfers.values.toList().forEach(Job::cancel)
@@ -1808,7 +1841,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 it.realMessages.isEmpty() && it.preview.isBlank() && it.connectorKind.isBlank() && it.draft_attachments.isNotEmpty()
         }.associate { Selection(it.botId, it.id) to realTextDrafts[it.id].orEmpty() }
         newSessionDrafts.entries.values.filter { it.key.botId in removedBots }.forEach(::discardDraft)
-        removedSessions.forEach(::clearSessionAttachments)
+        removedSessions.forEach(::forgetHistory)
+        projectedSessions.filter { known[it.id]?.sameHistory(it) == false }.forEach { forgetHistory(it.id) }
         val previousUserId = workspace.account?.user_id
         val nextUserId = next.account?.user_id
         if (!sameAccount) deviceTools.detach()
@@ -1877,6 +1911,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         })
         val priorTopic = book.sessions.find { it.id == selection.conversation }
         if (book != nextBook) book = nextBook
+        bindMedia()
         if (sameAccount && projectedSessions.any { it.archivedSince(priorTopic) }) selectBot(selection.bot)
         topics.reconcile(removedBots)
         titleEditor?.let { if (it.current() == null) closeTitleEditor() }
@@ -1886,8 +1921,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         newSessionDrafts = newSessionDrafts.retain(draftAccountScope, next.bots.map { it.id }.toSet())
         projectedSessions.filter { it.deletingAt.isNotEmpty() }.forEach { forgetSends(it.id) }
         projectedSessions.forEach(::promoteDraft)
-        realTextDrafts = realTextDrafts - removedSessions
-        removedSessions.forEach { textRevisions.remove(it); forgetSends(it) }
         hiddenComposers.forEach { (target, priorText) ->
             // A fresh local ID avoids trying to lazily create over a hidden server shell.
             if (selection != target && priorText.isBlank()) return@forEach
@@ -1919,7 +1952,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             val page = if (latest && original.beforeCursor != null) null else repo.conversationHistory(id, before, target, after)
             snapshotLock.withLock {
                 if (repository !== repo || historyRequests[id] !== request) return
-                val row = book.sessions.find { it.id == id && it.botId == original.botId } ?: return
+                val row = book.sessions.find { it.sameHistory(original) } ?: return
                 val next = when {
                     page == null -> row.copy(window = null)
                     latest -> row.copy(window = null, messages = page.messages, beforeCursor = page.before, draft_attachments = page.drafts)
@@ -1974,7 +2007,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             val (messages, drafts, before) = repo.conversationHistory(id)
             if (repository !== repo) return
             book = book.copy(sessions = book.sessions.map { row ->
-                if (row.id == id) row.copy(messages = messages, draft_attachments = drafts, beforeCursor = before).mergeTopicState(row).mergeResources(row) else row
+                if (row.sameHistory(current)) row.copy(messages = messages, draft_attachments = drafts, beforeCursor = before).mergeTopicState(row).mergeResources(row) else row
             })
             reconcileDrafts(book.sessions)
             renewView()
@@ -2244,27 +2277,33 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun resetConversation(id: String, idle: Boolean = false, clearNeeds: Boolean = false) =
         mutate { resetConversationState(id, if (idle) "idle" else null, if (clearNeeds) false else null) }
-    internal fun requestSessionCleanup(session: Conversation, deleting: Boolean, show: (SessionCleanup) -> Unit) =
-        launchAction(quiet = true) {
-            val repo = repository ?: return@launchAction
-            if (deleting && session.isMain != false) return@launchAction
-            val info = repo.sessionCache(session.id)
-            if (repo === repository) show(SessionCleanup(repo, session.id, deleting, info.str("size_bytes").toLong(),
-                info.str("estimated") == "true", info.str("version").also { require(it.isNotBlank()) }))
-        }
+    internal fun requestHistoryClear(session: Conversation, show: (SessionCleanup) -> Unit) = launchAction(quiet = true) {
+        val repo = repository ?: return@launchAction
+        val version = repo.historyVersion(session.id)
+        if (repository === repo && session == topics.session(session.id)) show(SessionCleanup(repo, session, version))
+    }
 
     internal fun confirmSessionCleanup(request: SessionCleanup) {
-        if (repository !== request.repo) return
-        val id = request.id
-        if (request.deleting) return deleteConversation(id)
-        launchAction {
-            if (drafts(id).any { it.uploading }) throw ApiFailure(409, json("code" to "SESSION_CACHE_BUSY"))
-            val pending = request.repo.clearSessionCache(id, request.version)
+        val id = request.session.id
+        if (repository !== request.repo || topics.session(id) != request.session) return
+        if (request.version == null) return deleteConversation(id)
+        launchAction(quiet = true) {
+            if (drafts(id).any { it.uploading }) throw ApiFailure(409, json("code" to "TOPIC_BUSY"))
+            val through = request.repo.clearSessionHistory(id, request.version)
             if (repository !== request.repo) return@launchAction
-            clearSessionAttachments(id)
+            val current = topics.session(id) ?: return@launchAction
+            if (current.sameHistory(request.session) && current.historyClearedThrough < through) {
+                forgetHistory(id)
+                val cleared = current.copy(messages = emptyList(), window = null, beforeCursor = "", preview = "",
+                    draft_attachments = emptyList(), lastMessageAt = "", unreadCount = 0, needsYou = false,
+                    revision = through, historyClearedThrough = through, historyPending = false)
+                book = book.copy(sessions = book.sessions.map { if (it.id == id) cleared else it })
+                workspace = workspace.copy(sessions = workspace.sessions.map { if (it.id == id) cleared else it })
+                bindMedia()
+            }
+            topics.invalidate(current.botId)
+            showOperationToast("已清空聊天记录，话题已保留", "Messages cleared. The topic is still here.")
             refreshChatMutation(request.repo, id)
-            if (pending) showOperationToast("设备上线后将自动释放空间", "Space will be freed when the device reconnects")
-            else showOperationToast("会话缓存已清理", "Chat cache cleared")
         }
     }
 
@@ -2276,11 +2315,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             catch (e: Exception) { runCatching { syncWorkspace(repo) }; throw e }
             if (repository !== repo) return@launchAction
             book.sessions.firstOrNull { it.id == id }?.let { topics.invalidate(it.botId) }
-            forgetSends(id)
-            clearSessionAttachments(id)
+            forgetHistory(id)
             book = book.remove(id)
-            realTextDrafts = realTextDrafts - id
-            textRevisions.remove(id)
+            bindMedia()
             reconcileSelection()
             syncWorkspace(repo)
         }
@@ -2907,7 +2944,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         uploadErrors = uploadErrors - sessionId
         pastes = pastes.filterNot { it.target.selection.conversation == sessionId }
         setDrafts(sessionId, emptyList())
-        workspace.account?.let { draftStore.clearSession(gateway.canonical, it.subject, sessionId) }
     }
     private fun reconcileDrafts(sessions: List<Conversation>) {
         outbox.rows.filter { it.reply != null && it.account == draftAccountScope && sessions.any(it::matches) }
@@ -2984,7 +3020,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             uploadingSessions = uploadingSessions + session
             uploadErrors = uploadErrors - session
             var shell: Conversation? = null
-            val sources = if (temporary != null && paste != null) {
+            val sources = if (temporary != null) {
                 withContext(Dispatchers.IO) {
                     temporary.parentFile?.mkdirs()
                     temporary.writeBytes(paste.bytes)
@@ -3181,20 +3217,15 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     suspend fun attachmentBytes(session: String, attachment: Attachment): ByteArray? {
         if (attachment.deleting || attachment.cleared || !ownsAttachment(session, attachment)) return null
         val repo = repository ?: return null
-        return try {
-            val bytes = repo.attachmentContent(attachment)
-            bytes.takeIf { repository === repo && ownsAttachment(session, attachment) && it.size.toLong() == attachment.size_bytes }
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { null }
+        val bytes = repo.attachmentContent(attachment)
+        return bytes.takeIf { repository === repo && ownsAttachment(session, attachment) && it.size.toLong() == attachment.size_bytes }
     }
-    suspend fun downloadAttachment(session: String, attachment: Attachment): File? {
-        val account = workspace.account ?: return null
-        val repo = repository ?: return null
-        val origin = gateway.canonical
-        val bytes = attachmentBytes(session, attachment) ?: return null
-        val file = withContext(Dispatchers.IO) { draftStore.write(origin, account.subject, session, attachment, bytes) }
-        return if (repository === repo && ownsAttachment(session, attachment)) file
-            else { file.delete(); null }
+    internal suspend fun attachmentRange(session: String, attachment: Attachment, range: LongRange): ByteArray {
+        val repo = repository ?: throw SessionExpired()
+        if (!ownsAttachment(session, attachment)) throw CancellationException()
+        val data = repo.attachmentRange(attachment, range)
+        if (repository !== repo || !ownsAttachment(session, attachment)) throw CancellationException()
+        return data
     }
 
     // Each submission has its own request lifetime. A synchronous first reply may
@@ -3237,6 +3268,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (turn.canvas != null) check(reply.obj("message")?.str("session_id", id) == id)
         check(projection == null || projection.id == id && projection.botId == turn.target.bot)
         val current = book.sessions.firstOrNull { it.id == id && it.botId == turn.target.bot }
+        if (current != null && projection != null && !projection.sameHistory(current)) return@withLock
         if (message == null) {
             check(turn.canvas == null)
             // Legacy synchronous responses require a history read for real IDs.
@@ -3504,7 +3536,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             val live = liveChatStreams.entries[id]?.takeUnless { it.ended }?.stream?.turnId
             if (live != null && live != observed.activeTurnId) return@withLock
             if (current.activeTurnId != null && current.activeTurnId != observed.activeTurnId) return@withLock
-            if (summary.olderReceiptThan(current)) return@withLock
+            if (!summary.sameHistory(current) || summary.olderReceiptThan(current)) return@withLock
             if (summary.activeTurnId == null) liveChatStreams = liveChatStreams.retire(id)
             val stopped = all && summary.runtimeActivity?.running == false
             val messages = summary.messages.ifEmpty {

@@ -68,12 +68,15 @@ export function reconcileWorkspace(previous:Workspace|null,next:Workspace,device
 }
 
 function isOlder(next:Session, current:Session) {
-  return next.bot_id === current.bot_id && current.revision !== undefined &&
+  return next.bot_id === current.bot_id && (!current.created_at || !next.created_at || current.created_at===next.created_at) && current.revision !== undefined &&
     (next.revision === undefined || next.revision < current.revision);
 }
 
 export function mergeMessageChanges(old: Session | undefined, row: Session, changed?: string[]): Session {
   if (old && isOlder(row, old)) return old;
+  // A delta may omit every old message ID, including the loaded focus page.
+  if(old && (old.created_at && row.created_at && old.created_at!==row.created_at ||
+    (row.history_cleared_through??0)>(old.history_cleared_through??0)))return row;
   if(old?.is_main && row.is_main && old.bot_id===row.bot_id && old.session_id===row.session_id && old.user_id===row.user_id) {
     const messages=keepDecisions(row.messages,id=>knownSplit(old,id));
     if(messages!==row.messages)row={...row,messages};
@@ -120,7 +123,9 @@ export function mergeSessionDelta(previous:Session[], rows:Session[]|undefined, 
 /** A receipt is durable, but a later SSE transcript always wins. */
 export function mergeChatReceipt(state:Workspace, authoritative:Session, message?:Message):Workspace {
  const existing=state.sessions.find(s=>s.session_id===authoritative.session_id);
- if(existing&&(existing.bot_id!==authoritative.bot_id || isOlder(authoritative,existing) ||
+ if(existing&&(existing.bot_id!==authoritative.bot_id ||
+   existing.created_at && authoritative.created_at && existing.created_at!==authoritative.created_at ||
+   existing.history_cleared_through && (message?.position??authoritative.revision??0)<=existing.history_cleared_through || isOlder(authoritative,existing) ||
    existing.messages.some(m=>m.message_id===message?.message_id||
    message?.role==="user"&&message.client_message_id&&m.role==="user"&&m.client_message_id===message.client_message_id)||
    existing.revision===undefined && Date.parse(existing.updated_at)>Date.parse(authoritative.updated_at)))return state;

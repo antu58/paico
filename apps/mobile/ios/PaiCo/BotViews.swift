@@ -143,7 +143,9 @@ final class TabletChatWindow {
 extension EnvironmentValues {
     @Entry var tabletChatWindow: TabletChatWindow?
     @Entry fileprivate var chatPhoto: Binding<BotChat.Photo?>?
+    @Entry fileprivate var chatDocument: Binding<Attachment?>?
     @Entry var chatResults: ChatResults?
+    @Entry fileprivate var mediaMessage: ChatMessage?
 }
 
 @MainActor
@@ -334,6 +336,8 @@ struct BotChat: View {
         let id: String
         let title: String
         let image: CGImage
+        let filename: String
+        let original: () async throws -> Data
     }
     @State private var resource: ResourceRoute?
     @State private var document: Attachment?
@@ -638,6 +642,7 @@ struct BotChat: View {
                 else { state.leaveConversation(selected, owner: activationOwner, preserveComposer: true) }
             }
         }
+        .onChange(of: state.media.generation) { _, _ in photo = nil; document = nil; resource = nil }
         .fullScreenCover(item: $resource) { ResourcePage(route: $0) }
         .fullScreenCover(item: $document) { AttachmentPage(item: $0) }
         .fullScreenCover(item: $photo, onDismiss: { photoZoom = PreviewZoom() }) { item in
@@ -648,6 +653,9 @@ struct BotChat: View {
                     .navigationTitle(Text(verbatim: item.title))
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            DownloadFile(name: item.filename, read: item.original)
+                        }
                         ToolbarItem(placement: .cancellationAction) {
                             Button(p.text("退出全屏", "Exit full screen"), systemImage: "arrow.down.right.and.arrow.up.left") {
                                 photo = nil
@@ -958,20 +966,24 @@ struct BotChat: View {
                             }
                         }
                         let attachments = message.attachments ?? []
-                        let photos = attachments.filter { $0.isImage && $0.cleared != true }
+                        let photos = attachments.filter { $0.isImage && $0.cleared != true && $0.deleting != true }
                         if !photos.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
                                     ForEach(photos) { attachment in
-                                        AttachmentRow(attachment: attachment, showImage: { image in
+                                        InlinePicture(ref: MediaRef(session.id, "a/" + attachment.id), title: attachment.filename,
+                                                      size: attachment.size_bytes, compact: true, openLarge: { document = attachment }, read: {
+                                            try await state.attachmentData(attachment)
+                                        }, opened: { image, original in
                                             guard selected == session.id, visible else { return }
-                                            photo = Photo(id: attachment.id, title: attachment.filename, image: image)
-                                        })
+                                            photo = Photo(id: attachment.id, title: attachment.filename, image: image,
+                                                          filename: attachment.filename, original: original)
+                                        }).id("\(state.media.generation)-\(attachment.id)")
                                     }
                                 }
                             }.frame(height: 96)
                         }
-                        ForEach(attachments.filter { !$0.isImage || $0.cleared == true }) { attachment in
+                        ForEach(attachments.filter { !$0.isImage || $0.cleared == true || $0.deleting == true }) { attachment in
                             AttachmentRow(attachment: attachment, showFile: { document = attachment })
                         }
                         ForEach(Array((message.local_files ?? []).enumerated()), id: \.offset) { _, file in
@@ -1026,6 +1038,7 @@ struct BotChat: View {
                             FailedMessageActions(sessionID: session.id, message: message, disabled: session.foregroundBusy)
                         }
                     }
+                    .environment(\.mediaMessage, message)
                     .padding(.horizontal, message.user ? 14 : 0)
                     .padding(.top, message.user ? 11 : 0)
                     .padding(.bottom, message.user ? 11 : 0)
@@ -1088,6 +1101,7 @@ struct BotChat: View {
                     Color.clear.frame(height: 48 - spacing).id("timeline-bottom")
                 }
                 .environment(\.chatPhoto, $photo)
+                .environment(\.chatDocument, $document)
                 .padding(.horizontal, 16)
                 .padding(.top, 20)
                 .frame(maxWidth: 772, alignment: .leading)
@@ -1980,7 +1994,7 @@ struct AttachmentThumbnail: View {
         }
         .task(id: [state.draftGeneration.uuidString, attachment.id]) {
             image = nil
-            guard attachment.size_bytes <= 20 * 1024 * 1024,
+            guard attachment.size_bytes <= 2 << 20,
                   let data = try? await state.attachmentData(attachment), !Task.isCancelled else { return }
             // Crop the pixels, not an overflowing view whose hit and accessibility frames survive clipping.
             guard let raster = try? attachmentRaster(data, for: attachment, edge: Int(size * 3)) else { return }
@@ -2023,104 +2037,31 @@ struct ClearedFile: View {
 }
 
 struct AttachmentRow: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    var attachment: Attachment
-    @State private var preview = false
+    let attachment: Attachment
     var showFile: (() -> Void)?
-    var showImage: ((CGImage) -> Void)?
-    @State private var file: URL?
-    @State private var loading = false
+    @State private var preview = false
+
     var body: some View {
-        if attachment.cleared == true { ClearedFile(name: attachment.filename, image: attachment.isImage) }
-        else { available }
-    }
-    private var available: some View {
-        func open() {
-            if let showFile { showFile(); return }
-            let owner = state.draftGeneration
-            Task {
-                loading = true; defer { loading = false }
-                do {
-                    let bytes = try await state.attachmentData(attachment)
-                    guard owner == state.draftGeneration else { return }
-                    if attachment.isImage, let raster = try? attachmentRaster(bytes, for: attachment, edge: 3072) {
-                        showImage?(raster)
-                    } else {
-                        let path = state.storage.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-                        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
-                        let rawName = (attachment.filename as NSString).lastPathComponent
-                        let filename = rawName.isEmpty || rawName == "." || rawName == ".." ? "Attachment" : rawName
-                        // Active HTML/SVG is intentionally shared as a download, never embedded.
-                        let safe = path.appendingPathComponent(filename)
-                        try bytes.write(to: safe, options: .atomic)
-                        file = safe; preview = true
+        if attachment.cleared == true || attachment.deleting == true {
+            ClearedFile(name: attachment.filename, image: attachment.isImage)
+        } else {
+            Button {
+                if let showFile { showFile() } else { preview = true }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "doc").font(.system(size: 14)).foregroundStyle(SkiffTheme.muted)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(attachment.filename).underline().font(.subheadline).foregroundStyle(SkiffTheme.inkMuted).lineLimit(2)
+                        Text(attachment.sizeLabel).font(.system(size: 11)).foregroundStyle(SkiffTheme.muted)
                     }
-                } catch { state.error = error }
-            }
-        }
-        return Group {
-            if attachment.isImage {
-                let thumbnail = AttachmentThumbnail(attachment: attachment)
-                thumbnail
-                    .contentShape(Rectangle())
-                    .onTapGesture(coordinateSpace: .local) { point in
-                        // SwiftUI can deliver nearby taps outside the content shape.
-                        let side = thumbnail.size
-                        if CGRect(x: 0, y: 0, width: side, height: side).contains(point) { open() }
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(attachment.filename)
-                    .accessibilityAddTraits(.isImage)
-                    .accessibilityAction(.default, open)
-            } else {
-                Button(action: open) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "doc")
-                            .font(.system(size: 14))
-                            .foregroundStyle(SkiffTheme.muted)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(attachment.filename).underline().font(.subheadline).foregroundStyle(SkiffTheme.inkMuted).lineLimit(2)
-                            Text(attachment.sizeLabel).font(.system(size: 11)).foregroundStyle(SkiffTheme.muted)
-                        }
-                        Spacer(minLength: 6)
-                        if loading { ProgressView().controlSize(.small) }
-                        else if showFile == nil { Image(systemName: "arrow.down.circle").foregroundStyle(SkiffTheme.muted) }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(SkiffTheme.canvas, in: RoundedRectangle(cornerRadius: 8))
+                    Spacer(minLength: 6)
                 }
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .background(SkiffTheme.canvas, in: RoundedRectangle(cornerRadius: 8))
             }
+            .buttonStyle(.plain)
+            .fullScreenCover(isPresented: $preview) { AttachmentPage(item: attachment) }
         }
-        .buttonStyle(.plain)
-        .disabled(loading)
-        .sheet(isPresented: $preview, onDismiss: clear) {
-            CenteredPanel {
-                if let file {
-                    ShareLink(item: file) {
-                        Label(p.text("共享文件", "Share file"), systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(SkiffPrimaryButtonStyle())
-                }
-            }
-            .navigationTitle(attachment.filename)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    SkiffSheetButton(.close) { preview = false }
-                }
-            }
-            .skiffSheetNavigation()
-        }
-        .onChange(of: state.draftGeneration) { clear() }
-        .onChange(of: attachment.id) { clear() }
-        .onDisappear { clear() }
-    }
-    private func clear() {
-        preview = false
-        if let file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        file = nil
     }
 }
 
@@ -3675,60 +3616,130 @@ struct ChatResults {
     }
 }
 
+private struct InlinePicture: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @Environment(\.mediaMessage) private var message
+    let ref: MediaRef
+    let title: String
+    let size: Int64
+    var compact = false
+    var ratio: CGFloat? = nil
+    var radius: CGFloat = 10
+    var openLarge: (() -> Void)?
+    let read: () async throws -> Data
+    let opened: (CGImage, @escaping () async throws -> Data) -> Void
+    @State private var visible = false
+    @State private var image: CGImage?
+    @State private var reason = ""
+    @State private var attempt = 0
+    @State private var handled = 0
+
+    var body: some View {
+        let loading = reason.isEmpty && attempt > 0
+        let prompt = loading ? p.text("正在加载…", "Loading…") :
+            reason == "large" ? p.text("点击查看大图", "Open large image") :
+            reason == "manual" ? p.text("点击重新加载", "Tap to reload") :
+            reason == "NODE_OFFLINE" ? p.text("来源电脑离线，稍后再试", "Source computer offline. Try later.") :
+            p.text("图片暂不可用", "Image unavailable")
+        Button {
+            if let image {
+                opened(image) { try await state.media.load(ref, read: read) }
+            } else if reason == "large" { openLarge?() }
+            else if !reason.isEmpty { attempt += 1 }
+        } label: {
+            if let image {
+                if compact {
+                    Image(decorative: image, scale: 1).resizable().scaledToFill().frame(width: 96, height: 96).clipped()
+                } else if ref.source != nil {
+                    LinearStyle.card.aspectRatio(ratio ?? CGFloat(image.width) / CGFloat(image.height), contentMode: .fit)
+                        .frame(maxWidth: .infinity, maxHeight: 620)
+                        .overlay {
+                            Image(decorative: image, scale: 1).resizable()
+                                .aspectRatio(contentMode: ratio == nil ? .fit : .fill)
+                        }
+                } else {
+                    Image(decorative: image, scale: 1).resizable().scaledToFit()
+                        .frame(maxWidth: 480, maxHeight: 360, alignment: .leading)
+                }
+            } else {
+                VStack(spacing: 5) {
+                    Image(systemName: "photo").font(.title3)
+                    if loading || !reason.isEmpty {
+                        Text(prompt).font(.caption)
+                        if !loading && reason != "manual" && reason != "large" { Text(p.text("重试", "Retry")).font(.caption).foregroundStyle(SkiffTheme.accent) }
+                    }
+                }
+                .multilineTextAlignment(.center).foregroundStyle(SkiffTheme.muted)
+                .frame(maxWidth: compact ? 96 : ratio == nil ? 260 : .infinity, maxHeight: .infinity)
+                .aspectRatio(ratio ?? (compact ? 1 : 260 / 113), contentMode: .fit)
+                .frame(maxWidth: compact ? 96 : ratio == nil ? 260 : .infinity)
+                .background(SkiffTheme.hover)
+            }
+        }
+        .frame(width: compact ? 96 : nil)
+        .clipShape(RoundedRectangle(cornerRadius: radius))
+        .buttonStyle(.plain).contentShape(Rectangle())
+        .accessibilityLabel(Text(verbatim: (image == nil && (loading || !reason.isEmpty) ? prompt + " " : "") + title))
+        .accessibilityIdentifier(reason == "manual" ? "storage-picture-placeholder" :
+            compact ? "chat-attachment-image" : ref.source == nil ? "chat-markdown-image" : "chat-result-image")
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.bounds(of: .scrollView)?.intersects(proxy.frame(in: .local)) == true
+        } action: { visible = $0 }
+        .task(id: visible && state.activeConversation == ref.session ? attempt : -1) {
+            guard visible, state.activeConversation == ref.session else { image = nil; return }
+            let manual = attempt != handled
+            handled = attempt
+            if !manual && !reason.isEmpty { return }
+            if size > 2 << 20, openLarge != nil { reason = "large"; return }
+            if !manual && state.media.manual(ref, message: message, size: size) { reason = "manual"; return }
+            reason = ""
+            do {
+                let data = try await state.media.load(ref, read: read)
+                let mime = AppState.UploadInput.rasterMIME(data) ?? ""
+                let raster = try ref.source == nil ? chatRaster(data, mime: mime, edge: compact ? 1536 : 2048)
+                    : FilePreview.raster(data, edge: 2048)
+                if !Task.isCancelled { image = raster }
+            } catch {
+                guard !Task.isCancelled else { return }
+                let code = MessageResourceControls.code(error)
+                reason = state.networkAvailable == false || code == "NODE_OFFLINE" ? "NODE_OFFLINE" : "RETRY"
+            }
+        }
+    }
+}
+
 struct ResultImage: View {
     @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var p: Preferences
     let route: ResourceRoute
     var ratio: CGFloat? = nil
     var radius: CGFloat = 12
     let open: () -> Void
-    @State private var visible = false
-    @State private var natural: CGFloat = 1.8
-    @State private var controls = MessageResourceControls()
 
     var body: some View {
-        Button(action: open) {
-            LinearStyle.card.frame(maxWidth: .infinity, maxHeight: 620)
-                .aspectRatio(ratio ?? natural, contentMode: .fit)
-                .overlay {
-                    if case .image(let image) = controls.filePreview?.content {
-                        Image(decorative: image, scale: 1).resizable()
-                            .aspectRatio(contentMode: ratio == nil ? .fit : .fill)
-                            .onAppear { natural = CGFloat(image.width) / CGFloat(image.height) }
-                    } else if case .failed(let code) = controls.filePreview?.content {
-                        let reason = resourceError(code)
-                        Label(p.text(reason.zh, reason.en), systemImage: "photo").font(.caption)
-                    } else if visible { ProgressView() }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: radius))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(route.item.name)
-        .accessibilityIdentifier("chat-result-image")
-        .onGeometryChange(for: Bool.self) { proxy in
-            proxy.bounds(of: .scrollView)?.intersects(proxy.frame(in: .local)) == true
-        } action: { visible = $0 }
-        .onChange(of: visible && state.activeConversation == route.sessionID && state.networkAvailable != false, initial: true) { _, active in
-            if active {
-                controls.openFile(route.item, card: route.card, state: state, sessionID: route.sessionID, owner: route.owner)
-            } else { controls.stop() }
-        }
-        .onChange(of: controls.filePreview?.issue) { _, issue in if let issue { controls.filePreview?.stop(issue) } }
-        .onDisappear { controls.stop() }
+        let ref = MediaRef(route.sessionID, route.card, route.item)
+        InlinePicture(ref: ref, title: route.item.name, size: route.item.size_bytes, ratio: ratio, radius: radius,
+                      openLarge: open, read: {
+            let source = state.deviceWorkspace.nodes.first { $0.id == route.item.node_id }
+            guard source?.online != false, state.networkAvailable != false else { throw SkiffError.http(409, "NODE_OFFLINE") }
+            return try await state.auth.filePreview(route.card, item: route.item, kind: .image) {
+                state.isCurrent(route.card, route.sessionID, route.owner) && state.activeConversation == route.sessionID
+            }.0
+        }, opened: { _, _ in open() })
+        .id("\(state.media.generation)-\(ref.key)")
     }
 }
 
 private struct ChatMarkdownImage: View {
     @Environment(\.chatResults) private var results
     @Environment(\.chatPhoto) private var photo
+    @Environment(\.chatDocument) private var document
     @EnvironmentObject private var state: AppState
     let url: URL
     let alt: String
     var paired = false
     @ScaledMetric(relativeTo: .caption) private var caption: CGFloat = 11
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var image: CGImage?
 
     var body: some View {
         if let results, let path = NativeMarkdown.resultPath(url, links: results.links), let result = results.links[path] {
@@ -3746,34 +3757,22 @@ private struct ChatMarkdownImage: View {
                 Button { results.open(url) } label: { Label(result.item.name, systemImage: "arrow.up.right") }
             }
         } else if let photo, let path = NativeMarkdown.imagePath(url.absoluteString, origin: state.gateway.origin),
-           let session = state.conversations.first(where: { $0.id == state.activeConversation }) {
+                  let session = state.conversations.first(where: { $0.id == state.activeConversation }) {
             let file = path.hasSuffix("/content") ? session.visibleHistory.messages.lazy.flatMap { $0.attachments ?? [] }.first {
                 $0.content_url == path && $0.isImage && $0.deleting != true && $0.cleared != true
             } : nil
             let title = alt == "\u{FFFC}" || alt.isEmpty ? url.lastPathComponent : alt
-            VStack(alignment: .leading) {
-                if let image {
-                    Button { photo.wrappedValue = .init(id: path, title: title, image: image) } label: {
-                        Image(decorative: image, scale: 1).resizable().scaledToFit()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: title))
-                    .accessibilityIdentifier("chat-markdown-image")
-                    .frame(maxWidth: 320, maxHeight: 144, alignment: .leading)
-                } else { Text(verbatim: title) }
-            }
-            .task(id: [path, file?.id, session.id, state.draftGeneration.uuidString]) {
-                image = nil
-                let raster: CGImage?
-                if let file {
-                    guard let data = try? await state.attachmentData(file) else { return }
-                    raster = try? attachmentRaster(data, for: file, edge: 2048)
-                } else {
-                    guard !state.preview else { return }
-                    raster = try? await state.auth.chatImage(path)
-                }
-                if !Task.isCancelled { image = raster }
-            }
+            if let key = file.map({ "a/" + $0.id }) ?? (path.hasSuffix("/content") ? nil : path) {
+                InlinePicture(ref: MediaRef(session.id, key), title: title, size: file?.size_bytes ?? 0, openLarge: { document?.wrappedValue = file }, read: {
+                    if let file { return try await state.attachmentData(file) }
+                    guard !state.preview else { throw SkiffError.invalidInput }
+                    return try await state.auth.chatImage(path)
+                }, opened: { image, original in
+                    photo.wrappedValue = .init(id: path, title: title, image: image,
+                                               filename: file?.filename ?? url.lastPathComponent, original: original)
+                })
+                .id("\(state.media.generation)-\(path)")
+            } else { Text(verbatim: title) }
         } else if alt != "\u{FFFC}" { Text(verbatim: alt) }
     }
 }
@@ -4471,8 +4470,8 @@ final class MemberDeletionConfirmation: ObservableObject {
     var prompt: String { chinese ? "请在下方输入「\(phrase)」以确认删除" : "Type \"\(phrase)\" below to confirm" }
     var impact: String {
         chinese
-            ? "该派派的会话、上传的附件、配置、连接器及由它执行的定时任务将一并删除。此操作不可撤销。"
-            : "This will delete this Pai’s chats, uploaded attachments, settings, connectors and the scheduled tasks it runs. This action cannot be undone."
+            ? "将删除\(bot.name)和全部话题，销毁\(bot.name)的长期记忆，并清空所有设备上的对应聊天记录和缓存。配置、连接器及定时任务也会删除。此操作不可撤销。离线设备下次上线时补清。其他派派不受影响。"
+            : "This will delete this Pai’s long-term memory, topics, settings, connectors and scheduled tasks. Chats and caches will clear on all devices, including offline devices when they reconnect. Other Pais are unaffected. This action cannot be undone."
     }
     var canDelete: Bool { accepts(input) }
     func accepts(_ candidate: String) -> Bool {
@@ -4590,6 +4589,7 @@ struct MemberInformation: View {
     var selectedSession: String?
     var requestDeletion: ((Bot) -> Void)?
     var chooseConversation: (String) -> Void
+    @State private var storage = false
     @State private var avatarSheet = false
     @State private var addSkill = false
     @State private var editField: ProfileField?
@@ -4614,7 +4614,8 @@ struct MemberInformation: View {
             Button(p.text("修改名称", "Rename"), systemImage: "pencil") { editField = .name }
             Button(p.text("编辑简介", "Edit summary"), systemImage: "text.alignleft") { editField = .summary }
             Divider()
-            if let main = state.mainSession(bot.id) { SessionCacheActions(row: main) }
+            Button(p.text("管理聊天记录与文件", "Manage chats and files"), systemImage: "folder") { storage = true }
+                .accessibilityIdentifier("storage-manage")
             Button(p.text("删除", "Delete"), systemImage: "trash", role: .destructive) {
                 if let requestDeletion { requestDeletion(bot) } else { state.memberDeletionRequest = bot }
             }
@@ -4751,6 +4752,7 @@ struct MemberInformation: View {
             informationGroups
         }
         .accessibilityIdentifier("skiff-member-info-scroll")
+        .navigationDestination(isPresented: $storage) { StorageTopics(botID: bot.id) }
         .toolbar {
             if requestDeletion != nil && bot.deleting_at == nil {
                 ToolbarItem(placement: .topBarTrailing) { memberMenu }

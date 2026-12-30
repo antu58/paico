@@ -104,3 +104,8 @@
 - [自动] `NotificationsTest`、`SyncDeltaTest` 验证未见旧轮、重连等待采样、后台设备与前台交错、按服务端位置排序、停止后不复活，`GlobalSearchTest` 验证按原消息 ID 定位，历史窗口与未读互不覆盖。
 - [实拍复核] `ThinkingTimeUiTest#messageWindowKeepsLiveTail` 在真实列表来回跳转，历史前后各加载一页后回到最新，确认只发三次定位与翻页请求，原有最新消息仍在。
 - [自动] `SyncDeltaTest#activitySnapshotOutranksALateWorker` 和 `SessionTabsUiTest#ringRowsAndViewportSpecificSessionTabs` 区分原会话活动与旧设备列表，检查主会话、最近话题、并行未读与运行、待确认、详情标读、固定标签与深浅主题。外部来信不充当内部话题。
+
+## 存储与缓存
+
+- [自动] #1093 `SessionCacheTest`、`SessionCacheUiTest` 验证小图与轻量网页按账号和版本隔离、按容量及最近使用淘汰，退出、换号、撤权、断线补清不留旧副本。在途下载迟到不回填，清理前旧图滚入零正文请求，点按只取一次，之后新图滚入自动加载。
+- [实拍复核] #1093 `SessionCacheUiTest#light`、`SessionCacheUiTest#dark` 核对本机设备详情的「存储与缓存」入口、派派信息直达话题清单、按派派与话题选择、两种清理范围、全端确认、老图占位与来源离线提示、全屏更多菜单下载，覆盖中英深浅色与宽窄屏。清理临时缓存使用主按钮，禁用态不可点击。旧图轻占位显示图片图标和重载文字。手机和平板分别检查旋转、返回、系统下载和本地受管目录，不能代删电脑文件。

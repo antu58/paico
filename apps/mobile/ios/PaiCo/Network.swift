@@ -1007,20 +1007,21 @@ actor AuthService {
             try await http.response(path, method: "POST", body: body, token: token)
         }
     }
-    func chatImage(_ path: String) async throws -> CGImage {
+    func chatImage(_ path: String) async throws -> Data {
         guard NativeMarkdown.imagePath(path, origin: http.gateway.origin) == path,
               !path.hasSuffix("/content") else { throw SkiffError.invalidInput }
         let (data, response) = try await binary(path, headers: ["Accept": "image/*"], limit: 20 * 1024 * 1024)
         guard response.statusCode == 200, let mime = response.mimeType else { throw SkiffError.invalidResponse }
-        return try chatRaster(data, mime: mime, edge: 2048)
+        guard AppState.UploadInput.rasterMIME(data) == mime else { throw SkiffError.invalidResponse }
+        return data
     }
 
     func binary(_ path: String, method: String = "GET", body: Data? = nil, headers: [String: String] = [:],
-                contentType: String = "application/octet-stream", limit: Int64? = nil) async throws -> (Data, HTTPURLResponse) {
+                contentType: String = "application/octet-stream", limit: Int64? = nil, ranged: Bool = false) async throws -> (Data, HTTPURLResponse) {
         guard path.hasPrefix("/api/") else { throw SkiffError.invalidResponse }
         return try await authorized { token in
             try await http.response(path, method: method, body: body, contentType: contentType, token: token,
-                                    headers: headers, resourceLimit: limit, read: .mapped)
+                                    headers: headers, resourceLimit: limit, read: ranged ? .complete : .mapped)
         }
     }
     func request(_ path: String, method: String = "GET", fields: [String: Any]? = nil) async throws -> Data {
@@ -1338,12 +1339,27 @@ struct Repository {
         let (bytes, _) = try await auth.binary(Self.base + "/attachments", method: "POST", body: body, contentType: "multipart/form-data; boundary=\(boundary)")
         return try JSONDecoder().decode(Attachment.self, from: bytes)
     }
-    func attachmentBytes(_ attachment: Attachment) async throws -> Data {
-        guard attachment.deleting != true else { throw SkiffError.invalidInput }
+    func attachmentBytes(_ attachment: Attachment, range: Range<Int64>? = nil) async throws -> Data {
+        guard attachment.deleting != true, attachment.cleared != true else { throw SkiffError.invalidInput }
         let expected = Self.base + "/attachments/" + HTTPClient.segment(attachment.id) + "/content"
         guard attachment.content_url == expected || attachment.content_url == Self.base + "/attachments/" + attachment.id + "/content",
               !attachment.id.contains("/"), !attachment.id.contains("?"), !attachment.id.contains("#") else { throw SkiffError.invalidResponse }
-        let (bytes, _) = try await auth.binary(expected, limit: attachment.isImage ? 20 * 1024 * 1024 : nil)
+        if let range {
+            guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= attachment.size_bytes, range.count <= 524_288 else {
+                throw SkiffError.invalidInput
+            }
+            let span = "\(range.lowerBound)-\(range.upperBound - 1)"
+            let (bytes, response) = try await auth.binary(expected, headers: ["Accept-Encoding": "identity", "Range": "bytes=" + span],
+                                                          limit: Int64(range.count), ranged: true)
+            guard response.statusCode == 206, response.value(forHTTPHeaderField: "Content-Range") == "bytes " + span + "/\(attachment.size_bytes)",
+                  response.value(forHTTPHeaderField: "Accept-Ranges") == "bytes", bytes.count == range.count else {
+                throw SkiffError.http(0, "INTERRUPTED")
+            }
+            return bytes
+        }
+        let limit = attachment.isImage ? min(attachment.size_bytes, 20 * 1024 * 1024) : attachment.size_bytes
+        let (bytes, response) = try await auth.binary(expected, limit: limit)
+        guard response.statusCode == 200, bytes.count == attachment.size_bytes else { throw SkiffError.invalidResponse }
         return bytes
     }
     func deleteAttachment(_ id: String) async throws {

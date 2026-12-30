@@ -569,6 +569,8 @@ extension AppState {
         }
         if accountSwitched {
             workspaceActionsInFlight.removeAll()
+            media.reset()
+            sessionCleanup = nil
             conversations = []
             await userAvatarCache.clearAll()
             guard currentSession == session else { return }
@@ -637,11 +639,19 @@ extension AppState {
         attachmentShellByBot = attachmentShellByBot.filter { bot, id in
             next.contains { $0.botID == bot && $0.id == id && !$0.hasHistory && $0.closed_at == nil }
         }
+        let live = Dictionary(next.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for old in conversations where newChatDraft(for: old.id) == nil {
+            if let row = live[old.id], row.sameHistory(as: old), row.deleting_at == nil { continue }
+            forgetHistory(old.id)
+            topics.invalidate(old.botID)
+        }
+        if let row = sessionCleanup?.row, live[row.id]?.revision != row.revision { sessionCleanup = nil }
         reconcileDrafts(next)
         let previous = Dictionary(conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for i in next.indices {
             let id = next[i].id
             if fresh.sessionChanges?.contains(id) != false {
+                guard previous[id].map({ next[i].sameHistory(as: $0) }) != false else { continue }
                 let history = previous[id]?.history
                 if next[i].is_main == false, next[i].topic_status == nil {
                     next[i].topic_status = previous[id]?.topic_status
@@ -670,6 +680,7 @@ extension AppState {
             conversations = next
         }
         else { reconcileCollapsedConversations(); stopBlockedThinking() }
+        bindMedia()
         if !localNodeID.isEmpty, !fresh.nodes.contains(where: { $0.id == localNodeID }) { deviceRemoved = true; transfers.stopConnection() }
         if let id = activeConversation, chatConversation(id) == nil { activeConversation = nil; conversationOwner = nil }
         if let id = activeConversation, chatConversation(id)?.window == nil, chatConversation(id)?.history_pending == true { try await loadHistory(id) }

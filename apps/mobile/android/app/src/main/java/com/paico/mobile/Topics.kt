@@ -126,7 +126,7 @@ internal fun Conversation.archivedSince(previous: Conversation?) =
 
 // Workspace summaries can omit topic_status. A stale timeline must not restore a resolved action.
 internal fun Conversation.mergeTopicState(previous: Conversation?): Conversation {
-    if (previous == null || previous.id != id || previous.botId != botId || this === previous ||
+    if (previous == null || !sameHistory(previous) || this === previous ||
         (userId.isNotEmpty() && previous.userId.isNotEmpty() && userId != previous.userId)) return this
     val status = topicStatus ?: previous.topicStatus?.takeIf { isMain == false }?.let {
         if (closedAt.isNotEmpty()) "archived" else it

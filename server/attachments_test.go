@@ -110,7 +110,7 @@ func (f *attachmentFileFixture) ServeHTTP(w http.ResponseWriter, r *http.Request
 			return
 		}
 		f.reads++
-		_, _ = w.Write(obj.content)
+		http.ServeContent(w, r, "file", time.Time{}, bytes.NewReader(obj.content))
 		return
 	}
 	if auth != "Bearer fixture-workload-token" {
@@ -284,7 +284,7 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	rt := setupQueueRuntime(t, a)
 	rt.failOnce = map[string]bool{"retry": true, "retry-text-only": true}
 	h := a.handler()
-	call := func(method, route, op, owner string, body io.Reader, mimeType string, status int) *httptest.ResponseRecorder {
+	call := func(method, route, op, owner string, body io.Reader, mimeType string, status int, ranges ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, route, body)
 		r.RemoteAddr = "127.0.0.1:1234"
@@ -292,10 +292,13 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 			r.Header.Set(k, v)
 		}
 		r.Header.Set("Content-Type", mimeType)
+		for _, interval := range ranges {
+			r.Header.Add("Range", interval)
+		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != status {
-			t.Fatalf("%s %s got HTTP %d, want %d: %.200s", method, route, w.Code, status, w.Body.String())
+			t.Fatalf("%s %s got HTTP %d, want %d", method, route, w.Code, status)
 		}
 		return w
 	}
@@ -467,6 +470,13 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	if !bytes.Equal(fileContent.Body.Bytes(), text) || !strings.HasPrefix(fileContent.Header().Get("Content-Disposition"), "attachment") {
 		t.Fatal("unsafe or incomplete file download")
 	}
+	part := call("GET", file.ContentURL, "readAttachment", owner, nil, "", 206, "bytes=19-63")
+	if part.Header().Get("Content-Range") != fmt.Sprintf("bytes 19-63/%d", len(text)) || !bytes.Equal(part.Body.Bytes(), text[19:64]) || part.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatal("wrong attachment range or caching policy")
+	}
+	call("GET", file.ContentURL, "readAttachment", owner, nil, "", 416, "bytes=9999999-")
+	call("GET", file.ContentURL, "readAttachment", owner, nil, "", 416, "bytes=1-2", "bytes=3-5")
+	call("GET", file.ContentURL, "readAttachment", "attachment-other", nil, "", 404, "bytes=0-1")
 	image2, _ := upload("second.png", png, second, 201)
 	chat(second, bot, owner, "analyze this", []string{image2.ID, file.ID}, 202)
 	checkStart(second, "analyze this", image2.ID, file.ID)
@@ -575,10 +585,12 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 			}
 		}
 		checkCleared()
-		url := "/api/v1/sessions/" + session + "/cache"
-		version := platformObject(t, call("GET", url, "getSessionCache", owner, nil, "", 200))["version"].(string)
-		call("DELETE", url+"?version="+version, "clearSessionCache", owner, nil, "", 200)
-		checkCleared()
+		url := "/api/v1/sessions/" + session + "/history"
+		version := platformObject(t, call("GET", url, "getSessionHistory", owner, nil, "", 200))["version"].(string)
+		call("DELETE", url+"?version="+version, "clearSessionHistory", owner, nil, "", 200)
+		if exists(ctx, db, "SELECT FROM session_messages WHERE session_id=$1", session) {
+			t.Fatal("history still readable")
+		}
 	}
 	call("DELETE", "/api/v1/sessions/"+session, "deleteChatSession", owner, nil, "", 204)
 	fixture.check(t, 3)
@@ -679,13 +691,11 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 	db.SetMaxOpenConns(0)
 	unsent, _ := upload("unsent.txt", []byte("retain until explicit removal"), second, 201)
 	fixture.check(t, 4)
-	cacheURL := "/api/v1/sessions/" + second + "/cache"
-	preview := platformObject(t, call("GET", cacheURL, "getSessionCache", owner, nil, "", 200))
-	if preview["size_bytes"] != float64(usage()) {
-		t.Fatal("double-counted attachment storage", preview)
-	}
-	call("DELETE", cacheURL+"?version="+preview["version"].(string), "clearSessionCache", "attachment-other", nil, "", 403)
-	call("DELETE", cacheURL+"?version="+preview["version"].(string), "clearSessionCache", owner, nil, "", 200)
+	historyURL := "/api/v1/sessions/" + second + "/history"
+	preview := platformObject(t, call("GET", historyURL, "getSessionHistory", owner, nil, "", 200))
+
+	call("DELETE", historyURL+"?version="+preview["version"].(string), "clearSessionHistory", "attachment-other", nil, "", 403)
+	call("DELETE", historyURL+"?version="+preview["version"].(string), "clearSessionHistory", owner, nil, "", 200)
 	fixture.check(t, 0)
 	for _, item := range []attachmentMetadata{unsent, file, image2, fileOnly} {
 		get(item, owner, 404)
@@ -695,12 +705,12 @@ func TestSessionAttachmentsPostgres(t *testing.T) {
 		call("GET", "/api/v1/workspace", "workspaceSnapshot", owner, nil, "", 200),
 	} {
 		data := response.Body.String()
-		if !strings.Contains(data, "follow up") || !strings.Contains(data, file.Filename) || !strings.Contains(data, image2.Filename) || !strings.Contains(data, fileOnly.Filename) || strings.Count(strings.ReplaceAll(data, " ", ""), `"cleared":true`) != 3 || strings.Contains(data, unsent.ID) || strings.Contains(data, "/attachments/"+image2.ID) {
-			t.Fatal("cleared message did not retain original labels or exposed live content")
+		if strings.Contains(data, "follow up") || strings.Contains(data, file.Filename) || strings.Contains(data, image2.Filename) || strings.Contains(data, fileOnly.Filename) || strings.Contains(data, unsent.ID) || strings.Contains(data, "/attachments/"+image2.ID) {
+			t.Fatal("cleared history still exposed a message or file")
 		}
 	}
 	fresh, _ := upload("next.png", png, second, 201)
-	call("DELETE", cacheURL+"?version="+preview["version"].(string), "clearSessionCache", owner, nil, "", 409)
+	call("DELETE", historyURL+"?version="+preview["version"].(string), "clearSessionHistory", owner, nil, "", 409)
 	get(fresh, owner, 200)
 	batch := id()
 	exec(ctx, db, `INSERT INTO bot_sessions(id,user_id,bot_id) VALUES($1,$2,$3)`, batch, user, bot)

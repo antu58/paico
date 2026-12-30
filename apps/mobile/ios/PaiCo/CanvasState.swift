@@ -32,7 +32,7 @@ extension ChatMessage {
               engine_switch == nil, !replyQuestion,
               (attachment_count ?? 0) == 0, attachments?.isEmpty != false, local_files?.isEmpty != false,
               let card = resource, card.kind == .artifact, card.status != .cleared, let versions = card.versions, versions.count <= 50,
-              let item = versions.last, let version = item.version, (1...50).contains(version),
+              let item = versions.last, item.status != .cleared, let version = item.version, (1...50).contains(version),
               item.mime_type == "text/html", item.name.wholeMatch(of: #/(?i).+\.html?/#) != nil,
               (1...65536).contains(item.size_bytes), let marker = item.canvas, marker.schema == 1, marker.complete,
               marker.assets.count <= 4, Set(marker.assets).count == marker.assets.count,

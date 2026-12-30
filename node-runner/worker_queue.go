@@ -263,15 +263,49 @@ func (q *workerQueue) launchLocked(ready bool) {
 	}
 }
 
-func (q *workerQueue) cleanup(id string) {
+func (q *workerQueue) cleanup(id string) error {
 	// Only runner-owned sessions and skill references are disposable.
 	// Historical user worktrees and explicit task directories are never
 	// touched, even when a cancellation includes their path.
-	cleanupWorkerSessions(q.config, id)
 	q.cache.releaseWorkerSkills(id)
+	return cleanupWorkerSessions(q.config, id)
 }
 
-func (q *workerQueue) cancelLocked(id string, job *protocol.Job) {
+// Only the authenticated Core can name a worker belonging to a cleared
+// conversation. A content-free cancellation fence prevents delayed replay.
+func (q *workerQueue) retireSession(m protocol.Message) error {
+	c := q.config
+	if m.UserID != c.UserID || m.NodeID != c.NodeID || !validID.MatchString(m.BotID) || !validID.MatchString(m.SessionID) ||
+		m.Resource == nil || m.Resource.Path != "" || m.Resource.Root != "" || !validID.MatchString(m.Resource.Identity) {
+		return os.ErrPermission
+	}
+	id := m.Resource.Identity
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.running[id] != nil {
+		return os.ErrPermission
+	}
+	if _, err := loadCommandState(c, id); err != nil {
+		return err
+	}
+	if err := saveCommandState(c, id, workerCommandState{Canceled: true}); err != nil {
+		return err
+	}
+	if err := q.cancelLocked(id, nil); err != nil {
+		return err
+	}
+	parent, err := host.ManagedDirectory(c.StateDir, false, "worker-decisions")
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return parent.RemoveAll(id)
+}
+
+func (q *workerQueue) cancelLocked(id string, job *protocol.Job) error {
 	if stop := q.running[id]; stop != nil {
 		q.canceled[id] = true
 		stop(nil)
@@ -287,10 +321,10 @@ func (q *workerQueue) cancelLocked(id string, job *protocol.Job) {
 		}
 	}
 	if q.running[id] != nil {
-		return // Release private state only after process exit.
+		return nil // Release private state only after process exit.
 	}
 	q.conn.Untrack(id)
-	q.cleanup(id)
+	return q.cleanup(id)
 }
 
 // Accept the command durably before emitting its ACK. Replay of an accepted

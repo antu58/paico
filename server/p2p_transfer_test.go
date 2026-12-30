@@ -89,7 +89,7 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	person := actor{UserID: user, Subject: subject, Expires: time.Now().Add(time.Hour)}
 	mux := http.NewServeMux()
 	for _, rt := range a.routes() {
-		if strings.HasPrefix(rt.Path, "/api/v1/transfers") || rt.Op == "getSessionCache" || rt.Op == "clearSessionCache" || rt.Op == "nodeSocket" || rt.Op == "renewNodeConnection" || strings.HasPrefix(rt.Path, "/api/v1/notifications") {
+		if strings.HasPrefix(rt.Path, "/api/v1/transfers") || rt.Op == "getSessionHistory" || rt.Op == "clearSessionHistory" || rt.Op == "nodeSocket" || rt.Op == "renewNodeConnection" || strings.HasPrefix(rt.Path, "/api/v1/notifications") {
 			mux.HandleFunc(rt.Method+" "+rt.Path, rt.Handler)
 		}
 	}
@@ -228,7 +228,8 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	if os.Getenv("SKIFF_TEST_P2P_HEADLESS") == "1" {
 		deviceType = "server"
 	}
-	configData, _ := json.Marshal(map[string]any{"server": server.URL, "host_node": node, "host_module": module, "user_id": user, "node_id": "receiver", "name": "Receiver", "device_type": deviceType, "state_dir": filepath.Join(tmp, "state"), "received_dir": received, "engines": map[string]any{}, "allowed_repos": []string{}})
+	state := filepath.Join(tmp, "node-state", user)
+	configData, _ := json.Marshal(map[string]any{"server": server.URL, "host_node": node, "host_module": module, "user_id": user, "node_id": "receiver", "name": "Receiver", "device_type": deviceType, "state_dir": state, "received_dir": received, "engines": map[string]any{}, "allowed_repos": []string{}})
 	if err = os.WriteFile(configPath, configData, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -506,7 +507,7 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	payload = []byte("HEAD\r\n" + strings.Repeat("界😀", 32000) + "MID" + strings.Repeat("文\n", 32000) + "TAIL ")
 	metadata["file_name"], metadata["file_size"], metadata["sha256"] = "Paste-test.txt", len(payload), digest(string(payload))
 	copy := send(false)
-	if !strings.HasPrefix(copy.SavedPath, filepath.Join(tmp, "state", "hosts")+string(filepath.Separator)) || !strings.Contains(filepath.ToSlash(copy.SavedPath), "/"+bot+"/sessions/"+session+"/") {
+	if !strings.HasPrefix(copy.SavedPath, filepath.Join(state, "hosts")+string(filepath.Separator)) || !strings.Contains(filepath.ToSlash(copy.SavedPath), "/"+bot+"/sessions/"+session+"/") {
 		t.Fatal("unscoped chat file")
 	}
 	if data, e := os.ReadFile(copy.SavedPath); e != nil || !bytes.Equal(data, payload) || copy.SHA256 != digest(string(data)) || copy.TargetNodeID != "receiver" {
@@ -525,12 +526,8 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	session = id()
 	execDB("INSERT INTO bot_sessions(user_id,id,bot_id) VALUES($1,$2,$3)", user, session, bot)
 	metadata["session_id"] = session
-	path := "/api/v1/sessions/" + session + "/cache"
-	var preview struct {
-		Size      int64 `json:"size_bytes"`
-		Estimated bool
-		Version   string
-	}
+	path := "/api/v1/sessions/" + session + "/history"
+	var preview struct{ Version string }
 	var started protocol.Transfer
 	call("POST", "", metadata, 201, &started)
 	callAPI("GET", path, nil, 200, &preview)
@@ -543,14 +540,55 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	must(os.WriteFile(filepath.Join(generationRoot, "tmp", "demo.html"), []byte(generated), 0600))
 	execDB("INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'user','保留正文')", id(), session)
 	a.changeTopic(ctx, person, session, true, nil)
-	callAPI("GET", path, nil, 200, &preview)
-	if preview.Estimated || preview.Size != int64(len(payload)+len(generated)) {
-		t.Fatal("archive changed contents or returned a wrong size", preview.Size, preview.Estimated)
-	}
 	var cleared struct{ Pending bool }
-	callAPI("DELETE", path+"?version="+preview.Version, nil, 200, &cleared)
-	if _, err := os.Stat(generationRoot); !os.IsNotExist(err) || cleared.Pending || !exists(ctx, db, "SELECT FROM bot_sessions s JOIN session_messages m ON s.id=m.session_id WHERE s.id=$1 AND s.closed_at IS NOT NULL AND m.content='保留正文'", session) {
-		t.Fatal("explicit cleanup damaged archive or left files")
+	if deviceType == "desktop" {
+		// The desktop uses its local control pipe, never a caller-supplied node ID.
+		files := func(version string) struct {
+			Size           int64 `json:"size_bytes"`
+			Version, Error string
+		} {
+			t.Helper()
+			request := id()
+			data := mustJSON(map[string]any{"files": map[string]string{"id": request, "action": "session", "session_id": session, "version": version}})
+			_, err := stdin.Write(append(data, '\n'))
+			must(err)
+			var result struct {
+				Size           int64 `json:"size_bytes"`
+				Version, Error string
+			}
+			queueEventually(t, func() bool {
+				lines, _ := os.ReadFile(logFile.Name())
+				for _, line := range strings.Split(string(lines), "\n") {
+					if body, ok := strings.CutPrefix(line, "SKIFF_SESSION_FILES "+request+" "); ok && json.Unmarshal([]byte(body), &result) == nil {
+						return true
+					}
+				}
+				return false
+			})
+			return result
+		}
+		stats := files("")
+		if stats.Size != int64(len(payload)+len(generated)) || stats.Version == "" {
+			t.Fatal("wrong local stats", stats.Size, stats.Error)
+		}
+		if files(id()).Error == "" {
+			t.Fatal("stale confirmation accepted")
+		}
+		if r := files(stats.Version); r.Error != "" {
+			t.Fatal("local cleanup failed", r.Error)
+		}
+		if _, err := os.Stat(generationRoot); !os.IsNotExist(err) || !exists(ctx, db, "SELECT FROM bot_sessions s JOIN session_messages m ON s.id=m.session_id WHERE s.id=$1 AND s.closed_at IS NOT NULL AND m.content='保留正文'", session) {
+			t.Fatal("local cleanup damaged archive or left files")
+		}
+		if files(stats.Version).Error == "" {
+			t.Fatal("confirmation replay accepted")
+		}
+	} else {
+		callAPI("GET", path, nil, 200, &preview)
+		callAPI("DELETE", path+"?version="+preview.Version, nil, 200, &cleared)
+		if _, err := os.Stat(generationRoot); !os.IsNotExist(err) || cleared.Pending {
+			t.Fatal("headless cleanup failed")
+		}
 	}
 	payload = binaryPayload
 	metadata["file_name"], metadata["file_size"], metadata["sha256"] = "fixture.bin", len(payload), digest(string(payload))
@@ -656,7 +694,13 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	offline := send(false)
 	metadata["session_id"] = mainID
 	mainFile := send(false)
-	mainPath := "/api/v1/sessions/" + mainID + "/cache"
+	worker := id()
+	execDB("INSERT INTO workers(user_id,id,bot_id,node_id,engine,task,status,session_id,session_ref) VALUES($1,$2,$3,'receiver','claude','fixture','succeeded',$4,'native')", user, worker, bot, mainID)
+	archive := filepath.Join(state, "worker-sessions", worker)
+	must(os.MkdirAll(archive, 0700))
+	must(os.WriteFile(filepath.Join(archive, "transcript.json"), []byte("{}"), 0600))
+	must(os.WriteFile(archive+".json", []byte("{}"), 0600))
+	mainPath := "/api/v1/sessions/" + mainID + "/history"
 	ref.Path, ref.Source = mainFile.SavedPath, "transferred"
 	execDB(`INSERT INTO session_messages(id,session_id,role,content,queue_input) VALUES($1,$2,'user','原文',$3)`, id(), mainID, string(mustJSON(map[string]any{"local_files": []localFileRef{ref}})))
 	a.nodesMu.Lock()
@@ -667,12 +711,10 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 		return exists(ctx, db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='receiver' AND NOT online", user)
 	})
 	callAPI("GET", mainPath, nil, 200, &preview)
-	if !preview.Estimated || preview.Size != int64(len(payload)) {
-		t.Fatal("offline estimate", preview.Size)
-	}
+
 	callAPI("DELETE", mainPath+"?version="+preview.Version, nil, 200, &cleared)
-	if !cleared.Pending || !exists(ctx, db, `SELECT FROM session_messages WHERE session_id=$1 AND content='原文' AND queue_input#>>'{local_files,0,cleared}'='true'`, mainID) {
-		t.Fatal("main history was not marked before reconnect")
+	if !cleared.Pending || exists(ctx, db, `SELECT FROM session_messages WHERE session_id=$1`, mainID) {
+		t.Fatal("main history was not cleared before reconnect")
 	}
 	a.deleteSession(ctx, person, session, nil)
 	if !exists(ctx, db, "SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id='receiver' AND bot_id LIKE $2", user, bot+":"+session+":%") {
@@ -684,7 +726,7 @@ func TestP2PTransferEndToEnd(t *testing.T) {
 	queueEventually(t, func() bool {
 		return !exists(ctx, db, "SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id='receiver' AND bot_id LIKE $2", user, bot+":"+mainID+":%")
 	})
-	for _, retired := range []string{offline.SavedPath, mainFile.SavedPath} {
+	for _, retired := range []string{offline.SavedPath, mainFile.SavedPath, archive, archive + ".json"} {
 		if _, e := os.Stat(retired); !os.IsNotExist(e) {
 			t.Fatal("reconnect left a chat copy")
 		}

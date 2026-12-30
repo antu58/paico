@@ -405,6 +405,7 @@ struct CanvasDocument {
             await previous?.value
             guard !Task.isCancelled, self?.active == true else { return }
             do {
+                let generation = app.media.generation
                 let bytes = try await app.auth.canvas(card, version: version, replyID: controls?.replyID)
                 guard let owner = self?.scope else { return }
                 let document = try await Task.detached(priority: .userInitiated) {
@@ -419,6 +420,10 @@ struct CanvasDocument {
                 }
                 versions[id] = version
                 digests[id] = document.digest
+                if let html = document.html, generation == app.media.generation {
+                    _ = try? await app.media.load(MediaRef(scope.session, card, item), html: true) { Data(html.utf8) }
+                    guard active, !Task.isCancelled else { return }
+                }
                 let panel = controls?.surface as? CanvasPanel
                 if let lease = panel?.lease ?? pending {
                     panel?.expires = document.expires

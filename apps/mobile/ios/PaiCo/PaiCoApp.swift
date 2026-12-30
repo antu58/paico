@@ -975,12 +975,12 @@ struct Workbench: View {
                 botPath = phoneSearch ? [] : tabs.active.map { [$0.destination] } ?? []
             }
         }
-        .alert(state.sessionCleanup?.deleting == true ? p.text("确认删除话题", "Delete topic?") : p.text("清理会话缓存", "Clear chat cache"),
+        .alert(state.sessionCleanup?.deleting == true ? p.text("删除话题？", "Delete topic?") : p.text("清空聊天记录？", "Clear chat history?"),
                isPresented: Binding(get: { state.sessionCleanup != nil }, set: { shown in
                    if !shown { Task { @MainActor in state.sessionCleanup = nil } }
                }),
                presenting: state.sessionCleanup) { request in
-            Button(request.deleting ? p.text("确认删除", "Delete") : p.text("确认清理", "Clear cache"), role: .destructive) {
+            Button(request.deleting ? p.text("删除话题", "Delete topic") : p.text("清空记录", "Clear history"), role: .destructive) {
                 Task { await state.confirmSessionCleanup(request) }
             }
             Button(p.text("取消", "Cancel"), role: .cancel) {}

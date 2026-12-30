@@ -107,6 +107,7 @@ func linkedReply(body string, cards []resourceCard) string {
 // parsed from model text. Only the exact reply gets a public projection.
 const resultCards = `SELECT jsonb_agg(CASE WHEN card->>'kind'='artifact' THEN
  card||jsonb_build_object('rev',ref.value::int,'versions',jsonb_build_array(card->'versions'->(ref.value::int-1)))
+ || CASE WHEN card->'versions'->(ref.value::int-1)->>'status'='cleared' THEN '{"status":"cleared"}'::jsonb ELSE '{}' END
  ELSE card END ORDER BY r.created_at,r.id)
  FROM jsonb_each_text(`
 const resultSources = `) ref JOIN session_messages r ON r.id=ref.key

@@ -65,6 +65,8 @@ var sessionTitleSQL = `CASE WHEN bot_sessions.collaboration_id IS NULL THEN bot_
 
 var chatSessionColumns = `id,user_id,bot_id,revision,turn_revision,` + sessionTitleSQL + ` AS title,
     is_main,source_bot_id,collaboration_id,connector_id,connector_kind,external_chat_id,closed_at,
+    (SELECT result_id::bigint FROM session_intent_receipts d WHERE d.user_id=bot_sessions.user_id AND d.bot_id=bot_sessions.bot_id
+      AND d.session_id=bot_sessions.id AND d.scope='history-clear' AND d.intent_key='latest') AS history_cleared_through,
     ` + eventbus.SessionStatusSQL + ` AS status,chat_engine,chat_provider,chat_model,chat_thinking,
     CASE chat_speed WHEN 'priority' THEN 'fast' WHEN 'default' THEN 'standard' WHEN 'normal' THEN 'standard' ELSE chat_speed END AS chat_speed,active_turn_id,deleting_at,unread_count,needs_you,last_read_at,last_message_at,
     ` + sessionPreview + `,created_at,updated_at,live.runtime_activity,
@@ -352,14 +354,17 @@ func (a *app) deleteCheckedSession(ctx context.Context, p actor, key string, op 
 			}
 		})
 	})
-	a.cancelPreparation(key)
-	a.contextPlans.Delete(key)
-	a.invalidateHost(p, "", bot, key)
+	a.forgetSession(p, bot, key)
 	if endedTurn.Valid {
 		a.chatStreams.finish(p.UserID, key, endedTurn.String, "canceled", "")
 		a.cancelHost(p, endedTurn.String)
 	}
+}
 
+func (a *app) forgetSession(p actor, bot, key string) {
+	a.cancelPreparation(key)
+	a.contextPlans.Delete(key)
+	a.invalidateHost(p, "", bot, key)
 	a.callsMu.Lock()
 	for token, call := range a.calls {
 		if call.Actor.UserID == p.UserID && call.Session == key {

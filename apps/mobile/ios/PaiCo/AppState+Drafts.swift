@@ -249,8 +249,8 @@ extension AppState {
         if hasTextDraft(current) { labels.append(preferences.text("含草稿", "Has draft text")) }
         let title = current.displayTitle(chinese: preferences.chinese)
         return confirmationStatusLine(labels) + preferences.text(
-            "删除「\(title)」后，对话记录无法恢复，上传的附件和生成的临时文件会一并清理。",
-            "“\(title)” will be permanently deleted. Its messages can’t be recovered. Uploads and temporary files will also be cleared.")
+            "将删除「\(title)」，同步清空所有设备上该话题的聊天记录和相应缓存，无法恢复。离线设备下次上线时补清。保留其他话题和派派的长期记忆。",
+            "“\(title)” will be permanently deleted. Chats and caches will clear on all devices, including offline devices when they reconnect. Other topics and long-term memory stay.")
     }
     func closeConfirmationMessage(_ c: Conversation) -> String {
         let current = conversations.first { $0.id == c.id } ?? c

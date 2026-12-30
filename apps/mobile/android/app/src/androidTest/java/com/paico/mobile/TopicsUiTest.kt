@@ -275,6 +275,8 @@ class TopicsUiTest {
                 "/api/v1/attachments/png/content" -> screenshot
                 else -> throw ApiFailure(404)
             }
+            override suspend fun attachmentRange(path: String, size: Long, range: LongRange) =
+                attachmentContent(path).copyOfRange(range.first.toInt(), range.last.toInt() + 1)
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 if (path.endsWith("/topic-split")) {
                     assertFalse(resolved)
@@ -321,10 +323,9 @@ class TopicsUiTest {
         compose.onNodeWithTag("runtime-device").assertIsDisplayed()
         runBlocking(Dispatchers.Main) {
             assertNull(model.attachmentBytes("unrelated", file))
-            val original = requireNotNull(model.downloadAttachment("main", file))
-            val copy = requireNotNull(model.downloadAttachment("new", file))
-            assertNotEquals(original.parent, copy.parent)
-            assertArrayEquals(data, copy.readBytes())
+            assertArrayEquals(data, model.attachmentRange("main", file, 0L until file.size_bytes))
+            assertArrayEquals(data, model.attachmentRange("new", file, 0L until file.size_bytes))
+            assertFalse(model.storage.attachments.walkTopDown().any { it.name == file.filename })
             assertArrayEquals(screenshot, model.attachmentBytes("new", files().first()))
         }
         val preview = compose.onNodeWithContentDescription("预览图片 会话截图.png")

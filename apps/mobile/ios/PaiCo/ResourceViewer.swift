@@ -155,21 +155,19 @@ struct ResourceDownload: View {
 
     var body: some View {
         let download = p.text("下载", "Download")
-        let icon = Label(download, systemImage: "arrow.down.to.line")
+        let icon = Label(p.text("更多", "More"), systemImage: "ellipsis")
         let files = route.card.visibleItems
         Group {
             if controls.work != nil {
                 Button(p.text("取消", "Cancel")) { controls.stop() }
-            } else if files.count > 1 {
-                Menu {
-                    Button(download) { selection = [route.item] }
-                    Button(p.text("全部下载", "Download all")) { selection = files }
-                } label: { icon }
             } else {
-                Button { selection = [route.item] } label: { icon }
+                Menu {
+                    Button(download, systemImage: "arrow.down.to.line") { selection = [route.item] }
+                    if files.count > 1 { Button(p.text("全部下载", "Download all")) { selection = files } }
+                } label: { icon }
             }
         }
-        .accessibilityIdentifier("resource-download")
+        .accessibilityIdentifier("resource-more")
         .fileImporter(isPresented: Binding(get: { !selection.isEmpty }, set: { _ in }),
                       allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
             defer { selection = [] }
@@ -221,49 +219,127 @@ struct StaticPage: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {}
 }
 
+struct DownloadFile: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let name: String
+    let read: () async throws -> Data
+    @State private var choosing = false
+    @State private var job: Task<Void, Never>?
+
+    var body: some View {
+        Menu {
+            if let job { Button(p.text("取消", "Cancel")) { job.cancel() } }
+            else { Button(p.text("下载", "Download"), systemImage: "arrow.down.to.line") { choosing = true } }
+        } label: { Label(p.text("更多", "More"), systemImage: "ellipsis") }
+        .accessibilityIdentifier("attachment-more")
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
+            guard case .success(let folder) = result else { return }
+            let owner = state.draftGeneration, token = state.media.generation
+            job = Task {
+                let access = folder.startAccessingSecurityScopedResource()
+                defer { if access { folder.stopAccessingSecurityScopedResource() }; job = nil }
+                do {
+                    let data = try await read()
+                    guard owner == state.draftGeneration, token == state.media.generation else { return }
+                    try saveDownload(data, as: name, in: folder)
+                    state.showLocalToast(zh: "已下载", en: "Downloaded", resourceType: "message", resourceID: "download")
+                } catch {
+                    if !Task.isCancelled && owner == state.draftGeneration { state.error = error }
+                }
+            }
+        }
+        .onDisappear { job?.cancel() }
+    }
+}
+
 struct AttachmentPage: View {
     let item: Attachment
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
     @State private var data: Data?
+    @State private var image: CGImage?
+    @State private var zoom = PreviewZoom()
+    @State private var video: FileVideo?
     @State private var source = false
     @State private var failed = false
-    private var html: Bool { ["html", "htm"].contains((item.filename as NSString).pathExtension.lowercased()) }
+    private var ext: String { (item.filename as NSString).pathExtension.lowercased() }
+    private var html: Bool { ["html", "htm"].contains(ext) }
+    private var movie: Bool { FilePreview.Kind.video.accepts(item.mime_type) }
+    private var pdf: Bool { ext == "pdf" || item.mime_type == "application/pdf" }
+    private var text: Bool { html || item.mime_type.hasPrefix("text/") || ["txt", "md", "json", "csv", "log"].contains(ext) }
 
     var body: some View {
         NavigationStack {
             Group {
-                if let data {
-                    if data.starts(with: "%PDF-".utf8), let provider = CGDataProvider(data: data as CFData),
+                if failed { Text(p.text("读取失败", "Could not read file")) }
+                else if let image { ZoomedRaster(image: image, zoom: $zoom).accessibilityLabel(item.filename) }
+                else if let video { VideoPlayerScreen(video: video) }
+                else if let data {
+                    if pdf, data.starts(with: "%PDF-".utf8), let provider = CGDataProvider(data: data as CFData),
                        let pdf = CGPDFDocument(provider), pdf.numberOfPages > 0 {
                         ScrollView {
                             LazyVStack {
-                                ForEach(1...pdf.numberOfPages, id: \.self) { page in
-                                    PDFSheet(page: pdf.page(at: page))
-                                }
+                                ForEach(1...pdf.numberOfPages, id: \.self) { page in PDFSheet(page: pdf.page(at: page)) }
                             }
                         }
-                    } else if let text = String(data: data, encoding: .utf8), !text.contains("\0") {
-                        if html && !source { StaticPage(html: text) } else { FileSource(text: text) }
+                    } else if text, let content = try? FilePreview.source(data, truncated: data.count < item.size_bytes) {
+                        if html && !source && data.count == item.size_bytes { StaticPage(html: content) }
+                        else { FileSource(text: content) }
                     } else { Text(p.text("不支持此预览", "Preview unavailable")) }
-                } else if failed { Text(p.text("读取失败", "Could not read file")) }
-                else { ProgressView() }
+                } else if !item.isImage && !movie && !pdf && !text {
+                    ContentUnavailableView(p.text("暂不支持预览，请下载查看", "Download to view this file"), systemImage: "doc")
+                } else { ProgressView() }
             }
             .navigationTitle(Text(verbatim: item.filename))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if html { ToolbarItem(placement: .topBarLeading) { SourceButton(source: $source) } }
-                ToolbarItem(placement: .topBarTrailing) { SkiffSheetButton(.close) { dismiss() } }
-                if let data {
-                    ToolbarItem(placement: .bottomBar) { ShareLink(item: data, preview: SharePreview(item.filename)) }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    DownloadFile(name: item.filename) {
+                        if let data, data.count == item.size_bytes { return data }
+                        return try await state.attachmentData(item)
+                    }
+                    SkiffSheetButton(.close) { dismiss() }
                 }
             }
         }
-        .task {
-            do { data = try await state.attachmentData(item) }
-            catch { failed = true }
+        .task { await load() }
+        .onChange(of: state.draftGeneration) { dismiss() }
+        .onDisappear { video?.stop(); video = nil; data = nil; image = nil }
+    }
+
+    private func load() async {
+        let session = state.activeConversation
+        let owner = state.draftGeneration, token = state.media.generation
+        func active() -> Bool {
+            state.activeConversation == session && owner == state.draftGeneration && token == state.media.generation
         }
+        do {
+            if item.isImage {
+                let contents = try await state.attachmentData(item)
+                guard active(), !Task.isCancelled else { return }
+                image = try attachmentRaster(contents, for: item, edge: 3072)
+                data = contents
+            } else if movie && !state.preview {
+                let player = try await FileVideo(size: item.size_bytes, mime: item.mime_type, valid: active, read: {
+                    try await state.repository.attachmentBytes(item, range: $0)
+                }, fail: { _ in failed = true; video?.stop(); video = nil })
+                guard active(), !Task.isCancelled else { player.stop(); return }
+                video = player
+            } else if pdf || text {
+                let contents: Data
+                if text && !pdf && item.size_bytes > FilePreview.textLimit && !state.preview {
+                    contents = try await state.repository.attachmentBytes(item, range: 0..<524_288)
+                } else if let session, html && item.size_bytes <= FilePreview.textLimit {
+                    contents = try await state.media.load(MediaRef(session, "a/" + item.id), html: true) {
+                        try await state.attachmentData(item)
+                    }
+                } else { contents = try await state.attachmentData(item) }
+                if active(), !Task.isCancelled { data = contents }
+            } else if movie { failed = true }
+        } catch { if active() && !Task.isCancelled { failed = true } }
     }
 }
 

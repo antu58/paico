@@ -117,3 +117,9 @@
 
 - [自动] `npm --prefix apps/web test -- chatStreams.test.ts workspaceSync.test.ts remote.test.ts BotView.test.tsx -t 'conversation order'` 覆盖乱序重连、未见过的旧轮、后到的发送与已读回执、后台任务与前台等待并行。用原消息标识直接打开上下文，前后翻页并回到最新。旧窗口不能清掉新消息未读，也不允许把未加载区间伪装成连续对话。
 - [实拍复核] `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh order`、`node apps/web/src/components/ChatReply.audit.cjs electron dark 1152 en order` 用本地合成接口插入从未见过的旧轮、首字计时和跨页引用。原文高亮尚未结束时收到终答再点回到最新，不可又跳回旧页。已读仅提交实际显示的版本。
+
+## 存储与缓存
+
+- [自动] #1093 `media-cache.test.cjs`、`session-cache.audit.cjs` 使用同一隔离桌面目录，清理位置 7 后收到同毫秒位置 8，真正退出进程再换页面端口。旧图保留占位，新图命中本机，两张图均不再发请求；登出再回原端口，副本与标记均为空。
+- [自动] #1093 `mediaCache.test.ts`、`SessionCache.test.tsx` 验证桌面小图、轻量网页隔离与淘汰，换号、撤权、断线补清和在途迟到均不回填。`ResourceVideo.test.ts`、`SessionCache.test.tsx` 覆盖首次启动立即刷新时后台脚本已激活而页面尚未接管，能恢复分段读取，关闭后不再启动。
+- [实拍复核] #1093 `tests/chat/ui/session-cache.audit.cjs` 网页从账号中心和派派信息进入「管理聊天记录」。检查新开标签、刷新和重新进入后均无浏览缓存卡、清理按钮、容量、媒体库或清理位置标记。桌面从本机设备进入「存储与缓存」，核对冷启动清除前账号副本、本机清理不删其他设备文件、旧图点按重载显示「正在加载…」、离线重试和新图可见时加载。两端确认框默认取消，Tab 与 Shift+Tab 在框内循环，提交中焦点留在框内，拒绝后回到取消，Esc 回到触发点。`chrome-1360-light` 新配置登录即刷新，`chrome-1360-dark` 等后台脚本激活后强制刷新。打开视频前确认深色页还没被接管，打开后成功接管、按需分段预览，关闭中止读取。清空后另一标签重连不请求已清图片。大文件从更多菜单下载。

@@ -5,6 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {fixtureHosts} from "../hostFixture";
 import {api as workspaceApi} from "../api";
+import { mediaCache } from "../api/mediaCache";
+import { AttachmentImage, MessageMedia } from "./ChatAttachments";
 import { DraftLocalFiles, MessageLocalFiles } from "./ChatLocalFiles";
 import { TopicsContext, useTopics } from "../api/topics";
 import { BotView } from "./BotView";
@@ -64,7 +66,7 @@ it.each(["assistant","user"] as const)("previews authorized chat Markdown images
   const {read,render}=markdownChat();
   const content="![说明](/api/v1/attachments/photo-1/content)";
   await render(content,role);
-  expect(read).toHaveBeenCalledWith("photo-1",expect.any(AbortSignal));
+  expect(read).toHaveBeenCalledWith("photo-1",expect.any(AbortSignal),"inline");
   const image=host.querySelector<HTMLImageElement>('.markdown img[alt="说明"]')!;
   const url=image.src;
   expect(url).toMatch(/^blob:/);
@@ -114,7 +116,7 @@ it("keeps chat Markdown authorization scoped to attachment bitmaps and drops sta
 it("releases an undecodable chat Markdown image before retry and keeps its preview inside the app",async()=>{
   const {read,render}=markdownChat();
   await render(`[![山景](${location.origin}/api/v1/attachments/ridge/content)](https://example.org)`);
-  expect(read).toHaveBeenCalledWith("ridge",expect.any(AbortSignal));
+  expect(read).toHaveBeenCalledWith("ridge",expect.any(AbortSignal),"inline");
   const image=host.querySelector<HTMLImageElement>(".markdown img")!;
   const url=image.src;
   act(()=>image.dispatchEvent(new Event("error")));
@@ -194,9 +196,9 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
   await act(async()=>button("话题操作 架构与技术选型").click());
   await act(async()=>document.querySelector<HTMLButtonElement>(".agent-menu .danger")!.click());
   const confirm=document.querySelector("dialog")!;
-  expect(confirm.textContent).toContain("上传的附件和生成的临时文件会一并清理");
-  expect(confirm.textContent).toContain("不影响项目代码和另存到其他位置的文件");
-  await act(async()=>Array.from(confirm.querySelectorAll("button")).find(b=>b.textContent==="确认删除")!.click());
+  expect(confirm.textContent).toContain("同步清空所有设备");
+  expect(confirm.textContent).toContain("长期记忆");
+  await act(async()=>Array.from(confirm.querySelectorAll("button")).find(b=>b.textContent==="删除话题")!.click());
   await expect(api.attachmentContent(sendSpy.mock.calls[0][1][0].id)).rejects.toThrow();
   expect(host.querySelector(".user-message img")).toBeNull();
   expect(revokeUrl).toHaveBeenCalled();
@@ -321,22 +323,69 @@ it("retains failed pasted text and retries with the same upload identity",async(
   expect(upload.mock.calls[0][1]?.client_upload_id).toBe(upload.mock.calls[1][1]?.client_upload_id);
 });
 
-it("clears only the confirmed preview uploads, retaining message names and rejecting stale sizes",async()=>{
+it("clears confirmed history and its preview uploads but refuses a stale confirmation",async()=>{
   const data=new Map<string,string>(),api=createPreviewApi({getItem:k=>data.get(k)||null,setItem:(k,v)=>{data.set(k,v);}},0);
   const session=(await api.load()).sessions.find(s=>s.bot_id===scope.bot_id && s.is_main)!;
   const target={...scope,session_id:session.session_id};
-  const cache=api.sessionCache!;
+  const history=api.sessionHistory!;
   const image=await api.uploadAttachment(photo,target);
   await api.send({session_id:session.session_id,content:"正文",agent_id:"",attachment_ids:[image.id]},()=>{});
-  const old=await cache.get(session);
+  const old=await history.get(session);
   const draft=await api.uploadAttachment(doc,target);
-  await expect(cache.clear(session,old.version)).rejects.toMatchObject({code:"SESSION_CACHE_CHANGED"});
-  const info=await cache.get(session);
-  expect(info.size_bytes).toBe(photo.size+doc.size);
-  await cache.clear(session,info.version);
+  await expect(history.clear(session,old)).rejects.toMatchObject({code:"SESSION_HISTORY_CHANGED"});
+  const cleared=await history.clear(session,await history.get(session));
   for(const file of [image,draft])await expect(api.attachmentContent(file.id)).rejects.toThrow();
   const row=(await api.load()).sessions.find(s=>s.session_id===session.session_id)!;
   expect(row.draft_attachments).toEqual([]);
-  expect(row.messages.find(m=>m.content==="正文")?.attachments?.[0]).toMatchObject({filename:"shot.png",cleared:true});
-  expect((await cache.get(session)).size_bytes).toBe(0);
+  expect(row.messages).toEqual([]);
+  expect(row.history_cleared_through).toBe(cleared.history_cleared_through);
+});
+
+it("only reads a large image while its viewer is open and releases it on back",async()=>{
+  const size=3*1024**2;
+  const attachment={id:"big",filename:"big.png",kind:"image" as const,mime_type:"image/png",size_bytes:size};
+  const read=vi.fn(async()=>new Blob([new Uint8Array(1024**2)],{type:"image/png"}));
+  await act(async()=>root.render(<AttachmentImage attachment={attachment} api={{attachmentContent:read}}/>));
+  expect(read).not.toHaveBeenCalled();
+  await act(async()=>button("预览图片 big.png").click());
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(read).toHaveBeenLastCalledWith("big",expect.any(AbortSignal),{start:2*1024**2,end:size-1,size});
+  const dialog=document.querySelector("dialog")!;
+  const url=dialog.querySelector("img")!.src;
+  expect(dialog.querySelector('[aria-label="更多"]')).toBeTruthy();
+  act(()=>dialog.dispatchEvent(new Event("cancel",{cancelable:true})));
+  expect(revokeUrl).toHaveBeenCalledWith(url);
+  expect(host.querySelector("img")).toBeNull();
+  expect(mediaCache).toBeUndefined();
+});
+
+it("defers Markdown images without size metadata when the source reports a large object",async()=>{
+  const {read,render}=markdownChat();
+  read.mockRejectedValueOnce(Object.assign(Error("TOO_LARGE"),{size:3*1024**2}));
+  await render("![湖面](/api/v1/attachments/lake/content)");
+  expect(host.textContent).toContain("点击查看大图");
+  expect(read).toHaveBeenCalledOnce();
+  expect(mediaCache).toBeUndefined();
+});
+
+it("never falls back to a raw read for media from a former account",async()=>{
+  const read=vi.fn().mockResolvedValue(photo);
+  await act(async()=>root.render(<MessageMedia.Provider value={{owner:"former",session:scope.session_id,created:""}}>
+    <AttachmentImage attachment={{id:"stale",filename:"shot.png"}} api={{attachmentContent:read}}/>
+  </MessageMedia.Provider>));
+  expect(read).not.toHaveBeenCalled();
+  expect(host.querySelector("img")).toBeNull();
+});
+
+it("keeps the Web renderer free of media copies and clear markers across remounts",async()=>{
+  const {read,render}=markdownChat();
+  const text="![说明](/api/v1/attachments/only-view/content)";
+  await render(text);
+  const url=host.querySelector("img[alt='说明']")!.getAttribute("src");
+  await render("暂时移出");
+  expect(revokeUrl).toHaveBeenCalledWith(url);
+  await render(text);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(mediaCache).toBeUndefined();
+  expect([...Object.keys(sessionStorage),...Object.keys(localStorage)].filter(k=>k.startsWith("paico.media."))).toEqual([]);
 });

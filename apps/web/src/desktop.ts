@@ -40,6 +40,7 @@ export type DesktopAuthState = {
 };
 export type ChatFileSelection = {local_files: LocalFileRef[]; skipped: boolean};
 export interface DesktopBridge {
+  media?:import("./media-store").MediaBridge;
   pickChatFiles?(): Promise<ChatFileSelection>;
   inspectLocalPaths?(files: File[]): Promise<ChatFileSelection>;
   revealLocalFile?(path: string, nodeId: string): Promise<void>;
@@ -104,6 +105,7 @@ export interface DesktopBridge {
   clearUserAvatarCache?(userId?: string, keepSha256?: string | null): Promise<boolean>;
   runnerStatus(): Promise<RunnerState>;
   onRunnerChange?(listener:()=>void):()=>void;
+  sessionFiles?(user:string, session:string, version?:string): Promise<{size_bytes:number; version?:string; error?:string}>;
   skillCacheStats?(): Promise<SkillCacheStats>;
   clearSkillCache?(): Promise<SkillCacheResult>;
   configureRunner(config: {

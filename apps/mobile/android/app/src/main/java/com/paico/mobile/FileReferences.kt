@@ -1,10 +1,6 @@
 package com.paico.mobile
 
 import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,12 +11,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import java.io.File
@@ -41,7 +34,7 @@ internal fun ResultPage(model: AppModel, session: String, result: ChatResult,
             var preview by remember { mutableStateOf<ResourcePreview?>(null) }
             var failure by remember { mutableStateOf<Pair<String, String>?>(null) }
             LaunchedEffect(result) {
-                try { preview = withContext(Dispatchers.IO) { client.preview(card, item) } }
+                try { preview = withContext(Dispatchers.IO) { client.preview(card, item, model.media, session) } }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { failure = resourceError(e) }
             }
@@ -54,10 +47,12 @@ internal fun ResultPage(model: AppModel, session: String, result: ChatResult,
             val node = model.workspace.nodes.find { it.node_id == item.node_id }
             val previous = remember { node }
             val blocked = filePreviewBlock(previous, node, model.toolNetworkAvailable && model.approvalsOnline)
+            val ref = remember(session, result) { MediaRef(session, card, item) }
             val at = gallery.indexOf(result)
             fun move(delta: Int) { gallery.getOrNull(at + delta)?.let(select) }
             Box(Modifier.fillMaxSize()) {
-                FileReader(model, client, card, item, blocked, if (gallery.size > 1) ::move else null)
+                FileReader(model, client, card, item, ref,
+                    blocked?.takeUnless { it == "NODE_OFFLINE" && model.media.contains(ref) }, if (gallery.size > 1) ::move else null)
                 if (gallery.size > 1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
                     .background(linear.canvas.copy(alpha = .92f), RoundedCornerShape(50)), verticalAlignment = Alignment.CenterVertically) {
                     LinearIconAction("‹", model.t("上一张", "Previous"), Modifier.testTag("media-prev"), at > 0) { move(-1) }
@@ -73,44 +68,35 @@ internal fun ResultPage(model: AppModel, session: String, result: ChatResult,
 internal fun ResultImage(model: AppModel, result: ChatResult, alt: String, ratio: Float? = null, radius: Int = 12,
                          player: MediaPlayhead? = null, open: () -> Unit) {
     val (card, item) = result
+    val session = model.viewedConversation
     val client = model.fileClient
+    val title = alt.takeUnless { it == "\uFFFC" } ?: item.filename
+    if (session.isEmpty() || client == null || !result.isPhoto) {
+        LinearTextButton(open) { Text(title) }
+        return
+    }
     val node = model.workspace.nodes.find { it.node_id == item.node_id }
     val previous = remember(result) { node }
-    val online = model.foreground && model.toolNetworkAvailable && model.approvalsOnline
-    var visible by remember { mutableStateOf(false) }
-    val cache = LocalContext.current.cacheDir
-    val title = alt.takeUnless { it == "\uFFFC" } ?: item.filename
-    Box(Modifier.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
-        .fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-        val readable = filePreviewBlock(previous, node, online) == null && result.isPhoto
-        // Keep the last authorized frame on screen during a seek, never across a grant or account change.
-        var loaded by remember(player ?: result, client, readable, model.filePreviewEpoch) {
-            mutableStateOf<Pair<ChatResult, android.graphics.Bitmap>?>(null)
-        }
-        var failed by remember(result, client, readable, model.filePreviewEpoch) { mutableStateOf(false) }
-        if (visible && readable && loaded?.first != result && !failed && client != null) LaunchedEffect(result, client, model.filePreviewEpoch) {
-            try { loaded = result to withContext(Dispatchers.IO) { client.previewBitmap(cache, card, item, 1536) } }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { failed = true }
-        }
-        val image = loaded?.second
-        val action = Modifier.heightIn(max = 760.dp)
-            .aspectRatio(ratio ?: image?.let { it.width.toFloat() / it.height } ?: 1.8f)
-            .clip(RoundedCornerShape(radius.dp)).background(linear.panel).clickable(role = Role.Button, onClick = open)
-        if (!readable || failed || client == null) {
-            Box(action, contentAlignment = Alignment.Center) { Text("$title ↗", color = linear.link, fontSize = 12.sp) }
-        } else if (image == null) Box(action)
-        else {
-            val current = loaded?.first == result
-            Image(image.asImageBitmap(), title, if (current) action.testTag("result-image-${item.id}") else action,
-                contentScale = if (ratio == null) ContentScale.Fit else ContentScale.Crop)
-            if (!current && player?.playing == false) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.BottomCenter))
-        }
+    val ref = remember(session, result) { MediaRef(session, card, item) }
+    InlinePicture(model, ref, title, item.size_bytes, "result-image-${item.id}",
+        ratio = ratio, radius = radius, player = player, open = open) {
+        val online = model.foreground && model.toolNetworkAvailable && model.approvalsOnline
+        filePreviewBlock(previous, node, online)?.let { throw ApiFailure(if (it == "NODE_OFFLINE") 409 else 403, json("code" to it)) }
+        client.previewBytes(card, item)
     }
 }
 
+private suspend fun ResourceClient.previewBytes(card: MessageResource, file: ResourceItem): ByteArray {
+    val buffer = java.io.ByteArrayOutputStream()
+    readPreview(card, file, null) { input, truncated ->
+        require(!truncated)
+        copyResource(input, buffer, file.size_bytes)
+    }
+    return buffer.toByteArray()
+}
+
 @Composable
-private fun FileReader(model: AppModel, client: ResourceClient, original: MessageResource, item: ResourceItem, blocked: String?, move: ((Int) -> Unit)?) {
+private fun FileReader(model: AppModel, client: ResourceClient, original: MessageResource, item: ResourceItem, ref: MediaRef, blocked: String?, move: ((Int) -> Unit)?) {
     var refreshed by remember { mutableStateOf<MessageResource?>(null) }
     val card = refreshed ?: original
     val file = card.items.first { it.id == item.id }
@@ -151,19 +137,26 @@ private fun FileReader(model: AppModel, client: ResourceClient, original: Messag
         }
         "image" -> {
             val cache = LocalContext.current.cacheDir
-            var bitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+            var bitmap by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
             LaunchedEffect(file) {
                 try {
-                    bitmap = withContext(Dispatchers.IO) { client.previewBitmap(cache, card, file) }
+                    bitmap = withContext(Dispatchers.IO) {
+                        if (file.size_bytes > 2 shl 20) client.previewBitmap(cache, card, file).asImageBitmap()
+                        else requireNotNull(decodeAttachmentBitmap(model.media.load(ref) { client.previewBytes(card, file) }, 4096))
+                    }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) { fail(e) }
             }
-            bitmap?.let { ZoomableImage(it.asImageBitmap(), file.filename, remember { ImageViewport() }, move) } ?: FileLoading()
+            bitmap?.let { ZoomableImage(it, file.filename, remember { ImageViewport() }, move) } ?: FileLoading()
         }
         else -> {
             var content by remember { mutableStateOf<FileText?>(null) }
             LaunchedEffect(file) {
-                try { content = client.previewText(card, file) }
+                try {
+                    content = if (file.isHTML && file.size_bytes <= 1 shl 20)
+                        model.media.load(ref, true) { client.previewBytes(card, file) }.inputStream().readFileText(false)
+                    else client.previewText(card, file)
+                }
                 catch (e: CancellationException) { throw e }
                 catch (e: Exception) { fail(e) }
             }
