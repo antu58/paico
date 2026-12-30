@@ -1,38 +1,44 @@
-import {sha256} from "@noble/hashes/sha256";
-import {bytesToHex} from "@noble/hashes/utils";
 import {useSyncExternalStore} from "react";
 import {desktop} from "../desktop";
+import type {MediaBridge,MediaCopy,MediaMark} from "../media-store";
 import type {Session} from "./models";
 
 const MiB=1024**2;
 export const inlineImageLimit=2*MiB;
 export type MediaScope={owner:string;session:string;position?:number;created:string};
-type Copy={key:string;session:string;source?:string;grants?:string[];created?:string;through?:number;blob:Blob;used:number};
-type Cutoff={time:number;positions:[string,number][]};
+type Copy=MediaCopy & {blob?:Blob};
 
 function small(blob:Blob) {
   return blob.size>0 && (blob.type==="text/html" ? blob.size<=MiB :
     blob.size<=inlineImageLimit && /^image\/(png|jpe?g|webp|gif|bmp|heic|heif|avif)$/.test(blob.type));
 }
 
+// Only remove pre-release cache keys accessible to this desktop origin.
+async function removeLegacy(){
+  const legacy=/^paico\.media\.[a-f0-9]{64}$/;
+  try {
+    for(const key of Object.keys(localStorage))if(legacy.test(key))localStorage.removeItem(key);
+    for(const {name} of await indexedDB.databases())if(name && legacy.test(name))indexedDB.deleteDatabase(name);
+  } catch { /* Storage may be disabled. */ }
+}
+
 // Only the desktop owns a cache. The Web renderer releases media with its view.
-// The persisted cutoff contains positions, never filenames, URLs or content.
 export class MediaCache {
   private owner="";
-  private name="";
-  private db?:IDBDatabase;
-  private channel?:BroadcastChannel;
+  private server="";
+  private id="";
+  private binding=0;
   private rows=new Map<string,Session>();
   private sources?:Set<string>;
   private revoked=new Set<string>();
   private copies=new Map<string,Copy>();
-  private positions=new Map<string,number>();
+  private positions=new Map<string,MediaMark>();
   private cleared=0;
   private size=0;
   private epoch=0;
   private ready=Promise.resolve();
   private listeners=new Set<()=>void>();
-  constructor(private limit=64*MiB){}
+  constructor(private limit=64*MiB,private disk:MediaBridge|undefined=desktop?.media){}
   ownedBy=(owner:string)=>this.owner===owner;
   active=(owner:string,session:string)=>this.owner===owner && this.rows.has(session);
   bytes=()=>this.size;
@@ -42,45 +48,28 @@ export class MediaCache {
     if(invalidate)this.epoch++;
     for(const fn of this.listeners)fn();
   }
-  private restore(name:string){
-    return new Promise<void>(resolve=>{
-      const open=indexedDB.open(name,1);
-      open.onupgradeneeded=()=>open.result.createObjectStore("copies",{keyPath:"key"});
-      open.onerror=open.onblocked=()=>resolve();
-      open.onsuccess=()=>{
-        const db=open.result;
-        db.onversionchange=()=>db.close();
-        if(this.name!==name){db.close();resolve();return;}
-        this.db=db;
-        const request=db.transaction("copies").objectStore("copies").getAll();
-        request.onerror=()=>resolve();
-        request.onsuccess=()=>{
-          if(db===this.db){
-            const rows:Copy[]=request.result;
-            for(const copy of rows.sort((a,b)=>a.used-b.used))this.add(copy);
-            this.reconcile();
-          }
-          resolve();
-        };
-      };
-    });
+  private async restore(){
+    const opening=this.binding;
+    const saved=await this.disk?.open(this.server,this.owner).catch(()=>undefined);
+    if(!saved || opening!==this.binding)return;
+    this.id=saved.id;
+    this.cleared=saved.index.time;
+    this.positions=new Map(saved.index.positions);
+    for(const copy of saved.index.copies)this.add(copy);
+    await this.reconcile();
+  }
+  private async save(bytes?:Uint8Array){
+    if(!this.id || !this.disk)return;
+    const index={time:this.cleared,positions:[...this.positions],copies:[...this.copies.values()]};
+    await this.disk.save(this.id,index,bytes).catch(()=>console.warn("Could not save desktop media cache"));
   }
   async bind(owner:string,sessions:Session[],server="",sources?:Set<string>){
-    const name="paico.media."+bytesToHex(sha256(JSON.stringify([server,owner])));
     if(!owner)return this.forget();
-    if(name!==this.name){
-      void this.forget();
-      this.name=name;
+    const opening=owner!==this.owner || server!==this.server;
+    if(opening){
+      this.reset();
       this.owner=owner;
-      try {
-        const saved=globalThis.localStorage?.getItem(name);
-        if(saved)this.mark(JSON.parse(saved));
-      } catch { /* blocked or obsolete storage */ }
-      if(typeof window!=="undefined" && window.BroadcastChannel){
-        this.channel=new window.BroadcastChannel(name);
-        this.channel.onmessage=({data})=>data ? this.mark(data) : this.reset(false);
-      }
-      if(typeof indexedDB!=="undefined")this.ready=this.restore(name);
+      this.server=server;
     }
     const old=this.rows;
     this.rows=new Map(sessions.filter(s=>!s.deleting_at).map(s=>[s.session_id,s]));
@@ -103,11 +92,14 @@ export class MediaCache {
       [...denied].some(key=>!this.revoked.has(key));
     this.sources=sources;
     this.revoked=denied;
-    // Revoke before yielding, including while the desktop database opens.
-    this.reconcile(changed);
+    // Revoke before yielding, including while the desktop index opens.
+    const update=this.reconcile(changed);
+    if(opening && this.disk)this.ready=this.restore();
+    await update;
     await this.ready;
   }
-  private reconcile(changed=false){
+  private async reconcile(changed=false){
+    const count=this.copies.size,marks=this.positions.size;
     const sources=this.sources;
     for(const copy of this.copies.values()){
       const row=this.rows.get(copy.session);
@@ -117,59 +109,45 @@ export class MediaCache {
         changed=true;
       }
     }
-    for(const key of this.positions.keys())if(!this.rows.has(key))this.positions.delete(key);
+    for(const [key,mark] of this.positions){
+      const row=this.rows.get(key);
+      if(!row || row.created_at!==mark.created || row.history_cleared_through!==mark.through)this.positions.delete(key);
+    }
+    if(!this.positions.size)this.cleared=0;
     this.notify(changed);
+    if(count!==this.copies.size || marks!==this.positions.size)await this.save();
   }
   private remove(copy:Copy){
-    this.size-=copy.blob.size;
+    this.size-=copy.size;
     this.copies.delete(copy.key);
-    this.db?.transaction("copies","readwrite").objectStore("copies").delete(copy.key);
   }
   private add(copy:Copy){
     this.copies.set(copy.key,copy);
-    this.size+=copy.blob.size;
+    this.size+=copy.size;
     while(this.size>this.limit || this.copies.size>256)this.remove(this.copies.values().next().value!);
   }
-  private mark(cutoff:Cutoff){
-    this.cleared=cutoff.time;
-    this.positions=new Map(cutoff.positions);
+  async clear(sessions:Session[]){
+    const ready=this.ready;
+    await ready;
+    if(!this.owner || this.ready!==ready)return 0;
+    const bytes=this.size;
+    this.cleared=Date.now();
+    this.positions=new Map(sessions.filter(s=>this.rows.has(s.session_id)).map(s=>[s.session_id,
+      {position:s.revision??0,created:s.created_at,through:s.history_cleared_through}]));
     this.copies.clear();
     this.size=0;
-    this.db?.transaction("copies","readwrite").objectStore("copies").clear();
-    try {globalThis.localStorage?.setItem(this.name,JSON.stringify(cutoff));} catch { /* in-memory cutoff */ }
     this.notify(true);
-  }
-  async clear(sessions:Session[]){
-    const name=this.name;
-    await this.ready;
-    if(!name || this.name!==name)return 0;
-    const bytes=this.size;
-    const cutoff:Cutoff={time:Date.now(),positions:sessions.map(s=>[s.session_id,s.revision??0])};
-    this.mark(cutoff);
-    this.channel?.postMessage(cutoff);
+    await this.save();
     return bytes;
   }
-  // A desktop process can exit before logout finishes. Check the current
-  // owner again after enumeration so a concurrent sign-in keeps its store.
-  async forget(){
-    this.reset();
-    if(!globalThis.indexedDB?.databases)return;
-    for(const {name} of await indexedDB.databases().catch(()=>[])){
-      if(!name || name===this.name || !/^paico\.media\.[a-f0-9]{64}$/.test(name))continue;
-      indexedDB.deleteDatabase(name);
-      try {globalThis.localStorage?.removeItem(name);} catch { /* storage blocked */ }
-    }
+  reset(){
+    if(this.owner)void this.forget();
   }
-  reset(broadcast=true){
-    if(!this.name)return;
-    if(broadcast)this.channel?.postMessage(null);
-    this.channel?.close();
-    this.channel=undefined;
-    this.db?.close();
-    this.db=undefined;
-    if(typeof indexedDB!=="undefined")indexedDB.deleteDatabase(this.name);
-    try {globalThis.localStorage?.removeItem(this.name);} catch { /* blocked storage */ }
-    this.name=this.owner="";
+  async forget(){
+    const pending=this.disk?.forget().catch(()=>console.warn("Could not clear desktop media cache"));
+    if(!this.owner)return pending;
+    this.binding++;
+    this.id=this.server=this.owner="";
     this.cleared=this.size=0;
     this.positions.clear();
     this.copies.clear();
@@ -178,17 +156,20 @@ export class MediaCache {
     this.revoked.clear();
     this.ready=Promise.resolve();
     this.notify(true);
+    await pending;
   }
   private key(scope:MediaScope,id:string){return JSON.stringify([scope.session,id]);}
   discard(scope:MediaScope,id:string){
     if(this.owner!==scope.owner)return;
     const copy=this.copies.get(this.key(scope,id));
-    if(copy){this.remove(copy);this.notify();}
+    if(copy){this.remove(copy);void this.save();this.notify();}
   }
   has(scope:MediaScope,id:string){return this.owner===scope.owner && this.copies.has(this.key(scope,id));}
   manual(scope:MediaScope,id:string) {
     if(!this.cleared || this.has(scope,id))return false;
-    const position=this.positions.get(scope.session);
+    const mark=this.positions.get(scope.session);
+    if(!mark)return false;
+    const {position}=mark;
     return position && scope.position ? scope.position<=position : !(Date.parse(scope.created)>this.cleared);
   }
   async load(scope:MediaScope,id:string,fetch:()=>Promise<Blob>,manual=false,source?:string){
@@ -202,11 +183,21 @@ export class MediaCache {
     check();
     const hit=this.copies.get(key);
     if(hit){
-      this.copies.delete(key);
-      this.copies.set(key,hit);
-      hit.used=Date.now();
-      this.db?.transaction("copies","readwrite").objectStore("copies").put(hit);
-      return hit.blob;
+      let blob=hit.blob;
+      if(!blob && this.id && this.disk){
+        const bytes=await this.disk.read(this.id,key).catch(()=>null);
+        check();
+        if(bytes)blob=new Blob([bytes],{type:hit.type});
+      }
+      if(blob && this.copies.size===1)return blob;
+      if(this.copies.get(key)===hit){
+        this.remove(hit);
+        if(blob)this.add(hit);
+        else this.notify();
+        await this.save();
+        check();
+      }
+      if(blob)return blob;
     }
     if(!manual && this.manual(scope,id))return;
     let blob:Blob;
@@ -216,19 +207,24 @@ export class MediaCache {
       throw e;
     }
     check();
-    if(small(blob) && !this.copies.has(key)){
+    if(small(blob) && !this.copies.has(key) && blob.size<=this.limit){
+      const bytes=this.id?new Uint8Array(await blob.arrayBuffer()):undefined;
+      check();
+      if(this.copies.has(key))return blob;
       const row=this.rows.get(scope.session)!;
       const grants=!source && this.sources?[...this.sources]:undefined;
-      const copy:Copy={key,session:scope.session,source,grants,blob,used:Date.now(),created:row.created_at,through:row.history_cleared_through};
-      this.db?.transaction("copies","readwrite").objectStore("copies").put(copy);
-      this.add(copy);
+      this.add({key,session:scope.session,source,grants,type:blob.type,size:blob.size,
+        created:row.created_at,through:row.history_cleared_through,...(bytes?{}:{blob})});
       this.notify();
+      await this.save(bytes);
+      check();
     }
     return blob;
   }
 }
 
 export const mediaCache=desktop?.isDesktop ? new MediaCache() : undefined;
+if(mediaCache)void removeLegacy();
 const zero=()=>0;
 const idle=()=>zero;
 export function useMediaValue(key:"bytes"|"revision"){

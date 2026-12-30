@@ -1,5 +1,6 @@
 import {expect, it, vi} from "vitest";
 import {MediaCache, type MediaScope} from "./mediaCache";
+import type {MediaIndex} from "../media-store";
 import {emptySession} from "./sessions";
 
 const row={...emptySession("chat","pai"),revision:5};
@@ -89,6 +90,21 @@ it("keeps late updates from undoing a clear when two snapshots arrive together",
  finish(blob());
  await expect(pending).rejects.toMatchObject({name:"AbortError"});
  expect(c.bytes()).toBe(0);
+});
+
+it("prunes persisted copies and cutoffs when history is cleared, deleted or recreated during open",async()=>{
+ for(const rows of [[],[{...row,history_cleared_through:7}],[{...row,created_at:"other"}]]){
+   const generation={created:row.created_at};
+   const index:MediaIndex={time:1,positions:[["chat",{position:5,...generation}]],
+     copies:[{key:"file",session:"chat",type:"image/png",size:4,...generation}]};
+   const save=vi.fn(),open=vi.fn(async()=>({id:"one",index}));
+   save.mockResolvedValue(undefined);
+   const c=new MediaCache(8,{open,save,read:vi.fn(),forget:vi.fn()});
+   await Promise.all([c.bind("u",[row]),c.bind("u",rows)]);
+   expect(save).toHaveBeenCalledWith("one",{time:0,copies:[],positions:[]},undefined);
+   expect(c.bytes()).toBe(0);
+   expect(c.manual(photo(1),"old")).toBe(false);
+ }
 });
 
 it("retains other computers' files when an exact version has been cleared",async()=>{

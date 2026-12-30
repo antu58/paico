@@ -4,7 +4,7 @@ const {selectCases} = require("../../shared/browser.cjs");
 const {once} = require("node:events");
 const {createServer} = require("node:http");
 const {join, resolve, sep} = require("node:path");
-const {realpathSync, readFileSync} = require("node:fs");
+const {realpathSync, readFileSync, readdirSync} = require("node:fs");
 const {chromium, _electron} = require("playwright");
 const desktop = resolve(__dirname, "../../../apps/desktop");
 const {createPageServer} = require(join(desktop, "dist/page-server"));
@@ -15,7 +15,7 @@ const out = realpathSync(process.env.SKIFF_QA_DIR);
 assert(out.startsWith(resolve(__dirname, "../../.runs") + sep));
 assert.equal(process.argv.length, 2);
 
-async function check(platform,width,theme,chrome) {
+async function check(platform,width,theme,chrome,restart=false) {
   const app=platform==="electron", mobile=width<768, height=mobile?844:886;
   const name=[platform,width,theme].join("-");
   const bot=workspace.bots[0].id, user="a".repeat(32), now=new Date().toISOString();
@@ -144,8 +144,100 @@ async function check(platform,width,theme,chrome) {
   await once(server, "listening");
   const url = "http://127.0.0.1:" + server.address().port;
   const profile = app && resolveDesktopTestUserData();
+  async function restartUI(){
+    const screenRoot=resolve(desktop,'../web/dist');
+    const create=()=>createPageServer({webRoot:screenRoot,packaged:true,gateway:()=>url,proxyFor:async()=>undefined});
+    const a=create(),b=create();
+    const shell=join(desktop,"test/media-restart.fixture.cjs");
+    main.messages.push(picture('before',7));
+    retry.resolve();
+    const trace=[];
+    async function open(entry,phase){
+      const app=await _electron.launch({executablePath:require(join(desktop,'node_modules/electron')),
+        args:[shell,'--user-data-dir='+profile.userData,'--use-mock-keychain'],env:{...process.env,SKIFF_WEB_URL:entry,SKIFF_GATEWAY_URL:url}});
+      let p;
+      try{
+        await assertDesktopUserData(app,profile.userData);
+        assert.equal(await app.evaluate(({session})=>session.defaultSession.storagePath),profile.userData);
+        p=await app.firstWindow();
+        p.setDefaultTimeout(8000);
+        p.on('pageerror',e=>unexpected.push(e.message.slice(0,76)));
+        await p.emulateMedia({reducedMotion:'reduce',colorScheme:theme});
+        await p.addInitScript(({theme})=>{
+          localStorage.setItem("skiff.language","zh");localStorage.setItem("skiff.theme",theme);
+        },{theme});
+        await p.goto(entry);
+        const loc=s=>p.locator(s),btn=t=>p.getByRole('button',{name:t,exact:true}).first();
+        const pic=loc('.chat-scroll .attachment-image img'),placeholder=loc('.chat-scroll .reload-picture');
+        await loc('.sidebar-member-row .sidebar-pai-main').first().click();
+        await pic.first().waitFor();
+        if(phase==='clear'){
+          assert.equal(before,1);
+          await btn('设备').click();
+          await loc('.device-local').first().click();
+          await loc('.node-detail-scroll .storage-entry').filter({hasText:"KB"}).click();
+          await btn('清理临时缓存').click();
+          await loc('.storage-view').getByText('暂无缓存',{exact:true}).first().waitFor();
+          await btn('对话').click();await placeholder.first().waitFor();
+        }else if(phase==='new_server'||phase==='return_control'){
+          await p.waitForFunction(()=>document.querySelectorAll('.chat-scroll .attachment-image img,.chat-scroll .reload-picture').length===2);
+        }else{
+          await placeholder.first().waitFor();
+        }
+        await p.waitForTimeout(400);
+        const requestsBeforeScroll=[before,after];
+        await loc('.chat-scroll .attachment-image img,.chat-scroll .reload-picture').last().evaluate(el=>el.scrollIntoView({block:'end',behavior:'instant'}));
+        await p.waitForTimeout(200);
+        assert.deepEqual([before,after],requestsBeforeScroll,'counts must be established before scrolling');
+        const root=join(profile.userData,"media-cache");
+        const {copies,positions}=JSON.parse(readFileSync(join(root,"index.json")));
+        const sizes=readdirSync(root).filter(f=>f.endsWith(".bin")).map(f=>readFileSync(join(root,f)).length);
+        assert.deepEqual(sizes,copies.map(c=>c.size));
+        const marks=positions.map(([,m])=>m.position);
+        if(phase==="return_control")assert.deepEqual(marks,[]);
+        else assert.ok(marks.includes(7));
+        const sample={phase,before,after,images:await pic.count(),placeholders:await placeholder.count(),sizes,marks};
+        await p.screenshot({path:join(out,name+'-'+phase+'.png'),scale:'css',animations:'disabled'});
+        if(phase==="new_server"){
+          await p.evaluate(()=>window.skiffDesktop.clearAuthSession());
+          await p.waitForFunction(()=>!!document.querySelector(".login-screen"));
+          assert.deepEqual(readdirSync(root),[]);
+        }
+        trace.push(sample);
+        return sample;
+      }catch(e){
+        await p?.screenshot({path:join(out,name+'-error.png'),scale:'css'}).catch(()=>{});
+        console.error('phase',phase,'errors',unexpected,'requests',before,after);
+        throw e;
+      }finally{await app.close()}
+    }
+    try{
+      const ua=await a.pageURL(),ub=await b.pageURL();
+      assert.notEqual(new URL(ua).port,new URL(ub).port);
+      const first=await open(ua,'clear');
+      assert.equal(first.placeholders,1);assert.deepEqual(first.sizes,[]);
+      main.revision=8;main.messages.push(picture('after',8));
+      assert.equal(main.messages.at(-1).created_at,main.messages.at(-2).created_at);
+      for(const phase of ['same_server','same_server_again']){
+        const r=await open(ua,phase);
+        assert.deepEqual([r.images,r.placeholders,r.before,r.after],[1,1,1,1]);
+        assert.deepEqual(r.sizes,[pixel.length]);
+      }
+      const next=await open(ub,'new_server');
+      assert.deepEqual(next.sizes,[pixel.length]);
+      assert.deepEqual(unexpected,[]);
+      assert.deepEqual([next.images,next.placeholders,next.before,next.after],[1,1,1,1],'after relaunch old should stay manual and new should be cached');
+      const back=await open(ua,"return_control");
+      assert.deepEqual([back.images,back.placeholders,back.before,back.after],[2,0,2,2]);
+      console.log(JSON.stringify({name,sameProfile:true,originChanged:ua!==ub,trace,unexpected}));
+      assert.deepEqual(unexpected,[]);
+    }finally{
+      a.close();b.close();
+    }
+  }
   let browser, page, relay;
   try {
+    if(restart)return await restartUI();
     if (app) {
       const runner=join(profile.userData,"node-runner");
       require("node:child_process").execFileSync("go",["build","-o",runner,"./node-runner"],{cwd:resolve(__dirname,"../../..")});
@@ -226,7 +318,13 @@ async function check(platform,width,theme,chrome) {
     await loc(".chat-scroll .attachment-image img").waitFor();
     assert.equal(before,1);
     const stores=()=>page.evaluate(async()=>(await indexedDB.databases()).filter(db=>db.name?.startsWith("paico.media.")).length);
-    assert.equal(await stores(),app?1:0);
+    assert.equal(await stores(),0);
+    if(app){
+      const partition=await browser.evaluate(({app})=>app.getPath("sessionData"));
+      assert.equal(readdirSync(join(partition,"media-cache")).filter(f=>f.endsWith(".bin")).length,1);
+      if(!partition.startsWith(profile.userData+sep) && partition!==profile.userData)
+        assert.ok(!readdirSync(profile.userData).includes("media-cache"));
+    }
     const wait=event=>Promise.race([event,new Promise((_,reject)=>setTimeout(()=>reject(Error("Media range timeout")),5500).unref())]);
     reportOpened=true;
     if(cold){
@@ -261,13 +359,13 @@ async function check(platform,width,theme,chrome) {
         request.onsuccess=()=>{request.result.close();resolve();};
         request.onerror=reject;
       }),orphan);
-      assert.equal(await stores(),2);
+      assert.equal(await stores(),1);
       await page.reload();
       await loc(".host-onboarding").waitFor({state:"hidden"});
       await mainRow.locator(".sidebar-pai-main").click();
       await loc(".chat-scroll .attachment-image img").first().waitFor();
       assert.equal(before,1,"desktop reopening must use its authorized copy");
-      assert.equal(await stores(),1);
+      assert.equal(await stores(),0);
       assert.equal(await page.evaluate(key=>localStorage.getItem(key),orphan),null);
       await button(page,"设备").first().click();
       await loc(".device-local").first().click();
@@ -450,7 +548,9 @@ async function check(platform,width,theme,chrome) {
     await view.getByText("No chat history").waitFor();
     await shot("english");
     if(app){
+      const root=join(await browser.evaluate(({app})=>app.getPath("sessionData")),"media-cache");
       await page.evaluate(()=>window.skiffDesktop.clearAuthSession());
+      assert.deepEqual(readdirSync(root),[]);
       await page.waitForFunction(async()=>!(await indexedDB.databases()).some(db=>db.name.startsWith("paico.media.")));
     }
     assert.deepEqual(unexpected,[]);
@@ -473,6 +573,11 @@ async function check(platform,width,theme,chrome) {
   const cases=selectCases([["chrome",390],["chrome",820],["chrome",1360],["electron",1240]]
     .flatMap(row=>["light","dark"].map(theme=>[...row,theme])));
   const chrome=cases.some(row=>row[0]==="chrome") && await chromium.launch({channel:"chrome",args:["--use-mock-keychain"]});
-  try { for(const [platform,width,theme] of cases)await check(platform,width,theme,chrome); }
+  try {
+    for(const [platform,width,theme] of cases){
+      if(platform==="electron")await check(platform,width,theme,chrome,true);
+      await check(platform,width,theme,chrome);
+    }
+  }
   finally {if(chrome)await chrome.close();}
 })().catch(error=>{console.error(error);process.exitCode=1});

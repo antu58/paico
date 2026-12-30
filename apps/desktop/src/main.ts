@@ -46,6 +46,7 @@ import { randomUUID } from "node:crypto";
 import { loginLink } from "./login-link";
 import { createPageServer } from "./page-server";
 import { openRunner, quitRunner, stopInstance, type Runner } from "./runner-lifecycle";
+import { MediaStore } from "./media-store";
 import { SkillCacheControl } from "./skill-cache";
 import { FolderPermissions } from "./folder-permissions";
 import {
@@ -532,6 +533,11 @@ function installIpc() {
       return code === "ACCESS_REVOKED" || code === "NOT_FOUND" ? code : "INTERRUPTED";
     }
   }, false, true);
+  media.install((channel,fn)=>handle(channel,fn,false,true),async()=>{
+    const current=await accountProfile();
+    if(current!==profile || !authStore.publicSession())throw Error("Login changed");
+    return {server:gateway(),owner:current.user};
+  });
   handle("skiff:auth-session",()=>authStore.restore());
   handle("skiff:auth-state",()=>authStore.authState());
   handle("skiff:auth-retry-restore",()=>authStore.retryRestore());
@@ -539,7 +545,9 @@ function installIpc() {
     await stopRunner();
     pushNotices.clear();
     resetProfile();
-    return authStore.store(value);
+    const result=authStore.store(value);
+    forgetMedia();
+    return result;
   },true,true);
   handle("skiff:auth-refresh",(token?:string)=>authStore.refresh(token));
   handle("skiff:auth-account-token",(rejectedToken?:string)=>authStore.accountToken(rejectedToken));
@@ -989,6 +997,12 @@ const sessionData = storagePolicy.sessionData ||
   mkdtempSync(join(tmpdir(), "skiff-desktop-session-"));
 mkdirSync(sessionData, { recursive: true, mode: 0o700 });
 app.setPath("sessionData", sessionData);
+// Persistent partitions live under userData. An unsigned development session
+// uses the existing disposable directory and never opens a persistent cache.
+const media=new MediaStore(sessionData);
+function forgetMedia(){
+  try {media.forget();} catch {console.warn("Could not clear desktop media cache");}
+}
 if (storagePolicy.useMockKeychain) {
   app.commandLine.appendSwitch("use-mock-keychain");
   app.once("quit", () => {
@@ -1076,7 +1090,7 @@ if (!primaryInstance) {
       await applyProxy();
       authStore=new AuthSessionStore(storagePolicy.authFile,safeStorage,()=>connection,(url,init)=>net.isOnline()?desktopSession().fetch(url,init):Promise.reject(Error("Network offline")), (value:PublicSession|null)=>{
         if(value&&runnerConfig){runnerConfig.token=value.token;if(runner?.socket.writable)runner.socket.write(JSON.stringify({token:value.token})+"\n");}
-        if (!value) { resetProfile(); void withRunnerLock(()=>stopRunner()).catch(()=>{}); }
+        if (!value) { forgetMedia(); resetProfile(); void withRunnerLock(()=>stopRunner()).catch(()=>{}); }
         if(window&&!window.isDestroyed()&&new URL(window.webContents.getURL()||"about:blank").origin===trustedOrigin)window.webContents.send("skiff:auth-session-changed",value);
       }, (value:DesktopAuthState)=>{
         if(window&&!window.isDestroyed()&&new URL(window.webContents.getURL()||"about:blank").origin===trustedOrigin)window.webContents.send("skiff:auth-state-changed",value);

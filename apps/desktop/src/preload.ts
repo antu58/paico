@@ -18,6 +18,12 @@ const windowChrome: WindowChrome | undefined = chromeArgument
 // Context-isolated narrow IPC surface: no filesystem or generic command execution.
 contextBridge.exposeInMainWorld("skiffDesktop", {
   isDesktop: true,
+  media: {
+    open:(server,owner)=>ipcRenderer.invoke("skiff:media-open",server,owner),
+    read:(id,key)=>ipcRenderer.invoke("skiff:media-read",id,key),
+    save:(id,index,bytes)=>ipcRenderer.invoke("skiff:media-save",id,index,bytes),
+    forget:()=>ipcRenderer.invoke("skiff:media-forget"),
+  } satisfies import("../../web/src/media-store").MediaBridge,
   healthConsent:(enabled:boolean)=>ipcRenderer.invoke("skiff:health-consent",enabled),
   pickChatFiles: (): Promise<ChatFileSelection> => ipcRenderer.invoke("skiff:pick-chat-files"),
   inspectLocalPaths: (files: File[]): Promise<ChatFileSelection> => {
