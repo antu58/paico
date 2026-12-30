@@ -37,8 +37,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-internal fun resourceListWidth(available: Dp) = (available - 320.dp).coerceIn(208.dp, WorkspaceListWidth)
-
 @Composable
 internal fun Split(
     model: AppModel, wide: Boolean, selected: Boolean, clear: () -> Unit,
@@ -70,8 +68,8 @@ internal fun Split(
         var collapsed by rememberSaveable(page) { mutableStateOf(false) }
         val listState = rememberSaveableStateHolder()
         // Removing the list saves its scroll position without detaching the detail or covering its actions.
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val listWidth = resourceListWidth(maxWidth)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            val listWidth = LocalWorkspaceListWidth.current
             Row(Modifier.fillMaxSize()) {
                 if (wide && collapsed) {
                     Box(Modifier.width(56.dp).padding(top = 10.dp).height(56.dp), contentAlignment = Alignment.Center) {

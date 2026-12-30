@@ -33,21 +33,24 @@ internal fun ConnectorSource(model: AppModel, session: Conversation) {
     sourceLabel(model, session)?.let { LinearStatus(it) }
 }
 
-private data class ConnectorEditorState(val kind: String, val initial: Connector? = null)
+internal data class ConnectorEditorState(val kind: String, val initial: Connector? = null)
 
-@Composable
-internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
-    var addMenu by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<ConnectorEditorState?>(null) }
-    var rotating by remember { mutableStateOf<Connector?>(null) }
-    var deleting by remember { mutableStateOf<Connector?>(null) }
-    var history by remember { mutableStateOf("") }
-    var credential by remember { mutableStateOf<Pair<String, String>?>(null) }
+internal class MemberConnectorRoutes {
+    var editing by mutableStateOf<ConnectorEditorState?>(null)
+    var rotating by mutableStateOf<Connector?>(null)
+    var deleting by mutableStateOf<Connector?>(null)
+    var history by mutableStateOf("")
+    var credential by mutableStateOf<Pair<String, String>?>(null)
+    var load by mutableStateOf<ActionCompletion?>(null)
+
     fun receive(row: JsonObject) {
         val secret = row.str("inbound_secret")
         if (secret.isNotBlank()) credential = row.obj("config")?.str("inbound_url").orEmpty() to secret
     }
-    var load by remember { mutableStateOf<ActionCompletion?>(null) }
+}
+
+@Composable
+internal fun MemberConnectorRoutes.loadOnce(model: AppModel, member: Bot) {
     LaunchedEffect(model.toolNetworkAvailable) {
         if (!model.preview && !model.toolNetworkAvailable) return@LaunchedEffect
         load = null
@@ -56,6 +59,11 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
         val id = model.actionId
         load = snapshotFlow { model.completionFor(id) }.first { it != null }
     }
+}
+
+@Composable
+internal fun MemberConnectorRoutes.Rows(model: AppModel, member: Bot) {
+    var addMenu by remember { mutableStateOf(false) }
     val phone = !LocalWide.current
     val empty = member.connectors.isEmpty()
     val status = if (!empty) null else model.bindingStatus(member) ?: when {
@@ -169,6 +177,12 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
             }
         }
     }
+}
+
+@Composable
+internal fun MemberConnectorRoutes.Editor(model: AppModel, member: Bot): Boolean {
+    val delivery = member.connectors.firstOrNull { it.id == history }
+    if (editing == null && rotating == null && deleting == null && delivery == null && credential == null) return false
     editing?.let { state ->
         MemberConnectorEditor(model, member.id, state.kind, state.initial, close = { editing = null }) { body ->
             model.writeConnector(member.id, state.initial?.id.orEmpty(), body, ::receive)
@@ -190,7 +204,7 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
         }
     }
     deleting?.let { row -> DeleteConnectorDialog(model, row, { deleting = null }) { model.removeConnector(member.id, row.id) } }
-    member.connectors.firstOrNull { it.id == history }?.let { row ->
+    delivery?.let { row ->
         WebhookHistory(model, row, { history = "" }) { id -> history = ""; model.openSourceConversation(member.id, id) }
     }
     if (editing == null && rotating == null) credential?.let { (url, secret) ->
@@ -211,6 +225,7 @@ internal fun MemberConnectors(model: AppModel, member: Bot) = key(member.id) {
             dismissButton = {}
         )
     }
+    return true
 }
 
 @Composable

@@ -6,7 +6,10 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
@@ -39,13 +42,12 @@ class SessionTabsUiTest {
         compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(preview) } }
         compose.waitUntil(10_000) { model.preview && !model.busy }
         compose.runOnIdle {
-            model.openChat("bot-1", "s-1")
+            model.openChat("bot-1", "s-3")
             model.updateComposerText(model.selection, "draft")
             model.receiveNotification(WorkspaceEvent("fixture", "notification.created", "notice",
                 json("id" to "notice", "status" to "pending", "title" to "处理失败", "title_en" to "Request failed")))
         }
         fun tag(id: String) = compose.onNodeWithTag(id)
-        tag("tablet-member-details").performClick()
         val user = tag("tablet-user-menu-trigger")
         val bell = tag("notification-bell")
         fun card(id: String) {
@@ -110,25 +112,29 @@ class SessionTabsUiTest {
                 compose.onNodeWithText(model.t("取消", "Cancel")).performClick()
                 tag("account-center").assertIsDisplayed()
                 compose.runOnIdle {
-                    assertFalse(unread("s-1"))
-                    assertEquals("s-1", preview.receivePreviewIM("c-1", "chat-team", "Review complete"))
+                    assertFalse(unread("s-3"))
+                    // Preview IM now follows the configured topic, independent of the external chat ID.
                     another = preview.receivePreviewIM("c-1", "other-chat", "Other update")
+                    kotlinx.coroutines.runBlocking {
+                        preview.request("/api/v1/bots/bot-1/connectors/c-1", "PATCH", json("default_topic_id" to "s-3"))
+                    }
+                    assertEquals("s-3", preview.receivePreviewIM("c-1", "chat-team", "Review complete"))
                     model.refresh()
                 }
                 compose.waitUntil(10_000) { !model.busy && model.book.sessions.any { it.id == another } }
                 tag("account-center").assertIsDisplayed()
                 compose.runOnIdle {
-                    assertTrue(unread("s-1"))
+                    assertTrue(unread("s-3"))
                     assertTrue(unread(another))
                 }
             }
             androidx.test.espresso.Espresso.pressBack()
             compose.onNode(isDialog()).assertDoesNotExist()
-            tag("member-details-sidebar").assertIsDisplayed()
+            tag("member-list").assertIsDisplayed()
             tag("composer-input").assertTextContains("draft")
-            compose.runOnIdle { assertEquals("s-1", model.selection.conversation) }
+            compose.runOnIdle { assertEquals("s-3", model.selection.conversation) }
         }
-        compose.waitUntil(10_000) { !model.busy && !unread("s-1") }
+        compose.waitUntil(10_000) { !model.busy && !unread("s-3") }
         compose.runOnIdle { assertTrue(unread(another)) }
         captureUxScreenshot("rail-returned")
     }
@@ -198,22 +204,19 @@ class SessionTabsUiTest {
         for ((language, appearance) in listOf(Language.en to Appearance.dark, Language.zh to Appearance.light)) {
             val english = language == Language.en
             compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(appearance) }
-            toggle.assertContentDescriptionEquals(if (english) "Show Pai Details" else "展开派派详情").performClick()
-            toggle.assertContentDescriptionEquals(if (english) "Hide Pai Details" else "收起派派详情")
-            compose.onNodeWithTag("member-details-sidebar").assertIsDisplayed()
+            val chat = compose.onNodeWithTag("chat-pane").fetchSemanticsNode().boundsInRoot
+            assertListEdges(if (english) LinearDark else LinearLight, "member-list")
+            toggle.assertContentDescriptionEquals(if (english) "Details" else "详情").assertTouchTarget().performClick()
+            val dialog = compose.onNodeWithTag("member-details-dialog").assertIsDisplayed()
+                .assert(hasAnyAncestor(isDialog())).fetchSemanticsNode()
+            val screen = compose.activity.window.decorView
+            assertEquals(screen.width / 2f, dialog.positionOnScreen.x + dialog.size.width / 2f, 2f)
+            assertEquals(screen.height / 2f, dialog.positionOnScreen.y + dialog.size.height / 2f, with(compose.density) { 32.dp.toPx() })
+            assertEquals(chat, compose.onNodeWithTag("chat-pane").fetchSemanticsNode().boundsInRoot)
             captureUxScreenshot("pai-details-${language.name}")
-            val palette = if (english) LinearDark else LinearLight
-            assertListEdges(palette, "member-list")
-            val sidebar = compose.onNodeWithTag("member-details-sidebar").fetchSemanticsNode().boundsInRoot
-            val x = sidebar.left.toInt()
-            val y = sidebar.center.y.toInt()
-            val pixels = compose.onRoot().captureToImage().toPixelMap()
-            assertEquals(palette.canvas, pixels[x - 1, y])
-            assertEquals(palette.inspectorLine, pixels[x, y])
-            assertEquals(palette.canvas, pixels[x + 1, y])
-            assertEquals(palette.canvas, pixels[x, sidebar.top.toInt() + 1])
-            toggle.performClick()
-            compose.onNodeWithTag("member-details-sidebar").assertDoesNotExist()
+            compose.onNodeWithTag("member-details-close").assertTouchTarget()
+                .assertTextEquals(if (english) "Done" else "完成").performClick()
+            compose.onNodeWithTag("member-details").assertDoesNotExist()
             captureUxScreenshot("pai-closed-${language.name}")
         }
     }
@@ -313,7 +316,7 @@ class SessionTabsUiTest {
             val chat = page == Page.Bots
             val list = if (chat) "member-list" else "resource-list"
             val row = if (chat) "member-row-secretary" else "node-row-demo-mac"
-            val detail = if (chat) "member-details-sidebar" else "resource-detail-pane"
+            val detail = if (chat) "chat-pane" else "resource-detail-pane"
             val layouts = listOf(1, 2, 4).map { size ->
                 val dark = size == 4
                 compose.runOnIdle {
@@ -326,7 +329,6 @@ class SessionTabsUiTest {
                 if (size == 1) {
                     // Select through accessibility actions so a touch ripple cannot tint the sampled row.
                     tag(row).performSemanticsAction(SemanticsActions.OnClick)
-                    if (chat) tag("tablet-member-details").performSemanticsAction(SemanticsActions.OnClick)
                 }
                 val layout = bounds(list) to bounds(detail)
                 captureUxScreenshot("sparse-$page-$size")
@@ -427,55 +429,52 @@ class SessionTabsUiTest {
 
     @Test fun foldInspectorRoundTrip() {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("viewport") == "tablet")
-        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
-        compose.waitUntil(10_000) { !model.loading && !model.busy }
-        val preview = PreviewEndpoint(english = true)
-        repeat(24) { preview.receivePreviewIM("c-1", "chat-team", "Review note $it") }
         val reads = java.util.concurrent.atomic.AtomicInteger()
-        val fixture = object : Endpoint by preview {
-            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
-                if (path.endsWith("/bots/bot-1/connectors")) reads.incrementAndGet()
-                return preview.request(path, method, body)
-            }
-        }
-        compose.startPostLoginFlow { compose.runOnIdle { model.changeLanguage(Language.en); model.enterPreview(fixture) } }
-        compose.waitUntil(10_000) { model.preview && !model.busy }
+        val model = startTopics(longTitle = true, reads = reads)
         val width = mutableStateOf(1200.dp)
-        val large = mutableStateOf(true)
         compose.runOnIdle {
             compose.activity.setContent {
                 LinearTheme(dark = false) {
-                    Box(Modifier.wrapContentWidth().width(width.value)) { AppShell(model, null, isLargeDisplay = large.value) }
+                    Box(Modifier.wrapContentWidth().width(width.value)) { AppShell(model, null) }
                 }
             }
-            model.openChat("bot-1", "s-1")
+            model.openChat("bot-1", "t0")
             model.updateComposerText(model.selection, "Unsaved fold draft")
         }
-        fun resize(dp: Int, inner: Boolean) = compose.runOnIdle { width.value = dp.dp; large.value = inner }
+        fun resize(dp: Int) = compose.runOnIdle { width.value = dp.dp }
         fun tag(name: String) = compose.onNodeWithTag(name)
         fun back() = compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
-        val anchor = compose.onNodeWithText("Review note 2")
-        tag("chat-history").performScrollToIndex(6)
+        val anchor = tag("message-review-9")
+        tag("chat-history").performScrollToIndex(8)
         anchor.assertIsDisplayed()
         tag("tablet-member-details").performClick()
         compose.waitUntil(10_000) { reads.get() > 0 && !model.busy }
-        resize(360, false)
+        tag("member-more").performClick()
+        compose.onNodeWithText("修改名称").performClick()
+        tag("member-details").assertDoesNotExist()
+        tag("edit-member-name").performTextReplacement("Unsaved name")
+        resize(360)
+        tag("edit-member-name").assertTextContains("Unsaved name")
+        compose.onNodeWithText("取消").performClick()
         tag("member-details").assertIsDisplayed()
         tag("primary-bottom-nav").assertDoesNotExist()
         tag("rail-Bots").assertDoesNotExist()
         captureUxScreenshot("outer-info")
-        resize(1200, true)
-        tag("member-details-sidebar").assertIsDisplayed()
+        resize(1200)
+        tag("member-details-dialog").assertIsDisplayed()
         anchor.assertIsDisplayed()
-        compose.onNodeWithText("Topics").performClick()
-        resize(520, true)
-        compose.onNodeWithText("Topics").assertIsSelected()
-        resize(1200, true)
-        compose.onNodeWithText("Topics").assertIsSelected()
+        compose.onNodeWithText("话题").performClick()
+        resize(520)
+        compose.onNodeWithText("话题").assertIsSelected()
+        resize(1200)
+        compose.onNodeWithText("话题").assertIsSelected()
         captureUxScreenshot("inner-history")
-        resize(700, false)
+        resize(510)
         tag("rail-Bots").assertDoesNotExist()
-        back()
+        tag("member-details-sheet").assertIsDisplayed()
+        pressSystemBack()
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("member-details").fetchSemanticsNodes().isEmpty() }
+        tag("session-tab-t0").assertIsSelected()
         tag("composer-input").assertTextContains("Unsaved fold draft")
         anchor.assertIsDisplayed()
         tag("primary-bottom-nav").assertDoesNotExist()
@@ -483,9 +482,9 @@ class SessionTabsUiTest {
         tag("primary-bottom-nav").assertIsDisplayed()
         tag("nav-Bots").assertIsSelected()
         captureUxScreenshot("outer-list")
-        resize(1200, true)
+        resize(1200)
         tag("rail-Bots").assertIsSelected()
-        resize(360, false)
+        resize(360)
         tag("primary-bottom-nav").assertIsDisplayed()
         tag("member-list").assertIsDisplayed()
         assertEquals(1, reads.get())
@@ -529,18 +528,15 @@ class SessionTabsUiTest {
         compose.runOnIdle { width.value = 800.dp }
         input.assertIsFocused()
         compose.onNodeWithTag("tablet-member-details").performClick()
-        compose.onNodeWithTag("member-list").assertDoesNotExist()
-        compose.onNodeWithTag("chat-pane").assertWidthIsAtLeast(400.dp)
-        compose.onNodeWithTag("member-details-sidebar").assertIsDisplayed()
-        compose.onNodeWithTag("tablet-member-details").performClick()
-        toggle.performClick()
         tag("member-list").assertIsDisplayed()
-        tag("member-list").assertIsDisplayed()
+        tag("chat-pane").assertWidthIsAtLeast(400.dp)
+        tag("member-details-dialog").assertIsDisplayed()
+        tag("member-details-close").performClick()
         toggle.performClick()
         tag("member-list").assertDoesNotExist()
-        for (next in listOf(640.dp, 600.dp, 599.dp, 360.dp, 800.dp, 1200.dp)) {
+        for (next in listOf(640.dp, 614.dp, 613.dp, 360.dp, 800.dp, 1200.dp)) {
             compose.runOnIdle { width.value = next }
-            if (next < 600.dp) compose.onNodeWithTag("session-tab-bar").assertDoesNotExist()
+            if (next < 614.dp) compose.onNodeWithTag("session-tab-bar").assertDoesNotExist()
             else compose.onNodeWithTag("session-tab-bar").assertIsDisplayed()
             input.assertIsDisplayed().assertTextContains(draft)
             compose.onNodeWithTag("composer-send").assertIsDisplayed().assertIsEnabled()
@@ -553,7 +549,8 @@ class SessionTabsUiTest {
             fold.value = WorkspaceFold(true, 420.dp, 440.dp)
         }
         val scale = compose.density.density
-        val origin = tag("rail-Bots").fetchSemanticsNode().boundsInRoot.center.x - RailWidth.value / 2 * scale
+        toggle.performClick()
+        val origin = tag("workspace-rail").fetchSemanticsNode().boundsInRoot.left
         assertTrue(tag("member-list").fetchSemanticsNode().boundsInRoot.right <= origin + 420 * scale + 1)
         for (name in listOf("chat-pane", "chat-composer", "session-tab-bar")) {
             assertTrue(tag(name).fetchSemanticsNode().boundsInRoot.left >= origin + 440 * scale - 1)
@@ -568,26 +565,13 @@ class SessionTabsUiTest {
 
     @Test fun rotateOpenChat() {
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("viewport") == "tablet")
-        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
-        compose.waitUntil(10_000) { !model.loading && !model.busy }
-        val preview = PreviewEndpoint(english = true)
-        repeat(24) { preview.receivePreviewIM("c-1", "chat-team", "Review note $it") }
-        val endpoint = object : Endpoint by preview {
-            override suspend fun request(path: String, method: String, body: JsonObject?) =
-                preview.request(path, method, body).also {
-                    if (path.substringBefore('?') == "/api/v1/workspace")
-                        it.asJsonObject.getAsJsonArray("sessions").add(
-                            Conversation("main", "bot-1", isMain = true, beforeCursor = "").wire())
-                }
-        }
-        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(endpoint) } }
-        compose.waitUntil(10_000) { model.preview && !model.busy }
-        compose.runOnIdle { model.openChat("bot-1", "s-1") }
+        val model = startTopics(longTitle = true)
+        compose.runOnIdle { model.openChat("bot-1", "t0") }
         val input = compose.onNodeWithTag("composer-input")
         compose.runOnIdle { model.updateComposerText(model.selection, "Unsaved rotation draft") }
         val history = compose.onNodeWithTag("chat-history")
-        history.performScrollToIndex(6)
-        val anchor = compose.onNodeWithText("Review note 2").assertIsDisplayed()
+        history.performScrollToIndex(8)
+        val anchor = compose.onNodeWithTag("message-review-9").assertIsDisplayed()
         captureUxScreenshot("reading-start")
         val toggle = compose.onNodeWithTag("conversation-list-toggle")
         toggle.performClick()
@@ -598,109 +582,189 @@ class SessionTabsUiTest {
         toggle.performClick()
         val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
         try {
-            for ((angle, orientation) in listOf(
+            val rotations = listOf(
                 UiAutomation.ROTATION_FREEZE_90 to Configuration.ORIENTATION_PORTRAIT,
                 UiAutomation.ROTATION_FREEZE_0 to Configuration.ORIENTATION_LANDSCAPE
-            )) {
+            )
+            fun wide() = compose.activity.windowManager.currentWindowMetrics.bounds.width() / compose.density.density >= 614
+            for ((angle, orientation) in rotations) {
                 check(automation.setRotation(angle))
                 compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == orientation }
                 input.assertIsDisplayed().assertTextContains("Unsaved rotation draft")
-                compose.onNodeWithTag("session-tab-s-1").assertIsSelected()
-                compose.onNodeWithTag("session-tab-main").assertIsDisplayed().assertHasClickAction()
-                if (orientation == Configuration.ORIENTATION_PORTRAIT) compose.onNodeWithTag("member-list").assertDoesNotExist()
-                else compose.onNodeWithTag("member-list").assertIsDisplayed()
+                compose.onNodeWithTag("session-tab-t0").assertIsSelected()
+                compose.onNodeWithTag("session-tab-main-bot-1").assertIsDisplayed().assertHasClickAction()
+                val list = compose.onNodeWithTag("member-list")
+                if (wide()) list.assertIsDisplayed() else {
+                    list.assertDoesNotExist()
+                    compose.onNodeWithTag("phone-member-details").assertIsDisplayed()
+                }
                 // The system compositor can still be displaying the pre-rotation image.
                 automation.waitForIdle(500, 5_000)
                 captureUxScreenshot("rotation-$angle")
                 anchor.assertIsDisplayed()
             }
-            val main = compose.onNodeWithTag("session-tab-main")
+            compose.openChatMemberDetails("详情")
+            compose.onNodeWithText("话题").performClick()
+            for ((angle, orientation) in rotations) {
+                check(automation.setRotation(angle))
+                compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == orientation }
+                automation.waitForIdle(500, 5_000)
+                compose.onNodeWithTag(if (wide()) "member-details-dialog" else "member-details-sheet").assertIsDisplayed()
+                compose.onAllNodesWithTag("member-details").assertCountEquals(1)
+                compose.onNodeWithText("话题").assertIsSelected()
+                captureUxScreenshot("rotation-details-$angle")
+            }
+            compose.closeChatMemberDetails("收起")
+            anchor.assertIsDisplayed()
+            val main = compose.onNodeWithTag("session-tab-main-bot-1")
             main.performClick()
             main.assertIsSelected()
             captureUxScreenshot("rotation-main")
-            compose.onNodeWithTag("session-tab-s-1").performClick()
+            compose.onNodeWithTag("session-tab-t0").performClick()
             input.assertTextContains("Unsaved rotation draft")
         } finally {
             automation.setRotation(UiAutomation.ROTATION_UNFREEZE)
         }
     }
 
-    @Test fun adaptiveChatWindow() {
-        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
-        compose.waitUntil(10_000) { !model.loading && !model.busy }
-        compose.runOnIdle { model.changeLanguage(Language.zh) }
-        val preview = PreviewEndpoint(false)
-        val fixture = object : Endpoint by preview {
-            override suspend fun request(path: String, method: String, body: com.google.gson.JsonObject?): com.google.gson.JsonElement {
-                val result = preview.request(path, method, body)
-                if (path.substringBefore('?') == "/api/v1/workspace") {
-                    result.asJsonObject.getAsJsonArray("sessions").single { it.asJsonObject.str("id") == "s-1" }
-                        .asJsonObject.addProperty("title", "移动端设计评审和本周发布计划 · Mobile design review")
+    @Test fun widthAndTextScale() {
+        val model = startTopics(longTitle = true)
+        val width = mutableStateOf(1000.dp)
+        val scale = mutableStateOf(1f)
+        compose.runOnIdle {
+            compose.activity.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale.value)) {
+                    LinearTheme(dark = scale.value > 1f) {
+                        Box(Modifier.wrapContentWidth().width(width.value)) { AppShell(model, null) }
+                    }
                 }
-                return result
             }
+            model.openChat("bot-1", "t0")
+            model.updateComposerText(model.selection, "周三安排评审")
         }
-        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(fixture) } }
-        compose.waitUntil(10_000) { model.preview && !model.busy }
-        compose.runOnIdle { model.openChat("bot-1", "s-1") }
-        compose.waitUntil(10_000) { model.viewedConversation == "s-1" && !model.busy }
+        fun tag(name: String) = compose.onNodeWithTag(name)
+        fun bounds(name: String) = tag(name).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        fun resize(dp: Int, text: Float = 1f, split: Boolean = dp >= 614) {
+            compose.runOnIdle { width.value = dp.dp; scale.value = text }
+            tag("session-tab-t0").assertIsSelected().assertIsDisplayed()
+            tag("composer-input").assertTextContains("周三安排评审")
+            tag("message-review-24").assertIsDisplayed()
+            if (split) {
+                val rail = bounds("workspace-rail")
+                val list = bounds("member-list")
+                assertTrue(rail.right <= list.left && list.right <= bounds("chat-pane").left)
+                tag("chat-pane").assertWidthIsAtLeast(360.dp)
+                tag("conversation-row-t0").assertIsSelected()
+                tag("session-cache-menu-t1").assertTouchTarget()
+                compose.onNode(hasText("交付确认") and hasAnyAncestor(hasTestTag("conversation-row-t1")), useUnmergedTree = true)
+                    .assertWidthIsAtLeast((50 * text).dp)
+                tag("conversation-list-toggle").assertTouchTarget()
+                tag("tablet-member-details").assertTouchTarget()
+                if (text == 1f) {
+                    val expected = when (dp) {
+                        1000 -> 60 to 256
+                        834 -> 56 to 236
+                        else -> 50 to 204
+                    }
+                    tag("workspace-rail").assertWidthIsEqualTo(expected.first.dp)
+                    tag("member-list").assertWidthIsEqualTo(expected.second.dp)
+                }
+            } else {
+                tag("member-list").assertDoesNotExist()
+                tag("workspace-rail").assertDoesNotExist()
+                tag("phone-member-details").assertTouchTarget()
+            }
+            captureUxScreenshot("width-$dp-$text")
+        }
+        for (dp in listOf(1000, 834, 669, 614, 613, 510)) resize(dp)
+        resize(669, 1.5f, false)
+        resize(1000, 1.5f)
+        resize(669)
+        tag("conversation-list-toggle").performClick()
+        tag("member-list").assertDoesNotExist()
+        tag("chat-pane").assertWidthIsAtLeast(560.dp)
+        tag("message-review-24").assertIsDisplayed()
+        tag("conversation-list-toggle").performClick()
+        tag("conversation-row-t0").assertIsSelected()
+        tag("message-review-24").assertIsDisplayed()
+    }
+
+    @Test fun adaptiveChatWindow() {
+        val model = startTopics(longTitle = true)
+        compose.runOnIdle { model.openChat("bot-1", "t0") }
+        compose.waitUntil(10_000) { model.viewedConversation == "t0" && !model.busy }
         fun tag(name: String) = compose.onNodeWithTag(name)
         val viewport = InstrumentationRegistry.getArguments().getString("viewport") ?: "phone"
         val phone = viewport in listOf("phone", "split")
-        val pinned = viewport == "tablet"
         if (phone) {
             tag("rail-Bots").assertDoesNotExist()
             tag("session-tab-bar").assertDoesNotExist()
         } else {
             tag("global-search-open").assertIsDisplayed()
-            val tab = tag("session-tab-s-1").assertIsSelected().assertIsDisplayed()
-            tag("session-tab-close-s-1").assertDoesNotExist()
+            val tab = tag("session-tab-t0").assertIsSelected().assertIsDisplayed()
+            tag("session-tab-close-t0").assertDoesNotExist()
             tab.assertHeightIsEqualTo(48.dp).assertWidthIsAtLeast(48.dp)
             tab.assert(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.OnLongClick))
-            if (pinned) tag("member-list").assertIsDisplayed() else tag("member-list").assertDoesNotExist()
+            tag("member-list").assertIsDisplayed()
         }
         for (theme in listOf(Appearance.light, Appearance.dark)) {
             compose.runOnIdle { model.changeAppearance(theme) }
             compose.waitForIdle()
             captureUxScreenshot("chat-${theme.name}")
+            compose.openChatMemberDetails("详情")
+            tag(if (phone) "member-details-sheet" else "member-details-dialog").assertIsDisplayed()
+            compose.onAllNodesWithTag("member-details").assertCountEquals(1)
+            captureUxScreenshot("details-${theme.name}")
+            if (theme == Appearance.light) {
+                compose.closeChatMemberDetails("收起")
+                tag("session-tab-t0").assertIsSelected()
+            }
         }
         if (phone) {
+            tag("member-details-sheet").performTouchInput { swipeDown() }
+            tag("member-details").assertDoesNotExist()
             compose.onNodeWithContentDescription("返回列表").performClick()
             tag("member-list").assertIsDisplayed()
             tag("primary-bottom-nav").assertIsDisplayed()
             return
         }
+        compose.closeChatMemberDetails("收起")
         val toggle = tag("conversation-list-toggle")
         toggle.performClick()
-        if (pinned) tag("member-list").assertDoesNotExist() else tag("member-list").assertIsDisplayed()
+        tag("member-list").assertDoesNotExist()
         captureUxScreenshot("toggle")
         toggle.performClick()
-        tag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-s-2"))
-        tag("session-tab-s-2").performClick().assertIsSelected()
-        tag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-s-1"))
-        tag("session-tab-s-1").performClick().assertIsSelected()
-        tag("session-tab-s-1").performTouchInput { longClick() }
-        tag("session-tab-close-s-1").performClick()
-        compose.waitUntil(10_000) { "s-1" in model.sessionShelf.hidden }
-        assertTrue(model.book.sessions.any { it.id == "s-1" })
-        assertNotEquals("s-1", model.selection.conversation)
+        tag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-t2"))
+        tag("session-tab-t2").performClick().assertIsSelected()
+        tag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-t0"))
+        tag("session-tab-t0").performClick().assertIsSelected()
+        tag("session-tab-t0").performTouchInput { longClick() }
+        tag("session-tab-close-t0").performClick()
+        compose.waitUntil(10_000) { model.sessionTabs.entries.none { it.conversation == "t0" } }
+        assertTrue(model.book.sessions.any { it.id == "t0" })
+        assertNotEquals("t0", model.selection.conversation)
     }
 
     // External messages in the general preview are deliberately not internal topics.
-    private fun startTopics(): AppModel {
+    private fun startTopics(longTitle: Boolean = false, reads: java.util.concurrent.atomic.AtomicInteger? = null): AppModel {
         val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
         compose.waitUntil(10_000) { !model.loading && !model.busy }
-        val preview = PreviewEndpoint(english = true)
+        val preview = PreviewEndpoint(english = !longTitle)
         val mains = listOf("bot-1", "bot-2", "bot-3", "secretary").map {
             Conversation("main-$it", it, userId = "preview", isMain = true, beforeCursor = "")
         }
-        val topics = listOf("Planning", "Review", "Notes", "Delivery").mapIndexed { i, title ->
+        val titles = if (longTitle) listOf("移动端设计评审和本周发布计划 · Mobile design review", "交付确认", "工作记录", "需求整理")
+            else listOf("Planning", "Review", "Notes", "Delivery")
+        val topics = titles.mapIndexed { i, title ->
             Conversation("t$i", "bot-1", title, userId = "preview", isMain = false, topicStatus = "active",
                 needsYou = i == 1, status = if (i == 2) "running" else "idle", unreadCount = if (i == 0) 0 else 1,
-                messages = listOf(Message("assistant", "Update $i", id = "message-$i")), revision = 8, beforeCursor = "")
+                messages = if (longTitle && i == 0) (1..24).map { n ->
+                    Message("assistant", "第 ${n} 项评审记录已经补充到文档里，可以在会上逐项核对。", id = "review-$n")
+                } else listOf(Message("assistant", "Update $i", id = "message-$i")), revision = 8, beforeCursor = "")
         }.toMutableList()
         val fixture = object : Endpoint by preview {
             override suspend fun request(path: String, method: String, body: JsonObject?): com.google.gson.JsonElement {
+                if (path.endsWith("/bots/bot-1/connectors")) reads?.incrementAndGet()
                 if (path.contains("/topics?")) {
                     val bot = path.split('/')[4]
                     val rows = topics.filter { it.botId == bot && path.contains("status=active") }
@@ -719,7 +783,7 @@ class SessionTabsUiTest {
                 }
             }
         }
-        compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
+        compose.runOnIdle { model.changeLanguage(if (longTitle) Language.zh else Language.en); model.changeAppearance(Appearance.dark) }
         compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(fixture) } }
         compose.waitUntil(10_000) { model.memberShortcuts("bot-1").size == 4 && !model.busy }
         return model
@@ -763,9 +827,12 @@ class SessionTabsUiTest {
                 mark.assertIsDisplayed()
                 if (state == SessionRingState.NeedsYou) mark.assertTextEquals("Needs you")
                 else mark.assertContentDescriptionEquals(if (i == 2) "Running, unread" else "Completed, unread")
-                assertTrue(mark.fetchSemanticsNode().boundsInRoot.left >= text.fetchSemanticsNode().boundsInRoot.right)
+                val statusBounds = mark.fetchSemanticsNode().boundsInRoot
+                val titleBounds = text.fetchSemanticsNode().boundsInRoot
+                assertTrue(statusBounds.left >= titleBounds.right || statusBounds.top >= titleBounds.bottom)
                 assertSidebarColor(mark, state, palette)
-                if (i == 2) assertColor(mark, palette.success)
+                // The unread dot has a 2dp radius. Exclude antialiased edge pixels at mdpi.
+                if (i == 2) assertColor(mark, palette.success, minPixels = (8 * compose.density.density * compose.density.density).toInt())
             }
             captureUxScreenshot("rings-$theme")
         }
@@ -824,15 +891,10 @@ class SessionTabsUiTest {
         compose.onNodeWithTag("member-list-divider").assertDoesNotExist()
         compose.onNodeWithTag("member-details-divider").assertDoesNotExist()
         compose.onAllNodesWithTag("tablet-member-details").assertCountEquals(1)
-        if (expanded) {
-            val sidebar = bounds("member-details-sidebar")
-            assertTrue(chat.right <= sidebar.left && toggle.left >= sidebar.left && toggle.right <= sidebar.right)
-            compose.onNodeWithTag("tablet-member-details").assertContentDescriptionEquals("Hide Pai Details")
-        } else {
-            compose.onNodeWithTag("member-details-top-bar").assertDoesNotExist()
-            compose.onNodeWithTag("tablet-member-details").assertContentDescriptionEquals("Show Pai Details")
-            assertTrue(tabs.right - toggle.right < toggle.width)
-        }
+        if (expanded) compose.onNodeWithTag("member-details-dialog").assertIsDisplayed()
+        else compose.onNodeWithTag("member-details-top-bar").assertDoesNotExist()
+        compose.onNodeWithTag("tablet-member-details").assertContentDescriptionEquals("Details")
+        assertTrue(tabs.right - toggle.right < toggle.width)
         assertCompactComposer()
     }
 
@@ -996,7 +1058,7 @@ class SessionTabsUiTest {
         assertTrue("Sidebar glyph must draw the expected color, found $colored pixels", colored > 6)
     }
 
-    fun assertColor(node: SemanticsNodeInteraction, color: Color) {
+    private fun assertColor(node: SemanticsNodeInteraction, color: Color, minPixels: Int = 13) {
         val pixels = node.captureToImage().toPixelMap()
         val colored = (0 until pixels.width).sumOf { x ->
             (0 until pixels.height).count { y ->
@@ -1005,7 +1067,7 @@ class SessionTabsUiTest {
                     abs(pixel.blue - color.blue) < 0.10f
             }
         }
-        assertTrue("Status ring must actually draw the expected color, found $colored pixels", colored > 12)
+        assertTrue("Status ring must actually draw the expected color, found $colored pixels", colored >= minPixels)
     }
 
 }

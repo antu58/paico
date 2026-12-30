@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,34 +59,26 @@ internal fun AppModel.bindingStatus(member: Bot): String? = when {
     else -> null
 }
 
+internal enum class MemberEditor { Avatar, Name, Summary, Skills }
+
 @Composable
-internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () -> Unit) {
+internal fun MemberProfileFields(
+    model: AppModel, member: Bot, deleteMember: () -> Unit, edit: (MemberEditor) -> Unit,
+    cleanup: (SessionCleanup) -> Unit
+) {
     val phone = !LocalWide.current
-    var avatarPicker by remember(model.activeRepository, member.id) { mutableStateOf(false) }
     var menu by remember(member.id) { mutableStateOf(false) }
-    var editing by remember(member.id) { mutableStateOf<String?>(null) }
     Column(
         Modifier.fillMaxWidth().testTag("member-profile").padding(if (phone) 16.dp else 0.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val offline = model.hosts?.sync?.isOffline(member) == true
-                val name = Modifier.weight(1f, fill = false).testTag("member-profile-name")
-                Text(
-                    model.memberName(member),
-                    if (offline) name else name.paiStatus(model, member),
-                    style = (if (phone) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium).copy(fontWeight = FontWeight.SemiBold),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-                if (offline) LinearStatus(model.t("离线", "Offline"))
-            }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Avatar(model, member, 56.dp, Modifier.align(Alignment.Center))
             if (member.deletingAt.isNotEmpty()) {
                 Text(model.t("删除中…", "Deleting…"), style = MaterialTheme.typography.labelSmall, color = linear.secondary)
             } else Box {
                 val main = model.topics.main(member.id)
-                var cleanup by remember(model.draftAccountScope, main?.id) { mutableStateOf<SessionCleanup?>(null) }
                 LinearIconAction(
                     glyph = "⋯",
                     description = model.t("派派更多操作", "More Pai actions"),
@@ -94,13 +87,13 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
                     modifier = Modifier.testTag("member-more")
                 )
                 LinearDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    LinearDropdownItem(model.t("更换头像", "Change avatar"), { menu = false; avatarPicker = true }, Modifier.testTag("member-avatar"))
-                    LinearDropdownItem(text = model.t("修改名称", "Rename"), onClick = { menu = false; editing = "name" })
-                    LinearDropdownItem(text = model.t("编辑简介", "Edit summary"), onClick = { menu = false; editing = "summary" })
+                    LinearDropdownItem(model.t("更换头像", "Change avatar"), { menu = false; edit(MemberEditor.Avatar) }, Modifier.testTag("member-avatar"))
+                    LinearDropdownItem(text = model.t("修改名称", "Rename"), onClick = { menu = false; edit(MemberEditor.Name) })
+                    LinearDropdownItem(text = model.t("编辑简介", "Edit summary"), onClick = { menu = false; edit(MemberEditor.Summary) })
                     HorizontalDivider(Modifier.padding(vertical = 4.dp), color = linear.floatingDivider)
                     if (main != null) LinearDropdownItem(model.clearCacheLabel(), {
                         menu = false
-                        model.requestSessionCleanup(main, false) { cleanup = it }
+                        model.requestSessionCleanup(main, false, cleanup)
                     })
                     LinearDropdownItem(
                         text = model.t("删除", "Delete"),
@@ -108,27 +101,33 @@ internal fun MemberProfileFields(model: AppModel, member: Bot, deleteMember: () 
                         onClick = { menu = false; deleteMember() }
                     )
                 }
-                if (main != null) SessionCleanupDialog(model, sessionTitle(model, main), cleanup) { cleanup = null }
             }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+            val offline = model.hosts?.sync?.isOffline(member) == true
+            val name = Modifier.weight(1f, fill = false).testTag("member-profile-name")
+            Text(
+                model.memberName(member),
+                if (offline) name else name.paiStatus(model, member),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            if (offline) LinearStatus(model.t("离线", "Offline"))
         }
         if (member.summary.isNotBlank()) {
             Text(
                 member.summary,
-                Modifier.testTag("member-profile-summary"),
+                Modifier.testTag("member-profile-summary"), textAlign = TextAlign.Center,
                 color = linear.secondary,
                 style = MaterialTheme.typography.bodySmall
             )
         }
     }
-    if (avatarPicker && member.deletingAt.isEmpty()) MemberAvatarEditor(model, member) { avatarPicker = false }
-    editing?.let { field ->
-        val name = field == "name"
-        MemberProfileEditDialog(model, member, name) { editing = null }
-    }
 }
 
 @Composable
-private fun MemberProfileEditDialog(model: AppModel, member: Bot, name: Boolean, close: () -> Unit) {
+internal fun MemberProfileEditDialog(model: AppModel, member: Bot, name: Boolean, close: () -> Unit) {
     var value by remember { mutableStateOf(if (name) model.memberName(member) else member.summary) }
     var submitted by remember { mutableStateOf<Long?>(null) }
     val completion = model.completionFor(submitted)

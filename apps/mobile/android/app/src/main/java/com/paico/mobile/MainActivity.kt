@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -373,7 +374,7 @@ internal fun PageTopBar(
 }
 
 @Composable
-internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), isLargeDisplay: Boolean = largeDisplay()) {
+internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
     val account = model.workspaceAccount
     val holder = key(account?.subject, account?.user_id) { rememberSaveableStateHolder() }
     val search = key(account?.subject, account?.user_id) { rememberSearchSession(model) }
@@ -383,7 +384,12 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
         val safe = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
         val inset = safe.asPaddingValues()
         val width = maxWidth - inset.calculateLeftPadding(LayoutDirection.Ltr) - inset.calculateRightPadding(LayoutDirection.Ltr)
-        val (rail, wide, dual, singlePane) = workspaceLayout(width, maxHeight - inset.calculateTopPadding(), isLargeDisplay, fold, current)
+        val textScale = with(LocalDensity.current) { 15.sp.toDp() / 15.dp }
+        val layout = workspaceLayout(width, maxHeight - inset.calculateTopPadding(), textScale, fold, current,
+            rtl = LocalLayoutDirection.current == LayoutDirection.Rtl)
+        val (railWidth, listWidth, dual, singlePane) = layout
+        val rail = layout.rail
+        val wide = layout.wide
         val safePane = if (dual == null) singlePane else PaddingValues()
         var noticeReturn by rememberSaveable(model.topics) { mutableStateOf(Page.Bots) }
         LaunchedEffect(rail, current, model.railMenu) {
@@ -441,7 +447,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
         ) { padding ->
             Box(Modifier.fillMaxSize().windowInsetsPadding(chatTop).padding(padding).consumeWindowInsets(padding)) {
                 Row(Modifier.fillMaxSize()) {
-                    if (rail) TabletRail(model, current, menus) { model.page = it }
+                    if (rail) TabletRail(model, current, menus, railWidth) { model.page = it }
                     Column(
                         Modifier.weight(1f).fillMaxHeight()
                             .then(if (rail) Modifier.windowInsetsPadding(safe.union(WindowInsets.navigationBars)) else Modifier)
@@ -449,10 +455,13 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
                         if (model.busy && !model.quietAction) LinearProgressBar()
                         ErrorBanner(model)
                         Box(Modifier.weight(1f)) {
-                            CompositionLocalProvider(LocalWide provides rail, LocalDetailVisibility provides { detail = it }) {
+                            CompositionLocalProvider(LocalWide provides rail, LocalWorkspaceListWidth provides listWidth,
+                                LocalDetailVisibility provides { detail = it }) {
                                 holder.SaveableStateProvider(current.name) {
                                     when (current) {
-                                        Page.Bots -> CompositionLocalProvider(LocalDialogPane provides singlePane.takeIf { fold?.separating == true }) {
+                                        Page.Bots -> CompositionLocalProvider(LocalDialogPane provides (
+                                            dual?.let { PaddingValues(start = it.end) } ?: singlePane.takeIf { fold?.separating == true }
+                                        )) {
                                             BotScreen(model, wide, dual)
                                         }
                                         Page.Tasks -> AllTasksScreen(model, wide)
@@ -481,7 +490,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
             }
         }
         if (menu != null) CompositionLocalProvider(LocalDialogPane provides singlePane.takeIf { fold?.separating == true }) {
-            RailOverlay(model, menu, menus, safePane, dual)
+            RailOverlay(model, menu, menus, safePane, dual, railWidth)
         }
     }
     model.referenceWarning?.let { pending ->
@@ -501,17 +510,18 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold(), i
     }
 }
 
-internal val RailWidth = 64.dp
+internal val LocalWorkspaceListWidth = compositionLocalOf { 256.dp }
 @Composable
 private fun TabletRail(
     model: AppModel,
     current: Page,
     menus: RailMenus,
+    railWidth: Dp,
     onSelect: (Page) -> Unit
 ) {
     val unreadChats = model.book.sessions.count { it.unread || it.needsYou }
     Column(
-        Modifier.width(RailWidth).fillMaxHeight()
+        Modifier.width(railWidth).testTag("workspace-rail").fillMaxHeight()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .padding(bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally

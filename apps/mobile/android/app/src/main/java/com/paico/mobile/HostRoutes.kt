@@ -49,42 +49,50 @@ internal fun Modifier.paiStatus(model: AppModel, member: Bot): Modifier {
 }
 
 @Composable
-internal fun HostInfo(model: AppModel, client: HostClient, botId: String) {
+internal fun HostInfo(model: AppModel, client: HostClient, botId: String, picker: MutableState<Boolean>) {
     val snapshot = client.sync.baseline ?: return
     val pai = snapshot.bots[botId] ?: return
     val host = snapshot.nodes.getValue(pai.hostId)
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(model.t("所属设备", "Device"))
-        Text(host.label(model), Modifier.weight(1f), color = linear.secondary, textAlign = TextAlign.End)
+    var editing by picker
+    if (!editing) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(model.t("所属设备", "Device"))
+            Text(host.label(model), Modifier.weight(1f), color = linear.secondary, textAlign = TextAlign.End)
+        }
+        ProfileDivider()
+        MemorySummaryRow(model.display.english(), client, pai)
+        ProfileDivider()
     }
-    ProfileDivider()
-    MemorySummaryRow(model.display.english(), client, pai)
-    ProfileDivider()
-    if (pai.availability == PaiAvailability.moving) return
+    if (pai.availability == PaiAvailability.moving) {
+        if (editing) SideEffect { editing = false }
+        return
+    }
     if (host.owned && (host.hasModels || pai.hasChatModel ||
             pai.effectiveChatModel != null && host.chatChoices.isEmpty())) {
-        HostModels(model, client, host, pai)
-        ProfileDivider()
+        HostModels(model, client, host, pai, picker)
+        if (!editing) ProfileDivider()
         return
     }
     val choices = host.chatChoices
-    if (choices.isEmpty()) return
-    var editing by remember(client, pai.id, pai.epoch, host.id) { mutableStateOf(false) }
+    if (choices.isEmpty()) {
+        if (editing) SideEffect { editing = false }
+        return
+    }
     val effective = pai.effectiveChat
     val active = choices.find { it.engine == effective?.engine }
     val en = model.display.english()
     val selected = pai.effectiveChatModel?.value ?: effective?.takeIf { active != null && it.model.isNotBlank() }?.let {
         ModelSelection("", it.model, it.thinking.ifBlank { null }, engine = it.engine)
     }
-    LinearTextButton({ editing = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("host-chat"),
+    if (!editing) LinearTextButton({ editing = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("host-chat"),
         enabled = client.sync.deviceDisplay?.bots?.get(pai.id) == pai) {
         val legacy = host.probes.find { it.engine == selected?.engine }?.models?.find { it.id == selected?.model }
         ModelValue(model.t("对话模型", "Chat model"), selected?.presentation(host.modelCatalog.orEmpty().forUse(false, host.deviceType), en, host.deviceType, pai.effectiveChatModel,
             legacy.takeIf { pai.effectiveChatModel == null }),
             if (active == null || effective == null) model.t("重新选择", "Choose again") else effective.summary(host, en))
     }
-    ProfileDivider()
+    if (!editing) ProfileDivider()
     if (editing) {
         val version = remember { host.revision }
         val initial = effective?.copy(source = null) ?: pai.chat

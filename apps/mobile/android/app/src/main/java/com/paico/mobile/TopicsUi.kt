@@ -44,7 +44,7 @@ internal fun TopicPageStatus(model: AppModel, bot: String, archived: Boolean) {
 }
 
 @Composable
-internal fun ColumnScope.TopicsPanel(model: AppModel, bot: String, select: (String) -> Unit) {
+internal fun ColumnScope.TopicsPanel(model: AppModel, bot: String, select: (String) -> Unit, cleanup: (String, SessionCleanup) -> Unit) {
     var archived by rememberSaveable(bot) { mutableStateOf(false) }
     val topics = model.topics
     ObserveTopics(model, bot, archived)
@@ -68,7 +68,7 @@ internal fun ColumnScope.TopicsPanel(model: AppModel, bot: String, select: (Stri
         val rows = topics.rows(bot, archived)
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(10.dp)) {
             items(rows, key = { it.id }) { session ->
-                ConversationRow(model, session, model.selection.conversation == session.id) { select(session.id) }
+                ConversationRow(model, session, model.selection.conversation == session.id, cleanup) { select(session.id) }
                 TopicError(model, session.id)
             }
             item {
@@ -212,13 +212,14 @@ internal data class SessionCleanup(val repo: Repository, val id: String, val del
                                   val estimated: Boolean, val version: String)
 
 @Composable
-internal fun SessionActions(model: AppModel, session: Conversation, details: Boolean = false) {
+internal fun SessionActions(model: AppModel, session: Conversation, onCleanup: ((String, SessionCleanup) -> Unit)? = null) {
+    val details = onCleanup != null
     var menu by remember(session.id) { mutableStateOf(false) }
     var cleanup by remember(model.draftAccountScope, session.id) { mutableStateOf<SessionCleanup?>(null) }
     val title = sessionTitle(model, session)
     fun preview(deleting: Boolean) {
         menu = false
-        model.requestSessionCleanup(session, deleting) { cleanup = it }
+        model.requestSessionCleanup(session, deleting) { if (onCleanup != null) onCleanup(title, it) else cleanup = it }
     }
     Box {
         val tag = if (details) "session-actions" else "session-cache-menu"

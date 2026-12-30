@@ -296,9 +296,9 @@ class GlobalSearchUiTest {
         awaitTag("search-results")
         assertEquals(y, task.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top, 2f)
         captureUxScreenshot("search-outer-return")
-        for (size in listOf(599, 600, 344)) {
+        for (size in listOf(613, 614, 344)) {
             compose.runOnIdle { width.value = size.dp }
-            awaitTag(if (size < 600) "global-search-screen" else "global-search-dialog")
+            awaitTag(if (size < 614) "global-search-screen" else "global-search-dialog")
             awaitTag("search-results")
             tag("global-search-query").assertTextContains("搜索 Search")
             captureUxScreenshot("search-resize-$size")
@@ -347,11 +347,11 @@ class GlobalSearchUiTest {
         tag("tasks-query").assertTextContains("T-001")
         tag("notification-bell").performClick()
         awaitTag("notification-center")
-        compose.runOnIdle { width.value = 599.dp }
+        compose.runOnIdle { width.value = 613.dp }
         awaitTag("nav-Notifications")
         tag("nav-Notifications").assertIsSelected()
         captureUxScreenshot("notifications-outer")
-        compose.runOnIdle { width.value = 600.dp }
+        compose.runOnIdle { width.value = 614.dp }
         awaitTag("notification-center")
         captureUxScreenshot("notifications-inner")
         compose.runOnIdle { m.notificationOpen = false }
