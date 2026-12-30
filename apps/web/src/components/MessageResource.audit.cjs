@@ -368,7 +368,7 @@ audit("files/boundary",{kind:"files",items:Array.from({length:10},(_,i)=>({...fi
     assert.equal(await links.count(),10);
     await links.last().click();
     const path=join(dir,"all.zip");
-    await downloadTo(page,app,path,panel.getByRole("button",{name:/^(全部下载|Download all)$/}));
+    await downloadTo(page,app,path,panel,true);
     assert.deepEqual(calls,Array.from({length:10},(_,i)=>["GET","files/f"+i,""]));
     const end=Buffer.alloc(22), size=statSync(path).size;
     assert.ok(size>200*1024**2);
@@ -402,7 +402,10 @@ audit("transfer/outcomes",{kind:"transfer",operation:"move",target_node_id:"clou
     await shot("outcomes");
   });
 
-async function downloadTo(page, app, path, button) {
+async function downloadTo(page, app, path, panel, all=false) {
+    await panel.getByRole("button",{name:/^(更多|More)$/}).click();
+    const button=panel.getByRole("button",{name:all?/^(全部下载|Download all)$/:/^(下载|Download)$/});
+    await button.waitFor();
     if (app) await app.evaluate(({BrowserWindow},path)=>{
       globalThis.downloaded = new Promise(resolve=>(globalThis.fixture ?? BrowserWindow.getAllWindows()[0]).webContents.session.once("will-download",(_,item)=>{
         item.setSavePath(path);
@@ -420,7 +423,7 @@ audit("files/batch",{kind:"files",items:[{...file,name:longName},{...file,id:"tw
     await links.first().click();
     await panel.locator("pre").waitFor();
     const path = join(dir,"download.zip");
-    await downloadTo(page, app, path, panel.getByRole("button",{name:/^(全部下载|Download all)$/}));
+    await downloadTo(page, app, path, panel,true);
     const feedback=page.locator('.toast[data-tone="error"]').filter({hasText:lang==="zh"?"已读取 2 项，1 项失败":"2 ready, 1 failed"});
     await feedback.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
     assert.ok((await feedback.boundingBox()).y<120);
@@ -494,7 +497,7 @@ audit("artifact/download",artifact,async ({page,links,panel,app,calls,dir,shot})
   await panel.locator("select").selectOption("1");
   await panel.getByText("old",{exact:true}).waitFor();
   const path = join(dir,"version.bin"), url=page.url();
-  await downloadTo(page,app,path,panel.locator("button:has(.lucide-download)"));
+  await downloadTo(page,app,path,panel);
   assert.equal(readFileSync(path,"utf8"),"old");
   assert.deepEqual(calls,[["GET","versions/2",""],["GET","versions/1",""],["GET","versions/1",""]]);
   assert.equal(page.url(),url);
@@ -521,7 +524,7 @@ audit("files/image",{kind:"files",items:[{...file,id:"png",preview_kind:"image",
     await shot("image-full");
     assert.deepEqual(calls,[["GET","files/png",""]]);
     const path=join(dir,"image.png");
-    await downloadTo(page,app,path,full.locator("button:has(.lucide-download)"));
+    await downloadTo(page,app,path,full);
     assert.deepEqual(readFileSync(path),pixel);
     await page.keyboard.press("Escape");
     await full.waitFor({state:"detached"});
@@ -550,7 +553,7 @@ audit("live/download",{kind:"files"},async ({page,card,calls,shot,app,dir,live})
   const bytes = Buffer.from(await response.arrayBuffer());
   assert.equal(bytes.length,item.size_bytes);
   const path = join(dir,"saved.bin");
-  await downloadTo(page,app,path,panel.locator("button:has(.lucide-download)"));
+  await downloadTo(page,app,path,panel);
   assert.deepEqual(readFileSync(path),bytes);
   assert.deepEqual(calls,[["GET",suffix,""],["GET",suffix,""]]);
   await shot("saved");
@@ -681,7 +684,9 @@ audit("files/gallery",files,async({page,links:previews,panel,shot,gallery})=>{
   }
   await previews.nth(4).click();
   await panel.getByText(/下载后查看此文件|Download to view this file/).waitFor();
-  assert.equal(await panel.locator("button:has(.lucide-download)").count(),1);
+  await panel.getByRole("button",{name:/^(更多|More)$/}).click();
+  await panel.getByRole("button",{name:/^(下载|Download)$/}).waitFor();
+  await page.keyboard.press("Escape");
   await shot("unsupported");
   await page.keyboard.press("Escape");
   await previews.last().click();
@@ -739,7 +744,7 @@ audit("files/reveal",{kind:"files",items:[
   await panel.locator("pre").waitFor();
   assert.equal(await reveal.count(),0);
   const path=join(dir,"remote.txt");
-  await downloadTo(page,app,path,panel.locator("button:has(.lucide-download)"));
+  await downloadTo(page,app,path,panel);
   assert.equal(readFileSync(path,"utf8"),"hello");
   assert.deepEqual(calls,["f","remote","remote"].map(id=>["GET","files/"+id,""]));
 });
@@ -835,7 +840,7 @@ audit("artifact/inline",{kind:"artifact",versions:[{name:"demo.html",version:1,m
     await panel.locator("button:has(.lucide-eye)").click();
     await button.waitFor();
     const path=join(dir,"original.bin");
-    await downloadTo(page,app,path,panel.locator("button:has(.lucide-download)"));
+    await downloadTo(page,app,path,panel);
     assert.equal(readFileSync(path,"utf8"),inlineHTML);
     assert.equal(await button.innerText(),"Active");
     await button.evaluate(()=>{location.href="/leak"});
@@ -931,7 +936,7 @@ audit("live/timeline",{kind:"artifact"},async({page,card,panel,live,shot,dir,app
   await panel.getByRole("button",{name:/^(下一张|Next image)$/}).click();
   assert.equal(await panel.getAttribute("aria-label"),title);
   const saved=join(dir,"picture.jpg");
-  await downloadTo(page,app,saved,panel.getByRole("button",{name:/^(下载 |Download )/}));
+  await downloadTo(page,app,saved,panel);
   assert.equal(statSync(saved).size,files.find(f=>f.name===title).size_bytes);
   await close();
   assert.ok(Math.abs(await y(thumbs.first())-before)<3,"photo scroll restoration");
@@ -977,7 +982,7 @@ audit("live/timeline",{kind:"artifact"},async({page,card,panel,live,shot,dir,app
   await clock.getByText(target,{exact:true}).or(frame.contentFrame().frameLocator("iframe").getByText(target,{exact:true})).first().waitFor();
   await shot("08-full");
   const path=join(dir,"work.html");
-  await downloadTo(page,app,path,panel.getByRole("button",{name:/^(下载 |Download )/}));
+  await downloadTo(page,app,path,panel);
   assert.equal(statSync(path).size,v.size_bytes);
   await close();
   assert.equal(+await range.inputValue(),first+1);
