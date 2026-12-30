@@ -42,7 +42,7 @@ async function check(platform,width,theme,chrome) {
   const range=Promise.withResolvers(), cancelled=Promise.withResolvers();
   main.messages.push(message("pdf","user","报告",{attachments:[{...file("report","大报告.pdf","application/pdf"),size_bytes:5242880,cleared:false}]}));
   const pixel=readFileSync(resolve(__dirname,"../../../packages/flat-avatars/png-256/01-cloudlet.png"));
-  const cold=width===1360 && theme==="light";
+  const cold=width===1360,hardReload=cold && theme==="dark";
   const video=Promise.withResolvers(),closedVideo=Promise.withResolvers();
   if(cold)main.messages.push(message("film","user","预览",{attachments:[{...file("film","演示.mp4","video/mp4"),size_bytes:5242880,cleared:false}]}));
   const picture=(id,position)=>message(id,"assistant","![沿河散步](/api/v1/attachments/"+id+"/content)",{position});
@@ -169,6 +169,7 @@ async function check(platform,width,theme,chrome) {
       localStorage.setItem("skiff.theme",theme);
       if(!localStorage.getItem("skiff.language"))localStorage.setItem("skiff.language","zh");
     },theme);
+    if(hardReload)await page.waitForFunction(()=>navigator.serviceWorker.controller?.state==="activated");
     await page.evaluate(async ({app}) => {
       const login = {token:"synthetic", refreshToken:"fixture", loginId:"fixture", email:"tester@example.test", expiresAt:Date.now()+900000};
       if (app) {
@@ -176,7 +177,14 @@ async function check(platform,width,theme,chrome) {
         await window.skiffDesktop.storeAuthSession({...login,gateway:baseUrl,clientId});
       } else localStorage.setItem("skiff.auth.session", JSON.stringify(login));
     }, {app});
-    await page.reload();
+    if(hardReload){
+      // Chrome's hard refresh leaves the page outside the active worker's control.
+      const cdp=await browser.newCDPSession(page);
+      await Promise.all([page.waitForEvent("load"),cdp.send("Page.reload",{ignoreCache:true})]);
+      await cdp.detach();
+    }else{
+      await page.reload();
+    }
     const loc = selector => page.locator(selector);
     const button = (scope, label) => scope.getByRole("button", {name:label,exact:true});
 
@@ -222,9 +230,10 @@ async function check(platform,width,theme,chrome) {
     const wait=event=>Promise.race([event,new Promise((_,reject)=>setTimeout(()=>reject(Error("Media range timeout")),5500).unref())]);
     reportOpened=true;
     if(cold){
-      // The fresh profile reloaded immediately after login, without waiting for activation.
+      if(hardReload)assert.ok(await page.evaluate(()=>!navigator.serviceWorker.controller));
       await button(page,"预览文件 演示.mp4").click();
       assert.equal(await wait(video.promise),"bytes=0-524287");
+      assert.ok(await page.evaluate(()=>!!navigator.serviceWorker.controller));
       await loc("dialog.preview-surface[open]").getByRole("button",{name:/返回对话|关闭预览/}).click();
       await wait(closedVideo.promise);
     }
