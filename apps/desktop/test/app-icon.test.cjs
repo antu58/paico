@@ -5,6 +5,15 @@ const { readFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { inflateSync } = require("node:zlib");
 const { AppIconManager, appIconPath, trayIconPath } = require("../dist/app-icon.js");
+test("Windows taskbar relaunch uses the running package after a portable update", () => {
+  const { windowsAppDetails } = require("../dist/app-icon.js");
+  const exe = String.raw`C:\Program Files\派派协作\PaiCo.exe`;
+  assert.deepEqual(windowsAppDetails(exe, "派派协作"), {
+    appId: "com.paico.app", appIconPath: exe, appIconIndex: 0,
+    relaunchCommand: `"${exe}"`, relaunchDisplayName: "派派协作",
+  });
+});
+
 test("uses the light fallback and applies each system appearance transition once", () => {
   const applied = [];
   const manager = new AppIconManager(theme => applied.push(theme));

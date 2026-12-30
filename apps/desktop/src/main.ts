@@ -53,7 +53,7 @@ import {
   runnerEnvironment,
 } from "./managed-agent";
 import { clearUserAvatarCache, readAvatarCache, readUserAvatarCache, writeAvatarCache, writeUserAvatarCache } from "./avatar-cache";
-import { AppIconManager, appIconPath, trayIconPath } from "./app-icon";
+import { AppIconManager, appIconPath, trayIconPath, windowsAppDetails, windowsAppId } from "./app-icon";
 import { PowerSaveManager, preventSleepMenuItem } from "./power-save";
 import { credentialStorage, desktopProfile, localizedAppName, nativeMenuLabel, trayLabels, trayMenuTemplate, windowBackgroundColor } from "./branding";
 import { applyWindowChromeTheme, getWindowChrome, windowChromeOptions, type TitleBarTheme } from "./window-chrome";
@@ -835,6 +835,8 @@ async function createWindow() {
       sandbox: true,
     },
   });
+  if (process.platform === "win32" && app.isPackaged)
+    window.setAppDetails(windowsAppDetails(process.execPath, app.getName()));
   window.webContents.setWindowOpenHandler(({ url }) => {
     const u = new URL(url);
     if (["https:", "http:"].includes(u.protocol)) void shell.openExternal(url);
@@ -1021,7 +1023,7 @@ if (!primaryInstance) {
           authWindow.setBackgroundColor(windowBackgroundColor(systemTheme === "dark"));
       });
       if (process.platform === "win32") {
-        app.setAppUserModelId("com.paico.app");
+        app.setAppUserModelId(windowsAppId);
         if (app.isPackaged) app.setAsDefaultProtocolClient("skiff");
         Menu.setApplicationMenu(null);
       } else if (process.platform !== "darwin") {

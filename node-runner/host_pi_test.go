@@ -327,16 +327,27 @@ func TestPiWeb(t *testing.T) {
 }
 
 func TestSessionCacheChatProcess(t *testing.T) {
-	c, d := piFixture(t)
-	c.UserID, c.NodeID = strings.Repeat("a", 32), "desk"
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := config{StateDir: filepath.Join(t.TempDir(), "PaiCo data", strings.Repeat("a", 64)), HostNode: node, UserID: strings.Repeat("a", 32), NodeID: "desk"}
+	if err := os.MkdirAll(c.StateDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var d protocol.TurnStartPayload
 	d.BotID, d.SessionID, d.CacheID = strings.Repeat("b", 32), strings.Repeat("c", 32), strings.Repeat("d", 32)
 	c.HostModule = filepath.Join(c.StateDir, "simulate.mjs")
 	if err := os.WriteFile(c.HostModule, []byte(`import fs from "node:fs";
 import os from "node:os";
+import {execFileSync} from "node:child_process";
+// Native adapters canonicalize the path before opening their state.
+execFileSync(process.execPath,["--version"],{windowsHide:true,cwd:fs.realpathSync.native(".")});
 fs.mkdirSync("profile");
 fs.writeFileSync("profile/auth.json","synthetic");
 fs.writeFileSync("page.html","page");
-fs.writeFileSync(os.tmpdir()+"/example.py","script");`), 0600); err != nil {
+fs.writeFileSync(os.tmpdir()+"/example.py","script");
+if(process.argv.includes("--pi-rpc")){console.log("ready");process.stdin.resume()}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var previous string
@@ -356,18 +367,22 @@ fs.writeFileSync(os.tmpdir()+"/example.py","script");`), 0600); err != nil {
 			t.Fatal(err)
 		}
 		defer folder.Close()
-		if proc.dir == previous || filepath.Dir(proc.dir) != folder.Name() {
-			t.Fatal("CLI snapshot directory shared with another process or outside the session")
+		saved := filepath.Join(folder.Name(), filepath.Base(proc.dir))
+		if saved == previous {
+			t.Fatal("CLI snapshot directory shared with another process")
 		}
-		if _, err := os.Stat(filepath.Join(proc.dir, "profile")); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(saved, "profile")); !os.IsNotExist(err) {
 			t.Fatal("private login profile retained in session cache")
 		}
-		previous = proc.dir
+		previous = saved
 		if data, err := folder.ReadFile("example.py"); err != nil || string(data) != "script" {
 			t.Fatal("script missing", err)
 		}
-		if data, err := os.ReadFile(filepath.Join(proc.dir, "page.html")); err != nil || string(data) != "page" {
+		if data, err := os.ReadFile(filepath.Join(saved, "page.html")); err != nil || string(data) != "page" {
 			t.Fatal("web page missing", err)
+		}
+		if links, err := filepath.Glob(filepath.Join(c.StateDir, ".pai-*")); err != nil || len(links) != 0 {
+			t.Fatal("process work directory leaked", links, err)
 		}
 	}
 	m := protocol.Message{UserID: c.UserID, NodeID: c.NodeID, BotID: d.BotID, SessionID: d.SessionID, Resource: &protocol.ResourceRPC{Op: "session_cache_size", Identity: d.CacheID}}
@@ -380,6 +395,23 @@ fs.writeFileSync(os.tmpdir()+"/example.py","script");`), 0600); err != nil {
 	}
 	if _, err := os.Stat(previous); !os.IsNotExist(err) {
 		t.Fatal("temporary files remain after clearing")
+	}
+	// An idle pooled process can outlive the cache generation.
+	proc, err := c.startChat(engine{}, d, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proc.cancel()
+	if string(<-proc.frames) != "ready" {
+		t.Fatal("pooled host did not start")
+	}
+	if _, err := c.sessionStore().Cache(m); err != nil {
+		t.Fatal(err)
+	}
+	proc.in.Close()
+	<-proc.done
+	if _, err := os.Stat(proc.dir); !os.IsNotExist(err) {
+		t.Fatal("cleared work directory retained after host exit")
 	}
 }
 

@@ -1,6 +1,16 @@
 import { join } from "node:path";
 import type { TitleBarTheme } from "./window-chrome";
 
+export const windowsAppId = "com.paico.app";
+
+// Portable updates can leave an AppID-matched shortcut pointing to a retired EXE.
+export function windowsAppDetails(exe: string, name: string) {
+  return {
+    appId: windowsAppId, appIconPath: exe, appIconIndex: 0,
+    relaunchCommand: `"${exe}"`, relaunchDisplayName: name,
+  };
+}
+
 export function appIconPath(assets: string, theme: TitleBarTheme, platform = process.platform) {
   if (platform === "darwin") return join(assets, `icon-${theme}.png`);
   if (platform === "win32") return join(assets, `icon-${theme}.ico`);
