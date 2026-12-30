@@ -1,5 +1,6 @@
 # 会话对话、排队打断、引用待答、附件与画布 · 共通清单
 
+- [自动] `ResourceFile.test.tsx` 核对交互宿主不可用时网页仍显示无脚本的静态预览，能从「更多」菜单下载原件。
 - [实拍复核] #1094d `topics.audit.cjs` 仅同步运行清单时显示设备工作数，未收到收发事件不得合成聊天行。
 
 - [自动] #1094d `npm --prefix apps/web test -- App.test.tsx -t "closed handoff task"`、`PaiCoUITests/PaiCoUITests/testFirstPersonCards` 和 `ReferenceReceiptUiTest#executionCardActions`。收发记录只在展开后核验历史任务，按任务与动态 ID 精确打开「查看动态详情 / View activity details」。无 ID、无权、任务或动态不可见时隐藏，不回退总览。切账号或切话题后迟到响应不能打开详情，历史任务不回填到活跃列表。

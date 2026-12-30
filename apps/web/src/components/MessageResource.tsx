@@ -420,10 +420,11 @@ function WorkPreview({id,version,client,canvas,reason,playback,...surface}:Pick<
     const {signal}=controller;
     const load=async()=>{
       if(version.size_bytes>previewLimit)throw Error("TOO_LARGE");
-      const read=async()=>new Blob([await client.bytes(id,version,signal)],{type:version.mime_type});
-      const blob=mediaCache && version.mime_type==="text/html" && scope
-        ?await mediaCache.load(scope,"v/"+id+"/"+version.version,read,true):await read();
-      const bytes=await blob?.arrayBuffer();
+      const read=()=>client.bytes(id,version,signal);
+      const bytes=mediaCache && version.mime_type==="text/html" && scope
+        ?await mediaCache.load(scope,"v/"+id+"/"+version.version,
+          async()=>new Blob([await read()],{type:version.mime_type}),true).then(blob=>blob?.arrayBuffer())
+        :await read();
       if(!signal.aborted && client.current())setText(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
     };
     void load().catch(e=>{if(!signal.aborted&&client.current())fail(e.message);});

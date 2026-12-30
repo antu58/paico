@@ -297,6 +297,7 @@ it("links the chart, readout, table, time jumps and playback without opening a w
   expect(button("More")).toBeTruthy();
 });
 it("labels the scriptless fallback when the work is readable but its interactive host is unavailable",async()=>{
+  vi.stubGlobal("ResizeObserver",class {observe(){} disconnect(){}});
   bytes.mockResolvedValueOnce(new TextEncoder().encode("<p>Report</p><script>throw 1</script>"));
   await article();
   await act(async()=>Array.from(host.querySelectorAll("button")).find(e=>e.textContent==="Web page")!.click());
@@ -304,7 +305,8 @@ it("labels the scriptless fallback when the work is readable but its interactive
   expect(page.getAttribute("sandbox")).toBe("");
   expect(page.srcdoc).not.toContain("<script");
   expect(document.querySelector("dialog [role=status]")?.textContent).toContain("Static preview");
-  expect(button("Download power.html")).toBeTruthy();
+  await click("More");
+  expect(document.querySelector(".agent-menu button")?.textContent).toBe("Download");
   await click("Back to chat");
   expect(document.querySelector("dialog")).toBeNull();
 });
