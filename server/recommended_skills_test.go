@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,13 +21,38 @@ var expectedRecommendedSeeds = [...]struct {
 	{"okf-generate", "developer", "OKF 文档生成", "Write OKF docs", "Docs Development General"},
 	{"okf-consume", "general", "OKF 文档消费", "Read OKF docs", "Docs General"},
 	{"okf-audit", "developer", "OKF 文档审查", "Audit OKF docs", "Docs Review Development"},
-	{"engineering-arch", "developer", "工程架构", "Engineering Architecture", "Architecture Review Development"},
-	{"engineering-test", "qa", "工程测试", "Engineering Testing", "Testing Quality Development"},
+	{"eng-shape", "product", "需求定界", "Shape Requirements", "Requirements Product Development"},
+	{"eng-verify", "qa", "独立验真", "Independent Verification", "Testing Quality Development"},
+	{"eng-evolve", "developer", "工程初始化与精简", "Project Setup and Simplification", "Engineering Maintenance Development"},
 	{"video-shotcraft", "design", "产品宣传视频制作（Video Shotcraft）", "Video Shotcraft", "Video Marketing Design"},
 }
 
-func TestRecommendedSkillSeeds(t *testing.T) {
+func TestRecommendedEngineeringPackages(t *testing.T) {
 	private := regexp.MustCompile(`(?i)/Users/|/home/|/tmp/|/var/folders/|[a-z]:\\Users\\|-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[a-z0-9]{30,}|sk-[a-z0-9_-]{30,}`)
+	for _, seed := range expectedRecommendedSeeds {
+		body, files := loadRecommendedSeed(seed.slug)
+		skillFileManifest(files)
+		files["SKILL.md"] = []byte(body)
+		for path, data := range files {
+			if private.Match(data) {
+				t.Errorf("possible local path or secret: %s/%s", seed.slug, path)
+			}
+		}
+		if !strings.HasPrefix(seed.slug, "eng-") {
+			continue
+		}
+		if !strings.Contains(body, "name: "+seed.slug+"\n") || !strings.Contains(body, `version: "1.0.0"`) || len(files["agents/openai.yaml"]) == 0 {
+			t.Error("wrong package metadata", seed.slug)
+		}
+		for _, link := range regexp.MustCompile(`\]\(((?:templates|scripts)/[^)]+)\)`).FindAllStringSubmatch(body, -1) {
+			if len(files[link[1]]) == 0 {
+				t.Errorf("%s: missing %s", seed.slug, link[1])
+			}
+		}
+	}
+}
+
+func TestRecommendedSkillSeeds(t *testing.T) {
 	for _, locale := range []string{"zh-CN", "en-US"} {
 		t.Run(locale, func(t *testing.T) {
 			t.Setenv("PAICO_DEFAULT_LOCALE", locale)
@@ -56,29 +82,6 @@ func TestRecommendedSkillSeeds(t *testing.T) {
 					t.Errorf("%s: installed seed differs from package", s.Slug)
 				}
 				readSkillFiles(skillDirectory(a.root, "_platform", "recommended-skills", s.ID, "files"), s.References)
-				files["SKILL.md"] = []byte(body)
-				for path, data := range files {
-					if private.Match(data) {
-						t.Errorf("possible local path or secret: %s/%s", s.Slug, path)
-					}
-				}
-				if strings.HasPrefix(s.Slug, "engineering-") {
-					version := "2.0.2"
-					if s.Slug == "engineering-arch" {
-						version = "1.2.0"
-					}
-					if !strings.Contains(body, `version: "`+version+`"`) {
-						t.Fatal("wrong package version", s.Slug)
-					}
-					if len(files["agents/openai.yaml"]) == 0 {
-						t.Errorf("%s: missing agent metadata", s.Slug)
-					}
-					for _, link := range regexp.MustCompile(`\]\(((?:assets|scripts)/[^)]+)\)`).FindAllStringSubmatch(body, -1) {
-						if len(files[link[1]]) == 0 {
-							t.Errorf("%s: missing %s", s.Slug, link[1])
-						}
-					}
-				}
 			}
 		})
 	}
@@ -88,16 +91,38 @@ func TestRecommendedEngineeringUpgrade(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := t.Context()
 	a.initRecommendedSkills(ctx)
-	a.testOwner(t, "platform-owner")
-	for slug, hashes := range map[string][]string{
+	historical := map[string][]string{
 		"engineering-arch": {"1674b4a62c63a9b4fc51a054e165a7180e1499277b2f2df677c35851976d5e3d", "c9120e92f8ff12d98a3662f0321d45b56e9a87d71d2c3ead59c294246a3883e5", "ad5e0fb647961bb06bac6acb80c65da4266e53efb9aa66f66a3cd875f2195793"},
 		"engineering-test": {"1c931decfbaa9a13234e9e6d61c415ff162bf1d35bcaec487d7f8377e5d1c90e", "8cc1b279017cb7ad18f82e69eab881f1108d4b540b4d850395a029b137ca0c17"},
+	}
+	// Last published manifests, without retaining a second set of retired packages.
+	for _, pkg := range []struct {
+		slug, hash string
+		refs       []protocol.SkillReference
+	}{
+		{"engineering-arch", "e59141fb6acae138ac41ff365a5ea190127f7ae8f7f5d4870aa46c16f37b0cba", []protocol.SkillReference{
+			{Path: "agents/openai.yaml", Size: 304, Hash: "500f55afe390ff3e609dc05f6a9788e84beeb2ccac02277e39981b5bfeec0dde"},
+			{Path: "assets/AGENTS.md", Size: 315, Hash: "be840e07be11ddbf91e2267fc9e4c47617865dbcb1a61cc3e34d7ebec9c1168a"},
+			{Path: "assets/ARCHITECTURE.md", Size: 1351, Hash: "520ea94fade0bfa768055e6c4a768e001cf0f842bc0968ce623f8b6c3c167304"},
+			{Path: "assets/lesson-entry.md", Size: 524, Hash: "8af7d1b843c34b621a65332059d0a27fa7ee1507b016899b8ae90fb68116d014"},
+			{Path: "assets/review-1pager.md", Size: 564, Hash: "f59a4265ff512964981ccd0f421d45acde5d88d01de343975844a62233ea713c"},
+			{Path: "scripts/validate_arch.py", Size: 19258, Hash: "92714b65bf555d9a0d3d7744d28f8c59cc3d0df6aca001987b32189ee1107282"},
+		}},
+		{"engineering-test", "f84b2fb3388850de981e32dee856d5e1bcf51f90957e0afb9ebcd7b61fe0ca49", []protocol.SkillReference{
+			{Path: "agents/openai.yaml", Size: 302, Hash: "f0752ac98f69bbf0364a96842c37338616102f10175c22b6f61e317c00d778e1"},
+			{Path: "assets/TESTING.md", Size: 5314, Hash: "cda2a83e405e128dafdd525900341b0154fdf3d34094b1d0a32087916de0d0cb"},
+			{Path: "assets/client-checklist.md", Size: 496, Hash: "e3133de26d5cab53044c9622ecd0b7159277a13a000598d820e90f92c4df3a13"},
+			{Path: "assets/environment-checklist.md", Size: 792, Hash: "cccb015616e417069b0bdc191fe3bfd38f1185f1c4919619959977b1ea03f746"},
+			{Path: "assets/module-checklist.md", Size: 1153, Hash: "846d498750d46c10e654a32fb2a92c32ad00776ee611acee81ba53973bbd1adf"},
+			{Path: "assets/module-index.md", Size: 1937, Hash: "214ecf11ca565b7afa9d042d5ddd7704773f947c7c27e88fdaf391c83cda4b86"},
+			{Path: "assets/shared-environment.md", Size: 2298, Hash: "cd1ecafad26e55ab2b69e405b16919482e39bef842bc3f0843b81a002ea1127b"},
+			{Path: "assets/tests-index.md", Size: 1290, Hash: "caa22b7beb24ecd0df9e8b1e47174994b1ccd8ca8a813f1125f48363dce44ba1"},
+			{Path: "scripts/runs.py", Size: 6155, Hash: "caead987c0e56b9305204a7be96be09be467b2bb122c97bd09fd239888bb2cba"},
+			{Path: "scripts/validate_tests.py", Size: 12935, Hash: "c72c90550b15ab7113c99b1d3f2ac693a2cd967df53f6ed4c5c8f65940befb97"},
+		}},
 	} {
-		var key string
-		must(a.db.QueryRow("SELECT id FROM recommended_skills WHERE slug=$1", slug).Scan(&key))
-		copyID := platformObject(t, callPlatform(t, a, "POST", "/api/v1/recommended-skills/"+key+"/install", "installRecommendedSkill", "", false, 201))["id"].(string)
-		body, current := loadRecommendedSeed(slug)
-		refs := skillFileManifest(current)
+		slug := pkg.slug
+		refs := pkg.refs
 		if slug == "engineering-arch" {
 			// Both 1.0.1 handbook revisions shipped the same reference files.
 			refs = []protocol.SkillReference{
@@ -109,25 +134,40 @@ func TestRecommendedEngineeringUpgrade(t *testing.T) {
 				{Path: "scripts/validate_arch.py", Size: 10833, Hash: "18b706b8157b482d0b41feac4c553d8cca5933fd2c2c1cdd708aa18e2f003538"},
 			}
 		}
-		for i, hash := range hashes {
+		for i, hash := range historical[slug] {
 			previous := append([]protocol.SkillReference(nil), refs...)
 			if slug == "engineering-arch" && i == 0 {
 				previous[4].Size, previous[4].Hash = 1718, "92954834d89257f6ed22ac6c5ec20eaaacf6f42991e2567064c3794850bc2b9d"
 				previous[5].Size, previous[5].Hash = 10751, "53e3f4183929a04bc80b07a60677b7fd9968582a10c6f74840ccf28c33b8d0b2"
 			}
-			exec(ctx, a.db, `UPDATE recommended_skills SET content_hash=$2,references_manifest=$3,name='custom',enabled=false WHERE id=$1`, key, hash, string(mustJSON(previous)))
-			a.initRecommendedSkills(ctx)
-			if !exists(ctx, a.db, `SELECT FROM recommended_skills WHERE id=$1 AND content_hash=$2 AND references_manifest=$3::jsonb AND NOT enabled AND name='custom'`, key, digest(body), string(mustJSON(skillFileManifest(current)))) {
-				t.Fatal("missed upgrade", slug, hash)
+			if !slices.Contains(retiredEngineeringSeeds[slug], digest(hash+string(mustJSON(previous)))) {
+				t.Fatal("unknown historical release", slug, hash)
 			}
 		}
-		exec(ctx, a.db, `UPDATE recommended_skills SET content_hash=$2,content='custom body' WHERE id=$1`, key, digest("custom body"))
+		key := platformObject(t, callPlatform(t, a, "POST", "/api/v1/admin/recommended-skills", "", `{"slug":"`+slug+`","content":"# Original","files":[{"path":"references/old.md","content":"original"}]}`, true, 201))["id"].(string)
+		a.initRecommendedSkills(ctx) // A manual entry with the same slug must survive.
+		copyID := platformObject(t, callPlatform(t, a, "POST", "/api/v1/recommended-skills/"+key+"/install", "installRecommendedSkill", "", false, 201))["id"].(string)
+		exec(ctx, a.db, `UPDATE recommended_skills SET source_type='builtin_seed',source_ref=slug,content_hash=$2 WHERE id=$1`, key, pkg.hash)
 		a.initRecommendedSkills(ctx)
-		if !exists(ctx, a.db, `SELECT FROM recommended_skills WHERE id=$1 AND content='custom body'`, key) || !exists(ctx, a.db, `SELECT FROM skill_versions WHERE skill_id=$1 HAVING count(*)=1 AND bool_and(content=$2)`, copyID, body) {
-			t.Fatal("overwrote custom or personal package")
+		if !exists(ctx, a.db, "SELECT FROM recommended_skills WHERE id=$1", key) {
+			t.Fatal("removed reference-only edit", slug)
+		}
+		exec(ctx, a.db, `UPDATE recommended_skills SET content_hash=$2,references_manifest=$3 WHERE id=$1`, key, digest("# Original"), string(mustJSON(pkg.refs)))
+		a.initRecommendedSkills(ctx)
+		if !exists(ctx, a.db, "SELECT FROM recommended_skills WHERE id=$1", key) {
+			t.Fatal("removed body-only edit", slug)
+		}
+		exec(ctx, a.db, "UPDATE recommended_skills SET content_hash=$2 WHERE id=$1", key, pkg.hash)
+		a.initRecommendedSkills(ctx)
+		if exists(ctx, a.db, "SELECT FROM recommended_skills WHERE id=$1", key) {
+			t.Fatal("retained unmodified package", slug)
+		}
+		if !exists(ctx, a.db, `SELECT FROM skill_versions WHERE skill_id=$1 HAVING count(*)=1 AND bool_and(content='# Original')`, copyID) {
+			t.Fatal("lost personal copy", slug)
 		}
 	}
 }
+
 func TestRetiredRecommendedSkills(t *testing.T) {
 	a := platformTestApp(t)
 	ctx := context.Background()

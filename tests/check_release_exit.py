@@ -44,7 +44,7 @@ def check_pattern(packages, pattern, names):
 
 
 def collect_docs():
-    docs = [ROOT / "TESTING.md", TESTS / "index.md", TESTS / "shared/environment.md", TESTS / "shared/api.md"]
+    docs = [TESTS / "index.md", TESTS / "shared/environment.md", TESTS / "shared/api.md"]
     docs.extend(sorted((TESTS / "environments").glob("*.md")))
     for module in sorted(TESTS.iterdir()):
         if module.name.startswith(".") or module.name in {"shared", "fixtures", "environments"} or not module.is_dir():

@@ -1,6 +1,10 @@
 # 派派协作（PaiCo）测试总索引
 
-[项目测试章程](../TESTING.md) · [漏测记录](escapes.md) · [公共环境与离线自检](shared/environment.md) · [编号 API 与独立计量](shared/api.md) · [运维规范](../OPS.md)
+[漏测记录](escapes.md) · [公共环境与离线自检](shared/environment.md) · [编号 API 与独立计量](shared/api.md) · [运维规范](../OPS.md)
+
+从仓库根运行 `make check`（Python 3、Go、Git）。检查工程结构、记录隔离、清单和选择器，跑离线 API 预演、共享回归、部署契约、平台同步与推荐包检查。按变更另跑 `make check-selectors`（桌面构建与 Node 依赖）、`make check-skills`（独立 PostgreSQL）或获准后的 `make check-e2e`（真实发版场景）。
+
+已有回归留在各模块及原生工程。新跨模块场景进 [scenarios/](scenarios/)，可复用指标进 [guardrails/](guardrails/)，脱敏故障回放进 [regressions/](regressions/)，写清入口并接入统一检查。
 
 项目入口：[tests/run.py](run.py) · [API 与 Go 选择器检查](check_release_exit.py)。按需求变更职责定位下表对应模块，进入模块索引获取分端清单、专属前置、脚本与源码旁原生测试的定向命令。发版准出检查按本索引逐模块、逐适用端核完清单，再核目标环境准出清单。
 

@@ -1,6 +1,6 @@
 # 架构错题本
 
-[返回系统全景](../../ARCHITECTURE.md) · 按改动范围选读；编号在本仓唯一，跨仓按主题核对。
+[返回系统全景](../../MAP.md) · 按改动范围选读；编号在本仓唯一，跨仓按主题核对。
 
 - [对话与实时同步](chat-and-streaming.md)
 - [记忆与上下文](memory-and-context.md)
@@ -15,9 +15,7 @@
 - [裁决 8b50f9349e32:AL-034](../../arch/reviews/shared-sources.md) 周期汇报改为 AL-036。
 - [裁决 a34a71e7ca01:AL-034](../../arch/reviews/shared-sources.md) 托管执行改为 AL-037。
 
-## 评审触发条件
-
-新增字段、跨端状态或提示词先核生产者、权威落点与实际消费；可逆小修直接选测。协议、不可逆操作与重大跨模块改动先写[一页评审](../../arch/reviews/native-host.md)，核不做、原生替代、失败与恢复。跨派正文与附件授权见[长文评审](../../arch/reviews/long-text.md)。与红线冲突先请负责人裁决；拆旧或拦截后按新编号补记。
+历史裁决仅供追溯。当前取舍看[项目偏好](../../PREFERENCES.md)，新增反例进[模块测试](../../tests/index.md)。跨派正文与附件授权见[长文评审](../reviews/long-text.md)。
 
 ## 合流裁决
 

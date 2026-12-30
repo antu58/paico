@@ -1,0 +1,4 @@
+interface:
+  display_name: "需求定界"
+  short_description: "用分歧样例确认关键取舍，用小实验验证优化是否值得做"
+  default_prompt: "使用 $eng-shape 确定批量导出的范围，用一个例子让我选，再看提速值不值得做。"

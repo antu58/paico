@@ -604,7 +604,7 @@ data: {"event_id":"123","type":"node.registered","user_id":"0123456789abcdef0123
 
 ## 本机验证
 
-仅在[预检](../TESTING.md#预检与补齐)确认独立栈、测试账号和写入授权后设 `PAICO_E2E_ISOLATED=1`；开户、模型费用和部署另需授权。
+仅在[预检](../tests/shared/environment.md#预检与补齐)确认独立栈、测试账号和写入授权后设 `PAICO_E2E_ISOLATED=1`；开户、模型费用和部署另需授权。
 
 公测定向验收使用 [开发环境清单](../tests/environments/dev.md)，通过真实网关 REST/SSE 验证记忆、任务、原生项目归属、确认卡、停止生成和重连补偿；仅使用隔离测试账号及专用执行设备。
 

@@ -9,12 +9,14 @@ import (
 	"encoding/json"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -563,8 +565,9 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 		{"okf-generate", "OKF 文档生成", "生成与维护 OKF 知识文档", "developer", []string{"文档", "开发", "通用"}},
 		{"okf-consume", "OKF 文档消费", "查询与理解 OKF 知识文档", "general", []string{"文档", "通用"}},
 		{"okf-audit", "OKF 文档审查", "检查文档质量与代码一致性", "developer", []string{"文档", "审查", "开发"}},
-		{"engineering-arch", "工程架构", "核验生产与消费闭环，记录架构取舍和错题", "developer", []string{"架构", "评审", "开发"}},
-		{"engineering-test", "工程测试", "维护测试清单，按需求定向回归并核验发版准出证据", "qa", []string{"测试", "质量", "开发"}},
+		{"eng-shape", "需求定界", "确认需求分歧、预期收益和改动范围", "product", []string{"需求", "产品", "开发"}},
+		{"eng-verify", "独立验真", "独立出题，实测功能与收益，核对测试缺口", "qa", []string{"测试", "质量", "开发"}},
+		{"eng-evolve", "工程初始化与精简", "接入新老项目，维护偏好、测试和统一检查入口", "developer", []string{"工程", "维护", "开发"}},
 		{"video-shotcraft", "产品宣传视频制作（Video Shotcraft）", "用真实页面、Remotion、镜头卡与 Ink Press 模板制作产品宣传片，支持配乐与音效对齐。", "design", []string{"视频", "宣传片", "设计"}},
 	}
 	// Only localize metadata on first import. The packaged documents and any
@@ -578,8 +581,9 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 			"okf-generate":      {"Write OKF docs", "Create and maintain OKF knowledge bundles", []string{"Docs", "Development", "General"}},
 			"okf-consume":       {"Read OKF docs", "Find and understand OKF knowledge", []string{"Docs", "General"}},
 			"okf-audit":         {"Audit OKF docs", "Check document quality and consistency with code", []string{"Docs", "Review", "Development"}},
-			"engineering-arch":  {"Engineering Architecture", "Check producer-consumer closure and record trade-offs and lessons", []string{"Architecture", "Review", "Development"}},
-			"engineering-test":  {"Engineering Testing", "Maintain test checklists, run targeted regressions and verify release readiness", []string{"Testing", "Quality", "Development"}},
+			"eng-shape":         {"Shape Requirements", "Clarify choices, expected benefits and scope", []string{"Requirements", "Product", "Development"}},
+			"eng-verify":        {"Independent Verification", "Independently test outcomes, benefits and coverage gaps", []string{"Testing", "Quality", "Development"}},
+			"eng-evolve":        {"Project Setup and Simplification", "Set up and maintain project preferences, tests and checks", []string{"Engineering", "Maintenance", "Development"}},
 			"video-shotcraft":   {"Video Shotcraft", "Make product videos from real pages with Remotion, shot cards, music and sound effects", []string{"Video", "Marketing", "Design"}},
 		}
 		for i, seed := range seeds {
@@ -591,8 +595,11 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 	a.platformSkillMu.Lock()
 	defer a.platformSkillMu.Unlock()
 	tx(ctx, a.db, func(t *sql.Tx) {
-		if cleanup := a.reconcilePackagedSeed(ctx, t, retiredOpsSeedSlug, ""); cleanup != nil {
-			onTransactionCommit(t, cleanup)
+		// Multiple Core instances must lock the same seed rows in the same order.
+		for _, slug := range slices.Sorted(maps.Keys(retiredEngineeringSeeds)) {
+			if cleanup := a.reconcilePackagedSeed(ctx, t, slug, ""); cleanup != nil {
+				onTransactionCommit(t, cleanup)
+			}
 		}
 		rows, err := t.QueryContext(ctx, `DELETE FROM recommended_skills WHERE source_type='builtin_seed'
 			AND slug IN ('ui-auto-test','flow-closure-audit') RETURNING id`)
@@ -624,9 +631,6 @@ func (a *app) initRecommendedSkills(ctx context.Context) {
 				}
 			}
 			if skipImport {
-				if strings.HasPrefix(seed.slug, "engineering-") {
-					cleanup = a.reconcilePackagedSeed(ctx, t, seed.slug, seed.description)
-				}
 				exec(ctx, t, "UPDATE recommended_skills SET tags=$2,updated_at=now() WHERE source_type='builtin_seed' AND slug=$1 AND COALESCE(array_length(tags,1),0)=0", seed.slug, pq.Array(seed.tags))
 				return
 			}

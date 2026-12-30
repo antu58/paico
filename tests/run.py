@@ -12,10 +12,7 @@ ROOT = TESTS.parent
 
 
 def records(*args):
-    skill = Path(os.getenv('SKILL_DIR', ''))
-    script = skill / 'scripts/runs.py'
-    if not skill.is_absolute() or not script.is_file():
-        sys.exit('BLOCKED：请将 SKILL_DIR 指向已安装的 engineering-test v2，见 tests/shared/environment.md。')
+    script = ROOT / 'scripts/check/runs.py'
     result = subprocess.run([sys.executable, '-B', script, *args], stdout=subprocess.PIPE, text=True)
     if result.returncode:
         sys.exit(result.returncode)
@@ -141,7 +138,7 @@ def execute(run, target, args, script, api, scene, action):
                            cwd=script.parent, stderr=subprocess.DEVNULL):
             missing.append('通过 NODE_PATH 提供 ' + module)
     if missing:
-        reason = 'BLOCKED：' + target + '；请' + '、'.join(missing) + '，见 TESTING.md。'
+        reason = 'BLOCKED：' + target + '；请' + '、'.join(missing) + '，见 tests/shared/environment.md。'
         report.write_text(f'{target}\n{reason}\n')
         sys.exit(reason)
     if api:

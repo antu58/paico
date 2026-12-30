@@ -128,7 +128,7 @@ def execute(api, cases):
     print('\n' + ' · '.join(f'{k} {v}' for k, v in counts.items()) +
           f' · 总耗时 {time.monotonic() - start:.3f} 秒')
     if counts['BLOCKED']:
-        print('请按 TESTING.md 的前置条件补齐后复检、定向补跑，勿发送敏感值。')
+        print('请按 tests/shared/environment.md 的前置条件补齐后复检、定向补跑，勿发送敏感值。')
     return 1 if counts['FAIL'] else 4 if counts['BLOCKED'] else 3 if counts['PARTIAL'] else 0
 
 

@@ -12,12 +12,10 @@ sys.dont_write_bytecode = True
 import runs
 
 TESTS = runs.TESTS
-AGENTS = Path("AGENTS.md")
-CHARTER = Path("TESTING.md")
 INDEX = TESTS / "index.md"
 ENV = TESTS / "shared/environment.md"
 ENVIRONMENTS = TESTS / "environments"
-COMMON = {"shared", "fixtures", "environments", "__pycache__", "node_modules"}
+COMMON = {"shared", "fixtures", "environments", "guardrails", "regressions", "__pycache__", "node_modules"}
 LAYERS = ("api", "ui", "e2e", "evals")
 JS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"}
 SUFFIXES = JS | set(".py .sh .bash .zsh .fish .ps1 .bat .cmd .rb .pl .php .lua".split())
@@ -111,8 +109,6 @@ class Audit:
             directory = DIRECTORY.match(line)
             if directory and not (TESTS / directory[1]).is_dir():
                 self.errors.append(f"{where}：模块目录不存在：tests/{directory[1]}/")
-        if doc == CHARTER:
-            return refs
         cwd = None
         for token in TOKEN.finditer(VARIABLE.sub("/", LINK.sub("", line))):
             if token["cwd"]:
@@ -146,8 +142,6 @@ class Audit:
             self.errors.append(f"缺少普通文件或经过软链：{doc}")
             return refs
         text = doc.read_text(encoding="utf-8-sig")
-        if doc == CHARTER and not 80 <= len(text.splitlines()) <= 150:
-            self.warnings.append("TESTING.md 建议保持 80–150 行，只放流程和目录导航")
         items = 0
         table = None
         for num, line, code in lines(text):
@@ -215,33 +209,10 @@ class Audit:
             for path in orphan_scripts(folder, refs):
                 self.errors.append(f"孤儿脚本：{path}；请在所属模块索引或清单中引用")
 
-    def agents(self):
-        if AGENTS.is_symlink() or not AGENTS.is_file():
-            self.warnings.append(f"{AGENTS}：项目根缺少普通文件或为软链；请补充 engineering-test 和 {CHARTER} 指引")
-            return
-        try:
-            text = AGENTS.read_text(encoding="utf-8-sig")
-        except (OSError, UnicodeError) as exc:
-            self.warnings.append(f"{AGENTS}：无法读取测试指引：{exc}")
-            return
-        body = "\n".join(line for _, line, code in lines(text) if not code)
-        missing = []
-        if not re.search(r"(?<![\w-])engineering-test(?![\w-])", body, re.ASCII):
-            missing.append("加载 engineering-test")
-        # 接受裸文件名和相对链接；链接以目标为准，不把同名标签当作根章程。
-        if not re.search(r"(?<![\w./-])(?:\./)?TESTING\.md(?![\w/-]|\.\w)", LINK.sub(r"\1", body), re.ASCII):
-            missing.append(f"指向根 {CHARTER}")
-        if missing:
-            self.warnings.append(f"{AGENTS}：请在正文补充测试指引：{'、'.join(missing)}")
-
     def project(self):
-        self.agents()
-        if INDEX not in self.document(CHARTER):
-            self.errors.append(f"{CHARTER}：缺少到 {INDEX} 的相对链接")
         entries = self.document(INDEX)
-        for required in (CHARTER, ENV):
-            if required not in entries:
-                self.errors.append(f"{INDEX}：缺少到 {required} 的相对链接")
+        if ENV not in entries:
+            self.errors.append(f"{INDEX}：缺少到 {ENV} 的相对链接")
         public = entries | self.document(ENV)
         if ENV.parent.is_dir() and not ENV.parent.is_symlink():
             for path in sorted(ENV.parent.iterdir()):

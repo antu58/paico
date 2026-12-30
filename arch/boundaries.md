@@ -1,6 +1,6 @@
 # 模块边界
 
-[架构信条与错题本](../ARCHITECTURE.md) · [分域回归](../tests/index.md)
+[模块地图](../MAP.md) · [分域回归](../tests/index.md)
 
 ## 准入与授权
 

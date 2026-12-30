@@ -67,7 +67,7 @@ def check_ignored():
         raise ValueError(f"忽略失效：{os.fsdecode(min(missing))}；请检查冲突规则")
 
 
-def verify(init=False):
+def verify():
     root = os.fsdecode(git("rev-parse", "--show-toplevel").rstrip(b"\n"))
     if not Path(root).samefile(Path.cwd()):
         raise ValueError("请从 Git 项目根执行")
@@ -82,12 +82,7 @@ def verify(init=False):
     data = IGNORE.read_bytes() if IGNORE.exists() else b""
     missing = [rule for rule in RULES if rule not in data.splitlines()]
     if missing:
-        if not init:
-            raise ValueError(f"根 .gitignore 缺少 {b', '.join(missing).decode()}；请先授权执行 init")
-        with IGNORE.open("ab") as file:
-            newline = b"\r\n" if b"\r\n" in data else b"\n"
-            separator = newline if data and not data.endswith(b"\n") else b""
-            file.write(separator + newline.join(missing) + newline)
+        raise ValueError(f"根 .gitignore 缺少 {b', '.join(missing).decode()}")
     check_ignored()
 
 
@@ -105,15 +100,15 @@ def state(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    for name in ("init", "verify", "start", "list", "finish", "clean"):
+    for name in ("verify", "start", "list", "finish", "clean"):
         command = commands.add_parser(name)
         if name in ("finish", "clean"):
             command.add_argument("id")
         if name == "clean":
             command.add_argument("--yes", action="store_true", help="确认删除此已结束的运行目录")
     args = parser.parse_args()
-    verify(args.action == "init")
-    if args.action in ("init", "verify"):
+    verify()
+    if args.action == "verify":
         print("已验证 /tests/.runs/ 和 tests/**/.local/")
     elif args.action == "start":
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
