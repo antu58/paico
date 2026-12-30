@@ -56,8 +56,8 @@ android {
         buildConfigField("String", "BASE_APPLICATION_ID", JsonOutput.toJson(appId))
         minSdk = 30
         targetSdk = 36
-        versionCode = 37
-        versionName = "1.0.6"
+        versionCode = 38
+        versionName = "1.0.7"
 
         // Keep instrumentation in its own APK with the fail-closed runner.
         testApplicationId = "$appId.test"
