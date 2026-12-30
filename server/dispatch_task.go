@@ -7,16 +7,21 @@ import (
 	"log"
 )
 
-// A normal exit establishes communication only. A one-shot dispatch needs
-// an affirmative final verdict (never a mention inside a report or preview).
-// For a measured result, the owning Pai can also confirm the requested action
-// and the exact returned value. Everything else needs an explicit task decision.
+// The exit status only establishes communication. For legacy one-shot work
+// accept an explicit final verdict, never an example introduced by a colon.
+// A measurement must match a single requested action, and either name its
+// subject or be confirmed verbatim by the owning Pai. Otherwise await its decision.
 const dispatchUnmet = `(c.status='failed' OR c.to_kind='device' AND c.status='done' AND NOT EXISTS(
  SELECT FROM workers w WHERE (w.user_id,w.id)=(c.user_id,c.id) AND w.status='succeeded'
- AND (w.log_summary ~* '(^|[，、。；,;\n])[\s*_]*(本次|本轮|最终)?((交付|任务|统计)已?完成|已交付|验收通过|已修复|succeeded|delivered|task completed|pass( / go)?)[\s*_。.!！]*$'
-   OR EXISTS(SELECT FROM task_cards r, regexp_match(w.log_summary,'^(核对|核算|统计|测量|查询|计算|清点)结果[：:] *([^，,。\n]*[0-9][^，,。\n]*)。?$') result
-     WHERE (r.user_id,r.reply_to_card_id,r.to_bot_id)=(w.user_id,w.id,w.bot_id) AND r.kind='receipt' AND r.status='done'
-     AND starts_with(ltrim(w.task,'请 '),result[1]) AND rtrim(r.result_summary,'。')='已'||result[1]||'，'||result[2]))))`
+ AND (w.log_summary ~* '^\s*(succeeded|delivered|pass)\s*$'
+   OR w.log_summary ~* '(^|[，、。；,;]|[^:：\s][ \t]*\r?\n)[ \t*_]*(本次|本轮|最终)?((交付|任务)已?完成|已交付|验收通过|已修复|task completed|pass / go)[\s*_。.!！]*$'
+   OR EXISTS(
+     SELECT FROM regexp_match(w.task,'^\s*(?:请\s*)?(核对|核算|统计|测量|查询|计算|清点)([^，,。、；;并再且\n]+)(?:并(?:给出|返回|报告)(?:数[字值]|结果))?。?$') goal,
+                 regexp_match(w.log_summary,'^([^，,：:\n]+)[：:,，] *([^，,。\n]*[0-9][^，,。\n]*)(?:[，,]([^，,。\n]+))?。?$') result
+     WHERE result[1]=goal[1]||goal[2] AND result[3]=goal[1]||'完成'
+        OR result[1]=goal[1]||'结果' AND result[3] IS NULL AND EXISTS(
+          SELECT FROM task_cards r WHERE (r.user_id,r.reply_to_card_id,r.to_bot_id)=(w.user_id,w.id,w.bot_id)
+          AND r.kind='receipt' AND r.status='done' AND rtrim(r.result_summary,'。')='已'||goal[1]||'，'||result[2])))))`
 
 // Only the dispatch that created the task can opt its generation in. An
 // explicit takeover is permanent for that generation. A claimed wait no longer

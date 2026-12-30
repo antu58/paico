@@ -250,6 +250,7 @@ func TestDispatchTaskReceipt(t *testing.T) {
 			ws := runtimeDeviceSocket(t, f)
 			exec(ctx, a.db, "UPDATE users SET preferred_locale='zh-CN' WHERE id=$1", user)
 			args := map[string]any{"to": "device:My laptop", "description": firstConfigured(tc.Request, "修好未通过项，直到可交付"), "need_callback": true}
+			changed(ctx, a.db, "UPDATE session_messages SET content=$2 WHERE id=$1", mid, args["description"])
 			if tc.Explicit {
 				args["task_id"] = f.action(f.sender, "tasks.create", map[string]any{"title": "验收"}, 201)["id"]
 			}

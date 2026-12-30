@@ -1,6 +1,6 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
-- [自动] #1084 `go test -race -count=1 ./server -run '^TestDispatchTaskReceipt$'`。按[回执样本](../fixtures/chat/dispatch-receipt.json)从真实派工回放。否决、尚无交付结论、仅确认收到和显式父单不自动结项或进待办。统计失败次数与已修复的明确交付可结项。核对、统计等数据交付若无终态结论，须由负责派派确认原委托动作且完整复述设备给出的数值结果。仅收到、动作不符或数值不符都不结项。修复任务复述剩余数量也不能当作核算交付。保留 `TestTopicSplitDevice` 原输入和跨话题提醒断言。回执整理超时或中断保留真实回包，调度只追加一次，投影、顺序、会话预览和恢复一致。`TestReferenceReceiptProjection` 核对隐藏原回包不附加公开提示，设备名称为空时只展示通用设备名。`TestDeviceHandoffReceiptHistory` 对照同一段不可信文本有无交付结论，未证实不发完成提醒，派派可按原任务编号明确接手。
+- [自动] #1084 `go test -race -count=1 ./server -run '^TestDispatchTaskReceipt$'`。按[回执样本](../fixtures/chat/dispatch-receipt.json)从真实派工回放。否决、尚无交付结论、仅确认收到和显式父单不自动结项或进待办。统计失败次数与已修复的明确交付可结项。核对、统计等数据交付若无终态结论，须由负责派派确认原委托动作且完整复述设备给出的数值结果。仅收到、动作不符或数值不符都不结项。修复任务复述剩余数量、复合委托只报第一个动作、统计对象不符、引用指令和进程状态也不能当作整单交付。保留 `TestTopicSplitDevice` 原输入和跨话题提醒断言。回执整理超时或中断保留真实回包，调度只追加一次，投影、顺序、会话预览和恢复一致。`TestReferenceReceiptProjection` 核对隐藏原回包不附加公开提示，设备名称为空时只展示通用设备名。`TestDeviceHandoffReceiptHistory` 对照同一段不可信文本有无交付结论，未证实不发完成提醒，派派可按原任务编号明确接手。
 - [自动] `TestDispatchTask/lost-summary` 复测失联后的调度代收口，整理再中断也不冒充设备回话。`TestReferenceReceiptProjection` 核原回包与英文调度说明分开，内部错误码不外发。
 
 - [自动] `TestPeerOriginalImage`、Web `Handoff`、iOS `testFirstPersonCards`、Android `deviceAndPeerReferences` 核对跨派和跨机托管图片仅在原位展开后显示文件名。临时副本不提供下载，不把副本代号交给聊天附件接口，普通附件与报告保持可点。
