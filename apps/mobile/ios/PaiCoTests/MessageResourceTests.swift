@@ -796,13 +796,27 @@ final class MessageResourceTests: XCTestCase {
             ResourcePage(route: try XCTUnwrap(opened), controls: controls)
                 .environmentObject(app).environmentObject(app.preferences))
         window.makeKeyAndVisible()
+        // Both loopback scenes have gradients. WebKit can update the time before painting the first frame.
+        func painted(_ web: WKWebView) throws -> Bool {
+            let frame = UIGraphicsImageRenderer(bounds: web.bounds).image { _ in
+                XCTAssertTrue(web.drawHierarchy(in: web.bounds, afterScreenUpdates: true))
+            }
+            let page = try XCTUnwrap(frame.cgImage)
+            let pixels = try XCTUnwrap(page.dataProvider?.data) as Data
+            let row = page.height / 3 * page.bytesPerRow
+            let width = page.width * page.bitsPerPixel / 8
+            return pixels[row ..< row + width] != pixels[2 * row ..< 2 * row + width]
+        }
         for minute in [start + 1, player.range.upperBound] {
             player.seek(minute)
             var visible: String?
             for _ in 0..<100 {
                 if let web = find(WKWebView.self, in: window) {
-                    visible = try? await web.evaluateJavaScript("document.querySelector('time')?.textContent") as? String
-                    if visible == player.time { break }
+                    let time = try? await web.evaluateJavaScript("document.querySelector('time')?.textContent") as? String
+                    if time == player.time, try painted(web) {
+                        visible = time
+                        break
+                    }
                 }
                 try await Task.sleep(for: .milliseconds(50))
             }

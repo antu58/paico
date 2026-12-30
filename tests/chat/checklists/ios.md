@@ -2,7 +2,7 @@
 
 [模块索引与前置](../index.md) · [测试总索引](../../index.md)
 
-- [自动] #1092c `MessageResourceTests/testReplyTimeline`、`testReplyRaster` 和 `testLoopbackTimeline` 验证已授权消息的图片分组、图注和时间图表。只在本条消息的资源清单取图，其他链接、正文代码、撤权、重绘及切号不带来新读取权。图表横拖更新读数，竖滑穿过图表正常滚动且不改变读数。交互暂不可用但仍有原件读取权限时，明确标出静态预览，保留下载和返回，脚本不执行。
+- [自动] #1092c `MessageResourceTests/testReplyTimeline`、`testReplyRaster` 和 `testLoopbackTimeline` 验证已授权消息的图片分组、图注和时间图表。只在本条消息的资源清单取图，其他链接、正文代码、撤权、重绘及切号不带来新读取权。图表横拖更新读数，竖滑穿过图表正常滚动且不改变读数。全屏联动在首个和末尾时刻都要核对时间与实际画面，网页文字就绪但首帧仍白屏不能算通过。交互暂不可用但仍有原件读取权限时，明确标出静态预览，保留下载和返回，脚本不执行。
 
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testActivityControls` 与 `PaiCoTests/PaiCoTests/testLifecycleNativeScreensInBothAppearances` 覆盖 iPad 无当前标签时自动回到该派派的主会话，以及 iPhone 从列表进入话题，核对排队、并行、单机停止、部分保留和原卡答复，展开时原阅读位置不跳。
 
