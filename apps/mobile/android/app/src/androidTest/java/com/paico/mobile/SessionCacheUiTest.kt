@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 import androidx.test.espresso.Espresso.pressBack
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -134,10 +135,12 @@ class SessionCacheUiTest {
         compose.waitUntil(10_000) { model.media.bytes == 2L * png.size }
         compose.onAllNodesWithTag("chat-markdown-image").onLast().performTouchInput { click() }
         await("resource-zoom")
+        await("resource-download")
         tag("resource-download").performClick()
         await("download-file")
         shot("download")
-        pressBack()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("download-file").fetchSemanticsNodes().isEmpty() }
         pressBack()
         compose.openChatMemberDetails("详情")
         tag("member-more").performClick()
