@@ -39,10 +39,12 @@ async function check(platform,width,theme,chrome) {
   ];
   topic.messages=[{...message("note","user","请检查流程。",{}),session_id:topic.id}];
   topic.last_message_preview="请检查流程。";
+  const range=Promise.withResolvers(), cancelled=Promise.withResolvers();
+  main.messages.push(message("pdf","user","报告",{attachments:[{...file("report","大报告.pdf","application/pdf"),size_bytes:5242880,cleared:false}]}));
   const pixel=readFileSync(resolve(__dirname,"../../../packages/flat-avatars/png-256/01-cloudlet.png"));
   const picture=(id,position)=>message(id,"assistant","![沿河散步](/api/v1/attachments/"+id+"/content)",{position});
   if(!app)main.messages.push(picture("before",7));
-  let calls=0,before=0,after=0,offline=false;
+  let calls=0,before=0,after=0,offline=false,reportOpened=false;
   let model=structuredClone(workspace);
   const server = createServer(async (req, res) => {
     const {pathname:path, searchParams} = new URL(req.url, "http://localhost");
@@ -51,6 +53,12 @@ async function check(platform,width,theme,chrome) {
     if (path==="/identity-api/oauth2/token" || path==="/oauth2/token")return send({access_token:"synthetic",refresh_token:"rotated",expires_in:900});
     if (req.headers.authorization !== "Bearer synthetic") return send({}, 401);
     if (path === "/api/me" || path==="/identity-api/api/me")return send({id:user,subject:user,user_id:user,name:"林舟",email:"tester@example.test",email_verified:true});
+    if(path==="/api/v1/attachments/report/content"){
+      if(!reportOpened)unexpected.push(path);
+      range.resolve(req.headers.range);
+      res.on("close",cancelled.resolve);
+      return;
+    }
     if(path==="/api/v1/attachments/before/content"||path==="/api/v1/attachments/after/content"){
       path.includes("/before/")?before++:after++;
       if(offline)return send({code:"NODE_OFFLINE"},409);
@@ -201,6 +209,12 @@ async function check(platform,width,theme,chrome) {
     assert.equal(before,1);
     const stores=()=>page.evaluate(async()=>(await indexedDB.databases()).filter(db=>db.name?.startsWith("paico.media.")).length);
     assert.equal(await stores(),app?1:0);
+    const wait=event=>Promise.race([event,new Promise((_,reject)=>setTimeout(()=>reject(Error("PDF range timeout")),5500).unref())]);
+    reportOpened=true;
+    await button(page,"预览文件 大报告.pdf").click();
+    assert.equal(await wait(range.promise),"bytes=0-262143");
+    await loc("dialog.preview-surface[open]").getByRole("button",{name:/返回对话|关闭预览/}).click();
+    await wait(cancelled.promise);
     const peer=width===1360 && await browser.newPage();
     const initial=peer?2:1;
     if(peer){
