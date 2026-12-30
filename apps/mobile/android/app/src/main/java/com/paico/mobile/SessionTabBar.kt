@@ -180,7 +180,7 @@ internal fun SessionTabStrip(model: AppModel, onSelect: (Selection) -> Unit) {
             .padding(start = 10.dp, end = 10.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 fontSize = 13.sp, lineHeight = 18.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (active) linear.tabInk else linear.secondary)
+                color = if (active) linear.tabInk else linear.muted)
             if (menu) LinearDropdownMenu(true, { menu = false }) {
                 LinearDropdownItem(close, { menu = false; model.closeSessionTab(tab) },
                     Modifier.testTag("session-tab-close-${row.id}"))
