@@ -4,6 +4,9 @@
 
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
+- [自动] `apps/web/src/main.test.tsx` 复现旧标签缺少懒加载资源。Vite 预加载、模块脚本或分块加载失败时，同一标签同一路径 15 秒内只自动刷新一次。重载后主入口或登录页的自动加载即使等过 15 秒才失败也不连刷。再次失败、已离线或无法保存刷新记录时显示可手动刷新的提示，普通业务错误不触发整页刷新。
+- [实拍复核] 本机用 `BUILD_NUMBER=1 npm --prefix apps/web run build:preview` 和 `npm --prefix apps/web run preview` 打开工作台，保留标签页，把构建号改为 2 重新构建后点击「我的 → 账号」。核对仅刷新一次后可打开账号。再阻断账号分块请求，核对中英深浅提示与恢复网络后的手动刷新。
+
 - [自动] #1072 `HostAcquisition.test.tsx` 和 `App.test.tsx` 回放 Web 已退出教学、已有派派、异机就绪和本机首次登录。桌面只认本机记录和本机就绪状态，本机注册后直接就绪不闪弹，暂不与完成都不写账号，首派邀请仍按账号显示。
 - [实拍复核] #1072 `SKIFF_QA_CASE=light python3 tests/run.py tests/workspace/ui/local-onboarding.audit.cjs`，另选 `dark`。同账号先在 Chrome 关教学，再用全新 Electron 打开、暂不、重启、清本次配置重开。空态和侧栏新建都可直达设备配置，取消和设备就绪都回到原草稿，就绪后可创建。
 

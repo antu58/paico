@@ -27,6 +27,7 @@
 
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
+| 旧标签分块恢复 | `npm --prefix apps/web test -- src/main.test.tsx` | 分块失效单次自动刷新、重复失败手动恢复、业务错误隔离 |
 | 本机引导与建派 | `npm --prefix apps/web test -- HostAcquisition.test.tsx App.test.tsx -t 'local setup\|device setup'`、`SKIFF_QA_CASE=light python3 tests/run.py tests/workspace/ui/local-onboarding.audit.cjs`（另选 `dark`） | 先构建 Web 和桌面，设置 `ELECTRON_PATH`。回放同账号跨端关闭、重装和两个新建入口 |
 | 事件契约离线校验 | `python3 tests/run.py tests/workspace/e2e/verify.py --event-contract`（内部调用 `tests/workspace/api/check_contract.py`） | 离线检查事件主题、消费契约与字段定义 |
 | 工作台全链路 E2E | `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/workspace/e2e/verify.py`（批量套件见 `tests/workspace/e2e/verify_all.py`） | 首派欢迎、27 头像、永久编号任务、隔离设备派工与删除保护 |
