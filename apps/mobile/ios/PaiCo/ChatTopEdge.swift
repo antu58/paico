@@ -9,7 +9,7 @@ extension View {
             self
         } else {
             // Only the backdrop extends below the bar. Keep the gap tappable.
-            let header = bar().background { ChatEdge().padding(.bottom, -16) }
+            let header = bar().background { ChatEdge().padding(.bottom, -36) }
             if #available(iOS 26.0, *) {
                 safeAreaBar(edge: .top, spacing: 4) { header }
             } else {
@@ -43,20 +43,22 @@ private struct ChatEdge: View {
 
     var body: some View {
         ZStack {
-            if !reduceTransparency {
+            if reduceTransparency {
+                SkiffTheme.canvas
+            } else {
                 Rectangle().fill(.ultraThinMaterial)
                 if #unavailable(iOS 26.0) {
                     Rectangle().fill(.thinMaterial)
                         .mask(LinearGradient(colors: [.black, .clear, .clear], startPoint: .top, endPoint: .bottom))
                 }
             }
-            SkiffTheme.canvas.opacity(reduceTransparency ? 1 : 0.55)
         }
         .mask(alignment: .bottom) {
             VStack(spacing: 0) {
-                Color.black
+                LinearGradient(colors: [.black.opacity(reduceTransparency ? 1 : 0.24), .black],
+                               startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.86))
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 16)
+                    .frame(height: 36)
             }
         }
         .ignoresSafeArea(.container, edges: .top)
