@@ -913,6 +913,8 @@ test('one artifact contract returns Markdown without a second canvas dialect', {
   assert.equal(action.additionalProperties,false);
   assert.equal(action.properties.content.maxLength,65536);
   assert.match(action.description,/Markdown/);
+  assert.match(action.description,/paico-timeline/);
+  assert.match(action.description,/paicoMinute/);
   assert.match(action.description,/code changes require the owner/i);
   const args={name:'motion.html',content:'<svg></svg><script>play()</script>'};
   assert.equal(run(grants,'resources.artifact',args).tool,'publish_artifact');

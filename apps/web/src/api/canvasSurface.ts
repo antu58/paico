@@ -241,7 +241,7 @@ export function coreCanvas(base:string,owner:string,session:string,current:()=>b
         pending=json;
         frame??=setTimeout(drain,40);
       });
-      let disconnect: (()=>void)|undefined, ready:Promise<void>|undefined;
+      let disconnect: (()=>void)|undefined, ready:Promise<void>|undefined, seek:Lease["seek"];
       if(spec.mode==="standalone"){
         const frame=document.createElement("iframe");
         frame.title="HTML";
@@ -250,6 +250,7 @@ export function coreCanvas(base:string,owner:string,session:string,current:()=>b
         frame.referrerPolicy="no-referrer";
         frame.allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; payment 'none'; usb 'none'";
         const port=new MessageChannel();
+        seek=minute=>port.port1.postMessage(minute);
         ready=new Promise(resolve=>{
           port.port1.onmessage=({data})=>{
             if (signal.aborted) return;
@@ -308,7 +309,7 @@ export function coreCanvas(base:string,owner:string,session:string,current:()=>b
       };
       expire(expires);
       active.set(id,slot);
-      return {grant,saved,source,origin,theme(){},restore:view.restore,pending:()=>pending!==undefined,async flush(){drain();},
+      return {grant,saved,source,origin,seek,theme(){},restore:view.restore,pending:()=>pending!==undefined,async flush(){drain();},
         present(node,receive){send=receive;node.replaceChildren(view.panel);return ready;},
         close(){disconnect?.();clearTimeout(timer);clearTimeout(frame);if(active.get(id)===slot)active.delete(id);view.panel.remove();}
       };

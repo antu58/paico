@@ -2,6 +2,7 @@
 
 [模块索引与前置](../index.md) · [测试总索引](../../index.md)
 
+- [自动] #1092c `ResourceFile.test.tsx` 验证已授权消息的图片分组、图注和时间图表。只在本条消息的资源清单取图，其他链接、正文代码、撤权、重绘及切号不带来新读取权。
 仅列 Web 与 Electron 桌面端差异行为；共通契约按主清单执行。
 
 - [自动] #1040 `BotView.test.tsx`、`chatStreams.test.ts` 与 `reply.audit.cjs` 的 `long-stream` 定点追加大表格和连续列表。增量不反复解析长块，贴底时显示最新内容，上翻后不夺回滚动。结束后恢复完整 Markdown，检查表格展开和列表末行。构建不得混用同一模块的静态与动态导入，复验 `message-resource.audit.cjs chrome light files/batch` 的 ZIP 内容与失败项。

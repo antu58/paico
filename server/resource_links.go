@@ -35,7 +35,12 @@ func (c resourceCard) links() []resourceLink {
 	base := resourceAPI + c.ID
 	if c.Kind == "artifact" {
 		v := c.Versions[len(c.Versions)-1]
-		return []resourceLink{{v.Name, base + "/versions/" + strconv.Itoa(v.Version), false}}
+		url := base + "/versions/" + strconv.Itoa(v.Version)
+		page := resourceLink{v.Name, url, false}
+		if v.Timeline != nil {
+			return []resourceLink{{v.Name, url + "#cover", true}, {v.Timeline.Unit, url + "#chart", true}, page}
+		}
+		return []resourceLink{page}
 	}
 	var links []resourceLink
 	for _, item := range c.Items {
@@ -69,12 +74,27 @@ func linkedReply(body string, cards []resourceCard) string {
 			return ast.WalkContinue, nil
 		}))
 	}
+	// Timed frames are consumed by the cover and chart. Never append the
+	// entire sequence as duplicate photographs below the answer.
+	frames := map[string]bool{}
+	for _, card := range cards {
+		if n := len(card.Versions); n > 0 {
+			if series := card.Versions[n-1].Timeline; series != nil {
+				for _, p := range series.Points {
+					frames[p.Image] = true
+				}
+			}
+		}
+	}
 	parts := []string{}
 	if strings.TrimSpace(body) != "" {
 		parts = append(parts, body)
 	}
 	for _, card := range cards {
-		for _, link := range card.links() {
+		for i, link := range card.links() {
+			if card.Kind == "files" && link.image && frames[card.Items[i].ID] {
+				continue
+			}
 			if !seen[destination{link.url, link.image}] {
 				parts = append(parts, link.markdown())
 			}
@@ -99,7 +119,7 @@ const resultSources = `) ref JOIN session_messages r ON r.id=ref.key
 
 type resultRefs map[string]int
 
-func (reply *chatModelReply) linkResults(ctx context.Context, t *sql.Tx, user, session, turn string) {
+func selectedResults(ctx context.Context, t *sql.Tx, user, session, turn string, reported []string) []resourceCard {
 	var raw []byte
 	must(t.QueryRowContext(ctx, `WITH authorized AS (
        SELECT jsonb_object_agg(ref.key,ref.value) AS refs FROM session_messages origin
@@ -110,12 +130,19 @@ func (reply *chatModelReply) linkResults(ctx context.Context, t *sql.Tx, user, s
            WHERE c.user_id=$1 AND c.delivery_session_id=$2 AND c.origin='owner_workbench' AND c.grant_ref IS NULL
            AND (c.turn_id=$3 OR c.origin_message_id=ANY($4::text[]) AND c.kind='receipt' AND c.status='pending')
         )))
-       `+resultCards+`(SELECT refs FROM authorized)`+resultSources, user, session, turn, pq.Array(reply.reported)).Scan(&raw))
-	if raw == nil {
+       `+resultCards+`(SELECT refs FROM authorized)`+resultSources, user, session, turn, pq.Array(reported)).Scan(&raw))
+	var cards []resourceCard
+	if raw != nil {
+		must(json.Unmarshal(raw, &cards))
+	}
+	return cards
+}
+
+func (reply *chatModelReply) linkResults(ctx context.Context, t *sql.Tx, user, session, turn string) {
+	cards := selectedResults(ctx, t, user, session, turn, reply.reported)
+	if len(cards) == 0 {
 		return
 	}
-	var cards []resourceCard
-	must(json.Unmarshal(raw, &cards))
 	reply.resources = resultRefs{}
 	for _, c := range cards {
 		reply.resources[c.ID] = c.Rev

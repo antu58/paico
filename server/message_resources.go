@@ -35,8 +35,9 @@ type resourceFile struct {
 	MIME string `json:"mime_type"`
 }
 type artifactVersion struct {
-	Version int         `json:"version"`
-	Canvas  *canvasSpec `json:"canvas,omitempty"`
+	Version  int            `json:"version"`
+	Canvas   *canvasSpec    `json:"canvas,omitempty"`
+	Timeline *mediaTimeline `json:"timeline,omitempty"`
 	resourceFile
 }
 type resourceItem struct {
@@ -177,12 +178,19 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 			require(len(body) <= 64<<10 && len(rec.Card.Versions) < 50, 413, "TOO_LARGE: artifact limit")
 
 			if update {
-				rec.Card.Versions[len(rec.Card.Versions)-1].Canvas = nil
+				previous := &rec.Card.Versions[len(rec.Card.Versions)-1]
+				previous.Canvas, previous.Timeline = nil, nil
 			}
 			v := artifactVersion{Version: len(rec.Card.Versions) + 1, resourceFile: resourceFile{name, int64(len(body)), types[ext]}}
 			rec.CanvasChecked = v.MIME == "text/html"
-			if rec.CanvasChecked && canvas.Standalone(body) {
-				v.Canvas = &canvasSpec{1, "html", true, "standalone", []string{}}
+			if rec.CanvasChecked {
+				if canvas.Standalone(body) {
+					v.Canvas = &canvasSpec{1, "html", true, "standalone", []string{}}
+				}
+				if v.Timeline = parseTimeline(body); v.Timeline != nil {
+					require(v.Canvas != nil, 400, "timeline requires self-contained HTML")
+					v.Timeline.checkFrames(selectedResults(ctx, t, user, c.Session, c.Turn, nil))
+				}
 			}
 			rec.Card.Versions = append(rec.Card.Versions, v)
 		} else {
@@ -202,7 +210,6 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 		}
 		if rec.Card.Kind == "artifact" {
 			exec(ctx, t, `INSERT INTO artifact_versions(user_id,message_id,version,body) VALUES($1,$2,$3,$4)`, user, rec.Card.ID, len(rec.Card.Versions), i.raw("content"))
-
 		}
 		if rec.Card.Kind != "transfer" {
 			changed(ctx, t, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{result_refs}',

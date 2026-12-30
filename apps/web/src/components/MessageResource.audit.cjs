@@ -75,6 +75,11 @@ async function liveFixture(kind, partial) {
   for (const item of card.items||[]) assert.match(item.id,/^[\w-]+$/);
   const allow = new Set([path,...(card.items||[]).flatMap(i=>["","?preview=1"].map(query=>path+"/files/"+encodeURIComponent(i.id)+query)),
     ...(card.versions||[]).map(v=>path+"/versions/"+v.version)]);
+  for(const files of message.resource_links??[])if(files.kind==="files")for(const f of files.items){
+    const file="/api/v1/message-resources/"+files.id+"/files/"+encodeURIComponent(f.id);
+    allow.add(file);
+    allow.add(file+"?preview=1");
+  }
   let owner=fixtureOwner;
   if(kind==="artifact"){
     const latest=card.versions.at(-1);
@@ -96,7 +101,7 @@ async function liveFixture(kind, partial) {
     } else assert.ok(method==="GET" && allow.has(resource));
     return fetch(new URL(url).origin+resource,{method,redirect:"error",...(body?{body,headers:{"Content-Type":"application/json"}}:{})});
   }
-  return {message,card,path,get,forward,owner};
+  return {message,card,path,get,forward,owner,user:snapshot.items.find(m=>m.role==="user")};
 }
 function fixture(card, lang, live, scenario, gallery) {
   const calls = [], clients = new Set();
@@ -129,7 +134,7 @@ function fixture(card, lang, live, scenario, gallery) {
     if (!switched && req.headers.authorization !== "Bearer synthetic") return json({},401);
     const name = lang === "en" ? "Review" : "交付检查";
     const session = {id:workspace.onboarding.first_session_id,is_main:true,title:name,status:"idle",bot_id:workspace.onboarding.first_bot_id,updated_at:now,last_message_at:now,
-      messages:[live ? live.message : message(switched ? {...card,items:[{...file,name:"second.txt"}]} : card)]};
+      messages:scenario==="live/timeline"?[live.user,live.message]:[live ? live.message : message(switched ? {...card,items:[{...file,name:"second.txt"}]} : card)]};
     if (path === "/api/me") return json({subject:"fixture",user_id:switched?"e".repeat(32):live?.owner??fixtureOwner});
     if (/^\/api\/v1\/(?:pc\/)?workspace(?:\/delta)?$/.test(path)) return json({...workspace,capabilities:{canvas:1},cursor:"1",tasks:[],skills:[],workers:[],connectors:[],schedules:[],notifications:[],sessions:[session]});
     if (path === `/api/v1/bots/${session.bot_id}/topics`) return json({main_session:session,items:[],has_more:false});
@@ -151,7 +156,7 @@ function fixture(card, lang, live, scenario, gallery) {
       return json({...card,items:[file,card.items[1]]});
     if (scenario==="transfer/conflict" && req.method==="GET" && path==="/api/v1/message-resources/"+card.id)
       return json({...card,rev:card.rev+1,status:"completed",items:card.items.map(i=>({...i,status:"completed",retryable:false}))});
-    if (!path.startsWith("/api/v1/message-resources/"+card.id+"/")) return json({},403);
+    if (!live && !path.startsWith("/api/v1/message-resources/"+card.id+"/")) return json({},403);
     if (live) {
       try {
         const upstream = await live.forward(req.url,req.method,body);
@@ -202,6 +207,8 @@ function audit(name, spec, action) {
     const lang = process.env.RESOURCE_LANG || (desktop ? "en" : "zh");
     const width = Number(process.env.RESOURCE_WIDTH || (desktop ? 1050 : 390));
     const live = name.startsWith("live/") && await liveFixture(spec.kind,name==="live/partial");
+    const win=desktop && process.env.RESOURCE_WINDOWS==="1";
+    const timeline=name==="live/timeline";
     const gallery = ["files/gallery","files/movie"].includes(name) && require("./ResourceFile.fixture.cjs")(name==="files/movie",dir,pixel);
     if (gallery) spec={kind:"files",items:gallery.items};
     const {server,calls,clients,publish,release} = fixture(live ? live.card : {schema:1,id:"m",rev:1,title:lang==="zh"?"设计稿":"Design",...spec},lang,live,name,gallery);
@@ -229,7 +236,8 @@ function audit(name, spec, action) {
         vite = await (await import("vite")).preview({build:{outDir},preview:{port:0,host:"127.0.0.1"}});
         context = await chromium.launchPersistentContext(join(dir,"profile"),{channel:"chrome",args:offlineArgs,headless:true,viewport:{width,height:820},
           // Playwright's blocker reads navigator.serviceWorker in every frame, including opaque sandboxes.
-          serviceWorkers:gallery || name.startsWith("artifact/") || name==="live/version" ? "allow" : "block",acceptDownloads:true,downloadsPath:dir});
+          hasTouch:timeline && width<768,
+          serviceWorkers:timeline || gallery || name.startsWith("artifact/") || name==="live/version" ? "allow" : "block",acceptDownloads:true,downloadsPath:dir});
         page = context.pages()[0];
       }
       page.setDefaultTimeout(6500);
@@ -246,7 +254,7 @@ function audit(name, spec, action) {
         localStorage.setItem("skiff.theme",theme);
         localStorage.setItem("skiff.language",lang);
       },{theme,lang});
-      if(name==="files/reveal") {
+      if(name==="files/reveal" || win) {
         assert.ok(desktop);
         const origin=new URL(page.url()).origin;
         const next=app.waitForEvent("window");
@@ -256,11 +264,14 @@ function audit(name, spec, action) {
         },width);
         page=await next;
         page.setDefaultTimeout(8000);
-        await page.addInitScript(({lang,theme})=>{
+        await page.addInitScript(({lang,theme,win})=>{
+          if(self!==top)return;
           localStorage.setItem("skiff.theme",theme);
           localStorage.setItem("skiff.language",lang);
           window.reveals=[];
           window.skiffDesktop={
+            ...(win?{windowChrome:{platform:"win32",immersive:true,titleBarHeight:42,controlsSide:"right",customWindowControls:true,insetLeft:0,insetRight:0},
+              isWindowMaximized:async()=>false,onWindowMaximizedChanged:()=>()=>{},claimSetupHint:async()=>false}:{}),
             isDesktop:true,hostname:"Studio",serverSettings:async()=>({baseUrl:location.origin,clientId:"test"}),
             authSession:async()=>({token:"synthetic",loginId:"synthetic",email:"fixture@example.test",expiresAt:Date.now()+900000}),
             runnerStatus:async()=>({running:true,configured:true,node_id:"desk-1"}),
@@ -268,7 +279,7 @@ function audit(name, spec, action) {
             readAvatarCache:async()=>null,writeAvatarCache:async()=>false,toolboxStatus:async()=>[],
             revealResourceFile:async(...args)=>{window.reveals.push(args);if(window.reveals.length>1)throw Error("NOT_FOUND");}
           };
-        },{lang,theme});
+        },{lang,theme,win});
         await page.goto(origin);
       } else {
         await page.evaluate(async desktop=>{
@@ -294,9 +305,9 @@ function audit(name, spec, action) {
       await page.locator(':is(.chat-heading,.sidebar-pai-main) .sr-only').filter({hasText:/在线|Online/}).first().waitFor();
       assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme);
       assert.equal(await page.evaluate(()=>localStorage.getItem("skiff.language")),lang);
-      if(desktop && name!=="files/reveal")await dismissSetup(page);
+      if(desktop && !win && name!=="files/reveal")await dismissSetup(page);
       assert.equal(await card.count(),1);
-      if(!["files/image","files/legacy","live/download"].includes(name))assert.deepEqual(calls,[]);
+      if(!timeline && !["files/image","files/legacy","live/download"].includes(name))assert.deepEqual(calls,[]);
       if(!transfer){
         assert.equal(await page.locator(".message-resource").count(),0);
         assert.equal(await panel.count(),0);
@@ -318,7 +329,12 @@ function audit(name, spec, action) {
         assert.ok(await card.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
         await page.screenshot({path:join(dir,id+".png"),animations:"disabled",scale:"css"});
       };
-      await action({page,card,panel,links,calls,shot,lang,app,dir,live,publish,release,gallery});
+      const stop=timeline && process.env.RESOURCE_RECORD==="1" && await record(page,dir);
+      try {
+        await action({page,card,panel,links,calls,shot,lang,app,dir,live,publish,release,gallery});
+      } finally {
+        if(stop)await stop();
+      }
       assert.deepEqual(unexpected,name==="live/version"?["throw 1"]:[]);
     } catch(error) {
       await page?.screenshot({path:join(dir,"failed.png"),timeout:2000}).catch(()=>{});
@@ -826,3 +842,152 @@ audit("artifact/inline",{kind:"artifact",versions:[{name:"demo.html",version:1,m
     await panel.getByRole("button",{name:/^(重新载入预览|Reload preview)$/}).waitFor();
     assert.equal(await frame.count(),0);
   });
+
+// Capture the isolated test renderer only. Both the page and the desktop
+// branch use the same browser screencast, including the full-window viewer.
+async function record(page,dir){
+  const cdp=await page.context().newCDPSession(page);
+  const frames=[];
+  cdp.on("Page.screencastFrame",({sessionId,data,metadata})=>{
+    frames.push({time:metadata.timestamp,data});
+    void cdp.send("Page.screencastFrameAck",{sessionId});
+  });
+  await cdp.send("Page.startScreencast",{format:"jpeg",quality:85});
+  return async()=>{
+    await cdp.send("Page.stopScreencast");
+    await cdp.detach();
+    const {writeFileSync,unlinkSync}=require("node:fs");
+    const inputs=frames.map(({time,data},i)=>{
+      writeFileSync(join(dir,i+".jpg"),Buffer.from(data,"base64"));
+      return "file "+i+".jpg\nduration "+(i+1<frames.length ? Math.max(.01,frames[i+1].time-time) : .4);
+    });
+    writeFileSync(join(dir,"frames.txt"),inputs.join("\n"));
+    execFileSync("ffmpeg",["-v","error","-f","concat","-i","frames.txt","-vf","pad=ceil(iw/2)*2:ceil(ih/2)*2,fps=25,format=yuv420p",
+      "-c:v","libx264","-preset","veryfast","-movflags","+faststart","interaction.mp4"],{cwd:dir});
+    for(const i of frames.keys())unlinkSync(join(dir,i+".jpg"));
+    unlinkSync(join(dir,"frames.txt"));
+  };
+}
+
+audit("live/timeline",{kind:"artifact"},async({page,card,panel,live,shot,dir,app,calls})=>{
+  const v=live.card.versions.at(-1),{points,initial}=v.timeline;
+  const files=live.message.resource_links.flatMap(c=>c.items??[]);
+  const range=card.locator(".media-cover input");
+  const controls=card.locator(".media-controls button");
+  const plot=card.locator(".media-plot");
+  const close=()=>panel.getByRole("button",{name:/^(Back to chat|返回对话)$/}).click();
+  const place=async e=>{
+    await e.evaluate(node=>node.scrollIntoView({block:"center",behavior:"instant"}));
+    await e.waitFor();
+    await page.evaluate(()=>document.fonts.ready);
+  };
+  const loaded=async image=>{
+    await image.waitFor();
+    await image.evaluate(e=>e.decode());
+  };
+  const cover=card.locator(".media-cover img");
+  const thumbs=card.locator(".reply-pair img");
+  await place(range);
+  await loaded(cover);
+  assert.equal(await panel.count(),0);
+  assert.equal(await card.locator("iframe").count(),0);
+  assert.ok(!calls.some(c=>c[1].includes("/canvas")));
+  assert.equal(+await range.inputValue(),initial);
+  assert.equal(await card.locator(".reply-pair").count(),1);
+  const lead=await cover.getAttribute("src");
+  await shot("01-cover");
+  await controls.click();
+  await page.waitForFunction(t=>+document.querySelector(".media-cover input").value!==t,initial);
+  await controls.click();
+  const first=points[0].minute;
+  await range.press("Home");
+  assert.equal(+await range.inputValue(),first);
+  await page.waitForFunction(old=>document.querySelector(".media-cover img")?.src && document.querySelector(".media-cover img").src!==old,lead);
+  await loaded(cover);
+  await shot("02-start");
+  await place(card.locator(".reply-pair"));
+  await loaded(thumbs.nth(0));await loaded(thumbs.nth(1));
+  assert.equal(await thumbs.count(),2);
+  const [a,b]=await Promise.all([thumbs.first().boundingBox(),thumbs.last().boundingBox()]);
+  assert.ok(Math.abs(a.y-b.y)<1 && Math.abs(a.width-b.width)<1);
+  await shot("03-pair");
+  const y=(e)=>e.evaluate(node=>node.getBoundingClientRect().top);
+  const before=await y(thumbs.first());
+  await thumbs.last().click();
+  await loaded(panel.locator("img"));
+  const title=await panel.getAttribute("aria-label");
+  await panel.getByRole("button",{name:/^(放大|Zoom in)$/}).click();
+  await shot("04-zoom");
+  await panel.getByRole("button",{name:/^(上一张|Previous image)$/}).click();
+  const previous=await panel.getAttribute("aria-label");
+  assert.notEqual(previous,title);
+  await loaded(panel.locator("img"));
+  await panel.getByRole("button",{name:/^(下一张|Next image)$/}).click();
+  assert.equal(await panel.getAttribute("aria-label"),title);
+  const saved=join(dir,"picture.jpg");
+  await downloadTo(page,app,saved,panel.getByRole("button",{name:/^(下载 |Download )/}));
+  assert.equal(statSync(saved).size,files.find(f=>f.name===title).size_bytes);
+  await close();
+  assert.ok(Math.abs(await y(thumbs.first())-before)<3,"photo scroll restoration");
+  await place(plot);
+  const box=await plot.boundingBox();
+  if(await page.evaluate(()=>navigator.maxTouchPoints>0)){
+    const cdp=await page.context().newCDPSession(page);
+    for(const [type,f] of [["touchStart",.25],["touchMove",.39],["touchMove",.62],["touchEnd",0]])
+      await cdp.send("Input.dispatchTouchEvent",{type,touchPoints:f?[{x:box.x+f*box.width,y:box.y+box.height/2}]:[]});
+    await cdp.detach();
+  }else await page.mouse.move(box.x+box.width*.62,box.y+65,{steps:12});
+  const selected=+await range.inputValue();
+  assert.ok(Math.abs(selected-first-.62*(points.at(-1).minute-first))<=5,"pointer/touch selected correct time");
+  const value=await card.locator(".media-controls time").textContent();
+  assert.ok((await plot.innerText()).includes(value));
+  await loaded(card.locator(".media-thumb img"));
+  await shot("05-chart");
+  await card.locator(".media-expand").click();
+  assert.equal(await card.locator(".media-data button").count(),points.length);
+  await shot("06-data");
+  await card.locator(".media-data button").last().click();
+  assert.equal(+await range.inputValue(),points.at(-1).minute);
+  await place(card.locator(".media-page-link"));
+  await loaded(card.locator(".media-page-link img"));
+  await shot("07-delivery");
+  await card.locator(".media-page-link").click();
+  const frame=panel.locator("iframe.artifact-page");
+  await frame.waitFor();
+  await fillsBody(frame);
+  assert.equal(await frame.getAttribute("sandbox"),"allow-scripts");
+  const clock=frame.contentFrame().frameLocator("iframe").locator("time");
+  const slider=panel.locator("input[type=range]");
+  assert.equal(+await slider.inputValue(),points.at(-1).minute);
+  await slider.press("Home");
+  await slider.press("ArrowRight");
+  const target=await panel.locator(".media-controls time").textContent();
+  await clock.getByText(target,{exact:true}).or(frame.contentFrame().frameLocator("iframe").getByText(target,{exact:true})).first().waitFor();
+  await shot("08-full");
+  const path=join(dir,"work.html");
+  await downloadTo(page,app,path,panel.getByRole("button",{name:/^(下载 |Download )/}));
+  assert.equal(statSync(path).size,v.size_bytes);
+  await close();
+  assert.equal(+await range.inputValue(),first+1);
+  assert.equal(await card.locator(".media-controls time").textContent(),target);
+  await place(plot);
+  await card.locator(".media-thumb").click();
+  await frame.waitFor();
+  await fillsBody(frame);
+  await close();
+  const link=card.locator("button.inline-result-link[data-version]").first();
+  await link.click();
+  await frame.waitFor();
+  await close();
+  const longImage=card.locator("button.inline-result-image").filter({has:page.locator("img[alt*=全图]")});
+  if(await card.locator(".code-block").count()){
+    const single=card.locator("p:not(.reply-pair) > .inline-result-image").first();
+    await place(single);
+    await loaded(single.locator("img"));
+    assert.equal(await longImage.count(),1);
+    assert.ok(await single.locator("img").evaluate(img=>img.naturalHeight>img.naturalWidth && getComputedStyle(img).objectFit==="contain"));
+    await shot("09-long");
+    await place(card.locator(".code-block").first());
+    await shot("10-markdown");
+  }
+});

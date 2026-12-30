@@ -4,20 +4,22 @@ import { topDialog } from "./overlays";
 import { PreviewSurface, ZoomControls } from "./PreviewSurface";
 
 // The authorizer owns the isolated page and its lifetime.
-export function CanvasResource({spec,client,owner,session,zh,actions,close,children,title,source}:{
+export function CanvasResource({spec,client,owner,session,zh,actions,close,children,title,source,minute,controls}:{
   spec:Spec; client:CanvasClient; owner:string; session:string; zh:boolean;
+  minute?:number; controls?:ReactNode;
   actions:ReactNode; close:()=>void; children:ReactNode; title?:string; source?:string;
 }) {
   const target=useRef<HTMLDivElement>(null);
   const finish=useRef<(()=>Promise<void>)|null>(null);
   const [zoom,setZoom]=useState(1);
-  const [ready,setReady]=useState(false);
+  const [ready,setReady]=useState<Lease>();
+  useLayoutEffect(()=>{if(minute!==undefined)ready?.seek?.(minute);},[ready,minute]);
   const [attempt,retry]=useState(0);
   const [failed,setFailed]=useState(false);
   const reload=()=>{setFailed(false);retry(n=>n+1);};
   const identity=JSON.stringify(spec);
   useLayoutEffect(()=>{
-    setReady(false);
+    setReady(undefined);
     const node=target.current;
     if (!node || !client.state.active(owner,session)) { setFailed(true); return; }
     const instance=crypto.randomUUID(), controller=new AbortController();
@@ -43,7 +45,7 @@ export function CanvasResource({spec,client,owner,session,zh,actions,close,child
       if (signal.aborted) return;
       client.state.revoke(spec.message_id);
       stop();
-      setReady(false);
+      setReady(undefined);
       setFailed(true);
     };
     const timeout=setTimeout(revoke,5000);
@@ -73,7 +75,7 @@ export function CanvasResource({spec,client,owner,session,zh,actions,close,child
             if(!signal.aborted)handle.detach(true);
           } catch { revoke(); }
         };
-        setReady(true);
+        setReady(frame);
       }
     }).catch(revoke);
     if (spec.mode==="isolated")client.state.waitForGrant(opening,signal);
@@ -109,5 +111,6 @@ export function CanvasResource({spec,client,owner,session,zh,actions,close,child
     </> : !ready && <small role="status">{zh?"正在加载预览…":"Loading preview…"}</small>}
     <div key={identity+attempt} hidden={!ready || source!==undefined} ref={target} className={spec.mode==="standalone"?"preview-web":undefined} data-zoomed={zoom>1||undefined}
       style={{minHeight:96,overflow:"auto",...(zoom>1?{width:"min("+720*zoom+"px, "+100*zoom+"%)"}:{})}}/>
+    {ready && source===undefined && controls}
   </PreviewSurface>;
 }
