@@ -96,7 +96,7 @@ func platformArray(t *testing.T, w *httptest.ResponseRecorder) []map[string]any 
 
 func TestVideoShotcraftRecommendedPackage(t *testing.T) {
 	const slug = "video-shotcraft"
-	pkg := os.DirFS(filepath.Join("..", "skills", "recommended-seeds", slug))
+	pkg := os.DirFS(filepath.Join(packagedSkillsDir(), "recommended-seeds", slug))
 	var total int
 	var body string
 	files := map[string][]byte{}

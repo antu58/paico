@@ -1,0 +1,4 @@
+interface:
+  display_name: "独立验真"
+  short_description: "独立复验关键改动，对比前后结果，保留能抓住真错误的测试"
+  default_prompt: "使用 $eng-verify 在全新上下文里盲审这次提测，给出改前改后证据和未覆盖项。"

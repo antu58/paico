@@ -1,6 +1,6 @@
 # 派派协作（PaiCo）接口与真实问答回归
 
-Python 3.9+ 标准库，无需安装依赖。在仓库根目录执行。按[变更影响](../../TESTING.md)选择最小用例。
+Python 3.9+ 标准库，无需安装依赖。在仓库根目录执行。按[变更影响](../index.md)选择最小用例。
 
 [离线自检与记录隔离](environment.md) · [总索引](../index.md)
 
@@ -77,7 +77,7 @@ python3 tests/run.py api --suite all
 
 ## 怎样读成绩单
 
-标准输出为 Markdown，只有条款、状态、固定说明与单调时钟实测秒数；不记录请求体、响应正文、模型回复、网关地址或异常原文。退出码 `0` 表示所选条款均达标，`1` 存在 FAIL（包括清理失败），`2` 参数、配置或初始化失败，`3` 有 PARTIAL 而无失败或阻塞，`4` 有 BLOCKED 而无失败。缺共同前置条件时打印必测编号与 BLOCKED，退出 `2`；按[预检](../../TESTING.md#预检与补齐)补齐后复测。部分验证不算通过。
+标准输出为 Markdown，只有条款、状态、固定说明与单调时钟实测秒数；不记录请求体、响应正文、模型回复、网关地址或异常原文。退出码 `0` 表示所选条款均达标，`1` 存在 FAIL（包括清理失败），`2` 参数、配置或初始化失败，`3` 有 PARTIAL 而无失败或阻塞，`4` 有 BLOCKED 而无失败。缺共同前置条件时打印必测编号与 BLOCKED，退出 `2`；按[预检](environment.md#预检与补齐)补齐后复测。部分验证不算通过。
 
 - **memory**。M-3 在新对话中请派派按原 ID 逐字给出长约定的两版全文，撤回后分别按主题和原 ID 询问，均应查不到。M-5 需要能返回长报告的测试设备。M-7、M-9 在已启用整理的隔离栈使用新派派，建议设 `PAICO_E2E_TIMEOUT=1200` 覆盖默认 15 分钟检查间隔。窗口内未见整理提交记 PARTIAL，不改后台时钟。M-9 需单独授权并设置 `PAICO_E2E_MEMORY_LOAD=175`，记录整理前后的两端条目召回耗时。
 - **tasks**：T-1 固定静观 45 秒；T-12 检查离线派工的结构化故障建议；T-12 和 T-5 需账号下已有可执行但离线的测试设备，缺少时仍验证设备失败命令并记 BLOCKED。脚本不会主动断开设备。T-9 创建两名临时派派，验证设备回执结项后同轮按 `pai:<名称>` 新开协作，无需主人二次回复；清理时只取消本次未结任务。T-10 以未写入协作请求的随机批次、乘积回执、按 `target_task_id` 定向的原会话和接收方独立任务和设备回执验收；T-11 校验主人查询随机工程路径及受限入口中文路径遮蔽。
@@ -106,7 +106,7 @@ python3 tests/run.py api --suite all
 
 ## 手工验收
 
-按[预检](../../TESTING.md#预检与补齐)准备已认证的隔离网关客户端，路径相对 `/api/v1`，按 JSON 发送，参照 [Client 与 Fixture](api_common.py)。编号套件同样要求隔离。只验配置就写入、回读并清理；验证模型效果才做真实问答。
+按[预检](environment.md#预检与补齐)准备已认证的隔离网关客户端，路径相对 `/api/v1`，按 JSON 发送，参照 [Client 与 Fixture](api_common.py)。编号套件同样要求隔离。只验配置就写入、回读并清理；验证模型效果才做真实问答。
 
 1. **直接 API**：需派派时 `POST /bots` 在已完成首派创建的专用账号上传 `{name:本轮唯一名,host_node_id:已就绪的本人宿主}`，取 `id` 为 B。
 2. **真实问答**：主人直发。每个新会话 `POST /bots/{B}/sessions` 传 `{}` 取 `id` 为 S；`POST /bots/{B}/chat` 传 `{session_id:S,message:问题,client_message_id:新32位小写十六进制串,delivery:"queue"}`。用返回的 `message_id` 匹配 `GET /sessions/{S}/messages` 中 `reply_to_message_id` 对应的已发送回复。若需审批，仅对已核准的测试动作按[原卡契约](../../server/README.md#会话决策)向 `POST /sessions/{S}/approvals/{approval_id}` 提交 `{task_id,activity_id,decision:"allow"}`。超时或只有口头承诺不算成功。

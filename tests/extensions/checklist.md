@@ -13,9 +13,10 @@
 - [自动] `tests/extensions/api/skills_cases.py` 经 `python3 tests/run.py api --case SK-1` 验证原会话技能换版立即命中新码，未挂载派派及卸载后新会话均不泄漏旧码。
 - [自动] `tests/extensions/api/mcp_cases.py` 经 `python3 tests/run.py api --case MCP-1`（需独立账本与观测器）验证发现不调用、单次随机回执与账本逐行匹配、停用与删除后旧动作返回 404 且账本无新增行。
 - [自动] `tests/extensions/api/test_draw.py` 使用 `tests/fixtures/mcp/draw.py` 离线验证 MCP 协议握手、错授权 401、短窗口批次单次限制及未尝试拒绝反例。
-- [自动] `TestRecommendedSkillSeeds`、`TestSkillTagsRecommendedSearch` 验证新库七项推荐的中英文元数据、标签检索和落盘清单，工程架构与工程测试包含模板、脚本，所有包均无个人路径和凭据。
+- [自动] `TestRecommendedSkillRoots` 从仓根和 server/ 读取同一推荐种子，并核对显式目录；`TestRegionalWorkspace` 验证账号初始化和切换语言后八个内置模板的正文。
+- [自动] `TestRecommendedSkillSeeds`、`TestSkillTagsRecommendedSearch` 验证新库八项推荐的中英文元数据、标签检索和落盘清单；`TestRecommendedEngineeringPackages` 离线核对工程三件套正文、脚本和模板，所有推荐包均无个人路径和凭据。
 - [自动] `TestPaicoDesignSeedUpgrade`、`TestPaicoDesignRecommendedPackage` 验证旧设计种子原位更新至 2.2.0，保留个人副本、管理员编辑、停用和删除状态。
-- [自动] `TestRetiredRecommendedSkills` 验证重启只清理退场内置推荐和平台文件，同名手工记录、已装个人副本及其引用仍可读；运维种子的管理员改稿不得删除。
+- [自动] `TestRetiredRecommendedSkills` 验证重启只清理退场内置推荐和平台文件，同名手工记录、已装个人副本及其引用仍可读；工程种子的管理员改稿不得删除。
 - [自动] `TestRecommendedSkillSeeds`、`TestRetiredRecommendedSkills`、`TestPlatformSkillsIsolationAndCopy` 联查中英推荐清单与公开列表，撤下的运维技能不复活，用户安装的副本保留，管理员停用或删除后重启不覆盖。
 - [自动] `TestOwnerSkillActions`、`TestPlatformSkillsIsolationAndCopy` 与 `TestSkillReferenceCache` 验证三层技能隔离、个人副本版本递增及节点只读缓存一致性。
 - [自动] `TestMCPResourceAndActions` 与 `runtime/bot-runtime/host-pi.test.mjs` 验证跨账号同名 MCP 隔离、认证头不回显、撤权旧审批失效及 Host 授权范围内的精确动作发现。
@@ -31,6 +32,6 @@
 - [实拍复核][Android][local] `SessionTabsUiTest#primaryRailSelection` 逐图核对技能与 MCP 服务主导航切页沿用统一左轨、分栏与选中项；窄屏从「我的」进入并按原路径返回。
 
 - [自动] `go test ./server -run 'MCPResource|HostMCP'`：Host 仅按授权发现缓存动作，发现不外呼；单次调用一条回执，停用或目标变化后旧调用失效；写删各产生一次不含敏感值的账号目录失效。
-- [自动] `go test ./server -run 'Recommended|SkillTags'`：工程架构 1.2.0、工程测试 2.0.2 官方包完整可复制，覆盖架构 1.0.1 两版正文和旧引用清单，仅整包指纹匹配的旧版升级；管理员改稿、删除和个人副本不变。
+- [自动] `go test ./server -run 'Recommended|SkillTags'`：`TestRecommendedEngineeringUpgrade` 验证仅退场整包指纹匹配的旧架构和测试种子（含历史正文与引用修订），保留改过正文或引用的推荐、手工条目和个人副本。
 - [自动] `go test ./server -run '^Test(WorkerDecisionConversationLifecycle|HostManagedLoop)$'`：实体和托管执行仅冻结 worker、both 范围，恢复沿用原版本；托管连接只能读取本机活动任务已冻结的文件。
 - [自动] `TestMCPResultBudget` 用独立回环 TLS 测试文本和结构化响应的容量边界，超预算只发本轮只读引用，按码点还原全文，不重放，撤权或换轮拒读。

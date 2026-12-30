@@ -1,20 +1,26 @@
 # 公共环境与离线自检
 
-[总索引](../index.md) · [测试章程](../../TESTING.md) · [编号 API 与观测器](api.md) · [运维隔离](../../ops/shared/standards.md#凭据与记录)
+[总索引](../index.md) · [编号 API 与观测器](api.md) · [运维隔离](../../ops/shared/standards.md#凭据与记录)
+
+## 预检与补齐
+
+从仓库根执行，Python 3.9+。先定清单与断言，再核版本、端、目标、隔离、角色、费用、读写授权与清场责任。缺项列明补齐办法，保留 BLOCKED，先跑独立项；不得以回放、编译或其他端的结果代替实测。
+
+- 每项记录提交、端、环境、运行 ID、命令、预期、实测、脱敏证据和下一步。对照命中数、退出状态、业务断言和预算，零命中为 FAIL。分别汇总 PASS、FAIL、PARTIAL、BLOCKED 与有依据的 SKIP；保留首次失败和波动。
+- 事故只在获准环境提取最小顺序和状态，替换身份与正文、去凭据、固定时钟和外部依赖，复审后进模块夹具。回放不触达生产，漏测原因记入[漏测记录](../escapes.md)。
+- 提示词、上下文、记忆、技能注入、模型路由或工具契约变更，先跑对应轨迹评测，再在获准环境用真实模型核多派接力、单轮切档与回落。上下文、提示词或流式改动固定模型和样本，对比注入字符与 Token、首进度、首正文 Token 和整轮耗时。回放与实测分列。
+- 发版逐模块、逐端核对[场景](../scenarios/index.md)和环境准出清单。固定提交、渠道、签名包与镜像摘要；组装或路由改变重验相关链路。供应商执行、计量和送达各取独立证据，安全与计量另行复核。必测项未全过不放行，准出不授权部署或线上复验。
 
 ## 运行记录：只由一层管理
 
-从检出根执行。Python 3.9+，`SKILL_DIR` 指向本机已安装的 engineering-test v2 绝对目录，不复制脚本进仓库。先核对版本、端、账号角色、目标、读写授权、费用及清场责任人；缺项一次列清，保留 BLOCKED，不尝试绕过。
-
 ```sh
-export SKILL_DIR="$HOME/.pi/agent/skills/engineering-test"
-runs() { python3 -B "$SKILL_DIR/scripts/runs.py" "$@"; }
-python3 -B "$SKILL_DIR/scripts/validate_tests.py" --strict
+runs() { python3 -B scripts/check/runs.py "$@"; }
+python3 -B scripts/check/validate_tests.py --strict
 ```
 
 `start` 自动核验隔离，单独自查才跑 `runs verify`。根规则 `/tests/.runs/`、`tests/**/.local/` 实际生效且无跟踪项。检查失败或输出不可重定向时不落盘。模块 `.local/` 只放本机角色映射、外部引用名与非公开样例，不放明文凭据。禁止强制跟踪、软链借道和提交追踪原件。
 
-- 单跑：`python3 tests/run.py <业务>/<层>/<脚本> [参数]` 或编号 API。无父记录时调度器调用 Skill 的 start → 传 RUN_DIR → 写入进程退出后 finally 中 finish，返回子任务状态。旧的技术层在前的路径只作命令别名，不恢复已退役套件。
+- 单跑：`python3 tests/run.py <业务>/<层>/<脚本> [参数]` 或编号 API。无父记录时调度器调用仓内 runs start → 传 RUN_DIR → 写入进程退出后 finally 中 finish，返回子任务状态。旧的技术层在前的路径只作命令别名，不恢复已退役套件。
 - 批跑或原生工具：先 `RUN_DIR=$(runs start) || exit 1`，再 `export RUN_DIR`。调度器仅复用本仓活动记录，在其中为每条命令建独立子目录，不再创建或结束父记录。旧 `python3 tests/run.py --start` 等同分配父记录，由调用者收尾。
 - 工具不会自动重定向。显式将报告、截图、追踪指到 `$RUN_DIR/<工具>/`；采集前脱敏。调度器设 `SKIFF_QA_DIR`，只保存退出状态及编号 API 的脱敏成绩单，不归档原始控制台、账号、凭据、模型输入输出或会话。运维证据另存。
 - 外层在 finally 中等所有写入进程退出，保留首个失败及退出码，执行 `runs finish "${RUN_DIR##*/}"` 后 unset RUN_DIR。中断先核实进程，按原 ID 收尾；finish 不是通过。默认保留，确认无人使用后 `runs clean "$ID"` 预览，另获准才加 `--yes`，禁止按时间或通配符清理。
@@ -52,7 +58,7 @@ python3 -B "$SKILL_DIR/scripts/validate_tests.py" --strict
 
 ## 离线命令与共享脚本
 
-`--list`、`--dry-run` 不分配记录、不读取凭据、不访问服务。负选择器自测需 Node 与可解析的 Playwright、fflate，只对非法参数验证拒绝，不能启动浏览器。Python 回环夹具只绑定临时本机端口。同进程复用同一份模拟宿主程序，进程、账号与数据目录仍按用例隔离。
+`--list`、`--dry-run` 不分配记录、不读取凭据、不访问服务。负选择器自测需先在 apps/desktop/ 安装依赖并执行 `npm run build`，再通过 NODE_PATH 提供 Playwright、fflate，只对非法参数验证拒绝，不能启动浏览器。Python 回环夹具只绑定临时本机端口。同进程复用同一份模拟宿主程序，进程、账号与数据目录仍按用例隔离。
 
 ```sh
 python3 -B tests/check_release_exit.py

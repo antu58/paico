@@ -18,15 +18,31 @@ const retiredOpsSeedSlug = "engineering-ops"
 const paicoDesignSeedSlug = "paico-design"
 const previousDesignSeedSlug = "skiff" + "-design"
 
-func loadRecommendedSeed(slug string) (string, map[string][]byte) {
-	dir := filepath.Join(env("SKIFF_SKILLS_DIR", "skills"), "recommended-seeds", slug)
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		dir = filepath.Join("..", dir)
+// Body hash plus the ordered reference manifest; admin edits can retain builtin_seed.
+var retiredEngineeringSeeds = map[string][]string{
+	"engineering-arch": {"6c97d416918cdace421d020c76d885034af313f57b4e8ad417f8c9013563296d", "e08b7282d246d8e5d43d5827e22488ea53903d5dd3214e4a1e51d1f9a2d01731", "c25eacf79111d780aa51ca4d9c3cd10d71b9918346326277b08b7651daa97f1a", "b29b13480c3b3fa2e1148355b13392cde9ba61b6b1b5fca1e125c00c2f1dfd12"},
+	"engineering-test": {"6c47b4f3f59eeaf97fed34b3d8692ba357500005854935326886309b7c8f3645", "0621bbd16a6c582a7cb72f4cb171c05fe17cc1be8077cb59ae6f327beec8c962", "070b99a5a9e7a2fefd3edd303952299bc7cfe07b2c35745e4e157b0e58d5ba75", "060021e03d936ebb31d9cc04f38bfa09eb37dd2ba264cae0ce90916da5e05b39"},
+	retiredOpsSeedSlug: {"8c8a6388739603ddf6e45fb68f781a6c60ea43edb152ffca97b7957341d9575c", "a0e4844df16f6dcd9bdb0fae63c5e41b5f2d14bc583515167d61ba9481625240", "7fc7b13bf05548d5882e6d121bb76038307f850f6f8a6b54b6a505a8c8abbcfd"},
+}
+
+func packagedSkillsDir() string {
+	if dir := os.Getenv("SKIFF_SKILLS_DIR"); dir != "" {
+		return dir
 	}
+	// Local runs start in the repository root or in server/.
+	const dir = "server/assets/skills"
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		return "assets/skills"
+	}
+	return dir
+}
+
+func loadRecommendedSeed(slug string) (string, map[string][]byte) {
+	dir := filepath.Join(packagedSkillsDir(), "recommended-seeds", slug)
 	body, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	must(err)
 	files := map[string][]byte{}
-	for _, sub := range []string{"references", "scripts", "assets", "agents"} {
+	for _, sub := range []string{"references", "scripts", "assets", "agents", "templates"} {
 		if _, err := os.Stat(filepath.Join(dir, sub)); os.IsNotExist(err) {
 			continue
 		}
@@ -67,25 +83,13 @@ func (a *app) reconcilePackagedSeed(ctx context.Context, t *sql.Tx, slug, descri
 	}
 	var refs []protocol.SkillReference
 	must(json.Unmarshal(raw, &refs))
-	// Admin edits can retain builtin_seed. Match the complete published package,
-	// including reference-only revisions (v1, then v2.0–2.1 in Git order).
 	fingerprint := digest(hash + string(mustJSON(refs)))
-	if strings.HasPrefix(slug, "engineering-") {
-		// Only intact releases; source_type alone survives admin edits.
-		previous := map[string][]string{
-			"engineering-arch": {"6c97d416918cdace421d020c76d885034af313f57b4e8ad417f8c9013563296d", "e08b7282d246d8e5d43d5827e22488ea53903d5dd3214e4a1e51d1f9a2d01731", "c25eacf79111d780aa51ca4d9c3cd10d71b9918346326277b08b7651daa97f1a"},
-			"engineering-test": {"6c47b4f3f59eeaf97fed34b3d8692ba357500005854935326886309b7c8f3645", "0621bbd16a6c582a7cb72f4cb171c05fe17cc1be8077cb59ae6f327beec8c962", "070b99a5a9e7a2fefd3edd303952299bc7cfe07b2c35745e4e157b0e58d5ba75"},
-			retiredOpsSeedSlug: {"8c8a6388739603ddf6e45fb68f781a6c60ea43edb152ffca97b7957341d9575c", "a0e4844df16f6dcd9bdb0fae63c5e41b5f2d14bc583515167d61ba9481625240", "7fc7b13bf05548d5882e6d121bb76038307f850f6f8a6b54b6a505a8c8abbcfd"},
-		}
-		if !slices.Contains(previous[slug], fingerprint) {
+	if versions, retired := retiredEngineeringSeeds[slug]; retired {
+		if !slices.Contains(versions, fingerprint) {
 			return nil
 		}
-		if slug == retiredOpsSeedSlug {
-			changed(ctx, t, "DELETE FROM recommended_skills WHERE id=$1", key)
-			return detachSkillFiles(t, skillDirectory(a.root, "_platform", "recommended-skills"), safeID(key))
-		}
-		body, files := loadRecommendedSeed(slug)
-		return a.saveRecommended(ctx, t, key, input{"content": mustJSON(body)}, files, "", "", false)
+		changed(ctx, t, "DELETE FROM recommended_skills WHERE id=$1", key)
+		return detachSkillFiles(t, skillDirectory(a.root, "_platform", "recommended-skills"), safeID(key))
 	}
 	switch fingerprint {
 	case "e3d55598925eeb571b50c706f49475078b4f36de9350d90c00016af7ec73f114",
@@ -211,7 +215,7 @@ func (a *app) initBuiltin(ctx context.Context, t *sql.Tx, user string) {
 // Preferences can publish a packaged translation but never change assignments,
 // restore removed skills or modify a user's personal copies.
 func (a *app) syncBuiltinTemplates(ctx context.Context, t *sql.Tx, user, lang string, languageOnly bool) {
-	root := env("SKIFF_SKILLS_DIR", "skills")
+	root := packagedSkillsDir()
 	for _, spec := range builtinSkills {
 		key := digest(user + ":" + spec.name)[:32]
 		if languageOnly && !exists(ctx, t, "SELECT 1 FROM skills WHERE user_id=$1 AND id=$2 AND builtin AND deleted_at IS NULL", user, key) {
@@ -219,9 +223,6 @@ func (a *app) syncBuiltinTemplates(ctx context.Context, t *sql.Tx, user, lang st
 		}
 		path := filepath.Join(root, spec.name, localized(lang, "SKILL.md", "SKILL.en.md"))
 		body, err := os.ReadFile(path)
-		if os.IsNotExist(err) {
-			body, err = os.ReadFile(filepath.Join("..", path))
-		}
 		must(err)
 		if languageOnly || exists(ctx, t, "SELECT 1 FROM skills WHERE user_id=$1 AND id=$2", user, key) {
 			var version int

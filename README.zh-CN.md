@@ -77,9 +77,9 @@ apps/
   mobile/ios/     iPhone 与 iPad 的 SwiftUI 应用（PaiCo.xcodeproj）
   mobile/android/ Kotlin 与 Jetpack Compose 应用（com.paico.mobile）
 server/           Go API、调度与 SSE 通知服务
+  assets/skills/  内置技能与推荐技能种子
 node-runner/      派派宿主、设备执行与文件传输
 runtime/          Node 24 对话适配器与动作契约
-skills/           内置技能与推荐技能种子
 packages/         共享协议、库与视觉资产
 platform/         五个内置 Go 模块
   Identity/       登录与账号管理
@@ -113,10 +113,10 @@ flowchart LR
 
 开发或评审 UI／UE 前先读 [DESIGN.md](./DESIGN.md)，复用各端 Design Tokens。
 
-- [产品与架构知识包（OKF）](./docs/okf/index.md) · [系统架构](./docs/okf/decisions/架构选型与一期边界.md) · [设计规范](./DESIGN.md) · [派派协作设计技能](./skills/recommended-seeds/paico-design/SKILL.md)
+- [产品与架构知识包（OKF）](./docs/okf/index.md) · [系统架构](./docs/okf/decisions/架构选型与一期边界.md) · [设计规范](./DESIGN.md) · [派派协作设计技能](./server/assets/skills/recommended-seeds/paico-design/SKILL.md)
 - [本机 Docker 部署](./deploy/local/README.md) · [HTTPS 部署](./deploy/dev/README.md)
 - 客户端指南：[Web](./apps/web/README.md) · [桌面](./apps/desktop/README.md) · [移动端](./apps/mobile/README.md) · [iOS／iPadOS](./apps/mobile/ios/README.md) · [Android](./apps/mobile/android/README.md)
 
 ## 许可证
 
-派派协作以 [MIT 许可证](./LICENSE)开源。第三方组件遵循各自的许可证；内置推荐技能 [Video Shotcraft](./skills/recommended-seeds/video-shotcraft/SKILL.md) 遵循 [Apache-2.0](./skills/recommended-seeds/video-shotcraft/references/LICENSE-APACHE-2.0.txt)。
+派派协作以 [MIT 许可证](./LICENSE)开源。第三方组件遵循各自的许可证；内置推荐技能 [Video Shotcraft](./server/assets/skills/recommended-seeds/video-shotcraft/SKILL.md) 遵循 [Apache-2.0](./server/assets/skills/recommended-seeds/video-shotcraft/references/LICENSE-APACHE-2.0.txt)。

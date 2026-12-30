@@ -31,7 +31,7 @@
 
 ## 测试
 
-按[测试导航](../../../TESTING.md#预检与补齐)选测，在 `apps/mobile/android/` 中执行：
+按[测试导航](../../../tests/shared/environment.md#预检与补齐)选测，在 `apps/mobile/android/` 中执行：
 
 ```sh
 ./gradlew :app:testDebugUnitTest --tests com.paico.mobile.ModelPickerTest

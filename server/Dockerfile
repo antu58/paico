@@ -18,7 +18,7 @@ FROM alpine:3.23
 RUN addgroup -g 1000 skiff && adduser -D -u 1000 -G skiff skiff && mkdir -p /data/bot-workspaces && chown -R 1000:1000 /data
 COPY --from=build /out/skiff-server /usr/local/bin/skiff-server
 COPY --from=build /out/skiff-notification /usr/local/bin/skiff-notification
-COPY skills/ /usr/share/skiff/skills/
+COPY server/assets/skills/ /usr/share/skiff/skills/
 ENV SKIFF_SKILLS_DIR=/usr/share/skiff/skills
 USER 1000:1000
 ENTRYPOINT ["/usr/local/bin/skiff-server"]

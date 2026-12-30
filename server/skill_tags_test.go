@@ -19,13 +19,14 @@ func TestSkillTagsSeedAndStartupRepair(t *testing.T) {
 	ctx := context.Background()
 	a.initRecommendedSkills(ctx)
 	defaults := map[string][]string{
-		"paico-design":     {"设计", "UI", "通用"},
-		"okf-generate":     {"文档", "开发", "通用"},
-		"okf-consume":      {"文档", "通用"},
-		"okf-audit":        {"文档", "审查", "开发"},
-		"engineering-arch": {"架构", "评审", "开发"},
-		"engineering-test": {"测试", "质量", "开发"},
-		"video-shotcraft":  {"视频", "宣传片", "设计"},
+		"paico-design":    {"设计", "UI", "通用"},
+		"okf-generate":    {"文档", "开发", "通用"},
+		"okf-consume":     {"文档", "通用"},
+		"okf-audit":       {"文档", "审查", "开发"},
+		"eng-shape":       {"需求", "产品", "开发"},
+		"eng-verify":      {"测试", "质量", "开发"},
+		"eng-evolve":      {"工程", "维护", "开发"},
+		"video-shotcraft": {"视频", "宣传片", "设计"},
 	}
 	ids := map[string]string{}
 	for slug, want := range defaults {
@@ -39,7 +40,7 @@ func TestSkillTagsSeedAndStartupRepair(t *testing.T) {
 	}
 	user := a.testOwner(t, "platform-owner")
 	copies := map[string]string{}
-	for _, slug := range []string{"paico-design", "okf-generate", "okf-audit", "engineering-arch"} {
+	for _, slug := range []string{"paico-design", "okf-generate", "okf-audit", "eng-shape"} {
 		got := platformObject(t, callPlatform(t, a, "POST", "/api/v1/recommended-skills/"+ids[slug]+"/install", "installRecommendedSkill", "", false, 201))
 		copies[slug] = got["id"].(string)
 	}
@@ -57,8 +58,8 @@ func TestSkillTagsSeedAndStartupRepair(t *testing.T) {
 		exec(ctx, a.db, "UPDATE recommended_skills SET tags=ARRAY['自定义'] WHERE id IN ($1,$2)", ids["okf-generate"], ids["okf-audit"])
 		exec(ctx, a.db, "UPDATE skills SET tags=ARRAY['我的标签'] WHERE id=$1", copies["okf-generate"])
 		exec(ctx, a.db, "UPDATE skills SET tags='{}' WHERE id=$1", copies["okf-audit"])
-		exec(ctx, a.db, "UPDATE skills SET tags='{}',deleted_at=now() WHERE user_id=$1 AND id=$2", user, copies["engineering-arch"])
-		exec(ctx, a.db, "UPDATE recommended_skills SET tags='{}',source_type='manual' WHERE id=$1", ids["engineering-test"])
+		exec(ctx, a.db, "UPDATE skills SET tags='{}',deleted_at=now() WHERE user_id=$1 AND id=$2", user, copies["eng-shape"])
+		exec(ctx, a.db, "UPDATE recommended_skills SET tags='{}',source_type='manual' WHERE id=$1", ids["eng-verify"])
 	}
 	verify := func() {
 		const recQuery = "SELECT tags FROM recommended_skills WHERE id=$1"
@@ -69,8 +70,8 @@ func TestSkillTagsSeedAndStartupRepair(t *testing.T) {
 		assertTags(copyQuery, copies["okf-generate"], []string{"我的标签"})
 		assertTags(recQuery, ids["okf-audit"], []string{"自定义"})
 		assertTags(copyQuery, copies["okf-audit"], []string{"自定义"})
-		assertTags(copyQuery, copies["engineering-arch"], []string{})
-		assertTags(recQuery, ids["engineering-test"], []string{})
+		assertTags(copyQuery, copies["eng-shape"], []string{})
+		assertTags(recQuery, ids["eng-verify"], []string{})
 	}
 	// Startup repairs default tags and preserves administrator/user edits.
 	reset()
@@ -102,8 +103,8 @@ func TestSkillTagsRecommendedSearch(t *testing.T) {
 		want  []string
 	}{
 		{"部署", []string{}},
-		{"质量", []string{"engineering-test", "okf-audit"}},
-		{"开发", []string{"engineering-arch", "engineering-test", "okf-audit", "okf-generate"}},
+		{"质量", []string{"eng-verify", "okf-audit"}},
+		{"开发", []string{"eng-evolve", "eng-shape", "eng-verify", "okf-audit", "okf-generate"}},
 		{"UI", []string{"paico-design"}},
 		{"ui", []string{"paico-design"}},
 		{"文档", []string{"okf-audit", "okf-consume", "okf-generate"}},
@@ -121,8 +122,8 @@ func TestSkillTagsRecommendedSearch(t *testing.T) {
 	en.initRecommendedSkills(ctx)
 	for query, want := range map[string][]string{
 		"deployment":  {},
-		"QUALITY":     {"engineering-test", "okf-audit"},
-		"development": {"engineering-arch", "engineering-test", "okf-audit", "okf-generate"},
+		"QUALITY":     {"eng-verify", "okf-audit"},
+		"development": {"eng-evolve", "eng-shape", "eng-verify", "okf-audit", "okf-generate"},
 	} {
 		assertSlugs(platformArray(t, callPlatform(t, en, "GET", "/api/v1/recommended-skills?query="+query, "listRecommendedSkills", "", false, 200)), want)
 	}
