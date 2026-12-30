@@ -91,12 +91,9 @@ internal fun SidebarStatusGlyph(
     }
 }
 
-internal val WorkspaceListWidth = 268.dp
-
-internal fun Modifier.workspacePane() = fillMaxHeight().padding(vertical = 10.dp)
-
 @Composable
-internal fun Modifier.workspaceList() = workspacePane().clip(LinearTokens.xl).background(linear.workspaceList)
+internal fun Modifier.workspaceList() = fillMaxHeight().padding(vertical = 10.dp)
+    .clip(LinearTokens.xl).background(linear.workspaceList)
 
 @Composable
 internal fun Modifier.sidebarRow(wide: Boolean, selected: Boolean) =
@@ -108,12 +105,12 @@ internal fun Modifier.sidebarRow(wide: Boolean, selected: Boolean) =
         })
 
 @Composable
-internal fun PanelToggle(model: AppModel, expanded: Boolean, details: Boolean = false, page: Page = Page.Bots, toggle: () -> Unit) {
-    val label = if (page != Page.Bots) {
+internal fun PanelToggle(model: AppModel, expanded: Boolean, page: Page = Page.Bots, details: Boolean = false, toggle: () -> Unit) {
+    val label = if (details) {
+        if (expanded) model.t("收起派派详情", "Hide Pai Details") else model.t("展开派派详情", "Show Pai Details")
+    } else if (page != Page.Bots) {
         val title = pageTitle(model, page)
         if (expanded) model.t("收起${title}列表", "Hide $title list") else model.t("展开${title}列表", "Show $title list")
-    } else if (details) {
-        if (expanded) model.t("收起派派详情", "Hide Pai Details") else model.t("展开派派详情", "Show Pai Details")
     } else {
         if (expanded) model.t("收起会话列表", "Hide conversations") else model.t("展开会话列表", "Show conversations")
     }
@@ -189,9 +186,9 @@ internal fun SessionTabStrip(model: AppModel, onSelect: (Selection) -> Unit) {
         }
     }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 4.dp)) {
-        val limit = minOf(200.dp, maxWidth - if (main != null) 103.dp else 0.dp).coerceAtLeast(48.dp)
+        val limit = minOf(200.dp, maxWidth - if (main != null) 107.dp else 0.dp).coerceAtLeast(48.dp)
         Row(Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)) {
+            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally)) {
             if (main != null) tab(Selection(main.botId, main.id), main, Modifier.widthIn(max = 100.dp))
             val state = key(model.selection.bot) { rememberLazyListState() }
             val viewport by remember(state) { derivedStateOf { state.layoutInfo.viewportSize.width } }
@@ -203,7 +200,7 @@ internal fun SessionTabStrip(model: AppModel, onSelect: (Selection) -> Unit) {
             }
             LazyRow(
                 Modifier.weight(1f, fill = false).testTag("session-tabs-scroll"), state = state,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 items(topics, key = { it.conversation }) { target ->
                     val row = model.topics.session(target.conversation) ?: model.draftRow(target) ?: return@items

@@ -44,7 +44,7 @@ class MemberConnectorsUiTest {
         ready { model.preview }
         compose.runOnIdle { model.openChat("bot-1", "s-1") }
         compose.openChatMemberDetails(t("详情", "Details"))
-        if (args.getString("viewport") == "tablet") tag("member-details-sidebar").assertIsDisplayed()
+        if (args.getString("viewport") == "tablet") compose.assertWideMemberDetails()
         else tag("primary-bottom-nav").assertDoesNotExist()
         if (info) {
             compose.onNodeWithText(t("信息", "Info")).performClick()
@@ -181,7 +181,7 @@ class MemberConnectorsUiTest {
         historyRow.performScrollTo().performClick()
         ready { model.selection.conversation == "s-1" }
         assertTrue(model.book.sessions.single { it.id == "s-1" }.messages.isNotEmpty())
-        if (args.getString("viewport") == "tablet") compose.closeChatMemberDetails(t("收起", "Close"))
+        tag("member-details").assertDoesNotExist()
         compose.onAllNodesWithText(t("飞书 · 已关闭", "Feishu · Closed"), useUnmergedTree = true).onFirst().assertExists()
         shot("closed-header")
     }

@@ -151,13 +151,11 @@ class Stage3ScreenshotUiTest {
                 val tabs = compose.onNodeWithTag("session-tab-bar").fetchSemanticsNode().boundsInRoot
                 val user = compose.onNodeWithTag("tablet-user-menu-trigger").fetchSemanticsNode().boundsInRoot
                 val toggle = compose.onNodeWithTag("tablet-member-details").fetchSemanticsNode().boundsInRoot
-                val details = compose.onNodeWithTag("member-details-top-bar").fetchSemanticsNode().boundsInRoot
                 assertTrue(bell.right <= tabs.left && bell.bottom <= user.top + 1f)
-                val side = compose.onNodeWithTag("member-details-sidebar").fetchSemanticsNode().boundsInRoot
-                assertTrue(tabs.right <= side.left && details.right <= toggle.left)
-                assertTrue(toggle.right <= side.right && toggle.bottom <= tabs.bottom)
+                assertTrue(toggle.right <= tabs.right && toggle.bottom <= tabs.bottom)
+                compose.assertWideMemberDetails()
             }
-            shot("three-panes")
+            shot("pai-details")
             compose.closeChatMemberDetails(t("收起", "Close"))
         }
         // Actual preview writes: no real account, code delivery, or credentials involved.

@@ -211,14 +211,14 @@ private fun FastIcon() {
 }
 
 @Composable
-internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai: HostPai? = null) {
+internal fun HostModels(model: AppModel, client: HostClient, host: HostNode, pai: HostPai? = null, picker: MutableState<Boolean>? = null) {
     val english = model.display.english()
     val live = client.sync.deviceDisplay?.nodes?.get(host.id) == host && host.owned && host.attached &&
         (pai == null || client.sync.deviceDisplay?.bots?.get(pai.id) == pai)
     key(client, host.id, host.deviceType, pai?.id, pai?.epoch) {
         if (pai != null) {
             ModelRow(english, host.modelCatalog?.forUse(false, host.deviceType), pai.chatModel, host.online, false,
-                deviceType = host.deviceType, pai = true,
+                deviceType = host.deviceType, pai = true, picker = picker,
                 default = host.defaultChatModel.takeIf { physical(host.deviceType) },
                 inherited = host.effectiveChatModel.takeIf { physical(host.deviceType) },
                 effective = pai.effectiveChatModel, revision = host.revision, loading = !live,
@@ -277,6 +277,7 @@ internal fun ModelRow(
     deviceType: String, effective: EffectiveModel? = null, pai: Boolean = false, default: ModelSelection? = null, inherited: EffectiveModel? = null, revision: String = "",
     loading: Boolean = false, failed: Boolean = false, allowed: Boolean = true,
     selectedEngine: String? = null, needsSelection: Boolean = false, workerEnabled: Boolean? = null,
+    picker: MutableState<Boolean>? = null,
     save: (suspend (ModelSelection?) -> Unit)?
 ) {
     fun t(zh: String, english: String) = if (en) english else zh
@@ -308,8 +309,9 @@ internal fun ModelRow(
         value != null || default != null -> t("不可用", "Unavailable")
         else -> t("未设置", "Not set")
     }
-    var open by remember(deviceType) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().testTag(if (pai) "host-chat" else if (worker) "model-worker" else "model-chat")
+    val pickerState: MutableState<Boolean> = picker ?: remember(deviceType) { mutableStateOf(false) }
+    var open by pickerState
+    if (picker == null || !open) Row(Modifier.fillMaxWidth().testTag(if (pai) "host-chat" else if (worker) "model-worker" else "model-chat")
         .clickable(role = Role.Button) { open = true }.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         ModelValue(title, if (missing && shown != null) shown.copy(title = shown.title + " · " + unavailable, fast = false) else shown, fallback)

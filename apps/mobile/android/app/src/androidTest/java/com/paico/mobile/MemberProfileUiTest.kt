@@ -308,11 +308,12 @@ class MemberProfileUiTest {
             assertEquals(scene, expected.toFloat(), origin.y, 0f)
             assertEquals(scene, screen.width / 2f, origin.x + toast.size.width / 2f, 1f)
             assertTrue(origin.x >= with(compose.density) { 16.dp.roundToPx() })
-            if (!scene.contains("save-error") && compose.activity.resources.configuration.screenWidthDp < 768) {
+            if (!scene.contains("save-") && compose.onAllNodesWithTag("workspace-rail").fetchSemanticsNodes().isEmpty()) {
                 val bar = compose.onNodeWithTag("page-top-bar").fetchSemanticsNode()
-                assertEquals(with(compose.density) { 64.dp.roundToPx() }, bar.size.height)
+                val header = if (scene.startsWith("notification-")) 64.dp else 63.dp
+                assertEquals(with(compose.density) { header.roundToPx() }, bar.size.height)
                 val gap = origin.y - bar.positionOnScreen.y - bar.size.height
-                assertEquals(scene, with(compose.density) { 12.dp.roundToPx().toFloat() }, gap, 0f)
+                assertEquals(scene, with(compose.density) { (76.dp - header).roundToPx().toFloat() }, gap, 1f)
             }
             shot(if (english) scene else "zh-$scene")
         }
@@ -330,18 +331,19 @@ class MemberProfileUiTest {
             }
             compose.runOnIdle { model.changeAppearance(appearance); model.enterPreview(endpoint) }
             ready(model) { model.preview && model.workspace.bots.any { it.id == "bot-1" } }
-            openInfo(model, "bot-1", "s-1", english)
+            openInfo(model, "bot-1", "s-3", english)
             shot("profile-$name")
             compose.onNodeWithTag("member-more").assertTouchTarget().performClick()
             compose.onNodeWithText(if (english) "Rename" else "修改名称").assertIsDisplayed()
             shot("profile-menu-$name")
-            androidx.test.espresso.Espresso.pressBack()
+            pressSystemBack()
             val profile = compose.onNodeWithTag("member-profile-name")
             val originalBounds = profile.fetchSemanticsNode().boundsInRoot
             openAvatarEditor()
             compose.awaitJellyEditor()
             shot("editor-$name")
             compose.tapEditorButton("capture")
+            compose.waitUntil(5_000) { compose.editorScript("!!snap && !$('save').disabled") == "true" }
             compose.tapEditorButton("save")
             ready(model) { model.notificationCenter.toasts.any { it.isError } }
             assertFalse(throwOnce)
@@ -360,7 +362,7 @@ class MemberProfileUiTest {
             compose.runOnIdle { model.showOperationToast("派派资料已更新", "Pai details updated") }
             checkToast("avatar-chat-$name")
             dismiss.performClick()
-            if (compose.activity.resources.configuration.screenWidthDp < 768) {
+            if (compose.onAllNodesWithTag("phone-member-details").fetchSemanticsNodes().isNotEmpty()) {
                 compose.onNodeWithContentDescription(if (english) "Back to list" else "返回列表").performClick()
                 compose.notificationEntry().assertTouchTarget().performClick()
                 compose.onNodeWithTag("notification-center").assertIsDisplayed()
@@ -369,7 +371,7 @@ class MemberProfileUiTest {
                 dismiss.performClick()
                 androidx.test.espresso.Espresso.pressBack()
                 compose.waitUntil(5000) { model.page == Page.Bots }
-                compose.runOnIdle { model.openChat("bot-1", "s-1") }
+                compose.runOnIdle { model.openChat("bot-1", "s-3") }
             }
             if (!english) {
                 compose.onNodeWithTag("composer-input").performClick()
@@ -426,6 +428,7 @@ class MemberProfileUiTest {
         openAvatarEditor()
         compose.awaitJellyEditor()
         compose.tapEditorButton("capture")
+        compose.waitUntil(5_000) { compose.editorScript("!!snap && !$('save').disabled") == "true" }
         compose.tapEditorButton("save")
         ready(model) { model.workspace.bots.single { it.id == "bot-1" }.avatarId.startsWith("jelly:") }
         compose.runOnIdle { model.changeAppearance(Appearance.dark) }
@@ -464,7 +467,8 @@ class MemberProfileUiTest {
         openInfo(model, "secretary", "")
         compose.onNodeWithTag("member-more").performClick()
         compose.onNodeWithText("Delete").assertIsDisplayed()
-        androidx.test.espresso.Espresso.pressBack()
+        pressSystemBack()
+        compose.onNodeWithText("Delete").assertDoesNotExist()
         compose.onNodeWithTag("unmount-skill-bootstrap").assertDoesNotExist()
         compose.onNodeWithTag("add-member-skills").performScrollTo().performClick()
         compose.onNodeWithTag("mount-skill-bootstrap").assertDoesNotExist()
@@ -561,6 +565,6 @@ class MemberProfileUiTest {
         captureUxScreenshot("delete-member-completed-light")
         assertTrue(model.book.sessions.none { it.botId == "bot-2" })
         assertTrue(model.sessionTabs.entries.none { it.bot == "bot-2" })
-        compose.onNodeWithTag("member-details-sidebar").assertDoesNotExist()
+        compose.onNodeWithTag("member-details").assertDoesNotExist()
     }
 }

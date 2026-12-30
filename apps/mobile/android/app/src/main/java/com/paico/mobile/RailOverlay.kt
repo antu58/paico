@@ -17,12 +17,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CoroutineScope
@@ -30,7 +32,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-internal fun railMenuWidth(dual: WorkspaceFold?) = dual?.let { minOf(248.dp, it.start - RailWidth - 8.dp) } ?: 248.dp
+internal fun railMenuWidth(dual: WorkspaceFold?, railWidth: Dp) = dual?.let { minOf(248.dp, it.start - railWidth - 8.dp) } ?: 248.dp
 
 // The two anchors and the menu share one handoff timer. A diagonal movement
 // from the avatar to the first item can briefly pass over the bell.
@@ -94,7 +96,7 @@ internal fun RailAvatar(model: AppModel, menus: RailMenus) {
 }
 
 @Composable
-internal fun RailOverlay(model: AppModel, menu: Page, menus: RailMenus, pane: PaddingValues, dual: WorkspaceFold?) {
+internal fun RailOverlay(model: AppModel, menu: Page, menus: RailMenus, pane: PaddingValues, dual: WorkspaceFold?, railWidth: Dp) {
     val news = menu == Page.Notifications
     val pending = model.notificationCenter.pending
     val update = model.appUpdate
@@ -128,12 +130,12 @@ internal fun RailOverlay(model: AppModel, menu: Page, menus: RailMenus, pane: Pa
     LaunchedEffect(menu) { focus.requestFocus() }
     val outside = menus.hover(null).pointerInput(menus) { detectTapGestures { menus.close() } }
     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(pane)) {
-        Box(Modifier.fillMaxSize().padding(start = RailWidth).testTag("rail-menu-outside").then(outside))
-        Box(Modifier.width(RailWidth).fillMaxHeight().padding(bottom = 112.dp).then(outside))
+        Box(Modifier.fillMaxSize().padding(start = railWidth).testTag("rail-menu-outside").then(outside))
+        Box(Modifier.width(railWidth).fillMaxHeight().padding(bottom = 112.dp).then(outside))
         Surface(
             Modifier.align(Alignment.BottomStart)
-                .padding(start = RailWidth, top = 8.dp, bottom = if (news) 64.dp else 10.dp)
-                .width(if (news) railMenuWidth(dual) else minOf(168.dp, railMenuWidth(dual)))
+                .padding(start = railWidth, top = 8.dp, bottom = if (news) 64.dp else 10.dp)
+                .width(if (news) railMenuWidth(dual, railWidth) else minOf(168.dp, railMenuWidth(dual, railWidth)))
                 .heightIn(max = 480.dp)
                 .then(menus.hover(menu))
                 .onPreviewKeyEvent {
@@ -173,12 +175,15 @@ internal fun RailOverlay(model: AppModel, menu: Page, menus: RailMenus, pane: Pa
 }
 
 @Composable
-internal fun RailDialog(tag: String, close: () -> Unit, maxWidth: androidx.compose.ui.unit.Dp = 608.dp, content: @Composable () -> Unit) {
+internal fun RailDialog(
+    tag: String, close: () -> Unit, maxWidth: Dp = 608.dp,
+    shape: Shape = LinearTokens.floating, content: @Composable () -> Unit
+) {
     KeyboardDismissDialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             Modifier.padding(LocalDialogPane.current ?: PaddingValues()).padding(vertical = 12.dp)
                 .widthIn(max = maxWidth).fillMaxWidth(.92f).heightIn(max = 600.dp).testTag(tag),
-            shape = LinearTokens.floating, color = linear.floating, border = linearFloatingBorder,
+            shape = shape, color = linear.floating, border = linearFloatingBorder,
             shadowElevation = if (linear.dark) 16.dp else 10.dp,
             content = content
         )

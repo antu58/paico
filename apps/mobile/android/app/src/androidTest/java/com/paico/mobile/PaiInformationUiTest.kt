@@ -39,7 +39,7 @@ class PaiInformationUiTest {
         tag("member-avatar").assertDoesNotExist()
         tag("member-more").performClick()
         tag("member-avatar").assertTextEquals("更换头像")
-        androidx.test.espresso.Espresso.pressBack()
+        pressSystemBack()
         captureUxScreenshot("682-empty")
         compose.runOnIdle {
             state.changeLanguage(Language.en)

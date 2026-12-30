@@ -42,14 +42,28 @@ internal fun ComposeTestRule.enterPreviewIfSignedOut(model: AppModel) = startPos
     runOnIdle { model.enterPreview() }
 }
 
+// Popup menus can take focus from the native dialog or bottom sheet underneath.
+internal fun pressSystemBack() =
+    InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+
 internal fun ComposeTestRule.openChatMemberDetails(phoneLabel: String = "Details") {
     val details = hasTestTag("tablet-member-details") or hasContentDescription(phoneLabel)
     onNode(details).assertIsDisplayed().performClick()
 }
 
-internal fun ComposeTestRule.closeChatMemberDetails(phoneLabel: String = "Close") =
-    onNode(hasTestTag("tablet-member-details") or (hasContentDescription(if (phoneLabel == "收起") "返回" else "Back") and hasAnyAncestor(hasTestTag("page-top-bar"))))
-        .assertIsDisplayed().performClick()
+internal fun ComposeTestRule.assertWideMemberDetails() {
+    onNode(hasTestTag("member-details-sidebar") or (hasTestTag("member-details-dialog") and hasAnyAncestor(isDialog())))
+        .assertIsDisplayed()
+}
+
+internal fun ComposeTestRule.closeChatMemberDetails(phoneLabel: String = "Close") {
+    if (onAllNodesWithTag("member-details-sidebar").fetchSemanticsNodes().isNotEmpty()) {
+        onNodeWithTag("tablet-member-details").assertTouchTarget().performClick()
+    } else {
+        onNodeWithTag("member-details-close").assertTextEquals(if (phoneLabel == "收起") "完成" else "Done")
+            .assertIsDisplayed().performClick()
+    }
+}
 
 internal fun ComposeTestRule.openChatHistory(phoneLabel: String = "Details") {
     openChatMemberDetails(phoneLabel)

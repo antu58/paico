@@ -367,7 +367,7 @@ class ThinkingTimeUiTest {
                 }
                 LinearTheme(dark) {
                     NotificationToastHost(compose.activity, model) {
-                        if (fold == null) AuthStateContent(model) else AppShell(model, fold, isLargeDisplay = true)
+                        if (fold == null) AuthStateContent(model) else AppShell(model, fold)
                     }
                 }
             }

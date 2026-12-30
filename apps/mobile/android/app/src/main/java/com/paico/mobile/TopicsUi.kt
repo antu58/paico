@@ -3,6 +3,7 @@ package com.paico.mobile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,8 +45,11 @@ internal fun TopicPageStatus(model: AppModel, bot: String, archived: Boolean) {
 }
 
 @Composable
-internal fun ColumnScope.TopicsPanel(model: AppModel, bot: String, select: (String) -> Unit) {
-    var archived by rememberSaveable(bot) { mutableStateOf(false) }
+internal fun ColumnScope.TopicsPanel(
+    model: AppModel, bot: String, archiveSelection: MutableState<Boolean>, listState: LazyListState,
+    select: (String) -> Unit, cleanup: (SessionCleanup) -> Unit
+) {
+    var archived by archiveSelection
     val topics = model.topics
     ObserveTopics(model, bot, archived)
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -66,9 +70,9 @@ internal fun ColumnScope.TopicsPanel(model: AppModel, bot: String, select: (Stri
     }
     key(bot, archived) {
         val rows = topics.rows(bot, archived)
-        LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(10.dp)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), state = listState, contentPadding = PaddingValues(10.dp)) {
             items(rows, key = { it.id }) { session ->
-                ConversationRow(model, session, model.selection.conversation == session.id) { select(session.id) }
+                ConversationRow(model, session, model.selection.conversation == session.id, cleanup) { select(session.id) }
                 TopicError(model, session.id)
             }
             item {
@@ -211,9 +215,8 @@ internal fun TopicMessageCard(model: AppModel, row: Conversation, card: TopicCar
 internal data class SessionCleanup(val repo: Repository, val session: Conversation, val version: String? = null)
 
 @Composable
-internal fun SessionActions(model: AppModel, session: Conversation) {
+internal fun SessionActions(model: AppModel, session: Conversation, cleanup: (SessionCleanup) -> Unit) {
     var menu by remember(session.id) { mutableStateOf(false) }
-    var cleanup by remember(model.activeRepository, session) { mutableStateOf<SessionCleanup?>(null) }
     Box {
         LinearIconAction("⋯", model.t("话题操作", "Topic actions") + " · " + sessionTitle(model, session),
             Modifier.testTag("session-actions-${session.id}"), enabled = !model.busy, tint = linear.muted) { menu = true }
@@ -227,11 +230,10 @@ internal fun SessionActions(model: AppModel, session: Conversation) {
                 Modifier.testTag("topic-archive-${session.id}"), enabled = session.id !in model.topics.pending)
             if (session.isMain == false && active) LinearDropdownItem(model.t("删除话题", "Delete topic"), {
                 menu = false
-                model.activeRepository?.let { cleanup = SessionCleanup(it, session) }
+                model.activeRepository?.let { cleanup(SessionCleanup(it, session)) }
             }, danger = true)
         }
     }
-    cleanup?.let { SessionCleanupDialog(model, it) { cleanup = null } }
 }
 
 @Composable

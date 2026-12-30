@@ -111,11 +111,9 @@ class ChatActivityUiTest {
                     compose.onNodeWithTag("sidebar-status-slot-$id", useUnmergedTree = true).assertIsDisplayed()
                     tabRing.assertDoesNotExist()
                     compose.onNodeWithTag("tablet-member-details").performClick()
-                    if (compose.onAllNodesWithTag("member-list").fetchSemanticsNodes().isEmpty()) {
-                        tabRing.assertDoesNotExist()
-                        captureUxScreenshot("${theme.name}-folded")
-                    }
-                    compose.onNodeWithTag("tablet-member-details").performClick()
+                    compose.onNodeWithTag("member-list").assertIsDisplayed()
+                    compose.assertWideMemberDetails()
+                    compose.closeChatMemberDetails(if (model.display.english()) "Close" else "收起")
                     compose.waitForIdle()
                     tabRing.assertDoesNotExist()
                 }
