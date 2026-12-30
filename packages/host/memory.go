@@ -84,11 +84,12 @@ func factKey(body string) string {
 	return strings.TrimSuffix(factSpacing.Replace(strings.TrimSpace(body)), "。")
 }
 
-func legacyFingerprint(body string) string {
-	return checksum(strings.ToLower(strings.Join(strings.Fields(norm.NFKC.String(body)), " ")))
+func replayText(body string) string {
+	return strings.ToLower(strings.Join(strings.Fields(norm.NFKC.String(body)), " "))
 }
 
-func fingerprint(body string) string { return legacyFingerprint(factKey(body)) }
+func legacyFingerprint(body string) string { return checksum(replayText(body)) }
+func fingerprint(body string) string       { return checksum(factKey(replayText(body))) }
 
 func openPrimary(root, bot string, epoch int64, prepare bool) (*primary, error) {
 	if !workerID.MatchString(bot) || epoch < 1 {

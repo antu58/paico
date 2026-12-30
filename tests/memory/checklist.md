@@ -5,7 +5,7 @@
 
 本模块以服务端与宿主契约为核心。会话内记忆更新提示见[各端会话清单](../chat/index.md#各端清单)。
 
-- [自动] #1090 `TestMemoryReconcile`、`TestMemoryArchive`、`TestMemoryUpkeepNet` 回放重复写、跨话题按 ID 改口、历史重复合并与锁定保护。大小写、指数、换行或条件不同不自动合并。长条目在热页未满时也能按词和 ID 读冷库全文。撤回与旧版本不能从月志回流。只有长期净变化发回执并更新时间。
+- [自动] #1090 `TestMemoryReconcile`、`TestMemoryArchive`、`TestMemoryUpkeepNet` 回放重复写、跨话题按 ID 改口、历史重复合并与锁定保护。大小写、指数、换行或条件不同不自动合并。按 ID 只改标点也要原位生效，重复同文不计变化。长条目在热页未满时也能按词和 ID 读冷库全文。撤回与旧版本不能从月志回流。只有长期净变化发回执并更新时间。
 - [自动] #1090 `TestHostSecretSourceCommitAndNightCursor`、`TestMemoryUpkeepCursor`、`TestMemoryUpkeepBudget` 核对新旧游标、旧 ID 丢失后重锚不回扫、新游标锚点删除后续读、同刻不同 ID、长输入首尾、敏感内容与帧预算。拒绝、跳过和分项诊断不含正文。
 - [自动] #1093 `TestMemoryInvalidate`、`TestMemoryReceiptInvalidation` 在整理、回执待确认和重连时定向作废会话。迟到整理回执无效，当前回执只生效一次；兄弟话题能继续提交，热页、冷库和原时间保留，只有整派销毁才删记忆。
 - [自动] `TestWorkspaceMemoryBoundary`、`TestNoStandaloneMemoryRead` 与 `deploy/test_contract_checks.py` 验证信息页仅显示最后更新时间。即使是在线主人也没有读取正文或单条、手工写记忆的独立路由，宿主拒绝绕过对话的读取帧。更正、查找与遗忘由派派在对话内完成。
@@ -13,7 +13,7 @@
 - [自动] #1032 `TestMemoryOnDemand` 验证历史规则按需查询、记住新规则落盘、跨轮改撤和换模不复活，未调用前零正文。
 - [自动] #1024 `TestMemoryQueryTerms` 用空格分隔的多个关键词查同一条事实或同一行笔记，核对词序、大小写、跨记录误拼、零命中和逐字 ID。dev 另开新话题盲问随机偏好，须看到检索、原值和未变的提交时间。
 - [自动] `TestContextAnchors`、`TestWorkspaceProfileProjectionAndNotice` 压缩续聊、跨引擎和宿主重建均只投射一份最新固定规则与身份。宿主收到完整独立简介，缺省身份已含的简介不再传入模型。记忆不自动进入请求，摘要不能授予工具，用量仍准确。
-- [自动] `TestP1Memory`、`TestHostMemoryNet`、`TestHostLegacyMemory`：更正后拒绝迁入的旧指纹、旧快照、新 ID、后台改写与日志回填旧指纹；主人可按原 ID 恢复，同轮往返净零，显式遗忘阻止全部历史版本复活。
+- [自动] `TestP1Memory`、`TestHostMemoryNet`、`TestHostLegacyMemory`：更正后拒绝迁入的旧指纹、旧快照、新 ID、后台改写与日志回填旧指纹；主人可按原 ID 恢复，同轮往返净零，显式遗忘阻止全部历史版本复活，包括标点后多空格或制表符变体。
 - [自动] `TestHostMemoryFiles`、`runtime/bot-runtime/{host-pi,pi-rpc}.test.mjs`：新建、同步、重开覆盖空白或被改写的 AGENTS.md 与 CLAUDE.md，同源模板不超过 8 行。只提示必要时用协作工具找其他派派，不常驻名单。Host 首轮精简契约不超过 1750 字符，Pi 内核不超过 190 字节，记忆与设备发现响应不超过 2400 字节，合计估算不超过 825。保留主动维护、只读目录、禁止明文密钥及仅主会话长线议题或明确要求才提议拆分；拒绝不重复，外部来信不提议。
 - [自动] `TestActionBridgeReplay` 实收目录与跨运行时调用键一致，三记忆动作仅由宿主执行，Core 直接调用拒绝。Pi 供应商工具名中的点映射为下划线，授权列表不漏两项写入。
 - [自动] `TestHostMemoryTools`、`runtime/bot-runtime/host.test.mjs` 与 `runtime/bot-runtime/host-pi.test.mjs`：可写轮次仅查搜、记住、更正或撤回三工具常驻，无需发现；只读仅查、禁读无记忆工具，拒绝自由文件改写及运行时夹带变更。凌晨整理只用同一套工具，保护锁定事实与撤回指纹。

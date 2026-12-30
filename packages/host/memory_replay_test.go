@@ -19,7 +19,7 @@ func TestP1Memory(t *testing.T) {
 	page, _ := p.load(hot)
 	facts, _ := parseFacts(page)
 	key := facts[0].id
-	edit := Change{Entry: key, Revision: 1, Body: "Monthly report"}
+	edit := Change{Entry: key, Revision: 1, Body: "图表, 右对齐。"}
 	commit(edit)
 	night := &checkpoint{day: "2026-01-15", next: []byte(`{}`)}
 	replay := "ＷＥＥＫＬＹ   report"
@@ -42,7 +42,7 @@ func TestP1Memory(t *testing.T) {
 	}
 	commit(Change{Entry: key, Revision: 2, Body: "Weekly report"})
 	commit(Change{Entry: key, Revision: 3, Forget: true})
-	for _, s := range []string{replay, edit.Body} {
+	for _, s := range []string{replay, edit.Body, "图表,  右对齐。", "图表,\t右对齐。"} {
 		if _, err := p.commit(t.Context(), nonce(), []Change{{Evidence: nonce(), Body: s}}, nil); err != errForgotten {
 			t.Fatal("withdrawn replay", err)
 		}

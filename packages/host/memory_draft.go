@@ -95,15 +95,15 @@ func (d *memoryDraft) apply(p *primary, op string, i int, c Change) error {
 		if idx < 0 || c.Revision < 1 || v.Revision != c.Revision || c.Hash != "" && c.Hash != checksum(d.facts[idx].line()) {
 			return errConflict
 		}
-		if !c.Forget && factKey(d.facts[idx].body) == key {
+		if !c.Forget && d.facts[idx].body == c.Body {
 			d.meta.skipped++
 			return nil
 		}
 		if c.Forget && d.night != nil {
 			return memoryDenied("upkeep cannot withdraw facts")
 		}
-		// A known ID corrected to an existing fact converges on its survivor.
-		if !c.Forget && d.copies[key] > 0 {
+		// A formatting-only correction matches its own key, not a merge target.
+		if !c.Forget && d.copies[key] > 0 && key != factKey(d.facts[idx].body) {
 			if v.Locked {
 				return memoryDenied("cannot merge a locked fact")
 			}

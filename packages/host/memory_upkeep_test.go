@@ -158,7 +158,14 @@ func TestMemoryReconcile(t *testing.T) {
 		t.Fatal("maintenance did not converge")
 	}
 	requireForgotten(t, p, old.id)
-	if got := commit(nil, Change{Entry: locked, Revision: 1, Body: "月报改为中文"}); got.Edited != 1 {
+	a = testMemoryTurn(t, p)
+	if !replace(locked, variant).OK || commit(nil, a.changes...).Edited != 1 {
+		t.Fatal("explicit punctuation correction was ignored")
+	}
+	if text, v := committedFact(t, p, locked); text != variant || !v.Locked || v.Revision != 2 {
+		t.Fatal("correction must preserve the ID and lock")
+	}
+	if got := commit(nil, Change{Entry: locked, Revision: 2, Body: "月报改为中文"}); got.Edited != 1 {
 		t.Fatal("cross-topic correction was not an in-place edit")
 	}
 	night.day = "2026-01-13"
