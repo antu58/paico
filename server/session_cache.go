@@ -103,17 +103,23 @@ func (a *app) cleanupDirectories(ctx context.Context, user, node string) {
 	must(json.Unmarshal(many(ctx, a.db, `SELECT node_id AS node,bot_id AS key FROM host_bot_cleanup
 	WHERE user_id=$1 AND ($2='' OR node_id=$2) AND strpos(bot_id,':')>0`, user, node), &pending))
 	for _, row := range pending {
-		ids := strings.Split(row.Key, ":")
-		op := "clear_session_cache"
-		if len(ids) == 4 && ids[2] == "worker" {
-			op = "retire_worker_session"
-		} else if len(ids) != 3 {
-			continue
-		}
-		if _, ok := a.cacheRPC(ctx, user, ids[0], ids[1], row.Node, ids[len(ids)-1], op); ok {
-			exec(ctx, a.db, `DELETE FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2 AND bot_id=$3`, user, row.Node, row.Key)
-		}
+		a.cleanupDirectory(ctx, user, row.Node, row.Key)
 	}
+}
+
+func (a *app) cleanupDirectory(ctx context.Context, user, node, key string) bool {
+	ids := strings.Split(key, ":")
+	op := "clear_session_cache"
+	if len(ids) == 4 && ids[2] == "worker" {
+		op = "retire_worker_session"
+	} else if len(ids) != 3 {
+		return false
+	}
+	if _, ok := a.cacheRPC(ctx, user, ids[0], ids[1], node, ids[len(ids)-1], op); !ok {
+		return false
+	}
+	exec(ctx, a.db, `DELETE FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2 AND bot_id=$3`, user, node, key)
+	return true
 }
 
 const cacheBusy = "SESSION_CACHE_BUSY: 会话正在执行，请等回复和设备任务完成后再清理。"

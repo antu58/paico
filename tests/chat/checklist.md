@@ -31,7 +31,7 @@
 - [自动] `TestUnansweredImages` 回放未答三图、再三图、纯文字。新消息正文和图片优先，旧图受张数和总字节约束，宿主获知省略，下一轮不再继承已回答的图片。
 - [自动] `TestLateChat` 迟到的直发引导、队列提升不取消新轮，归档后拒绝写入。
 - [自动] #1093 `TestSessionHistory`、`TestSessionCacheDraft`、`TestSessionAttachmentsPostgres`、`TestTopicSplitDevice` 校验本人确认、过期确认、越权与忙碌拒绝。清空保留主会话和归档状态，删除消息、压缩游标、附件、作品、待发与对应归档，保留长期记忆。多次离线清空后以最新位置补清，重试不伤新消息。
-- [自动] #1093 `TestSessionCache`、`TestSessionCacheArtifact`、`TestSessionCacheChatProcess`、`TestSessionCacheWorkerTemp`、`TestP2PTransferEndToEnd`、`TestChatUploadCleanup`、`TestSessionCacheDirectory`。两台电脑同一话题，桌面仅清已认证本机受管目录的上传、截图和临时设计稿，保留文字、历史库作品、另一台副本、项目同名文件、个人目录、外部链接目标和下载。拒绝冒用设备、重复凭证及旧代号。离线清理重试到确认，另用 `SKIFF_TEST_P2P_HEADLESS=1` 验无头节点。
+- [自动] #1093 `TestSessionCache`、`TestSessionCacheArtifact`、`TestSessionCacheChatProcess`、`TestSessionCacheWorkerTemp`、`TestP2PTransferEndToEnd`、`TestChatUploadCleanup`、`TestSessionCacheDirectory`。两台电脑同一话题，桌面仅清已认证本机受管目录的上传、截图和临时设计稿，保留文字、历史库作品、另一台副本、项目同名文件、个人目录、外部链接目标和下载。拒绝冒用设备、重复凭证及旧代号。离线清理重试到确认，目录未确认前不得显示 0 B，另用 `SKIFF_TEST_P2P_HEADLESS=1` 验无头节点。
 - [实拍复核] #1093 `session-cache.audit.cjs`、`SessionCacheTests`、`SessionCacheUiTest`。桌面与手机从本机设备详情、网页从账号中心进入存储与缓存，派派信息直达话题清单，按派派、主会话或话题区分仅清本机和全端清空，核对一级与二级确认、数字和忙碌提示。旧图清理后只在点按时加载，新图可见才取。大 PDF 和视频按需分段，关闭立即释放，更多菜单主动下载。
 - [自动] `TestChatUploadLifecycle` 回放设备托管图片进入宿主并校验像素、裸路径拒绝、取消排队与过期草稿回收，保留已发副本。
 - [自动] `TestQuotaTransfer` 云空间不足保留专用错误码，释放空间后可重试。

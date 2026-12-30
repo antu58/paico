@@ -157,12 +157,20 @@ func checkSessionCacheArtifact(t *testing.T, node string) {
 		other = "source"
 	}
 	files(other, current.Version, "SESSION_FILES_CHANGED")
+	unrelated := bot + ":" + id() + ":" + id()
+	exec(ctx, a.db, "INSERT INTO host_bot_cleanup VALUES($1,$2,$3)", p.UserID, node, unrelated)
 	files(node, current.Version, "")
 	files(node, current.Version, "SESSION_FILES_CHANGED")
 	if files(node, "", "").Size != 0 || files(other, "", "").Size != old.Size {
 		t.Fatal("wrong device cleared")
 	}
-	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2)", p.UserID, node)
+	f.fact("SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2 AND bot_id=$3", p.UserID, node, unrelated)
+	// A lost receipt is not proof that a retired directory takes no space.
+	exec(ctx, a.db, "INSERT INTO host_bot_cleanup VALUES($1,$2,$3)", p.UserID, node, bot+":"+session+":"+id())
+	files(node, "", "UNAVAILABLE")
+	if files(other, "", "").Size != old.Size {
+		t.Fatal("unrelated device blocked by pending cleanup")
+	}
 	rec = loadResource(ctx, a.db, p, key)
 	if rec.Card.Rev != 2 || rec.Card.Status == "cleared" || len(rec.Artifacts) != 1 {
 		t.Fatal("unaffected version must remain available on the same card")

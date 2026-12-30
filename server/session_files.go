@@ -37,13 +37,17 @@ func (a *app) sessionFiles(ctx context.Context, n *nodeConn, m protocol.Message)
 	bot := lookupConversationBot(ctx, a.db, p, session, internalConversation)
 	require(bot != "", 403, topicDenied)
 	var key string
-	err := a.db.QueryRowContext(ctx, `SELECT result_id FROM session_intent_receipts WHERE user_id=$1 AND bot_id=$2
-		AND session_id=$3 AND scope='session-cache' AND intent_key=$4`, p.UserID, bot, session, node).Scan(&key)
-	if err == sql.ErrNoRows {
+	var pending bool
+	prefix := bot + ":" + session + ":"
+	must(a.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT result_id FROM session_intent_receipts
+		WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND scope='session-cache' AND intent_key=$4),''),
+		EXISTS(SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$4 AND starts_with(bot_id,$5)
+		AND strpos(bot_id,':worker:')=0)`, p.UserID, bot, session, node, prefix).Scan(&key, &pending))
+	require(!pending, 503, "UNAVAILABLE")
+	if key == "" {
 		require(version == "", 409, "SESSION_FILES_CHANGED")
 		return
 	}
-	must(err)
 	size, ok := a.cacheRPC(ctx, p.UserID, bot, session, node, key, "session_cache_size")
 	require(ok, 503, "UNAVAILABLE")
 	confirmation := func(q querier) string {
@@ -63,6 +67,5 @@ func (a *app) sessionFiles(ctx context.Context, n *nodeConn, m protocol.Message)
 		require(version == confirmation(t), 409, "SESSION_FILES_CHANGED")
 		retireLocalSessionFiles(ctx, t, p.UserID, bot, session, node)
 	})
-	a.cleanupDirectories(ctx, p.UserID, node)
-	require(!exists(ctx, a.db, "SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2 AND bot_id=$3", p.UserID, node, bot+":"+session+":"+key), 503, "UNAVAILABLE")
+	require(a.cleanupDirectory(ctx, p.UserID, node, prefix+key), 503, "UNAVAILABLE")
 }
