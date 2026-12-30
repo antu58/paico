@@ -72,6 +72,10 @@ func TestSessionHistory(t *testing.T) {
 	}
 	base := read("")["cursor"].(string)
 	v := preview()
+	stranger := id()
+	a.initUser(ctx, stranger)
+	callPlatformAs(t, a, stranger, "GET", path, "getSessionHistory", "", false, 403)
+	callPlatformAs(t, a, stranger, "DELETE", path+"?version="+v, "clearSessionHistory", "", false, 403)
 	callPlatformAs(t, a, p.Subject, "DELETE", path+"?version="+v+"&node_id=desk", "clearSessionHistory", "", false, 400)
 	reply := clear(v, 200)
 	check(main)
