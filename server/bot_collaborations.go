@@ -119,7 +119,7 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 				if attachments != "[]" {
 					exec(ctx, t, "UPDATE task_cards SET attachments=$3 WHERE user_id=$1 AND id=$2", user, key, attachments)
 				}
-				completeCollaboration(ctx, t, user, key, status, summary)
+				completeCollaboration(ctx, t, user, key, status, summary, "reply")
 			} else {
 				note := i.str("progress_note")
 				require(note != "" && len([]rune(note)) <= 240, 400, "progress note must be 1 to 240 characters")
@@ -323,7 +323,7 @@ func collaborationBlocked(ctx context.Context, t *sql.Tx, user, key, session str
 }
 
 // The same CAS is used by cards.finish and a natural model return.
-func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, summary string) {
+func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, summary, source string) {
 	if status == "completed" {
 		status = "done"
 	}
@@ -333,6 +333,11 @@ func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, su
 	mustUnlessNoRows(err)
 	if err == nil && status == "done" {
 		returnResults(ctx, t, user, key)
+	} else if err == nil && status == "failed" {
+		// cards.finish can explicitly report a business failure. Record the
+		// source on the recipient's private request, never infer it from prose.
+		exec(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('receipt_source',$3::text)
+ WHERE id=$2 AND queue_input->>'card_id'=$2 AND session_id=(SELECT target_session_id FROM task_cards WHERE user_id=$1 AND id=$2)`, user, key, source)
 	}
 	retireImages(ctx, t, user)
 	settleDispatch(ctx, t, user, task)

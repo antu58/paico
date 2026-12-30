@@ -130,6 +130,7 @@ func (a *app) canvas(w http.ResponseWriter, r *http.Request) {
 	v, err := strconv.Atoi(r.PathValue("version"))
 	require(err == nil && v > 0 && v <= 50, 404, "NOT_FOUND: version not found")
 	if r.Method == "PUT" {
+		require(!r.URL.Query().Has("reply_id"), 403, "ACCESS_REVOKED: replies are read-only")
 		e := parseCanvasEdit(chatBody(w, r), mid, v)
 		var ack canvasAck
 		tx(ctx, a.db, func(t *sql.Tx) {
@@ -141,7 +142,8 @@ func (a *app) canvas(w http.ResponseWriter, r *http.Request) {
 	}
 	rec := canvasResource(ctx, a.db, p, mid, v)
 	ver := rec.Card.Versions[v-1]
-	if reply := r.URL.Query().Get("reply_id"); reply != "" {
+	if ids, scoped := r.URL.Query()["reply_id"]; scoped {
+		require(len(ids) == 1, 400, "invalid reply ID")
 		// A delegated standalone work runs in the viewing answer's scope.
 		// No edit, source session or other version is delegated.
 		require(ver.Canvas.Mode == "standalone", 403, "ACCESS_REVOKED: read-only work required")
@@ -149,7 +151,7 @@ func (a *app) canvas(w http.ResponseWriter, r *http.Request) {
           JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
           WHERE s.user_id=$1 AND m.id=$2 AND m.role='assistant' AND m.status='sent' AND NOT m.interrupted
           AND s.activated_at IS NOT NULL AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL
-          AND m.queue_input->'resource_refs'->>$3=$4 AND `+workbenchSession, p.UserID, safeID(reply), mid, strconv.Itoa(v)).Scan(&rec.Session)
+          AND m.queue_input->'resource_refs'->>$3=$4 AND `+workbenchSession, p.UserID, safeID(ids[0]), mid, strconv.Itoa(v)).Scan(&rec.Session)
 		require(err != sql.ErrNoRows, 403, "ACCESS_REVOKED: reply scope")
 		must(err)
 	}

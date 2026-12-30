@@ -980,7 +980,7 @@ final class PreviewRepository: WorkspaceRepository {
             self.refreshRuntime(state, sessionID)
         }
         previewChatTasks[sessionID] = task
-        return task
+        return showThinking ? nil : task
     }
 
     @discardableResult

@@ -37,9 +37,15 @@ func auditHost(t *testing.T, m hostPacket, next func(string) hostPacket, script 
  console.log(JSON.stringify({result:result?JSON.stringify(result):"done"}));
  `), 0700))
 	run := func(ctx context.Context, d protocol.TurnStartPayload, page string, _ *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
-		if len(d.Resources) > 0 {
-			var r struct{ Path string }
-			must(json.Unmarshal(d.Resources[0], &r))
+		for _, raw := range d.Resources {
+			var r struct {
+				Path string
+				MIME string `json:"mime_type"`
+			}
+			must(json.Unmarshal(raw, &r))
+			if r.MIME != "image/png" {
+				continue
+			}
 			pixels, err := os.ReadFile(r.Path)
 			must(err)
 			must(os.WriteFile(filepath.Join(dir, "image-0.png"), pixels, 0600))

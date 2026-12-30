@@ -589,7 +589,7 @@ class ChatReplyUiTest {
         val intro = if (english) "I’ll check your instructions and find the device." else "我先核对之前的要求，看看哪台设备可用。"
         val progress = if (english) "Your Mac is online. I’ll send the task now." else "Mac 在线，我这就派发任务。"
         val labels = listOf("搜索记忆" to "Searching memory", "读取技能" to "Reading a skill", "查看设备" to "Checking devices")
-        val summary = if (english) "3 steps completed" else "已完成 3 步"
+        val summary = if (english) "3 steps" else "共 3 步"
         var count = 0
         var done = false
         var sent = false
@@ -646,7 +646,7 @@ class ChatReplyUiTest {
         for ((zh, en) in labels) {
             count++
             refresh()
-            text(if (english) "$en…" else "正在$zh…").assertIsDisplayed()
+            text(if (english) en else zh).assertIsDisplayed()
             tag("stop-review").assertIsDisplayed()
         }
         if (InstrumentationRegistry.getArguments().getString("motion") == "true")
@@ -709,7 +709,7 @@ class ChatReplyUiTest {
             }
             if (dots) tag("chat-thinking").assertIsDisplayed() else tag("chat-thinking").assertDoesNotExist()
             if (turn == null) tag("composer-send").assertExists() else tag("stop-$turn").assertIsDisplayed()
-            if (count > 0) compose.onNodeWithText((if (dark) "Devices running" else "设备运行中") + " · $count", useUnmergedTree = true).assertIsDisplayed()
+            if (count > 0) compose.onNodeWithText(if (dark) "1 device at work" else "1 台设备在工作", useUnmergedTree = true).assertIsDisplayed()
             if (text != null) compose.onNodeWithText(text, substring = true, useUnmergedTree = true).assertIsDisplayed()
             shot("device-$name")
         }
@@ -721,15 +721,17 @@ class ChatReplyUiTest {
                 val card = HandoffCard("mac-$i", "request", null, null, null, "Mac $i", "pai", "device",
                     null, task, null, time, i.toLong(), null, null, if (i <= count) "running" else if (i == 2) "canceled" else "done",
                     if (count == 1 && i == 1) model.t("已追加引导", "Guidance added") else null, null, true)
-                Message("assistant", "", "card-$i", createdAt = time, task_card = card)
+                Message("assistant", "", "card-$i", createdAt = time, task_card = card, activityTurnId = "dispatch")
             }
         }
         devices(2)
         stage("parallel")
         devices(1)
         stage("remaining")
-        compose.onNodeWithText(model.t("已取消", "Canceled"), substring = true, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(model.t("已取消", "Canceled"), substring = true, useUnmergedTree = true).assertDoesNotExist()
+        tag("activity-toggle-mac-1").performClick()
         compose.onNodeWithText(model.t("已追加引导", "Guidance added"), substring = true, useUnmergedTree = true).assertIsDisplayed()
+        tag("activity-toggle-mac-1").performClick()
         stage("progress", text = if (dark) "I updated the original task." else "已在原任务中追加要求。")
         compose.runOnIdle {
             model.receiveLiveStream(WorkspaceEvent("2", "chat.stream.end", "s-1",

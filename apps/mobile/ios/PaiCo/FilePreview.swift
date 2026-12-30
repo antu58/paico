@@ -62,15 +62,6 @@ final class FilePreview {
     enum Kind: String {
         case markdown, text, image, video, pdf
 
-        var symbol: String {
-            switch self {
-            case .image: "photo"
-            case .video: "film"
-            case .pdf: "doc.richtext"
-            case .markdown, .text: "doc.text"
-            }
-        }
-
         func accepts(_ mime: String?) -> Bool {
             switch self {
             case .markdown, .text: return mime == "text/plain"
@@ -198,6 +189,7 @@ final class FilePreview {
 struct FilePreviewScreen: View {
     @State private var source = false
     @Bindable var preview: FilePreview
+    let route: ResourceRoute
     @EnvironmentObject private var p: Preferences
     let close: () -> Void
 
@@ -243,7 +235,8 @@ struct FilePreviewScreen: View {
                 ToolbarItem(placement: .principal) {
                     Text(verbatim: preview.item.name).font(.headline).lineLimit(1).truncationMode(.middle)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    ResourceDownload(route: route)
                     SkiffSheetButton(.close, action: close).keyboardShortcut(.cancelAction)
                 }
             }

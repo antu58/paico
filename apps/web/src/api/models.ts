@@ -286,6 +286,7 @@ export type Worker = {
 export type TaskStatus = "planned"|"todo"|"doing"|"needs-you"|"blocked"|"done"|"canceled";
 export type TaskActivity = {
   created_at?:string; created_seq?:number; receipt_source?: ReceiptSource;
+  channel_status?:"returned"|"undelivered"|"disconnected"|"timeout"|"interrupted"|"receipt_error"|null;
   id:string; message_id?:string|null; action_title?:string|null; activity_type:"device_run"|"collaboration"|"receipt"|"schedule"|"needs_you"; status:string; summary:string;
   task_epoch?:number; reply_to_card_id?:string|null; source_bot_id?:string|null; source_bot_name?:string|null;
   task_id?:string|null; activity_id?:string; approval_id?:string|null; expires_at?:string|null; decision_kind?:string|null; revision?:number|null; decision_id?:string|null; bot_id?:string|null; session_id?:string|null;

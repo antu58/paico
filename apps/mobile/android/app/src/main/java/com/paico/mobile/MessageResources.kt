@@ -118,6 +118,19 @@ data class MessageResource(
     }
 }
 
+internal data class ChatResult(val card: MessageResource, val item: ResourceItem, val reply: String? = null)
+
+internal val Message.results: Map<String, ChatResult>
+    get() {
+        if (role != "assistant" || status != "sent" || interrupted || id.isBlank()) return emptyMap()
+        return buildMap {
+            for (card in resourceLinks) {
+                val items = if (card.kind == "artifact") card.items.takeLast(1) else card.items
+                for (item in items) if (item.status != "cleared") put(card.path(item), ChatResult(card, item, id))
+            }
+        }
+    }
+
 internal fun Message.mergeResource(previous: Message?): Message {
     if (role != "assistant" || previous?.role != "assistant" || previous.id != id) return this
     return if ((resource?.rev ?: 0) > (previous.resource?.rev ?: 0)) copy(text = text.ifEmpty { previous.text })

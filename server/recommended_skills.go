@@ -115,7 +115,8 @@ func (a *app) reconcilePackagedSeed(ctx context.Context, t *sql.Tx, slug, descri
 		"37d6e6453bc0cbc4417b2effe056e062b78340a1c74a36890ecb3130158fcf72",
 		"b4a16c241b5a16e9e005a3a219b4d69020a5f47c6cc25cdc42ee2e8e2930b373",
 		"7390ff0ff584d607f3150f8df3833e7b64617f55763393f330f7b47a878b9c32",
-		"a5698b043f3358c009999809c6d400cad9dc48eb816aa338bb4007b14246173a":
+		"a5698b043f3358c009999809c6d400cad9dc48eb816aa338bb4007b14246173a",
+		"73a1d11717cb144713d5c87efb284a71e2e3dbf88d37bfe3a9cb0c562030646e":
 		body, files := loadRecommendedSeed(paicoDesignSeedSlug)
 		return a.saveRecommended(ctx, t, key, input{"content": mustJSON(body)}, files, "", "", false)
 	}

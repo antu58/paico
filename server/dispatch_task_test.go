@@ -67,6 +67,7 @@ func TestDispatchTask(t *testing.T) {
 			if mode == "lost" {
 				tx(ctx, a.db, func(t *sql.Tx) { failWorkerLeases(ctx, t, user, []string{worker}, "disconnect_expired") })
 				f.fact("SELECT FROM ("+chatCardProjection+") c WHERE reply_to_card_id=$1 AND receipt_source='dispatch'", worker)
+				f.fact("SELECT FROM ("+taskActivities+") c WHERE task_id=$2 AND channel_status='disconnected' GROUP BY task_id HAVING count(*)=2", user, task)
 				f.fact("SELECT FROM bot_sessions WHERE id=$1 AND last_message_preview IN ('收到调度反馈','Dispatch feedback')", f.origin)
 			} else {
 				finish(worker, result)

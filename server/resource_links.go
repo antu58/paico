@@ -4,14 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strconv"
+	"strings"
 
 	"github.com/lib/pq"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
-
-	"strconv"
-	"strings"
 )
 
 const resourceAPI = "/api/v1/message-resources/"
@@ -51,16 +50,20 @@ func linkedReply(body string, cards []resourceCard) string {
 	if len(cards) == 0 {
 		return body
 	}
-	seen := map[string]bool{}
+	type destination struct {
+		url   string
+		image bool
+	}
+	seen := map[destination]bool{}
 	if strings.Contains(body, resourceAPI) {
 		doc := goldmark.DefaultParser().Parse(text.NewReader([]byte(body)))
 		must(ast.Walk(doc, func(node ast.Node, enter bool) (ast.WalkStatus, error) {
 			if enter {
 				switch v := node.(type) {
 				case *ast.Link:
-					seen[string(v.Destination)] = false
+					seen[destination{string(v.Destination), false}] = true
 				case *ast.Image:
-					seen[string(v.Destination)] = true
+					seen[destination{string(v.Destination), true}] = true
 				}
 			}
 			return ast.WalkContinue, nil
@@ -72,7 +75,7 @@ func linkedReply(body string, cards []resourceCard) string {
 	}
 	for _, card := range cards {
 		for _, link := range card.links() {
-			if image, ok := seen[link.url]; !ok || image != link.image {
+			if !seen[destination{link.url, link.image}] {
 				parts = append(parts, link.markdown())
 			}
 		}

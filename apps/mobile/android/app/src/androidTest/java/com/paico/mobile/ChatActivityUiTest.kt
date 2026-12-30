@@ -43,6 +43,8 @@ class ChatActivityUiTest {
                     compose.onNodeWithTag("composer-send").assertIsEnabled()
                     compose.onNodeWithTag("composer-queue").assertIsDisplayed()
                 }
+                if (scene == "multi" && theme == Appearance.dark)
+                    compose.onNodeWithTag("chat-history").performScrollToNode(hasTestTag("chat-thinking"))
                 if (scene in listOf("reply", "typing", "multi", "queue")) compose.onNodeWithTag("chat-thinking").assertIsDisplayed()
                 else compose.onNodeWithTag("chat-thinking").assertDoesNotExist()
                 if (scene == "stream") compose.onNodeWithText("接下来会逐项核对发布清单。").assertIsDisplayed()
@@ -68,10 +70,10 @@ class ChatActivityUiTest {
                     compose.onNodeWithTag("runtime-device").performClick()
                     assertEquals(viewport, bounds("chat-history"))
                     assertEquals(anchor, bounds("message-ask-5"))
-                    compose.onNodeWithTag("stop-work-controls-multi").assertIsDisplayed()
+                    compose.onNodeWithTag("stop-device-demo-mac").assertIsDisplayed()
                     captureUxScreenshot("${theme.name}-device")
-                    if (compose.onAllNodesWithTag("running-close").fetchSemanticsNodes().isEmpty())
-                        compose.onNodeWithTag("runtime-collaboration").performScrollTo().performClick()
+                    androidx.test.espresso.Espresso.pressBack()
+                    compose.onNodeWithTag("runtime-collaboration").performScrollTo().performClick()
                     compose.onNodeWithTag("stop-order-controls-multi").assertIsDisplayed()
                 }
                 if (decision) {
@@ -103,7 +105,7 @@ class ChatActivityUiTest {
                     field.performTextClearance()
                     compose.runOnIdle { compose.activity.currentFocus?.clearFocus() }
                 }
-                if (scene == "reply" && compose.onAllNodesWithTag("tablet-member-details").fetchSemanticsNodes().isNotEmpty()) {
+                if (scene == "queue" && compose.onAllNodesWithTag("tablet-member-details").fetchSemanticsNodes().isNotEmpty()) {
                     val tabRing = compose.onNode(hasTestTag("session-ring-$id") and
                         hasAnyAncestor(hasTestTag("session-tab-$id")), useUnmergedTree = true)
                     compose.onNodeWithTag("sidebar-status-slot-$id", useUnmergedTree = true).assertIsDisplayed()
@@ -121,9 +123,8 @@ class ChatActivityUiTest {
                     if (theme == Appearance.dark) {
                         compose.onNodeWithTag("stop-order-controls-multi").performClick()
                         compose.waitUntil(6_000) { model.workspace.collaborations.none { it.id == "order-controls-multi" && it.active } }
-                        if (compose.onAllNodesWithTag("running-close").fetchSemanticsNodes().isEmpty())
-                            compose.onNodeWithTag("runtime-device").performClick()
-                        compose.onNodeWithTag("stop-work-controls-multi").performClick()
+                        compose.onNodeWithTag("runtime-device").performClick()
+                        compose.onNodeWithTag("stop-device-demo-mac").performClick()
                         compose.waitUntil(6_000) { compose.onAllNodesWithTag("runtime-device").fetchSemanticsNodes().isEmpty() }
                     }
                 }
@@ -167,7 +168,7 @@ class ChatActivityUiTest {
             compose.onNodeWithTag("stop-follow-up").performClick()
             compose.waitUntil(6_000) { compose.onAllNodesWithTag("stop-follow-up").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithTag("runtime-device").performClick()
-            compose.onNodeWithTag("stop-timeline-running").performClick()
+            compose.onNodeWithTag("stop-device-demo-mac").performClick()
             compose.waitUntil(8_000) {
                 val chat = model.book.sessions.single { it.id == "preview-timeline" }
                 chat.runtimeActivity?.running == false && chat.messages.mapNotNull { it.task_card?.status } == listOf("succeeded", "canceled")

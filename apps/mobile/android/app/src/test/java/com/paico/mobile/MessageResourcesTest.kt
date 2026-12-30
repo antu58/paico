@@ -23,6 +23,57 @@ class MessageResourcesTest {
     private fun message(value: String, role: String = "assistant") =
         json("id" to "a", "content" to "报告", "role" to role, "resource_card" to row(value))
 
+    @Test fun replyResultsAreBoundToSentMessagesAndSelectedVersions() {
+        val body = json("id" to "reply", "role" to "assistant", "status" to "sent",
+            "resource_links" to listOf(row(artifact), row(files), row(transfer), json("id" to "forged")))
+        body.getAsJsonArray("resource_links").add("malformed")
+        val message = Message.from(body)
+        val file = "/api/v1/message-resources/a/files/f"
+        val page = "/api/v1/message-resources/c/versions/2"
+        assertEquals(setOf(file, page), message.results.keys)
+        assertEquals("reply", message.results[file]?.reply)
+        assertEquals("report.pdf", message.results[file]?.item?.filename)
+        assertEquals(message.results, Message.from(message.wire()).results)
+        assertNull(message.results[page + "?preview=1"])
+        assertNull(message.results["https://example.invalid$file"])
+        assertNull(message.results[page.dropLast(1) + "1"])
+        assertTrue(message.copy(interrupted = true).results.isEmpty())
+        assertTrue(message.copy(status = "queued").results.isEmpty())
+        assertTrue(message.copy(role = "user").results.isEmpty())
+        assertTrue(message.copy(id = "").results.isEmpty())
+        val key = CanvasKey("owner", "s", "c", 2, reply = "reply")
+        fun chat(row: Message) = Conversation("s", "bot", messages = listOf(row))
+        assertNull(key.row(chat(message)))
+        val marker = json("schema" to 1, "mode" to "standalone", "kind" to "html", "complete" to true, "assets" to emptyList<String>())
+        val version = body.getAsJsonArray("resource_links")[0].asJsonObject.rows("versions").last()
+        version.add("canvas", marker)
+        val linked = Message.from(body)
+        val history = Conversation("s", "bot", window = MessageWindow(listOf(linked), "", "tail"))
+        assertEquals("c", key.row(chat(linked))?.resource?.id)
+        assertEquals("c", key.row(history)?.resource?.id)
+        assertNull(key.row(history.copy(window = null)))
+        assertNull(key.row(history.copy(id = "other")))
+        assertNull(key.copy(reply = "other").row(chat(linked)))
+        assertNull(key.copy(version = 1).row(chat(linked)))
+        assertNull(key.row(chat(linked.copy(interrupted = true))))
+        marker.addProperty("mode", "isolated")
+        assertNull(key.row(chat(Message.from(body))))
+    }
+
+    @Test fun replyCanvasOnlyGetsTheExactGrant() = runBlocking {
+        MockWebServer().use { server ->
+            val client = auth(server).canvasClient()
+            val key = CanvasKey("owner", "s", "c", 2, reply = "reply")
+            server.enqueue(MockResponse().setResponseCode(403))
+            assertEquals(403, (runCatching { client.request(key) }.exceptionOrNull() as ApiFailure).status)
+            val request = server.takeRequest()
+            assertEquals("/api/v1/message-resources/c/versions/2/canvas?reply_id=reply", request.path)
+            assertEquals("Bearer synthetic", request.getHeader("Authorization"))
+            assertTrue(runCatching { client.request(key, json()) }.isFailure)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
     @Test fun chatImageSources() {
         val origin = "https://example.invalid"
         for (path in listOf("/api/photo.png", "/api/v1/attachments/photo-1/content")) {

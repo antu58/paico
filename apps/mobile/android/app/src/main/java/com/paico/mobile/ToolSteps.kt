@@ -17,15 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.google.gson.JsonElement
 
 data class ToolStep(val id: String, val label: String, val label_en: String, val status: String) {
-    internal fun title(active: Boolean, english: Boolean): String {
-        if (status == "running" && active) return if (english) "$label_en…" else "正在$label…"
-        val state = when (status) {
-            "succeeded" -> if (english) "Completed" else "已完成"
-            "failed" -> if (english) "Failed" else "失败"
-            else -> if (english) "Canceled" else "已取消"
-        }
-        return "$state · " + if (english) label_en else label
-    }
+    internal fun title(english: Boolean) = if (english) label_en else label
 }
 
 // Only retain the public display fields. Never forward arbitrary tool data to the row or the cache.
@@ -53,13 +45,8 @@ internal fun ToolStepRow(steps: List<ToolStep>, active: Boolean, english: Boolea
     val running = active && steps.last().status == "running"
     val multiple = steps.size > 1
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val summary = remember(steps, active, english) {
-        when {
-            running || !multiple -> steps.last().title(active, english)
-            steps.all { it.status == "succeeded" } -> if (english) "${steps.size} steps completed" else "已完成 ${steps.size} 步"
-            else -> if (english) "${steps.size} steps · Some incomplete" else "共 ${steps.size} 步 · 部分未完成"
-        }
-    }
+    val summary = if (running || !multiple) steps.last().title(english)
+        else if (english) "${steps.size} steps" else "共 ${steps.size} 步"
     val color = linear.secondary
     val style = MaterialTheme.typography.bodySmall
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -81,7 +68,7 @@ internal fun ToolStepRow(steps: List<ToolStep>, active: Boolean, english: Boolea
             }
         }
         if (expanded && multiple) steps.forEach { step ->
-            key(step.id) { Text(step.title(active, english), Modifier.padding(start = 12.dp), color = color, style = style) }
+            key(step.id) { Text(step.title(english), Modifier.padding(start = 12.dp), color = color, style = style) }
         }
     }
 }

@@ -98,6 +98,8 @@ private fun StringBuilder.appendSummary(node: MarkdownNode) {
 }
 
 internal val LocalChatMarkdown = staticCompositionLocalOf<AppModel?> { null }
+internal class ResultLinks(val files: Map<String, ChatResult>, val open: (ChatResult) -> Unit)
+internal val LocalResultLinks = staticCompositionLocalOf<ResultLinks?> { null }
 
 private val chatImage = Regex("""/api/(?:v1/attachments/[a-zA-Z0-9_-]+/content|(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(?:png|jpe?g|gif|webp))""")
 
@@ -117,8 +119,8 @@ private val LocalReply = staticCompositionLocalOf { false }
 private val replyCodeStyle = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)
 private fun MarkdownNode.plainText() = (firstChild as? org.commonmark.node.Text)?.takeIf { it.next == null }?.literal
 
-private fun AnnotatedString.Builder.appendInline(node: MarkdownNode, link: SpanStyle, inlineCode: SpanStyle, strong: SpanStyle) {
-    fun children() = node.children().forEach { appendInline(it, link, inlineCode, strong) }
+private fun AnnotatedString.Builder.appendInline(node: MarkdownNode, link: SpanStyle, inlineCode: SpanStyle, strong: SpanStyle, results: ResultLinks? = null) {
+    fun children() = node.children().forEach { appendInline(it, link, inlineCode, strong, results) }
     when (node) {
         is org.commonmark.node.Text -> append(node.literal)
         is SoftLineBreak, is HardLineBreak -> append("\n")
@@ -126,9 +128,14 @@ private fun AnnotatedString.Builder.appendInline(node: MarkdownNode, link: SpanS
         is StrongEmphasis -> withStyle(strong) { children() }
         is Code -> withStyle(inlineCode) { append(" ${node.literal} ") }
         is Link -> {
+            val file = results?.files?.get(node.destination)
             val url = safeMarkdownUrl(node.destination)
-            if (url == null) children()
-            else withLink(LinkAnnotation.Url(url, TextLinkStyles(style = link))) { children() }
+            val styles = TextLinkStyles(style = link)
+            when {
+                file != null -> withLink(LinkAnnotation.Clickable(node.destination, styles) { results.open(file) }) { children() }
+                url != null -> withLink(LinkAnnotation.Url(url, styles)) { children() }
+                else -> children()
+            }
         }
         is org.commonmark.node.Image -> {
             pushStringAnnotation("image", node.destination)
@@ -208,7 +215,8 @@ private fun InlineMarkdown(node: MarkdownNode, modifier: Modifier = Modifier, we
     val inlineCode = if (reply) replyCodeStyle.copy(color = linear.replyCode)
         else SpanStyle(fontFamily = FontFamily.Monospace, fontSize = if (node is Heading) style.fontSize else 12.5.sp, background = linear.raised)
     val strong = SpanStyle(fontWeight = FontWeight.SemiBold, color = if (reply) linear.ink else Color.Unspecified)
-    val rendered = remember(node, link, inlineCode, strong) { buildAnnotatedString { appendInline(node, link, inlineCode, strong) } }
+    val results = LocalResultLinks.current
+    val rendered = remember(node, link, inlineCode, strong, results) { buildAnnotatedString { appendInline(node, link, inlineCode, strong, results) } }
     val model = LocalChatMarkdown.current
     val images = rendered.getStringAnnotations("image", 0, rendered.length)
     if (model == null || images.isEmpty()) {
@@ -220,7 +228,10 @@ private fun InlineMarkdown(node: MarkdownNode, modifier: Modifier = Modifier, we
         for (image in images) {
             if (image.start < start) continue
             if (image.start > start) MarkdownLine(rendered.subSequence(start, image.start), false, style = style, weight = weight, wrap = wrap)
-            ChatMarkdownImage(model, image.item, rendered.text.substring(image.start, image.end))
+            val alt = rendered.text.substring(image.start, image.end)
+            val file = results?.files?.get(image.item)
+            if (file == null) ChatMarkdownImage(model, image.item, alt)
+            else ResultImage(model, file, alt) { results.open(file) }
             start = image.end
         }
         if (start < rendered.length) MarkdownLine(rendered.subSequence(start, rendered.length), streaming, style = style, weight = weight, wrap = wrap)

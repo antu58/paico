@@ -273,8 +273,7 @@ export function WorkerCard({
   lang?: "zh" | "en";
   openTask?: () => void;
 }) {
-  const device = state.nodes.find(n => n.node_id === worker.node_id || n.agents.some(a => a.agent_id === worker.agent_id));
-  const deviceLabel = device ? nodeDisplayName(device,lang) : (lang === "zh" ? "设备" : "Device");
+  const deviceLabel = nodeNameForId(state.nodes,worker.node_id,lang==="zh"?"设备":"Device",lang);
   const detail = worker.detail === worker.status ? "" : markdownSummary(worker.detail);
   const title = markdownSummary(worker.title);
   return <ActivityDisclosure className="worker-card" lang={lang} openTask={openTask}

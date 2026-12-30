@@ -25,7 +25,7 @@ async function seed({theme,lang,actions,failed}) {
     to_kind:"pai",to_bot_id:dev,status:"running",need_callback:true,title,description,request_preview:"### 交接要点",created_at:now,created_seq:1};
   const run={...request,id:"run",to_kind:"device",to_bot_id:null,to_name:"MacBook Pro",
     title:zh?"整理发布资料":"Prepare release files",description:"整理本周发布记录，汇总安装包版本和下载入口。"};
-  const update={...run,id:"update",kind:"receipt",from_kind:"device",from_name:"MacBook Pro",to_kind:"pai",
+  const update={...run,id:"update",kind:"receipt",receipt_source:"reply",from_bot_id:null,from_kind:"device",from_name:"MacBook Pro",to_kind:"pai",
     to_bot_id:ella,outcome:"done",description:"**发布资料** 已归档，版本和下载地址均已核对。"};
   const reply={...update,id:"reply",from_kind:"pai",from_bot_id:dev,outcome:"failed",reason:"没有访问权限",description:"无法读取发布目录。"};
   if(failed){
@@ -40,9 +40,10 @@ async function seed({theme,lang,actions,failed}) {
   const outgoing={...emptySession("outgoing",ella,"发布准备"),messages:(failed?[run,update]:[run,{...request,id:"send"},update,reply]).map(row)};
   const incoming={...emptySession("incoming",dev,title),messages:[row(request)]};
   state.sessions=[outgoing,incoming];
-  state.workers=[];state.collaborations=[];
+  state.workers=failed?[]:[{worker_id:run.id,stop_id:run.id,bot_id:ella,session_id:"outgoing",status:"running",
+    node_id:state.nodes[0].node_id,title:run.title,task_id:run.task_id}];state.collaborations=[];
   state.tasks=[{id:"release",code:"T-137",bot_id:dev,session_id:"incoming",title,description:"",created_at:now,updated_at:now,status:"doing",
-    activities:[{id:"receive",activity_type:"collaboration",status:"running",summary,bot_id:dev,session_id:"incoming",message_id:"receive",
+    activities:[{id:"receive",activity_type:"collaboration",status:"running",action_title:title,summary,bot_id:dev,session_id:"incoming",message_id:"receive",
       task_id:"release",target_bot_id:ella,updated_at:now}]}];
   localStorage.setItem("skiff.language",lang);
   localStorage.setItem("skiff.theme",theme);
@@ -74,20 +75,20 @@ async function check(page,platform,theme,lang) {
     assert.equal(await rows.locator(":scope > .avatar,.message-author").count(),0);
     const headings=await rows.locator(".activity-heading").allTextContents();
     actions.forEach((label,i)=>assert.ok(headings[i].startsWith(label),headings[i]));
-    assert.ok(await rows.locator(".activity-toggle").evaluateAll(buttons=>buttons.every(b=>
-      (b.querySelector(".activity-subject") || b.clientHeight<=46) && b.scrollWidth<=b.clientWidth+1)));
-    assert.ok(await rows.locator(".activity-summary").evaluateAll(items=>items.length>0 && items.every(el=>
-      el.clientHeight<=2*parseFloat(getComputedStyle(el).lineHeight)+1)));
+    assert.equal(headings.length,actions.length);
+    assert.ok(await rows.locator(".activity-heading").evaluateAll(items=>items.every(el=>
+      el.clientHeight<=parseFloat(getComputedStyle(el).lineHeight)+1 && getComputedStyle(el).whiteSpace==="nowrap")));
+    assert.equal(await rows.locator(".task-status,.activity-summary,[data-status]").count(),0);
     assert.equal(await page.locator(".activity-content").count(),0);
   };
   await enter("发布准备");
   await toggle("run").waitFor();
   if(failed){
-    const card=page.locator('[data-card-id="update"][data-status="failed"]');
-    assert.equal(await toggle("run").locator(".task-status").getAttribute("data-status"),"completed");
-    assert.match(await card.innerText(),zh?/设备已完成，但派派整理回复失败/:/Device finished, but Pai/);
+    await verify(zh?"艾拉":"Ella",zh?["→ 向 MacBook Pro 发起请求","← 收到 MacBook Pro 的回执"]:
+      ["→ Request to MacBook Pro","← Reply from MacBook Pro"]);
+    assert.doesNotMatch(await page.locator(".chat-inner").innerText(),/失败|已完成|failed|finished|✓|!/i);
     await toggle("update").click();
-    assert.match(await card.innerText(),zh?/重新整理/:/try again/);
+    await page.locator(".reference-text").filter({hasText:"发布资料"}).waitFor();
     await shot("receipt");
     return;
   }
@@ -140,15 +141,17 @@ async function check(page,platform,theme,lang) {
     await page.locator(".task-detail header .icon-button").last().click();
     assert.equal(await toggle("run").getAttribute("aria-expanded"),"true");
     await stop.click();
-    await page.locator('[data-card-id="run"][data-status="canceled"]').waitFor();
-    assert.equal(await stop.count(),0);
+    await stop.waitFor({state:"detached"});
+    await page.locator(".runtime-tabs [data-kind=device]").waitFor({state:"detached"});
     assert.equal(await toggle("run").getAttribute("aria-expanded"),"true");
-    assert.equal(await page.locator('[data-card-id="send"]').getAttribute("data-status"),"running");
+    assert.doesNotMatch(await toggle("run").innerText(),/取消|cancel/i);
+    await toggle("send").click();
+    await page.locator('[data-card-id="send"] .activity-stop').waitFor();
     console.log(platform,theme,lang,"actions passed",a,b);
     return;
   }
-  await verify(zh?"艾拉":"Ella",zh?["调用 MacBook Pro","艾拉 → 开发派派","收到 MacBook Pro 回执","开发派派 → 艾拉"]:
-    ["Using MacBook Pro","Ella → Dev Pai","Update from MacBook Pro","Dev Pai → Ella"]);
+  await verify(zh?"艾拉":"Ella",zh?["→ 向 MacBook Pro 发起请求","→ 向 开发派派 发起请求","← 收到 MacBook Pro 的回执","← 收到 开发派派 的回执"]:
+    ["→ Request to MacBook Pro","→ Request to Dev Pai","← Reply from MacBook Pro","← Reply from Dev Pai"]);
   await shot("send");
   await toggle("update").click();
   await page.locator(".reference-text").waitFor();
@@ -156,8 +159,7 @@ async function check(page,platform,theme,lang) {
   await toggle("update").click();
   await enter(zh?"复核发布说明":"Review release notes");
   await toggle("receive").waitFor();
-  await verify(zh?"开发派派":"Dev Pai",[zh?"艾拉 → 开发派派 · T-137":"Ella → Dev Pai · T-137"]);
-  assert.equal(await toggle("receive").locator(".activity-summary").textContent(),"交接要点");
+  await verify(zh?"开发派派":"Dev Pai",[zh?"← 收到 艾拉 的请求":"← Request from Ella"]);
   await shot("receive");
   await toggle("receive").click();
   const content=page.locator(".activity-content");
@@ -165,18 +167,13 @@ async function check(page,platform,theme,lang) {
   assert.match(await content.innerText(),/交接要点/);
   await shot("expanded");
   await page.locator(".activity-task").click();
-  const more=page.locator(".timeline-toggle"),body=page.locator(".timeline-body");
-  await more.waitFor();
-  assert.equal(await body.evaluate(b=>b.clientHeight/parseFloat(getComputedStyle(b).lineHeight)),3);
+  const line=page.locator("button.timeline-row");
+  await line.waitFor();
+  assert.equal(await line.locator(".timeline-action").innerText(),zh?"→ 向 艾拉 发起请求 · 复核发布说明":"→ Request to Ella · Review release notes");
+  assert.doesNotMatch(await line.innerText(),/文案校对完成|Ready to publish/);
   await shot("timeline");
-  await more.click();
-  assert.equal(await more.getAttribute("aria-expanded"),"true");
-  assert.ok(await body.evaluate(b=>b.clientHeight>=b.scrollHeight));
-  await shot("full");
-  await more.click();
-  assert.equal(await more.getAttribute("aria-expanded"),"false");
-  await page.locator("button.timeline-row").click();
-  await more.waitFor({state:"detached"});
+  await line.click();
+  await line.waitFor({state:"detached"});
   await page.locator("#message-receive").waitFor();
   console.log(platform,theme,lang,"passed");
 }

@@ -12,7 +12,7 @@ class WorkerTasksTest {
         assertTrue(WorkspaceEvent("8", "worker.updated", "w-running", json()).invalidatesWorkspace())
         val unrelated = mergeWorkspace(initial, json("cursor" to "1", "workers" to emptyList<Worker>()))
         assertEquals(initial.tasks, unrelated.tasks)
-        repo.cancelWorker("w-stage2-run")
+        assertEquals(1, repo.cancelWorkers(initial.workers.single { it.id == "w-stage2-run" }.session_id!!, listOf("w-stage2-run")))
         val updated = repo.load()
         assertFalse(updated.workers.any { it.id == "w-stage2-run" && it.active })
         val task = updated.tasks.single { it.code == "T-001" }

@@ -36,9 +36,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -56,22 +53,6 @@ internal fun taskStatusLabel(model: AppModel, status: String): String = when (st
     "done" -> model.t("已完成", "Done")
     "canceled" -> model.t("已取消", "Canceled")
     else -> model.t("未知", "Unknown")
-}
-
-internal fun taskActivityStatusLabel(model: AppModel, status: String): String = when (status) {
-    "queued" -> model.t("排队中", "Queued")
-    "running" -> model.t("执行中", "Running")
-    "waiting_user", "needs-you" -> model.t("待你处理", "Needs You")
-    "allowed" -> model.t("已允许", "Allowed")
-    "denied" -> model.t("已拒绝", "Denied")
-    "expired" -> model.t("已过期", "Expired")
-    "confirmed" -> model.t("已确认", "Confirmed")
-    "succeeded", "completed", "done" -> model.t("已完成", "Completed")
-    "failed" -> model.t("失败", "Failed")
-    "canceled", "cancelled" -> model.t("已取消", "Canceled")
-    "delivered" -> model.t("已送达", "Delivered")
-    "blocked" -> model.t("受阻", "Blocked")
-    else -> model.t("已更新", "Updated")
 }
 
 @Composable
@@ -149,98 +130,68 @@ private fun TaskProgress(model: AppModel, task: Task, reviews: List<TaskActivity
     }
 }
 
+private fun TaskActivity.peer(model: AppModel): String {
+    if (activity_type == "device_run" || node_id != null)
+        return model.nodeDisplayName(node_id, node_alias?.ifBlank { null } ?: node_name).orEmpty().ifBlank { model.t("设备", "Device") }
+    val receipt = activity_type == "receipt"
+    return model.memberName((if (receipt) source_bot_id else target_bot_id).orEmpty(),
+        (if (receipt) source_bot_name else target_bot_name).orEmpty()).ifBlank { model.t("派派", "Pai") }
+}
+
 @Composable
 private fun TaskTimeline(model: AppModel, task: Task, member: String) {
-    if (task.activities.isEmpty()) return
-    val rows = task.activities.sortedBy { runCatching { Instant.parse(it.updated_at) }.getOrNull() }
+    val rows = task.activities.sortedWith(compareBy(
+        { runCatching { Instant.parse(it.created_at.ifBlank { it.updated_at }) }.getOrNull() },
+        { it.created_seq }, { it.reply_to_card_id != null }))
     val line = linear.border
     Column(Modifier.padding(horizontal = 12.dp).testTag("task-timeline")) {
         Text(model.t("动态", "Activity"), Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.titleMedium)
-        rows.forEachIndexed { index, item ->
-            val status = item.status
-            val done = status in listOf("completed", "succeeded", "done", "confirmed", "allowed", "delivered")
-            val waiting = item.reviewable(task)
+        (listOf(null) + rows).forEachIndexed { index, item ->
+            val waiting = item?.reviewable(task) == true
+            val issue = when (item?.channel_status) {
+                "undelivered" -> model.t("请求未送达", "Request not delivered")
+                "disconnected" -> model.t("连接中断", "Connection lost")
+                "timeout" -> model.t("调用超时", "Call timed out")
+                "interrupted" -> model.t("执行通道异常", "Execution channel error")
+                "receipt_error" -> model.t("回执整理中断", "Reply processing interrupted")
+                else -> null
+            }
             val ring = when {
-                done -> linear.success
+                item?.channel_status == "returned" -> linear.success
+                issue != null -> linear.danger
                 waiting -> linear.warning
-                status == "running" -> linear.running
-                status == "failed" -> linear.danger.copy(alpha = .8f)
-                else -> linear.weak.copy(alpha = .7f)
+                else -> linear.weak
             }
-            val badge = when {
-                item.activity_type == "receipt" && done -> model.t("已接收", "Received")
-                status == "waiting_user" -> model.t("等待答复", "Awaiting a reply")
-                status == "needs-you" && !item.current(task) -> model.t("上次提问", "Previous question")
-                done -> model.t("已完成", "Completed")
-                else -> taskActivityStatusLabel(model, status)
+            val title = when {
+                item == null -> model.t("$member 创建了任务", "$member created the task")
+                issue != null -> "$issue · " + item.peer(model)
+                item.activity_type == "schedule" -> model.t("发起定时任务", "Scheduled request")
+                item.activity_type == "needs_you" -> if (waiting) model.t("等待你的确认", "Awaiting your decision")
+                    else model.t("发起确认", "Requested a decision")
+                else -> handoffText(if (item.activity_type == "receipt") item.receipt_source else "out",
+                    item.peer(model), item.action_title, model.display.english())
             }
-            val action = when (item.activity_type) {
-                "device_run" -> {
-                    val device = model.nodeDisplayName(item.node_id, item.node_alias?.ifBlank { null } ?: item.node_name)
-                        .orEmpty().ifBlank { model.t("设备", "device") }
-                    val title = item.action_title ?: model.t("任务", "a task")
-                    model.t("使用 $device 执行$title", "ran $title on $device")
-                }
-                "collaboration" -> {
-                    val target = model.memberName(item.target_bot_id.orEmpty(), item.target_bot_name.orEmpty())
-                    model.t("与 $target 协作", "worked with $target")
-                }
-                "receipt" -> {
-                    val sender = if (item.node_id != null) {
-                        model.nodeDisplayName(item.node_id, item.node_alias ?: item.node_name).orEmpty().ifBlank { model.t("设备", "a device") }
-                    } else {
-                        model.memberName(item.source_bot_id.orEmpty(), item.source_bot_name.orEmpty()).ifBlank { model.t("派派", "a Pai") }
-                    }
-                    model.t("接收 $sender 的回执", "has a report from $sender")
-                }
-                "schedule" -> model.t("执行定时任务", "ran a scheduled task")
-                else -> if (waiting) model.t("等待你的确认", "requested confirmation") else model.t("发起确认", "requested a decision")
-            }
-            val linked = !item.session_id.isNullOrBlank() && !item.bot_id.isNullOrBlank()
-            val source = if (linked) {
+            val linked = item != null && !item.session_id.isNullOrBlank() && !item.bot_id.isNullOrBlank() &&
+                (item.activity_type != "needs_you" || item.id != task.id)
+            val source = if (linked && item != null) {
                 Modifier.testTag("task-activity-${item.activity_type}-${item.id}")
                     .clickable(role = Role.Button, onClickLabel = model.t("查看原消息", "View original message")) {
                         model.openActivity(item)
                     }
             } else Modifier
-            Column(Modifier.fillMaxWidth().then(source).heightIn(min = 48.dp).drawBehind {
-                val center = Offset(9.dp.toPx(), 24.dp.toPx())
+            Row(Modifier.fillMaxWidth().then(source).heightIn(min = 48.dp).drawBehind {
+                val center = Offset(9.dp.toPx(), size.height / 2)
                 val gap = 8.dp.toPx()
                 if (index != 0) drawLine(line, Offset(center.x, 0f), Offset(center.x, center.y - gap), 1.dp.toPx())
-                if (index != rows.lastIndex) drawLine(line, Offset(center.x, center.y + gap), Offset(center.x, size.height), 1.dp.toPx())
+                if (index != rows.size) drawLine(line, Offset(center.x, center.y + gap), Offset(center.x, size.height), 1.dp.toPx())
                 drawCircle(ring, 4.25.dp.toPx(), center, style = Stroke(1.5.dp.toPx()))
-            }.padding(start = 27.dp, top = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val actor = SpanStyle(color = linear.ink, fontWeight = FontWeight.SemiBold)
-                    Text(buildAnnotatedString {
-                        val actorName = if (item.activity_type == "receipt") item.target_bot_name else item.source_bot_name
-                        withStyle(actor) { append(model.memberName(item.bot_id.orEmpty(), actorName ?: member)) }
-                        append(" $action")
-                        if (!(waiting && item.activity_type == "needs_you")) append(" · $badge")
-                    }, Modifier.weight(1f).alignByBaseline(), style = MaterialTheme.typography.bodyMedium,
-                        color = if (waiting) linear.warning else linear.secondary)
-                    if (linked && waiting) {
-                        Text(model.t("去处理", "Review"), Modifier.alignByBaseline(),
-                            style = MaterialTheme.typography.bodySmall, color = linear.warning)
-                    }
-                    Text(messageTime(item.updated_at).orEmpty(), Modifier.alignByBaseline(),
-                        style = MaterialTheme.typography.bodySmall, color = linear.weak, softWrap = false)
-                    if (linked) LinearChevronRight(size = 12.dp)
-                }
-                if (item.summary.isNotBlank() && item.summary != item.action_title) {
-                    key(task.id, item.activity_type, item.id) {
-                        var expanded by rememberSaveable { mutableStateOf(false) }
-                        var overflow by remember { mutableStateOf(false) }
-                        Text(item.summary, style = MaterialTheme.typography.bodyMedium, color = linear.secondary,
-                            maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
-                            onTextLayout = { overflow = it.hasVisualOverflow || it.lineCount > 3 })
-                        if (overflow) {
-                            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("timeline-toggle-${item.id}")) {
-                                Text(if (expanded) model.t("收起", "Collapse") else model.t("展开", "Expand"))
-                            }
-                        }
-                    }
-                }
+            }.padding(start = 27.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, color = if (waiting) linear.warning else linear.secondary)
+                if (linked && waiting) Text(model.t("去处理", "Review"), style = MaterialTheme.typography.bodySmall, color = linear.warning)
+                Text(messageTime(item?.created_at?.ifBlank { item.updated_at } ?: task.created_at).orEmpty(),
+                    style = MaterialTheme.typography.bodySmall, color = linear.weak, softWrap = false)
+                if (linked) LinearChevronRight(size = 12.dp)
             }
         }
     }

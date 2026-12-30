@@ -11625,9 +11625,11 @@ final class TaskCodesTests: XCTestCase {
             var done = try XCTUnwrap(task.activities.first)
             done.id = "checked"
             done.status = "succeeded"
-            done.summary = prefs.text("检查完成", "Review complete")
+            done.channel_status = .returned
+            done.summary = "FAIL / NO-GO"
             var failed = done
             failed.id = "offline"
+            failed.channel_status = .disconnected
             failed.status = "failed"
             failed.session_id = nil
             failed.action_title = prefs.text("检查导航和多语言布局", "Check navigation and multilingual layouts")
@@ -11638,7 +11640,12 @@ final class TaskCodesTests: XCTestCase {
             var receipt = TaskActivity(id: "return", activity_type: "receipt", status: "queued",
                                        bot_id: task.bot_id, session_id: task.session_id, updated_at: done.updated_at)
             receipt.source_bot_name = prefs.text("小满", "Robin")
-            task.activities = [done, failed, decision, receipt]
+            receipt.receipt_source = "reply"
+            receipt.channel_status = .returned
+            var blocked = try JSONDecoder().decode(TaskActivity.self, from: Data(#"{"id":"blocked","activity_type":"device_run","status":"failed","summary":"未找到源码","channel_status":"returned","updated_at":""}"#.utf8))
+            XCTAssertEqual(blocked.channel_status, .returned)
+            blocked.action_title = prefs.text("核对项目文件", "Review project files")
+            task.activities = [done, failed, decision, blocked, receipt]
             for style in [UIUserInterfaceStyle.light, .dark] {
                 window.overrideUserInterfaceStyle = style
                 let root = ScrollView { TaskCardView(task: task).padding(10).frame(maxWidth: 740) }

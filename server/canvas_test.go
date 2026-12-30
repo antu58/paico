@@ -76,6 +76,7 @@ func TestCanvasAdmission(t *testing.T) {
 	callPlatformAs(t, a, p.Subject, "GET", path(id()), "readCanvas", "", false, 404)
 	const first = `{"edit_id":"e","base_rev":0,"state":{"focus":"B"}}`
 	callPlatformAs(t, a, p.Subject, "PUT", path(snapshot), "saveCanvas", first, false, 403)
+	callPlatformAs(t, a, p.Subject, "PUT", path(mid)+"?reply_id="+id(), "saveCanvas", first, false, 403)
 	for _, bad := range []string{`{`, `{"edit_id":"e","state":{}}`, `{"edit_id":"e","base_rev":null,"state":{}}`, strings.Replace(first, `"B"`, `"B","focus":"A"`, 1), strings.Replace(first, "focus", "Token", 1)} {
 		put(bad, 422)
 	}

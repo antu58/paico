@@ -1,9 +1,9 @@
 # 消息资源 v1
 
-会话消息（含工作台）新增可空 `resource_card`，仅 assistant。`message.id == resource_card.id` 为稳定键，`rev` 为卡内严格递增整数；同 ID 只应用更大 rev，不追加新消息。沿用 `message.created` / `session.updated` SSE 触发会话增量和重连补同步，不轮询。无卡、未知 kind / schema 回退普通 `content`。示例 ID 缩写，实际为不透明字符串。
+派派已发送的正文用 Markdown。`resource_links` 仅投影本次授权结果，文件和作品的链接精确匹配清单内的资源、条目或版本。正文、猜测的编号和外链不授权。只在完成原委托后，沿同账号原始回执逐层返回选定的只读结果。SSE 增量与重连恢复清单，撤权或清理后停止读取。历史 `resource_card` 改用同一链接入口，只有传输保留独立确认卡。示例编号缩写。
 
 ```json
-{"id":"a","role":"assistant","content":"报告","resource_card":{"schema":1,"id":"a","rev":1,"kind":"files","title":"报告","items":[{"id":"f","node_id":"desktop-1","device_name":"Mac","name":"report.pdf","size_bytes":1024,"mime_type":"application/pdf","preview_kind":"pdf"}]}}
+{"id":"reply","role":"assistant","status":"sent","content":"[报告](/api/v1/message-resources/a/files/f)","resource_links":[{"schema":1,"id":"a","rev":1,"kind":"files","title":"报告","items":[{"id":"f","node_id":"desktop-1","device_name":"Mac","name":"report.pdf","size_bytes":1024,"mime_type":"application/pdf","preview_kind":"pdf"}]}]}
 ```
 ```json
 {"schema":1,"id":"b","rev":3,"kind":"transfer","title":"报告","operation":"copy","target_node_id":"server-1","target_name":"Server","status":"running","items":[{"id":"f","node_id":"desktop-1","device_name":"Mac","name":"report.pdf","size_bytes":1024,"mime_type":"application/pdf","status":"running","bytes_done":512,"retryable":false}]}
@@ -12,9 +12,9 @@
 {"schema":1,"id":"c","rev":2,"kind":"artifact","title":"设计稿","versions":[{"version":1,"name":"design.html","mime_type":"text/html","size_bytes":200},{"version":2,"name":"design.html","mime_type":"text/html","size_bytes":300}]}
 ```
 
-均使用现有主人登录鉴权，基址 `/api/v1/message-resources/{id}`。GET 基址返回卡对象。GET `/files/{item_id}` 或 `/versions/{version}` 返回原始字节，强制 attachment、no-store；客户端主动点击后带鉴权 fetch，不使用裸 URL / 路径 / cookie 直开。取消即中止请求；批量逐项有限并发，各自报错。源文件按需读取，非云盘副本。每批同源 1–10 项，视频和 PDF 引用每项 ≤512 MiB，其他引用与传输每项 ≤20 MiB。错误 HTTP 非 2xx，`{code,error}`，识别 NODE_OFFLINE / FILE_CHANGED / NOT_FOUND / ACCESS_REVOKED / TOO_LARGE / UNSUPPORTED / CONFLICT / INTERRUPTED / CANCELED / BUSY / CLOUD_STORAGE_QUOTA_EXCEEDED，其他作通用失败；传输中断或长度不符不保留半份。
+均使用现有主人登录鉴权，基址 `/api/v1/message-resources/{id}`。GET 基址返回卡对象。GET `/files/{item_id}` 或 `/versions/{version}` 返回原始字节，强制 attachment、no-store；正文位图按 `![图注](路径)` 进入可见区时鉴权读取，其他类型点击进入全屏预览后带鉴权 fetch，不使用裸 URL / 路径 / cookie 直开。取消即中止请求；批量逐项读取，报告失败项。源文件按需读取，非云盘副本。每批同源 1–10 项，视频和 PDF 引用每项 ≤512 MiB，其他引用与传输每项 ≤20 MiB。错误 HTTP 非 2xx，`{code,error}`，识别 NODE_OFFLINE / FILE_CHANGED / NOT_FOUND / ACCESS_REVOKED / TOO_LARGE / UNSUPPORTED / CONFLICT / INTERRUPTED / CANCELED / BUSY / CLOUD_STORAGE_QUOTA_EXCEEDED，其他作通用失败；传输中断或长度不符不保留半份。
 
-文件引用卡 `items[].preview_kind` 为 `markdown|image|video|pdf|text|none`（旧卡可 GET 基址补齐）。同一文件 GET 加 `?preview=1`：栅格图、视频、PDF 按白名单 MIME 返回，Markdown、代码和文本均为 `text/plain; charset=utf-8`，超过 1 MiB 只返回前 1 MiB 并标记 `X-Preview-Truncated: true`。HTML/SVG/XML 仅作源码，禁止执行或加载外部内容。`none` 不提供预览，接口返回 415 UNSUPPORTED。视频/PDF 可发单个 `Range: bytes=...`，支持闭区间、开放尾端和后缀；206 返回 `Accept-Ranges: bytes`、`Content-Range` 和精确长度，非法、多段或越界返回 416 与 `Content-Range: bytes */总长度`。设备只读取覆盖区间的快照块，逐块验权与校验摘要。
+文件引用卡 `items[].preview_kind` 为 `markdown|image|video|pdf|text|none`（旧卡可 GET 基址补齐）。同一文件 GET 加 `?preview=1`：栅格图、视频、PDF 按白名单 MIME 返回，Markdown、代码和文本均为 `text/plain; charset=utf-8`，超过 1 MiB 只返回前 1 MiB 并标记 `X-Preview-Truncated: true`。完整 HTML 可在无脚本、无网络的隔离页预览。截断 HTML、SVG 和 XML 仅作源码，禁止执行或加载外部内容。`none` 不提供预览，接口返回 415 UNSUPPORTED。视频/PDF 可发单个 `Range: bytes=...`，支持闭区间、开放尾端和后缀；206 返回 `Accept-Ranges: bytes`、`Content-Range` 和精确长度，非法、多段或越界返回 416 与 `Content-Range: bytes */总长度`。设备只读取覆盖区间的快照块，逐块验权与校验摘要。
 
 同机桌面调用 `revealResourceFile(card.id, item.id, item.node_id)`。主进程核对本机节点，经已登录的文件接口 `?reveal={node_id}` 取得一次性票据，仅当前运行器本地通道可在 15 秒内兑换并复查原件。HTTP 和渲染端均不返回路径；不同机、已移走、已替换或撤权分别拒绝为 NOT_LOCAL、NOT_FOUND、FILE_CHANGED、ACCESS_REVOKED。
 
@@ -24,7 +24,7 @@
 
 ## 画布 v1
 
-工作台 `capabilities.canvas=1` 与可信宿主支持的模式同时成立才可展示。仅完整、已发送、无其他业务卡或附件的派派作品，且仅最新 HTML 版本可带 `canvas`。主人直发轮可用 `resources.canvas`（后端 `publish_canvas`）提交 `title,content`，修订同时传 `message_id,expected_version`。复用作品的大小、版本、授权和同步协议。只有省略声明、通过自包含检查的 HTML 才由 Core 生成 `kind:"html",mode:"standalone",assets:[]`。作者不能自行授予此模式。无声明且无校验记录的历史 HTML 仅为当前版本补充候选。已存快照保留原语义。无效声明、编译失败、授权失效均保留原件下载和按需源码。声明示例：
+工作台 `capabilities.canvas=1` 与可信宿主支持的模式同时成立才可展示。仅完整、已发送、无其他业务卡或附件的派派作品的最新 HTML 版本可带 `canvas`。统一使用 `resources.artifact`（`publish_artifact`）提供 `name,content`，在主人直发轮修订时同时传 `message_id,expected_version`。Core 仅为通过自包含检查的 HTML 生成 `kind:"html",mode:"standalone",assets:[]`。历史声明保持原有语义，以下显式声明和状态回传只适用于存量作品。
 
 ```json
 {"schema":1,"kind":"html","complete":true,"mode":"isolated","assets":[]}
@@ -40,7 +40,7 @@
 <script>canvas.bind("r","radius")</script>
 ```
 
-令 V 为 `/api/v1/message-resources/{message_id}/versions/{version}`。登录后 GET V/canvas，无重定向、不缓存。核对 `schema:1,owner,session_id,message_id,version,mode,expires_at,size_bytes,sha256`；摘要为原件 UTF-8 的 SHA-256 小写十六进制。仅从此授权响应构建实例。`standalone` 要求 `surface` 和 `assets` 均为空数组，核对 `html` 原文长度和摘要后在独立页面展示，不得 PUT 或向会话发送页面状态。其余模式按序绘制 `surface[]`：`kind=heading|text` 只显示字面 `text`，`button` 带 `text,state`，`range` 带 `text,key,min,max,value`（缺省数字为 0），`image` 带 `asset` 引用。核对 `assets[]` 的 `id,mime_type,width,height,size_bytes,sha256,data`，摘要和长度对应 base64 解码后的去元数据像素文件。原生控件无 HTML、链接、网络、系统桥、存储、私密输入或发送能力。换版、切号、离开会话、授权失效销毁实例。
+令 V 为 `/api/v1/message-resources/{message_id}/versions/{version}`。登录后 GET V/canvas，正文链接追加 `?reply_id=答复消息ID`，按本条答复的归属和精确版本只读授权。禁止重定向和缓存。核对 `schema:1,owner,session_id,message_id,version,mode,expires_at,size_bytes,sha256`；摘要为原件 UTF-8 的 SHA-256 小写十六进制。仅从此授权响应构建实例。`standalone` 要求 `surface` 和 `assets` 均为空数组，核对 `html` 原文长度和摘要后在独立页面展示，不得 PUT 或向会话发送页面状态。其余模式按序绘制 `surface[]`：`kind=heading|text` 只显示字面 `text`，`button` 带 `text,state`，`range` 带 `text,key,min,max,value`（缺省数字为 0），`image` 带 `asset` 引用。核对 `assets[]` 的 `id,mime_type,width,height,size_bytes,sha256,data`，摘要和长度对应 base64 解码后的去元数据像素文件。原生控件无 HTML、链接、网络、系统桥、存储、私密输入或发送能力。换版、切号、离开会话、授权失效销毁实例。
 
 同一 GET 的 `state,edit_id,state_rev,saved_at,delivered_rev` 初值分别为 `{},"",0,null,0`。PUT V/canvas 发送 `{"base_rev":0,"edit_id":"e","state":{"focus":"B"}}`，返回 `{message_id,version,edit_id,state_rev}`。编辑 ID 用 1–128 位 ASCII 字母、数字、下划线或连字符。对象 ≤4096 UTF-8 字节，容器深度 ≤6、含根 ≤128 个值、字符串 ≤512 字节，数值有限且绝对值 ≤2⁵³−1。键匹配 `^[A-Za-z][A-Za-z0-9_]{0,39}$`，拒绝重复、NUL 和忽略大小写的 constructor、prototype、password、passcode、secret、token、credential。仅在 `canvas.updated`（会话、消息、版本）、重连或前台恢复按需回读。保存不代表已交付。
 

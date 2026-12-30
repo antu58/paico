@@ -72,6 +72,7 @@ class MessageResourceUiTest {
     private fun shot(scene: String) {
         compose.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.uiAutomation.waitForIdle(150, 5000)
         val bitmap = instrumentation.uiAutomation.takeScreenshot()
         instrumentation.targetContext.openFileOutput("$scene.png", 0).use {
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
@@ -86,10 +87,12 @@ class MessageResourceUiTest {
     }
 
     private fun open(kind: String, items: List<ResourceItem>, dark: Boolean = false, status: String = "",
-                     binary: Map<String, ByteArray> = emptyMap(), server: MockWebServer? = null) {
+                     binary: Map<String, ByteArray> = emptyMap(), server: MockWebServer? = null, reply: String? = null) {
         val fixture = PreviewEndpoint(dark)
-        val card = MessageResource("res", 1, kind, if (dark) "Design" else "设计稿", items, "move", "cloud", "Cloud", status)
-        val row = Message("assistant", if (dark) "Review" else "请查看", "res", resource = card).wire()
+        val title = if (kind == "artifact") items.last().filename else if (dark) "Design" else "设计稿"
+        val card = MessageResource("res", 1, kind, title, items, "move", "cloud", "Cloud", status)
+        val row = if (reply == null) Message("assistant", title, "res", resource = card).wire()
+            else Message("assistant", reply, "answer", resourceLinks = listOf(card)).wire()
         val client = server?.let {
             val gateway = Gateway("http://127.0.0.1:${it.port}")
             val auth = AuthClient(gateway, object : SessionStore {
@@ -130,10 +133,10 @@ class MessageResourceUiTest {
                 })
             }
         }
-        start(endpoint, dark)
+        start(endpoint, dark, idle = reply == null)
     }
 
-    private fun start(endpoint: Endpoint, dark: Boolean) {
+    private fun start(endpoint: Endpoint, dark: Boolean, idle: Boolean = true) {
         val app = model
         compose.waitUntil(10_000) { !app.loading && !app.busy }
         compose.runOnIdle {
@@ -144,22 +147,63 @@ class MessageResourceUiTest {
         compose.waitUntil(10_000) { app.preview && app.signedIn && !app.busy }
         compose.runOnIdle { app.openChat("bot-1", "s-1") }
         compose.waitUntil(10_000) { app.viewedConversation == "s-1" && !app.busy }
-        assertTrue(reads.isEmpty())
+        if (idle) assertTrue(reads.isEmpty())
+    }
+
+    @Test fun replyLinksAndRaster() {
+        val image = Bitmap.createBitmap(480, 240, Bitmap.Config.ARGB_8888)
+        image.eraseColor(0xff354dce.toInt())
+        android.graphics.Canvas(image).drawText("PaiCo", 48f, 140f, android.graphics.Paint().apply {
+            textSize = 62f
+            color = android.graphics.Color.WHITE
+        })
+        val png = java.io.ByteArrayOutputStream().also { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }.toByteArray()
+        image.recycle()
+        val html = "<body style='background:#d4f2ee'><h1>Studio</h1><script>document.body.innerHTML='WRONG'</script></body>".toByteArray()
+        val link = "/api/v1/message-resources/res/files"
+        open("files", listOf(
+            item.copy(name = "Cover.png", id = "cover", mime_type = "image/png", size_bytes = png.size.toLong(), preview_kind = "image"),
+            item.copy(name = "Studio.html", id = "web", mime_type = "text/html", size_bytes = html.size.toLong(), preview_kind = "text")),
+            dark, binary = mapOf("cover" to png, "web" to html),
+            reply = "主页的配图和网页预览都在这里。\n\n![封面]($link/cover)\n\n[网页预览]($link/web)\n\n[其他]($link/other)")
+        tag("resource-res").assertDoesNotExist()
+        waitFor("result-image-cover")
+        assertEquals(listOf("$link/cover?preview=1"), reads)
+        shot("reply-inline")
+        tag("result-image-cover").assertHasClickAction().performTouchInput { click() }
+        waitFor("resource-fullscreen")
+        waitFor("resource-zoom")
+        tag("resource-download").assertIsDisplayed()
+        shot("reply-zoom")
+        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithText("网页预览", useUnmergedTree = true).performTouchInput { click(androidx.compose.ui.geometry.Offset(16f, center.y)) }
+        waitFor("artifact-page")
+        tag("resource-download").assertIsDisplayed()
+        assertEquals("$link/web?preview=1", reads.last())
+        Thread.sleep(400)
+        shot("reply-web")
+        tag("resource-source-toggle").performTouchInput { click() }
+        waitFor("file-source")
+        compose.onNodeWithText("WRONG", substring = true).assertIsDisplayed()
+        tag("resource-source-toggle").performTouchInput { click() }
+        waitFor("artifact-page")
+        androidx.test.espresso.Espresso.pressBack()
+        waitFor("result-image-cover")
     }
 
     @Test fun offlineCollapsed() {
         open("files", listOf(item.copy(node_id = "demo-linux", device_name = "Linux", name = "项目报告".repeat(150) + ".pdf")))
-        compose.onNodeWithText("离线 · ", substring = true).assertIsDisplayed()
-        tag("preview-a").assertDoesNotExist()
+        tag("preview-a").performClick()
+        waitFor("file-error")
+        tag("resource-download").assertIsDisplayed()
         assertTrue(reads.isEmpty())
         shot("offline")
     }
 
     @Test fun previewFile() {
         open("files", listOf(item.copy(preview_kind = "text")))
-        tag("preview-a").assertDoesNotExist()
-        shot("collapsed")
-        tag("resource-files-res").performClick()
+        tag("preview-a").assertIsDisplayed()
+        shot("link")
         tag("preview-a").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText(source).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(source).assertIsDisplayed()
@@ -178,7 +222,6 @@ class MessageResourceUiTest {
         bitmap.recycle()
         open("files", bytes.map { (name, data) -> item.copy(name = "Sample.$name", mime_type = "image/$name", preview_kind = "image", id = name, size_bytes = data.size.toLong()) },
             binary = bytes)
-        tag("resource-files-res").performClick()
         bytes.keys.forEach { name ->
             tag("preview-$name").performClick()
             waitFor("resource-zoom")
@@ -197,7 +240,6 @@ class MessageResourceUiTest {
         bitmap.recycle()
         open("files", listOf(item.copy(name = "Study.png", mime_type = "image/png", preview_kind = "image", size_bytes = bytes.size.toLong())),
             dark = true, binary = mapOf("a" to bytes))
-        tag("resource-files-res").performClick()
         tag("preview-a").performClick()
         waitFor("resource-zoom")
         tag("resource-zoom").performTouchInput { doubleClick() }
@@ -272,10 +314,11 @@ class MessageResourceUiTest {
             item.copy(id = "bin", name = "notes.txt", preview_kind = "other")
         )
         open("files", rows, dark, binary = mapOf("md" to md.toByteArray(), "pdf" to pdf))
-        tag("resource-files-res").performClick()
-        tag("preview-zip").assertDoesNotExist()
-        tag("preview-bin").assertDoesNotExist()
-        tag("resource-files-res").performScrollTo()
+        tag("preview-zip").performClick()
+        waitFor("file-unsupported")
+        tag("resource-download").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        tag("preview-bin").assertIsDisplayed()
         shot("files")
         tag("composer-input").performTouchInput { click() }.performTextReplacement("Draft")
         compose.waitForChatKeyboard()
@@ -292,6 +335,11 @@ class MessageResourceUiTest {
         androidx.test.espresso.Espresso.pressBack()
         tag("preview-src").performScrollTo().performClick()
         waitFor("file-truncated")
+        compose.waitUntil(5_000) {
+            android.view.inspector.WindowInspector.getGlobalWindowViews().any {
+                it.hasWindowFocus() && it.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == false
+            }
+        }
         compose.onNodeWithText(source).assertIsDisplayed()
         shot("source")
         androidx.test.espresso.Espresso.pressBack()
@@ -311,7 +359,6 @@ class MessageResourceUiTest {
         compose.runOnIdle { model.setActive(false); model.setActive(true) }
         tag("resource-fullscreen").assertDoesNotExist()
         compose.onNodeWithText(source).assertDoesNotExist()
-        tag("resource-files-res").performClick()
         tag("preview-src").performScrollTo().performClick()
         waitFor("file-truncated")
         compose.runOnIdle { model.enterPreview(PreviewEndpoint(!dark)) }
@@ -326,19 +373,20 @@ class MessageResourceUiTest {
             val fresh = MessageResource("res", 1, "files", "", listOf(item.copy(preview_kind = "text")), "", "", "", "")
             server.enqueue(MockResponse().setBody(fresh.wire().toString()))
             server.enqueue(MockResponse().setResponseCode(403).setBody("""{"code":"ACCESS_REVOKED"}"""))
+            server.enqueue(MockResponse().setBody(fresh.wire().toString()))
             server.enqueue(MockResponse().setHeader("Content-Type", "text/plain").setBody(source).setBodyDelay(2, TimeUnit.SECONDS))
             open("files", listOf(item), dark, server = server)
-            tag("resource-files-res").performClick()
             waitFor("preview-a")
-            assertEquals(fresh.path, server.takeRequest().path)
+            assertEquals(0, server.requestCount)
             tag("preview-a").performClick()
             waitFor("file-error")
+            assertEquals(fresh.path, server.takeRequest().path)
             compose.onNodeWithText(if (dark) "Access revoked" else "访问权限已撤销").assertIsDisplayed()
             shot("denied")
             androidx.test.espresso.Espresso.pressBack()
             tag("preview-a").performClick()
             waitFor("file-loading")
-            compose.waitUntil(5000) { server.requestCount == 3 }
+            compose.waitUntil(5000) { server.requestCount == 4 }
             shot("loading")
             compose.runOnIdle { model.setToolNetworkAvailable(false) }
             waitFor("file-error")
@@ -368,7 +416,6 @@ class MessageResourceUiTest {
             }
             server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
             open("files", listOf(file), dark, server = server)
-            tag("resource-files-res").performClick()
             tag("preview-a").performClick()
             waitFor("video-play")
             tag("video-play").performClick()
@@ -393,8 +440,9 @@ class MessageResourceUiTest {
     }
 
     @Test fun downloadBatch() {
-        open("files", listOf(item, item.copy(id = "b", device_name = "Offline PC", name = "Notes.txt")), dark = true)
-        tag("resource-files-res").performClick()
+        open("files", listOf(item.copy(preview_kind = "none"), item.copy(id = "b", device_name = "Offline PC", name = "Notes.txt")), dark = true)
+        tag("preview-a").performClick()
+        tag("resource-download").performClick()
         compose.onNodeWithText("Download all").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Source offline").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(listOf("a", "b"), reads.map { it.substringAfterLast("/") })
@@ -448,7 +496,10 @@ class MessageResourceUiTest {
         shot("running")
     }
 
-    @Test fun standaloneCard() {
+    @Test fun standaloneCard() = standalone(false)
+    @Test fun standaloneReply() = standalone(true)
+
+    private fun standalone(linked: Boolean) {
         val html = """
             <!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
             :root{color-scheme:light dark}body{margin:12px;font:16px system-ui;background:light-dark(#eef2fa,#101525)}
@@ -464,11 +515,13 @@ class MessageResourceUiTest {
         val bytes = html.toByteArray()
         val marker = json("schema" to 1, "kind" to "html", "complete" to true, "mode" to "standalone", "assets" to listOf<String>())
         val entry = ResourceItem("sample.html", bytes.size.toLong(), "text/html", version = 1, canvas = marker)
-        open("artifact", listOf(entry), dark = dark, binary = mapOf("" to bytes))
+        val reply = if (linked) "answer" else null
+        open("artifact", listOf(entry), dark = dark, binary = mapOf("" to bytes),
+            reply = if (linked) "作品 [Studio](/api/v1/message-resources/res/versions/1) 可预览。" else null)
         val client = object : CanvasClient {
             override val expires = System.currentTimeMillis() + 240000
             override suspend fun request(key: CanvasKey, body: JsonObject?): JsonObject {
-                check(body == null && key.message == "res" && key.version == 1L)
+                check(body == null && key.message == "res" && key.version == 1L && key.reply == reply)
                 return json("schema" to 1, "owner" to "one", "session_id" to "s-1", "message_id" to "res",
                     "version" to 1, "mode" to "standalone", "size_bytes" to bytes.size, "html" to html,
                     "sha256" to java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) },
@@ -486,12 +539,18 @@ class MessageResourceUiTest {
                 CanvasSession(model.draftAccountScope, "s-1", System::currentTimeMillis), { _, _ -> }) { true }
         }
         tag("artifact-page").assertDoesNotExist()
-        tag("resource-open-res").performClick()
+        val link = if (linked) compose.onNodeWithText("作品 Studio 可预览。", useUnmergedTree = true) else tag("resource-open-res")
+        if (linked) {
+            tag("resource-res").assertDoesNotExist()
+            shot("markdown")
+            link.performTouchInput { click(center) }
+        } else link.performClick()
         waitFor("artifact-page")
         val web = compose.runOnIdle {
-            val msg = model.book.sessions.first { it.id == "s-1" }.messages.first { it.id == "res" }
+            val key = CanvasKey(model.draftAccountScope, "s-1", "res", 1, reply)
+            val msg = checkNotNull(key.row(model.book.sessions.first { it.id == "s-1" }))
             val host = checkNotNull(model.canvasFor("s-1"))
-            val held = host.acquire(msg, msg.resource!!.items.last())
+            val held = host.acquire(msg, msg.resource!!.items.last(), reply)
             checkNotNull(held.page).also { host.detach(held) }
         }
         fun js(script: String): String {
@@ -525,7 +584,7 @@ class MessageResourceUiTest {
         waitFor("artifact-page")
         androidx.test.espresso.Espresso.pressBack()
         tag("resource-fullscreen").assertDoesNotExist()
-        tag("resource-open-res").assertIsDisplayed()
+        link.assertIsDisplayed()
     }
 
     @Test fun htmlWithoutGrantOffersSourceOnDemand() {
@@ -533,8 +592,10 @@ class MessageResourceUiTest {
             version = 1L, id = "", device_name = "", size_bytes = 27000L)), dark = dark,
             binary = mapOf("" to "<h1>Devices</h1>".padEnd(27000).toByteArray()))
         tag("artifact-page").assertDoesNotExist()
+        compose.onAllNodesWithText("device-status-card-redesign.html", useUnmergedTree = true).assertCountEquals(1)
         tag("resource-open-res").performClick()
         waitFor("artifact-page")
+        Thread.sleep(400)
         shot("artifact-static")
         tag("resource-source-toggle").performClick()
         waitFor("file-source")
@@ -575,9 +636,17 @@ class MessageResourceUiTest {
             require(it.isSuccessful)
             JsonParser.parseString(requireNotNull(it.body).string()).asJsonObject.rows("items")
         }
-        val cards = messages.mapNotNull { Message.from(it).resource }
-        assertEquals(4, cards.size)
-        val target = cards.single { it.kind == kind && (kind == "files" || it.operation == "move") }
+        val sessionId = URI(snapshot).path.substringBeforeLast('/').substringAfterLast('/')
+        for (message in messages) {
+            assertEquals(sessionId, message.str("session_id"))
+            message.addProperty("session_id", "s-1")
+        }
+        val rows = messages.map { Message.from(it) }
+        val reply = rows.single { it.results.size == 3 }
+        val transfers = rows.mapNotNull { it.resource }
+        assertEquals(listOf("transfer", "transfer"), transfers.map { it.kind })
+        val target = if (kind == "files") reply.resourceLinks.single { it.kind == kind }
+            else transfers.single { it.operation == "move" }
         require(target.path.matches(Regex("/api/v1/message-resources/[a-zA-Z0-9_-]+")))
         val fixture = PreviewEndpoint(false)
         val endpoint = object : Endpoint by fixture, ResourceClient {
@@ -586,6 +655,16 @@ class MessageResourceUiTest {
                 return fixture.request(path, method, body).also { value ->
                     if (path.substringBefore('?') == "/api/v1/workspace") value.asJsonObject.rows("sessions").first { it.str("id") == "s-1" }
                         .add("messages", gson.toJsonTree(messages))
+                }
+            }
+            override suspend fun readPreview(card: MessageResource, item: ResourceItem, range: LongRange?, receive: (InputStream, Boolean) -> Unit) {
+                require(card == target && kind == "files" && item in card.items && range == null)
+                withContext(Dispatchers.IO) {
+                    get(origin + card.path(item) + "?preview=1").use {
+                        require(it.isSuccessful)
+                        it.checkPreview(requireNotNull(item.previewKind), item.size_bytes, null)
+                        receive(requireNotNull(it.body).byteStream(), false)
+                    }
                 }
             }
             override suspend fun read(card: MessageResource, item: ResourceItem, receive: (InputStream) -> Unit) {
@@ -606,16 +685,22 @@ class MessageResourceUiTest {
             }
         }
         start(endpoint, false)
-        tag("chat-history").performScrollToKey(target.id)
-        tag("resource-${target.id}").assertIsDisplayed()
+        waitFor("chat-history")
+        tag("chat-history").performScrollToKey(if (kind == "files") reply.id else target.id)
+        if (kind == "transfer") tag("resource-${target.id}").assertIsDisplayed()
+        else tag("resource-${target.id}").assertDoesNotExist()
         return target
     }
 
     @Test fun fixtureDownload() {
         val files = fixtureCard("files")
         val entry = files.items.first()
-        tag("resource-files-${files.id}").performClick()
-        tag("download-${entry.id}").performScrollTo().performClick()
+        compose.onNodeWithText(entry.name, useUnmergedTree = true).performScrollTo().performTouchInput {
+            click(androidx.compose.ui.geometry.Offset(16f, center.y))
+        }
+        waitFor("file-markdown")
+        tag("resource-download").performClick()
+        compose.onNode(hasText("下载") and !hasTestTag("resource-download")).performClick()
         compose.waitUntil(10_000) { model.notificationCenter.toasts.any { it.titleEn == "Saved to Downloads" } }
         shot("saved")
         val resolver = compose.activity.contentResolver

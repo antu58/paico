@@ -134,6 +134,8 @@ func TestReferenceReceiptProjection(t *testing.T) {
 			}
 			exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL WHERE id=$1", f.origin)
 			wake, _ := f.claim()
+			f.fact("SELECT FROM ("+taskActivities+") c WHERE id=$2 AND receipt_source='reply' AND channel_status='returned'", f.p.UserID, wake.ID)
+			f.fact("SELECT FROM ("+taskActivities+") c WHERE id=(SELECT reply_to_card_id FROM task_cards WHERE id=$2) AND channel_status='returned'", f.p.UserID, wake.ID)
 			if wake.Kind != "receipt" || wake.Body != body {
 				t.Fatal("original not retained for continuation")
 			}
@@ -168,6 +170,8 @@ func TestReferenceReceiptProjection(t *testing.T) {
 			}
 			if source == "replyFailed" {
 				tx(f.ctx, f.a.db, func(q *sql.Tx) { settleCard(f.ctx, q, f.p.UserID, wake.ID, "failed", "CLI_INCOMPLETE", false) })
+				f.fact("SELECT FROM ("+taskActivities+") c WHERE id=$2 AND channel_status='receipt_error'", f.p.UserID, wake.ID)
+				f.fact("SELECT FROM ("+taskActivities+") c WHERE id=$2 AND channel_status='returned'", f.p.UserID, wake.WorkerID)
 				f.fact(`SELECT FROM (SELECT `+publicSessionMessageColumns+` FROM session_messages m`+messageDecision+`
 					WHERE m.id=(SELECT origin_message_id FROM task_cards WHERE id=$2)) msg
 					WHERE task_card->>'status'='failed' AND task_card->>'outcome'='failed' AND task_card->>'phase'='succeeded'`, f.p.UserID, wake.ID)

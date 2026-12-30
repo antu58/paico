@@ -80,7 +80,7 @@ class CanvasCoreUiTest {
             val app = compose.activity.application
             ViewModelProvider(compose.activity, viewModelFactory { initializer { AppModel(app, gateway, transport) } })[AppModel::class.java]
         }
-        compose.waitUntil(20_000) { !model.loading && !model.busy }
+        compose.waitUntil(20_000) { !model.loading && !model.busy && (model.workspace.canvasEnabled || model.error != null) }
         check(model.signedIn && model.workspace.canvasEnabled) { "No canvas workspace: " + model.error?.javaClass?.simpleName }
         compose.runOnUiThread {
             val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
@@ -106,6 +106,8 @@ class CanvasCoreUiTest {
             }
             compose.onNode(expand, true).performScrollTo().performClick()
             tag("resource-fullscreen").assertIsDisplayed()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag(if (name == "image") "resource-zoom" else "canvas-view", true)
+                .fetchSemanticsNodes().isNotEmpty() }
             shot(name)
         }
         fun back() {
@@ -158,6 +160,7 @@ class CanvasCoreUiTest {
 
 private fun canvasShot(scene: String) {
     val instrument = InstrumentationRegistry.getInstrumentation()
+    instrument.uiAutomation.waitForIdle(500, 5000)
     val image = instrument.uiAutomation.takeScreenshot()
     instrument.targetContext.openFileOutput("canvas-$scene.png", 0).use {
         check(image.compress(Bitmap.CompressFormat.PNG, 100, it))
@@ -191,7 +194,7 @@ class CanvasWindowUiTest {
         require(name in setOf("message", "image", "snapshot"))
         val message = arg(name)
         val draft = "Draft 718"
-        compose.waitUntil(20_000) { !model.loading && !model.busy }
+        compose.waitUntil(20_000) { !model.loading && !model.busy && (model.workspace.canvasEnabled || model.error != null) }
         check(model.signedIn && model.workspace.canvasEnabled)
         compose.runOnIdle { model.openChat(arg("bot"), session) }
         compose.waitUntil(15_000) { model.viewedConversation == session && !model.busy }
@@ -215,6 +218,8 @@ class CanvasWindowUiTest {
         }
         compose.onNode(expand, true).performScrollTo().performClick()
         tag("resource-fullscreen").assertIsDisplayed()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag(if (name == "image") "resource-zoom" else "canvas-view", true)
+            .fetchSemanticsNodes().isNotEmpty() }
         if (name == "image") tag("resource-zoom").performTouchInput { doubleClick() }
         val key = CanvasKey(model.draftAccountScope, session, message, 1)
         fun state() = model.canvasFor(session)?.state?.restore(key)

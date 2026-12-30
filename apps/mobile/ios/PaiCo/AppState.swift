@@ -220,10 +220,12 @@ final class AppState: ObservableObject {
     @Published var canvasHost: CanvasHost? {
         didSet {
             guard oldValue !== canvasHost else { return }
-            if let prior = oldValue as? CoreCanvasHost, localSends.contains(where: { $0.pendingHost === prior }),
-               workspace.canvasAvailable, workspace.account?.user_id == prior.scope.account {
+            if let prior = oldValue as? CoreCanvasHost {
                 prior.suspendViews()
-            } else { oldValue?.state.close() }
+                if workspace.canvasAvailable, workspace.account?.user_id == prior.scope.account,
+                   localSends.contains(where: { $0.pendingHost === prior }) { return }
+            }
+            oldValue?.state.close()
         }
     }
     @Published var localSends: [LocalSend] = []

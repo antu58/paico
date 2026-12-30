@@ -40,7 +40,7 @@
 
 ## 文件引用卡异地预览与下载
 
-- [人工必核] UI（视觉橙实施时补齐实拍）：深浅主题逐张核对 Markdown、图片、视频拖动、PDF 和代码全屏预览、超长日志截断提示及 HTML/SVG 源码隔离；不支持类型无预览入口，异地下载与原件一致。手机与平板核对系统返回、保存选择器与切后台恢复，不提供桌面定位。
+- [人工必核] UI（视觉橙实施时补齐实拍）：深浅主题逐张核对 Markdown、图片、视频拖动、PDF 和代码全屏预览、超长日志截断提示及 HTML/SVG 源码隔离；不支持类型只给说明和下载，异地下载与原件一致。手机与平板核对系统返回、保存选择器与切后台恢复，不提供桌面定位。
 
 ## 作品画布
 
@@ -63,7 +63,9 @@
 
 ## 文件引用与全屏预览
 
-- [自动] 在 Android 工程运行 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.FilePreviewTest --tests com.paico.mobile.MessageResourcesTest`。回环服务核对旧卡授权补读、只信服务端支持类型，禁止跳转、凭据入 URL 和无预览参数的误读。文本最多 1 MiB，大小或响应头任一指示截断即提示，UTF-8 尾部不乱码。HTML、XML、SVG 的扩展名或 MIME 任一命中时，五类已授权类型均只显示源码，none、缺失及未知不自行开启，混合旧卡不可给已明确拒绝项追加预览；Markdown 禁止打开链接和加载图片。视频、PDF 只接受准确的有界 206 分片，跳读不补齐中间内容，416、撤权、超限、错误类型和迟到响应不能继续读取，关闭可取消请求。
+- [实拍复核] #1084 `MessageResourceUiTest#replyLinksAndRaster`、`#standaloneReply` 从正文链接或正文位图进入全屏页，核对手势放大、授权交互、撤权和下载。`CanvasWindowUiTest#rotateFullscreen` 在隔离本机服务上检查深浅色、横竖屏、返回后草稿与历史控件状态不变。
+
+- [自动] 在 Android 工程运行 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.FilePreviewTest --tests com.paico.mobile.MessageResourcesTest`。回环服务核对旧卡授权补读、只信服务端支持类型，禁止跳转、凭据入 URL 和无预览参数的误读。文本最多 1 MiB，大小或响应头任一指示截断即提示，UTF-8 尾部不乱码。HTML、XML、SVG 的扩展名或 MIME 任一命中时，五类已授权类型均只按源码读取，完整 HTML 可用静态隔离预览，none、缺失及未知不自行开启，混合旧卡不可给已明确拒绝项追加预览；Markdown 禁止打开链接和加载图片。视频、PDF 只接受准确的有界 206 分片，跳读不补齐中间内容，416、撤权、超限、错误类型和迟到响应不能继续读取，关闭可取消请求。
 - [实拍复核] 独立包按 [定向截图](../../../apps/mobile/android/README.md#定向截图) 运行 `MessageResourceUiTest#fileReaders`、`#fileFailures`、`#fullscreenRoundTrip`、`#videoRanges`，用回环服务与自产静音视频。手机小屏大字和宽屏分栏的中英、深浅色逐张检查长文件名保留扩展名、大小和来源清晰、操作可完整触达，无定位按钮，未知类型或 none 只下载。五类全屏打开和退出后保留聊天位置、焦点与草稿，核对标题列表代码、只读源码、截断提示、图片缩放、PDF 翻页放大后仍能辨认页号、视频播放暂停并拖动后新画面与时间一致。加载、失败、离线及撤权状态清晰，关闭、切号、切会话、归档话题、换文件、切后台、删除来源设备、收回所属权或文件夹后旧内容和播放及时消失，快速恢复到前台不得闪回，再进入重新鉴权。
 
 ## 首段回复前的思考时长

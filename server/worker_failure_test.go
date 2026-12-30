@@ -163,6 +163,9 @@ func Test671FailureReceipt(t *testing.T) {
 			exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
 			wake, _ := f.claim()
 			f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND receipt_source='reply' AND description='' AND result_summary IS NULL AND reason IS NOT NULL AND length(reason)<72", wake.ID)
+			if channel := map[string]string{"timeout": "timeout", "blocked": "returned", "exit": "interrupted", "start": "interrupted", "legacy": "interrupted"}[tc.name]; channel != "" {
+				f.fact("SELECT FROM ("+taskActivities+") c WHERE task_id=$2 AND channel_status=$3 GROUP BY task_id HAVING count(*)=2", f.p.UserID, out["task_id"], channel)
+			}
 			if tc.name == "timeout" {
 				f.fact(`SELECT FROM (`+chatCardProjection+`) h JOIN (`+cardProjection+` WHERE c.id=$4) d USING(id)
 					WHERE h.id=$4 AND h.task_id=$1 AND h.from_kind=$2 AND length(d.description)>0 AND d.description NOT LIKE $3

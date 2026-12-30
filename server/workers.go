@@ -652,7 +652,12 @@ func (a *app) serveNode(w http.ResponseWriter, r *http.Request, p actor, managed
 				var task string
 				var detail any
 				if failure != nil {
-					detail = storedFailure(failure, "reply")
+					// A redacted device_blocked reason or a legacy business
+					// conclusion can share the generic execution_failed code.
+					conclusion := failure.Code == "execution_failed" && failure.ExitCode == 0 &&
+						(m.Failure != nil && m.Failure.Code == protocol.DeviceBlocked || m.Failure == nil && m.Status == "succeeded" ||
+							failure.Diagnostics != nil && failure.Diagnostics.TerminalFrameSeen && failure.Diagnostics.SummaryPresent)
+					detail = string(mustJSON(recordedFailure{failure, "reply", conclusion}))
 				}
 				err := t.QueryRowContext(ctx, `UPDATE workers SET status=$4,failure=$8,log_summary=CASE WHEN $4='running' THEN log_summary ELSE $5 END,
                     pending_question_id=NULL,updated_at=clock_timestamp()

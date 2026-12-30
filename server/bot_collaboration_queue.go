@@ -599,7 +599,7 @@ func settleCard(ctx context.Context, t *sql.Tx, user, key, status, summary strin
 		if failures != "" {
 			status, summary = "failed", failures
 		}
-		completeCollaboration(ctx, t, user, key, status, summary)
+		completeCollaboration(ctx, t, user, key, status, summary, "dispatch")
 		if schedule != "" {
 			settleScheduledCard(ctx, t, user, schedule, status, summary, login)
 		}

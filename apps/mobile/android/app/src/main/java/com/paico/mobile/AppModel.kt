@@ -489,7 +489,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
         canvases.keys.toList().filter { it != id && !outbox.has(it) }.forEach { canvases.remove(it)?.close() }
         canvasWindow?.let { window ->
-            val message = book.sessions.find { it.id == window.key.session }?.messages?.find { it.id == window.key.message }
+            val message = book.sessions.find { it.id == window.key.session }?.let(window.key::row)
             val item = message?.resource?.items?.lastOrNull()
             if ((id.isNotEmpty() && id != window.key.session) || message?.canvasEligible != true ||
                 item?.version != window.key.version || item.canvas == null) canvasWindow = null
@@ -1665,7 +1665,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         pendingIdentity = pendingIdentity || refreshIdentity
         pendingSessionIds = pendingSessionIds + sessionIds
         if (recoverStreams) pendingSessionIds = pendingSessionIds + outbox.rows.map { it.id } +
-            book.sessions.filter { session -> session.messages.any { it.resource != null } }.map { it.id } +
+            book.sessions.filter { session -> session.messages.any { it.resource != null || it.resourceLinks.isNotEmpty() } }.map { it.id } +
             listOfNotNull(viewedConversation.takeIf(String::isNotBlank))
         invalidations.request()
     }
@@ -1877,7 +1877,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         topics.reconcile(removedBots)
         titleEditor?.let { if (it.current() == null) closeTitleEditor() }
         prepareCanvas()
-        for (session in projectedSessions) canvases[session.id]?.reconcile(session.messages)
+        for (session in projectedSessions) canvases[session.id]?.reconcile(session)
         updateSessionShelf(sessionShelf.reconcile(book.sessions))
         newSessionDrafts = newSessionDrafts.retain(draftAccountScope, next.bots.map { it.id }.toSet())
         projectedSessions.filter { it.deletingAt.isNotEmpty() }.forEach { forgetSends(it.id) }
@@ -2333,11 +2333,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         resourceJobs.clear()
     }
 
-    internal fun resourceRequest(session: String, card: MessageResource, block: suspend (ResourceClient) -> Unit) {
+    internal fun resourceRequest(session: String, card: MessageResource, reply: String? = null, block: suspend (ResourceClient) -> Unit) {
         val repo = repository ?: return
         val client = repo.resources ?: return
         val key = session to card.id
-        if (key in resourceJobs || book.sessions.find { it.id == session }?.message(card.id)?.resource != card) return
+        val message = book.sessions.find { it.id == session }?.message(reply ?: card.id) ?: return
+        if (key in resourceJobs || (if (reply == null) message.resource != card else message.results.values.none { it.card == card })) return
         val job = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 block(client)
@@ -2498,16 +2499,16 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         }
     }
     fun cancelCollaboration(id: String) = mutate { cancelCollaboration(id) }
-    fun cancelWorker(workerId: String) {
+    fun cancelWorkers(sessionId: String, activities: List<String>) {
         val repo = repository ?: return
-        if (workerId.isBlank() || workerId in cancelingWorkers) return
+        if (activities.isEmpty() || activities.any { it in cancelingWorkers }) return
         val startedInScene = sceneGeneration
         // Cancel independently of other requests, including a live chat turn.
-        cancelingWorkers = cancelingWorkers + workerId
+        cancelingWorkers = cancelingWorkers + activities
         error = null
         viewModelScope.launch {
             try {
-                repo.cancelWorker(workerId)
+                repo.cancelWorkers(sessionId, activities)
                 syncWorkspace(repo)
             } catch (e: CancellationException) {
                 throw e
@@ -2523,7 +2524,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                     if (!suppressMobileError(e, foreground && sceneGeneration == startedInScene)) error = e
                 }
             } finally {
-                if (repository === repo) cancelingWorkers = cancelingWorkers - workerId
+                if (repository === repo) cancelingWorkers = cancelingWorkers - activities.toSet()
             }
         }
     }

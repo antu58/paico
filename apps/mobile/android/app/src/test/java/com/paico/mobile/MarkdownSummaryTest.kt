@@ -16,25 +16,20 @@ class MarkdownSummaryTest {
         val stopped = device.copy(kind = "request", from_kind = "pai", to_kind = "device", status = "canceled",
             need_callback = true, outcome = null)
         assertEquals(true, stopped.isReference)
-        assertEquals("Work stopped", stopped.referenceHint(true))
-        val peer = device.copy(from_kind = "pai", reply_preview = "### 已核对\n" + "规范".repeat(6000))
-        val queued = peer.copy(kind = "request", status = "pending", outcome = null, reply_preview = null,
-            progress_note = "", description = "请核对 token=QA1063CANARY 完成情况。")
-        assertEquals("", queued.foldedSummary)
-        assertEquals("请核对 token=[redacted]", queued.copy(request_preview = "请核对 token=[redacted]").foldedSummary)
+        assertEquals("→ Request to Mac", stopped.flow("Mac", true))
+        val peer = device.copy(from_kind = "pai", title = "复核说明", receipt_source = "reply")
+        val queued = peer.copy(kind = "request", status = "pending", outcome = null, description = "请核对 token=QA1063CANARY 完成情况。")
+        assertEquals("→ 向 Ella 发起请求 · 复核说明", queued.flow("Ella", false))
+        assertEquals("← 收到 Ella 的请求 · 复核说明", queued.flow("Ella", false, incoming = true))
         assertEquals("排队中 · 资料", markdownSummary("排队中 · [资料](file:///fixture)"))
         assertEquals(true, peer.isReference)
-        assertEquals("已核对", peer.foldedSummary)
-        assertEquals("核对中", peer.copy(reply_preview = null, kind = "request", outcome = null, result_summary = null,
-            progress_note = "核对中").foldedSummary)
+        assertEquals("← 收到 Ella 的回执 · 复核说明", peer.flow("Ella", false))
         assertEquals(false, device.copy(from_kind = "owner").isReference)
-        assertEquals("资料已交给派派整理", device.referenceHint(false))
-        val failed = device.copy(status = "failed")
-        assertEquals("failed", failed.displayStatus)
-        assertEquals(true, failed.copy(outcome = "failed", phase = "succeeded").referenceHint(false).contains("重新整理"))
-        assertEquals("Work could not be completed", device.copy(outcome = "failed").referenceHint(true))
-        assertEquals("Work stopped", device.copy(outcome = "canceled").referenceHint(true))
-        assertEquals("Build failed", device.copy(outcome = "failed", description = "Build failed\n$raw").referenceHint(true))
+        val failed = device.copy(status = "failed", receipt_source = "reply", reason = "! 未能完成 · 检查执行工具状态和任务要求")
+        assertEquals("← 收到 Mac 的回执", failed.flow("Mac", false))
+        assertEquals("← Reply from Mac", failed.copy(outcome = "failed", phase = "succeeded").flow("Mac", true))
+        assertEquals("← 收到调度反馈 · Mac", failed.copy(receipt_source = "dispatch").flow("Mac", false))
+        assertEquals("← 收到反馈 · Mac", device.flow("Mac", false))
     }
 
     @Test fun cleansActivityTablesAndBareFileLinks() {

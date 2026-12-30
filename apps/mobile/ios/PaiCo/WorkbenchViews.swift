@@ -720,13 +720,24 @@ private struct TaskTimeline: View {
             let bot = state.workspace.bots.first { $0.id == id }
             peer = bot?.displayName(chinese: p.chinese) ?? (receipt ? item.source_bot_name : item.target_bot_name) ?? p.text("派派", "Pai")
         }
-        return HandoffCard.flow(receipt ? item.receipt_source ?? "unknown" : "out", peer, item.action_title, p.chinese)
+        let issue: String
+        switch item.channel_status {
+        case .undelivered: issue = p.text("请求未送达", "Request not delivered")
+        case .disconnected: issue = p.text("连接中断", "Connection lost")
+        case .timeout: issue = p.text("调用超时", "Call timed out")
+        case .interrupted: issue = p.text("执行通道异常", "Execution channel error")
+        case .receiptError: issue = p.text("回执整理中断", "Reply processing interrupted")
+        default: return HandoffCard.flow(receipt ? item.receipt_source ?? "unknown" : "out", peer, item.action_title, p.chinese)
+        }
+        return issue + " · " + peer
     }
 
     @ViewBuilder
     private func entry(_ item: TaskActivity?, last: Bool) -> some View {
         let waiting = item?.reviewable(in: task) == true
         let title = item.map(action) ?? name + p.text(" 创建了任务", " created the task")
+        let ring = item?.channel_status.map { $0 == .returned ? SkiffTheme.success : SkiffTheme.danger }
+            ?? (waiting ? SkiffTheme.amber : SkiffTheme.weak)
         let jump: (() -> Void)? = item.flatMap { activity in
             guard !(activity.session_id ?? "").isEmpty, !(activity.bot_id ?? "").isEmpty,
                   activity.activity_type != "needs_you" || activity.id != task.id else { return nil }
@@ -759,7 +770,7 @@ private struct TaskTimeline: View {
                     Rectangle().fill(SkiffTheme.line).frame(width: 1)
                         .padding(.leading, 9).padding(.vertical, 8).offset(y: 22)
                 }
-                Circle().strokeBorder(waiting ? SkiffTheme.amber : SkiffTheme.weak, lineWidth: 1.5)
+                Circle().strokeBorder(ring, lineWidth: 1.5)
                     .frame(width: 10, height: 10).padding(.leading, 4.5).padding(.top, 17)
             }
         }

@@ -42,6 +42,9 @@ class TaskCodesUiTest {
         fun openTasks() {
             if (!wide) tag("nav-Me").performClick()
             tag(if (wide) "rail-Tasks" else "me-entry-Tasks").performScrollTo().performClick()
+            if (tag("task-detail").isDisplayed()) {
+                if (wide) tag("task-detail-close").performClick() else androidx.test.espresso.Espresso.pressBack()
+            }
         }
         val prefix = if (wide) "rail-" else "nav-"
         for (theme in listOf(Appearance.light, Appearance.dark)) {
@@ -75,9 +78,12 @@ class TaskCodesUiTest {
             tag("attention-bookmark").assertDoesNotExist()
             shot("chat", theme)
             tag("runtime-device").performClick()
-            await("running-worker-w-stage2-run")
+            await("device-demo-mac")
             shot("running", theme)
-            tag("running-worker-w-stage2-run").performClick()
+            androidx.test.espresso.Espresso.pressBack()
+            if (!tag("activity-task-w-stage2-run").isDisplayed())
+                tag("activity-toggle-w-stage2-run").performScrollTo().performClick()
+            tag("activity-task-w-stage2-run").performScrollTo().performClick()
             await("task-detail")
             shot("drawer", theme)
             tag(origin).performScrollTo().performClick()
@@ -112,9 +118,9 @@ class TaskCodesUiTest {
         for (language in listOf(Language.zh, Language.en)) {
             compose.runOnIdle { model.changeLanguage(language) }
             val time = "2026-12-06T08:30:00Z"
-            val done = TaskActivity("checked", "device_run", "succeeded", model.t("检查完成", "Review complete"),
-                bot_id = "bot", session_id = "chat", node_name = "Studio", updated_at = time)
-            val failed = done.copy(id = "offline", status = "failed", session_id = null,
+            val done = TaskActivity("checked", "device_run", "failed", "FAIL / NO-GO",
+                bot_id = "bot", session_id = "chat", node_name = "Studio", updated_at = time, channel_status = "returned")
+            val failed = done.copy(id = "offline", channel_status = "disconnected", session_id = null,
                 action_title = model.t("检查导航和多语言布局", "Check navigation and multilingual layouts"),
                 summary = model.t("无法连接设备，请检查网络。", "The device could not connect. Please check the network. ") + "longtext".repeat(7))
             val decision = TaskActivity("question", "needs_you", "waiting_user",
@@ -135,8 +141,10 @@ class TaskCodesUiTest {
                         }
                     }
                 }
-                compose.onNodeWithText(failed.summary).assertIsDisplayed().assertHasNoClickAction()
-                compose.onNodeWithText(decision.summary).assertIsDisplayed().assertHasNoClickAction()
+                compose.onNodeWithText(failed.summary).assertDoesNotExist()
+                compose.onNodeWithText("FAIL / NO-GO").assertDoesNotExist()
+                compose.onNodeWithText(model.t("连接中断", "Connection lost"), substring = true).assertIsDisplayed().assertHasNoClickAction()
+                compose.onNodeWithText(decision.summary).assertDoesNotExist()
                 compose.onNodeWithTag("task-activity-device_run-checked").assertHasClickAction()
                 captureUxScreenshot("matrix-${language.name}-${if (dark) "dark" else "light"}")
             }

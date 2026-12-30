@@ -13,6 +13,7 @@
 - [自动] `tests/extensions/api/skills_cases.py` 经 `python3 tests/run.py api --case SK-1` 验证原会话技能换版立即命中新码，未挂载派派及卸载后新会话均不泄漏旧码。
 - [自动] `tests/extensions/api/mcp_cases.py` 经 `python3 tests/run.py api --case MCP-1`（需独立账本与观测器）验证发现不调用、单次随机回执与账本逐行匹配、停用与删除后旧动作返回 404 且账本无新增行。
 - [自动] `tests/extensions/api/test_draw.py` 使用 `tests/fixtures/mcp/draw.py` 离线验证 MCP 协议握手、错授权 401、短窗口批次单次限制及未尝试拒绝反例。
+- [自动] #1084 `TestPaicoDesignRecommendedPackage`、`TestPaicoDesignSeedUpgrade` 验证内置设计技能只推荐实际开放的 Markdown 成果工具，升级仅命中原装种子，管理员改稿和已安装副本保持原样。
 - [自动] `TestRecommendedSkillRoots` 从仓根和 server/ 读取同一推荐种子，并核对显式目录；`TestRegionalWorkspace` 验证账号初始化和切换语言后八个内置模板的正文。
 - [自动] `TestRecommendedSkillSeeds`、`TestSkillTagsRecommendedSearch` 验证新库八项推荐的中英文元数据、标签检索和落盘清单；`TestRecommendedEngineeringPackages` 离线核对工程三件套正文、脚本和模板，所有推荐包均无个人路径和凭据。
 - [自动] `TestPaicoDesignSeedUpgrade`、`TestPaicoDesignRecommendedPackage` 验证旧设计种子原位更新至 2.2.0，保留个人副本、管理员编辑、停用和删除状态。

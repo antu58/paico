@@ -3,7 +3,8 @@
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
 - [自动] #1084 `TestMessageResourceIntegration`、`TestMessageResourcePreview`、`TestCanvasAdmission` 和宿主工具契约。普通回复统一 Markdown，混排多项、漏引、无正文、合并、旧消息、换版、失权和跨派派回传均只引用真实可读资源。传输依旧单独确认。
-- [实拍复核] #1084 四端点击正文链接全屏查看网页与文件，返回保留位置，下载原件。图片进入可见区再读取，能放大和下载。普通 HTML 不运行脚本，隔离交互限授权作品。离线、撤权与伪造链接不泄漏文件。
+- [实拍复核] #1084 `ChatActivityUiTest#activityControls`、`WorkerCancellationUiTest`。设备面板开闭不移动消息，正在输入 `@开` 时点选开发助手只替换当前提及。历史仍在加载时能精确停止一台，剩余设备继续。
+- [实拍复核] #1084 `tests/chat/ui/message-resource.audit.cjs`、`MessageResourceTests/testReplyRaster`、`MessageResourceTests/testStandaloneCard`、`MessageResourceUiTest`。四端点击正文链接全屏查看网页与文件，返回保留位置，下载原件。图片进入可见区再读取，能放大和下载。普通 HTML 不运行脚本，隔离交互限授权作品。离线、撤权与伪造链接不泄漏文件。
 
 - [实拍复核] #1057 `chat-attachments.audit.js` 与移动端同话题重放多张长图、横图和文件混排；历史重开仍横滑、等宽高、居中裁切，点开显示原比例。非图片只见文件链接；点击后独立预览 HTML、代码、文本与 PDF。源码与预览反复切换、同修订补标记或列表重绘均不退页；关闭保留阅读位置，iPhone 从详情、搜索逐级返回四个 Tab 根页均有底栏。
 - [自动] #1057 `messageResources.test.ts`、`MessageResourcesTest`、`MessageResourceTests` 回放历史 HTML 缺失、null 和空对象标记；文件保留，不能由无效标记获得脚本权限。
@@ -56,17 +57,17 @@
 
 本清单覆盖跨端共通的对话契约、排队打断、画布与 AI 轨迹评测；四端界面交互与视觉差异见模块索引登记的分端清单。
 
-## 文件引用卡异地预览与下载
+## 正文文件引用、异地预览与下载
 
 - [自动] `TestCloudResourceScope` 验证无指定目录的托管活动只授权自己的产物目录，显式目录不能扩展为整个工作区。
 
 - [人工必核] #917：合成 ~/.orca/bots/bot-5 含根内绝对、相对软链，实体机原地读写且无重复授权卡或 workspace_unsafe；省略路径从真实家目录跨子目录搜索，显式 state/toolbox 和凭据根拒绝，取消不删原件；云容器绝对链接仍受控。默认执行不授予家目录文件外发权；选文件仅绑定原件，定位票 15 秒且单用。无工具轮不教调用，跨话题转贴不等短答。
 - [自动] `node --test runtime/bot-runtime/host.test.mjs`：同轮授权文件引用、跨设备复制提案与作品时，云端端点仅允许复制，保留来源原件，三份契约均可见并按原参数回调对应后端；仅授权引用和作品时，传输不可见且拒绝调用。
 - [自动] API：`TestMessageResourceIntegration`、`TestMessageResourcePolicy`、`TestDeviceHandoffReceiptHistory`、`TestHostResourceDenial` 验证主人工作台有效设备回执和直发均可提议复制，主人原卡确认前不写目标，非设备续轮、外部入口和过期回执不授权；核对本人会话和来源授权、跨号拒绝、原件变化与离线失败、下载字节完整、卡片不含路径及内部指纹；预览和传输拒绝日志只含固定错误分类，不含输入或路径。
-- [自动] API：`TestMessageResourcePreview`、`TestMessageResourceClassification` 验证 Markdown、栅格图、视频、PDF 和文本分类；HTML/SVG 只读源码、文本最多 1 MiB 并提示截断，Office、压缩包、可执行与未知类型拒绝预览但可下载原件。
+- [自动] API：`TestMessageResourcePreview`、`TestMessageResourceClassification` 验证 Markdown、栅格图、视频、PDF 和文本分类；HTML/SVG 接口只读源码，客户端仅为完整 HTML 提供静态隔离预览、文本最多 1 MiB 并提示截断，Office、压缩包、可执行与未知类型拒绝预览但可下载原件。
 - [自动] API：`TestMessageResourceRange` 验证视频/PDF 单段、跨块、末尾和开放区间 206 与精确长度、非法或越界 416；分段不绕过授权或快照校验，不整包回读。
 - [自动] 同机定位：`TestMessageResourceReveal` 与 `TestResourceReveal` 验证只允许原设备和有效授权，跨号、换机、撤权、移走、替换和链接逃逸均失败；原路径不进入 HTTP 响应。
-- [人工必核] UI（视觉橙实施时补齐实拍）：同一引用卡四端异地预览、拖动视频、下载后对照原件，离线或撤权不得回显旧正文；同机定位与各端差异按分端清单核验。
+- [人工必核] 四端从同一正文文件链接进入异地预览、拖动视频、下载后对照原件，离线或撤权不得回显旧正文；同机定位与各端差异按分端清单核验。
 
 ## 动态上下文
 

@@ -60,7 +60,8 @@ const fixtures = require("../../../../packages/protocol/testdata/host-v1/http.js
 const workspace = fixtures.complete.body;
 const workers = [];
 let avatar="mascot:A1";
-const chat = {id:"chat",bot_id:workspace.bots[0].id,is_main:true,topic_status:null,user_id:"one",title:"Main",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
+const owner="a".repeat(32);
+const chat = {id:"chat",bot_id:workspace.bots[0].id,is_main:true,topic_status:null,user_id:owner,title:"Main",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
 if (["device","thinking","steps","tool-steps","order","markdown","long-stream"].includes(action)) {
   mine.content=action==="markdown" ? "请核对 `reports/mobile` 中的交付记录。" : t("检查项目目录","Check project folder");
   mine.turn_id=chat.active_turn_id="dispatch";
@@ -126,7 +127,8 @@ const server = createServer(async (req,res)=>{
     await new Promise(resolve=>setTimeout(resolve,120));
     return res.writeHead(200,{"Content-Type":"image/png"}).end(file.data);
   }
-  if (path==="/api/me") return json({subject:account,user_id:account});
+  const user_id=account==="one"?owner:"b".repeat(32);
+  if (path==="/api/me") return json({subject:account,user_id});
   if (path==="/notifications/stream") {
     clients.add(res);
     res.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-cache"});
@@ -134,7 +136,7 @@ const server = createServer(async (req,res)=>{
     res.on("close",()=>clients.delete(res));
     return;
   }
-  const main = account==="two"?{...chat,user_id:account,messages:[row("fresh","assistant","Welcome")]}:chat;
+  const main = account==="two"?{...chat,user_id,messages:[row("fresh","assistant","Welcome")]}:chat;
   const topics = action==="session"?[other]:[];
   if (path==="/api/v1/bots/"+chat.bot_id+"/topics")return json({main_session:main,items:topics,has_more:false});
   if (path==="/api/v1/workspace/streams") return json({streams:[]});
@@ -431,7 +433,7 @@ async function verify(page,shot) {
   let seq=0;
   function emit(type, fields={},message) {
     const payload={session_id:"chat",bot_id:chat.bot_id,turn_id:chat.active_turn_id,...fields};
-    const data={type,event_id:String(++seq),user_id:"one",resource_type:"session",resource_id:"chat",occurred_at:new Date().toISOString(),payload};
+    const data={type,event_id:String(++seq),user_id:owner,resource_type:"session",resource_id:"chat",occurred_at:new Date().toISOString(),payload};
     if(message)Object.assign(data,{resource_type:"message",resource_id:message.id,payload:{session_id:"chat",role:message.role,...fields}});
     assert.ok(clients.size);
     for (const res of clients) res.write("id: "+seq+"\nevent: "+type+"\ndata: "+JSON.stringify(data)+"\n\n");
@@ -725,8 +727,8 @@ async function verify(page,shot) {
       if(index===2){await shot("running");await end();}
       group.tool_steps[index].status="succeeded";
       emit("message.created",{operation:"update"},group);
-      await summary.filter({hasText:index?t("已完成 "+(index+1)+" 步",(index+1)+" steps completed"):
-        t("已完成 · "+label,"Completed · "+label_en)}).waitFor();
+      await summary.filter({hasText:index?t("共 "+(index+1)+" 项操作",(index+1)+" actions"):t(label,label_en)}).waitFor();
+      assert.doesNotMatch(await summary.innerText(),/已完成|失败|Completed|Failed/i);
       if(index===1) {
         if(toolHistory) {
           await toggle.click();
@@ -747,7 +749,7 @@ async function verify(page,shot) {
     await end();
     if(width<768)assert.ok((await toggle.boundingBox()).height>=44);
     await toggle.click();
-    assert.deepEqual(await summary.locator("li").allTextContents(),labels.map(([cn,en])=>t("已完成 · "+cn,"Completed · "+en)));
+    assert.deepEqual(await summary.locator("li").allTextContents(),labels.map(([cn,en])=>t(cn,en)));
     await shot("expanded");
     await toggle.press("Enter");
     await summary.locator("li").waitFor({state:"detached"});
@@ -768,7 +770,7 @@ async function verify(page,shot) {
     workers.push({id:"device",session_id:"chat",bot_id:chat.bot_id,node_id:workspace.nodes[0].node_id,task:mine.content,status:"running",engine:"codex"});
     messages.push(card);
     emit("message.created",{operation:"insert"},card);
-    await msg("device").locator(".handoff-card").filter({hasText:t("执行中","Running")}).waitFor();
+    await msg("device").locator(".activity-heading").filter({hasText:t("→ 向 MacBook Pro 发起请求","→ Request to MacBook Pro")}).waitFor();
     await header();
     assert.deepEqual(await loc(".chat-inner > .chat-page > [data-message-id]").evaluateAll(rows=>rows.slice(-4).map(r=>r.dataset.messageId)),
       ["mine","tools","transition","device"]);
@@ -835,12 +837,12 @@ async function verify(page,shot) {
     await header("ponder");
     await shot("thinking");
     for (const id of ["one","two"]) {
-      workers.push({id,session_id:"chat",bot_id:chat.bot_id,node_id:device.node_id,task:mine.content,status:"running",engine:"codex"});
+      workers.push({id,stop_id:id,session_id:"chat",bot_id:chat.bot_id,node_id:device.node_id,task:mine.content,status:"running",engine:"codex"});
       messages.push(row(id,"assistant","",{activity_turn_id:"dispatch",task_card:{id,kind:"request",created_at:now,
-        created_seq:workers.length,from_kind:"pai",to_kind:"device",to_name:name,status:"running",description:mine.content,need_callback:true}}));
+        created_seq:workers.length,title:mine.content,from_kind:"pai",to_kind:"device",to_name:name,status:"running",description:mine.content,need_callback:true}}));
     }
     emit("message.created");
-    await work.filter({hasText:"2"}).waitFor();
+    await work.filter({hasText:t("1 台设备在工作","1 device at work")}).waitFor();
     assert.equal(await loc(".handoff-card").count(),2);
     assert.equal(await bubble.count(),0);
     await stop.waitFor();
@@ -851,15 +853,22 @@ async function verify(page,shot) {
       messages[index+1].task_card.status=index?"done":"canceled";
       emit("worker.updated");
     }
+    const title=t("→ 向 "+name+" 发起请求","→ Request to "+name)+" · "+mine.content;
+    assert.deepEqual(await loc(".handoff-card .activity-heading").allTextContents(),[title,title]);
     const note=t("已追加引导","Guidance added");
     messages[2].task_card.progress_note=note;
     emit("worker.updated");
-    await msg("two").filter({hasText:note}).waitFor();
+    await msg("two").locator(".activity-toggle").click();
+    await msg("two").locator(".activity-content").filter({hasText:note}).waitFor();
+    await msg("two").locator(".activity-toggle").click();
     assert.equal(await loc(".handoff-card").count(),2);
     assert.equal(await bubble.count(),0);
-    await work.filter({hasText:"2"}).waitFor();
+    await work.filter({hasText:t("1 台设备在工作","1 device at work")}).waitFor();
     finish(0);
-    await msg("one").filter({hasText:t("已取消","Canceled")}).waitFor();
+    await msg("one").locator(".activity-toggle").click();
+    await msg("one").locator(".activity-stop").waitFor({state:"detached"});
+    await msg("one").locator(".activity-toggle").click();
+    assert.equal(await msg("one").locator(".activity-heading").innerText(),title);
     await work.filter({hasText:"1"}).waitFor();
     assert.equal(await bubble.count(),0);
     await shot("remaining");
@@ -876,10 +885,11 @@ async function verify(page,shot) {
     await input.fill("");
     await shot("async");
     messages.push(row("receipt","assistant","",{task_card:{id:"receipt",kind:"receipt",created_at:now,
-      created_seq:3,from_kind:"device",to_kind:"pai",from_name:name,status:"pending",outcome:"succeeded",reply_to_message_id:"two",description:"",need_callback:false}}));
+      created_seq:3,receipt_source:"reply",from_kind:"device",to_kind:"pai",from_name:name,status:"pending",outcome:"succeeded",reply_to_message_id:"two",description:"",need_callback:false}}));
     finish(1);
     await work.waitFor({state:"detached"});
     await msg("receipt").waitFor();
+    assert.equal(await msg("receipt").locator(".activity-heading").innerText(),t("← 收到 "+name+" 的回执","← Reply from "+name));
     assert.equal(await bubble.count(),0);
     chat.active_turn_id="wake";
     emit("chat.stream.start",{seq:0});
@@ -910,9 +920,11 @@ async function verify(page,shot) {
       messages.push(row(kind,"assistant","",{created_at,activity_turn_id:receipt?null:"dispatch",
         task_card:{id:kind,kind,created_at,created_seq:index+1,task_id:"work",task_code:"T-020",description:"",
           need_callback:!receipt,from_kind:receipt?"device":"pai",to_kind:receipt?"pai":"device",from_name:"Mac",to_name:"Mac",
-          status:receipt?"pending":"failed",outcome:"failed",reply_to_message_id:receipt?"request":null}}));
+          receipt_source:receipt?"dispatch":undefined,status:receipt?"pending":"failed",outcome:"failed",reply_to_message_id:receipt?"request":null}}));
       emit("message.created");
-      await msg(kind).locator(".handoff-card").waitFor();
+      const line=msg(kind).locator(".handoff-card .activity-heading");
+      await line.waitFor();
+      assert.equal(await line.innerText(),receipt?t("← 收到调度反馈 · Mac","← Dispatch feedback · Mac"):t("→ 向 Mac 发起请求","→ Request to Mac"));
     }
     emit("chat.stream.end",{seq:2,status:"completed"});
     chat.active_turn_id=null;
@@ -1035,9 +1047,13 @@ async function verify(page,shot) {
   if (action==="boundary") {
     await input.fill(text);
     assert.equal(await loc("#message-approval .message-reply,#message-resource .message-reply").count(),0);
-    assert.equal(await loc("#message-resource .lucide-eye").count(),0);
-    await loc("#message-resource .lucide-download").waitFor();
-    await loc(".resource-name").filter({hasText:"notes.txt"}).waitFor();
+    assert.equal(await loc("#message-resource .lucide-eye,#message-resource .lucide-download").count(),0);
+    await loc("#message-resource .inline-result-link").filter({hasText:"notes.txt"}).click();
+    const preview=loc("dialog.preview-surface:modal");
+    await preview.locator(".lucide-download").waitFor();
+    await page.keyboard.press("Escape");
+    await preview.waitFor({state:"detached"});
+    assert.equal(await input.inputValue(),text);
   }
   if (["mine","pai","question","long"].includes(action)) await shot("selected");
   async function post(number,target=source) {
@@ -1126,7 +1142,7 @@ async function verify(page,shot) {
     assert.equal(await loc(".user-bubble").filter({hasText:text}).count(),1);
     if (action==="boundary") {
       assert.equal(await loc(".agent-approval button").count(),2);
-      assert.ok(await loc(".resource-name").isVisible());
+      assert.ok(await loc("#message-resource .inline-result-link").isVisible());
     }
     await shot("sent");
     if (source) {
@@ -1205,7 +1221,10 @@ test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{
     }
     await page.locator("#message-mine").waitFor();
     assert.deepEqual(await page.evaluate(()=>[innerWidth,document.documentElement.dataset.theme,localStorage.getItem("skiff.language")]),[width,theme,lang]);
-    if(desktop) await page.locator(".toast-close").first().click({timeout:700}).catch(()=>{});
+    if(desktop && !extension) {
+      await page.getByRole("button",{name:/^(暂不|Not now)$/}).click();
+      await page.locator("dialog.host-onboarding").waitFor({state:"hidden"});
+    }
     await verify(page,async id=>{
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1 &&
         [...document.querySelectorAll(".composer,.chat-scroll,.user-bubble,.quote-link")].every(el=>el.scrollWidth<=el.clientWidth+1)));

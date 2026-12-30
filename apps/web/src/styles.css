@@ -3944,7 +3944,7 @@ button.runtime-title:hover { color:var(--text); }
 .runtime-tabs .running-bookmark { flex:none; border:0; display:flex; align-items:center; gap:6px; white-space:nowrap; font-size:12.5px; font-weight:500; min-height:28px; padding:0 9px; background:var(--chat-tab); color:var(--ink-muted); border-radius:7px; }
 .runtime-tabs .running-bookmark[aria-expanded=true] { background:var(--chat-active); color:var(--text); }
 .runtime-tabs .running-bookmark[data-kind=device] { color:var(--text-secondary); padding-inline:2px; background:transparent; }
-.dialog-surface.working-devices { width:min(370px,calc(100vw - 32px)); max-height:93dvh; overflow:auto; border:0; border-radius:18px; padding:13px 20px 10px; box-shadow:var(--chat-panel-shadow); }
+.dialog-surface.working-devices { margin:auto; width:min(370px,calc(100vw - 32px)); max-height:93dvh; overflow:auto; border:0; border-radius:18px; padding:13px 20px 10px; box-shadow:var(--chat-panel-shadow); }
 .working-devices header { display:flex; align-items:center; justify-content:space-between; min-height:42px; }
 .working-devices h3 { margin:0; font-size:16px; font-weight:600; }
 .working-devices .runtime-panel { background:none; max-height:none; padding:0; }
@@ -5008,6 +5008,8 @@ button.structured-task-link:hover { background:var(--hover); }
 .task-timeline strong { color:var(--text); font-weight:600; }
 .task-detail[data-status=done] .task-state { --ring:var(--success); }
 .task-timeline [data-tone=waiting] { --ring:var(--amber); }
+.task-timeline [data-tone=success] { --ring:var(--success); }
+.task-timeline [data-tone=error] { --ring:var(--danger); }
 .timeline-row {
   display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:5px 8px;
   width:100%; min-height:46px; padding:13px 0 13px 27px; border-radius:6px;

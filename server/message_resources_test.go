@@ -400,6 +400,18 @@ func TestMessageTransferRecovery(t *testing.T) {
 	}
 }
 
+func (f *resourceFixture) finishReply(text string) string {
+	f.t.Helper()
+	reply := id()
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		ok, stored := finishPlainChatMessageTx(f.ctx, t, f.p, f.origin, f.turn, reply, chatModelReply{Text: text}, true)
+		if !ok || stored != reply {
+			f.t.Fatal("missing final answer")
+		}
+	})
+	return reply
+}
+
 func TestMessageResourcePreview(t *testing.T) {
 	if os.Getenv("PAICO_RESOURCE_PREVIEW") != "1" {
 		checkFilePreviews(t, syntheticResources(t))
@@ -412,6 +424,7 @@ func TestMessageResourcePreview(t *testing.T) {
 	f.control(batch, "confirm", 200)
 	f.wait(batch, "partial")
 	f.files("move", "notes.txt")
+	f.finishReply("请查看这份报告。")
 	mux := http.NewServeMux()
 	for _, rt := range f.a.routes() {
 		if !strings.HasPrefix(rt.Path, resourceAPI) && rt.Op != "listChatSessionMessages" {
@@ -471,6 +484,18 @@ func TestQuotaTransfer(t *testing.T) {
 	}
 }
 
+func TestMessageResourceMarkdownMixedLinks(t *testing.T) {
+	card := resourceCard{ID: "r", Kind: "files", Items: []resourceItem{
+		{ID: "image", Preview: "image", resourceFile: resourceFile{Name: "cover.png"}},
+		{ID: "file", Preview: "text", resourceFile: resourceFile{Name: "notes.txt"}},
+	}}
+	links := card.links()
+	body := links[0].markdown() + " [下载](" + links[0].url + ")\n\n" + links[1].markdown() + " ![错误格式](" + links[1].url + ")"
+	if linkedReply(body, []resourceCard{card}) != body {
+		t.Fatal("a second link to the same item suppressed the first one")
+	}
+}
+
 func TestMessageResourceMarkdown(t *testing.T) {
 	f := syntheticResources(t)
 	ctx, a := f.ctx, f.a
@@ -483,16 +508,6 @@ func TestMessageResourceMarkdown(t *testing.T) {
 	v2 := resourceAPI + key + "/versions/2"
 	guessed := resourceAPI + id() + "/versions/1"
 	content := "正文 [报告](" + first + ") 与 [未登记](" + guessed + ")\n\n~~~md\n[示例](" + v2 + ")\n~~~"
-	finish := func(text string) string {
-		reply := id()
-		tx(ctx, a.db, func(t *sql.Tx) {
-			ok, stored := finishPlainChatMessageTx(ctx, t, f.p, f.origin, f.turn, reply, chatModelReply{Text: text}, true)
-			if !ok || stored != reply {
-				f.t.Fatal("missing final answer")
-			}
-		})
-		return reply
-	}
 	read := func(reply string) string {
 		m := one(ctx, a.db, projectedMessages+" WHERE m.id=$2", f.p.UserID, reply)
 		var got struct {
@@ -519,7 +534,7 @@ func TestMessageResourceMarkdown(t *testing.T) {
 		}
 		return got.Content
 	}
-	reply := finish(content)
+	reply := f.finishReply(content)
 	text := read(reply)
 	if strings.Count(text, first) != 1 || strings.Count(text, v2) != 2 || strings.Count(text, `![\[image\].png](`+image+")") != 1 {
 		t.Fatal("link fallback lost an image or duplicated the owner's link", text)
@@ -531,7 +546,7 @@ func TestMessageResourceMarkdown(t *testing.T) {
 	exec(ctx, a.db, `UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1`, f.origin, f.turn)
 	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content,queue_input) VALUES($1,$2,'user',$3,'Revise','{"owner_workbench":true}')`, c.SourceMessageID, c.Session, c.Turn)
 	f.action("artifact", map[string]any{"name": "design.html", "message_id": key, "expected_version": 2, "content": "<p>v3</p>"}, 200)
-	last := finish("")
+	last := f.finishReply("")
 	f.fact(`SELECT FROM session_messages WHERE id=$1 AND content=$2`, last, "[design.html]("+resourceAPI+key+"/versions/3)")
 	if read(reply) != text {
 		t.Fatal("revision rewrote earlier reply")

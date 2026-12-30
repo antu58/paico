@@ -91,7 +91,13 @@ function Timeline({task,state,lang,openTask}:{task:Task;state:Workspace;lang:Lan
         const device=nodeNameForId(state.nodes,a.node_id??undefined,a.node_alias||a.node_name||"",lang)||(zh?"设备":"Device");
         const target=memberName(state,a.target_bot_id,a.target_bot_name,lang)||(zh?"派派":"Pai");
         const sender=a.node_id?device:memberName(state,a.source_bot_id,a.source_bot_name,lang)||(zh?"派派":"Pai");
-        const action=a.activity_type==="receipt" ? handoffText(lang,a.receipt_source??"unknown",sender,a.action_title)
+        const issue=a.channel_status==="undelivered" ? zh?"请求未送达":"Request not delivered"
+          : a.channel_status==="disconnected" ? zh?"连接中断":"Connection lost"
+          : a.channel_status==="timeout" ? zh?"调用超时":"Call timed out"
+          : a.channel_status==="interrupted" ? zh?"执行通道异常":"Execution channel error"
+          : a.channel_status==="receipt_error" ? zh?"回执整理中断":"Reply processing interrupted" : "";
+        const action=issue ? issue+" · "+(a.activity_type==="receipt"?sender:a.activity_type==="device_run"?device:target)
+          : a.activity_type==="receipt" ? handoffText(lang,a.receipt_source??"unknown",sender,a.action_title)
           : a.activity_type==="schedule" ? zh?"发起定时任务":"Scheduled request"
           : a.activity_type==="needs_you" ? waiting ? zh?"等待你的确认":"Awaiting your decision" : zh?"发起确认":"Requested a decision"
           : handoffText(lang,"out",a.activity_type==="device_run"?device:target,a.action_title);
@@ -102,7 +108,7 @@ function Timeline({task,state,lang,openTask}:{task:Task;state:Workspace;lang:Lan
             <time title={time}>{taskTime(time,lang,true)}</time>
             {link && <ChevronRight size={13} aria-hidden/>}
           </span></>;
-        return <li key={a.activity_type+a.id} data-tone={waiting?"waiting":"neutral"}>
+        return <li key={a.activity_type+a.id} data-tone={issue?"error":a.channel_status==="returned"?"success":waiting?"waiting":"neutral"}>
           {link ? <button type="button" className="timeline-row" aria-description={zh?"查看原消息":"View original message"}
             onClick={()=>openTask(a.bot_id!,a.session_id!,a)}>{line}</button> : <div className="timeline-row">{line}</div>}
         </li>;

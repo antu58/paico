@@ -22,6 +22,23 @@ it.each(["92221","922503"])("orders same-millisecond activity before its receipt
   expect(host.querySelector(".task-timeline")?.textContent).not.toMatch(/已完成|未能完成|失败|执行中|受阻/);
 });
 
+it("uses the server channel facts even when the business outcome differs",()=>{
+  const state=previewSeed();
+  const frame={activity_type:"device_run" as const,status:"failed",updated_at:"",node_name:"Mac",summary:"FAIL / NO-GO · 未找到源码"};
+  const task={id:"t",code:"T-003",title:"检查",description:"",created_at:"",updated_at:"",status:"doing" as const,summary:"",
+    activities:[{...frame,id:"ran",channel_status:"returned" as const},
+                {...frame,id:"reply",activity_type:"receipt" as const,channel_status:"receipt_error" as const},
+                {...frame,id:"lost",channel_status:"disconnected" as const},
+                {...frame,id:"old"}]};
+  const host=document.createElement("div");
+  host.innerHTML=renderToStaticMarkup(<TaskCard task={task} state={state} lang="zh" close={()=>{}} openTask={()=>{}} mutate={async()=>true}/>);
+  expect(Array.from(host.querySelectorAll(".task-timeline li"),e=>e.getAttribute("data-tone"))).toEqual(["neutral","success","error","error","neutral"]);
+  expect(host.textContent).toContain("回执整理中断");
+  expect(host.textContent).toContain("连接中断");
+  expect(host.textContent).not.toMatch(/NO-GO|未找到|未能完成|检查执行工具/);
+  expect(taskAttention([task],"zh")).toBeUndefined();
+});
+
 it("shows only the matching nonempty terminal note distinct from the summary",()=>{
   const state=previewSeed();
   function detail(status:TaskStatus,completion_note="交付清单",cancel_reason="需求变更"){

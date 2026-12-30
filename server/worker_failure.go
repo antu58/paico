@@ -139,11 +139,14 @@ func terminalFailure(m protocol.Message, summary, lang string) *protocol.WorkerF
 // Internal transitions already have an owner-safe, localized reason.
 // Source is assigned after validating the connection, never copied from a node.
 // Older failures lack this fact and are deliberately left unattributed.
+type recordedFailure struct {
+	*protocol.WorkerFailure
+	Source     string `json:"source"`
+	Conclusion bool   `json:"conclusion,omitempty"`
+}
+
 func storedFailure(f *protocol.WorkerFailure, source string) string {
-	return string(mustJSON(struct {
-		*protocol.WorkerFailure
-		Source string `json:"source"`
-	}{f, source}))
+	return string(mustJSON(recordedFailure{WorkerFailure: f, Source: source}))
 }
 
 func workerFailureJSON(code, reason, lang string) string {

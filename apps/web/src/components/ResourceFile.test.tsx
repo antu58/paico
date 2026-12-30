@@ -42,7 +42,7 @@ it("only offers an explicitly supported preview, refreshes a missing kind once",
   for(const preview_kind of ["none","other","toString"] as const){
     await render({...file,preview_kind} as ResourceFile);
     await click("Preview");
-    expect(document.querySelector("dialog")?.textContent).toContain("Preview unavailable");
+    expect(document.querySelector("dialog")?.textContent).toContain("Download to view this file");
     expect(button("Download")).toBeTruthy();
     await click("Back to chat");
   }

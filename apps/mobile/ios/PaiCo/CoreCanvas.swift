@@ -346,7 +346,7 @@ struct CanvasDocument {
 
     func row(_ id: String, replyID: String? = nil) -> ChatMessage? {
         let reply = replyID ?? watchers[id]?()?.replyID
-        guard var row = app?.chatConversation(scope.session)?.messages.first(where: { $0.id == (reply ?? id) }) else { return nil }
+        guard var row = app?.chatConversation(scope.session)?.message(reply ?? id) else { return nil }
         if reply != nil {
             guard let result = row.results.values.first(where: { $0.card.id == id }),
                   result.item.canvas?.mode == "standalone" else { return nil }

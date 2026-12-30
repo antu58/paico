@@ -77,15 +77,17 @@
 
 ## 文件引用与全屏阅读
 
+- [实拍复核] #1084 `tests/chat/ui/message-resource.audit.cjs` 的 `files/image`、`files/batch`、`files/boundary`、`artifact/inline` 和 `artifact/legacy` 只从 Markdown 链接或正文图片进入铺满视口的预览页，页面内返回和下载。核对位图仅进入视口才鉴权读取，放大复用原图，普通 HTML 禁脚本，获准自包含作品仅沙箱内可操作。核对当前项原字节和同组多项下载，单项离线不能影响其他项。
+
 - [自动] `ChatAttachments.test.tsx`、`remote.test.ts`：本人和派派的聊天 Markdown 站内附件位图用已登录接口读取，禁止重定向。点击打开同图的独立预览，不跟随外层链接，关闭回到原处。切图和卸载取消读取、释放临时地址，解码失败立即释放并可重试，迟到结果不串图。公开图片、外站、非附件路径不借用鉴权，非位图和危险协议不进入预览。
 - [自动] `platform/gateway/internal/gateway/web_access_test.go`、`serviceWorker.test.ts` 和 `ResourceVideo.test.ts`：已登记来源可预检 Range 并读取分片、截断和文件名响应头，未登记来源无授权；带 Authorization 或 Range 的真实请求不进入壳缓存，仅同源临时视频通道转发至发起页。
 
 - [自动] `ResourceVideo.test.ts` 验证 Service Worker 仅向发起页转交同源视频读取，并保留 nosniff、sandbox 和 private, no-store 保护。
-- [自动] `cd apps/web && npm test -- resourceRequests ResourceFile ResourceVideo` 核对仅按授权类型开放五类，旧卡按需补读一次，未知和 none 隐藏预览。下载无预览参数，预览鉴权不进 URL、禁止重定向。校验 206 起止和总长、416 拒绝、512 MiB 上限及取消。文本最多 1 MiB，按头或原大小提示，舍弃残缺 UTF-8 尾字，HTML/SVG/XML 只显示源码，Markdown 无远端图片、链接、脚本和本地资源。
+- [自动] `cd apps/web && npm test -- resourceRequests ResourceFile ResourceVideo` 核对仅按授权类型开放五类，旧卡按需补读一次，未知和 none 只显示说明与原件下载。下载无预览参数，预览鉴权不进 URL、禁止重定向。校验 206 起止和总长、416 拒绝、512 MiB 上限及取消。文本最多 1 MiB，按头或原大小提示，舍弃残缺 UTF-8 尾字，完整普通 HTML 可在全屏隔离区静态预览与切换源码，截断 HTML、SVG 和 XML 只显示源码，Markdown 无远端图片、链接、脚本和本地资源。
 - [自动] `cd apps/web && npm test -- ResourceFile` 校验桌面同机非空节点和桥接方法，定位只传卡、条目和节点 ID，六类错误中英提示且不补下载。跨机与浏览器只下载原件。同机截断引导打开原件。图片加载中进入全屏，加载完成后保留全屏，解码失败释放临时地址。切号、切会话、离线、撤权、关闭和换文件（含另一张卡）取消读取并清空预览，迟到结果失效。
-- [实拍复核] `tests/chat/ui/message-resource.audit.cjs` 分别运行 chrome、electron 的 files/gallery、files/movie、files/legacy、files/offline 和 files/switch，逐张核对中英深浅、宽窄屏的文件行和全屏标题保留长名扩展名、来源大小、所有操作（含全部下载）至少 44px、加载与失败。五类全屏进退不丢草稿、位置与焦点，窄屏横图放大后主体仍居中、PDF 翻页缩放、视频播放暂停和拖动后画面可见，回环服务记录授权 206 分段与 416、中断，不触达外部。
+- [实拍复核] `tests/chat/ui/message-resource.audit.cjs` 分别运行 chrome、electron 的 files/gallery、files/movie、files/legacy、files/offline 和 files/switch，逐张核对中英深浅、宽窄屏正文链接、全屏标题的长名扩展名和来源，工具栏操作（含同组文件全部下载）至少 44px、加载与失败。五类全屏进退不丢草稿、位置与焦点，窄屏横图放大后主体仍居中、PDF 翻页缩放、视频播放暂停和拖动后画面可见，回环服务记录授权 206 分段与 416、中断，不触达外部。
 - [实拍复核] `tests/chat/ui/message-resource.audit.cjs electron dark files/reveal` 以隔离桥接替身逐图检查同机和异地行、长名、主操作、无路径定位参数与失败提示，同卡异地项走普通下载并核对原字节。
-- [自动] `tests/chat/ui/reply.audit.cjs chrome light 390 zh boundary` 文件卡单项直接展示文件名，未授权预览时只显示下载，卡片无消息回复入口。
+- [自动] `tests/chat/ui/reply.audit.cjs chrome light 390 zh boundary` 历史文件只留文件名链接，预览页才提供下载。未授权的类型不读取预览字节，历史资源行无消息回复入口。
 - [自动] `tests/chat/ui/topics.audit.cjs` 在读取中切换主会话、话题或归档当前话题，已打开预览立即清空，返回时不复用正文。
 - [自动] `apps/desktop/test/runner-config-ipc.test.cjs` 通过真实预加载和主进程验证三项 ID 及 NOT_LOCAL、NOT_FOUND、FILE_CHANGED、ACCESS_REVOKED、NODE_OFFLINE、INTERRUPTED 六种失败，失败不定位、不下载。
 - [人工必核] 接入桌面定位桥接后，用隔离工作目录的原件点击「在文件夹中打开」，确认只定位该原件，移动或撤权后给出准确提示且不产生副本。

@@ -173,8 +173,11 @@ func TestVideoShotcraftRecommendedPackage(t *testing.T) {
 
 func TestPaicoDesignRecommendedPackage(t *testing.T) {
 	body, files := loadRecommendedSeed(paicoDesignSeedSlug)
-	if !strings.HasPrefix(body, "---\nname: "+paicoDesignSeedSlug+"\n") || !strings.Contains(body, "\n# PaiCo设计风格\n") || !strings.Contains(body, `version: "2.2.0"`) {
+	if !strings.HasPrefix(body, "---\nname: "+paicoDesignSeedSlug+"\n") || !strings.Contains(body, "\n# PaiCo设计风格\n") || !strings.Contains(body, `version: "2.3.0"`) {
 		t.Fatal("unexpected design slug or title")
+	}
+	if strings.Contains(body, "resources.canvas") || !strings.Contains(body, "resources.artifact") || !strings.Contains(body, "resources.files") {
+		t.Fatal("design package must use the two available result tools")
 	}
 	if len(skillFileManifest(files)) != 4 {
 		t.Fatal("expected four design references")
@@ -284,6 +287,17 @@ func TestPaicoDesignSeedUpgrade(t *testing.T) {
 			t.Fatal("registered stock package not refreshed in place")
 		}
 		readSkillFiles(skillDirectory(a.root, "_platform", "recommended-skills", key, "files"), refs)
+		// Stock 2.2.0, the last package to request the separate canvas tool.
+		manifest = []protocol.SkillReference{
+			{Path: "references/DESIGN.md", Size: 6342, Hash: "70e7d9280909f52c364e824feca1dbf8b6996952045168e24def810e57e32a1d"},
+			{Path: "references/cross-platform-craft.md", Size: 5642, Hash: "458350e07b4915be8d7d986fdd2ecdddf4635e4f4d173adeedee25f8c804570c"},
+			{Path: "references/visual-craft.md", Size: 3834, Hash: "8e64823ec1d584725331fca91be99f8cd8e51aa5bf445aafb9c5c264231a436d"},
+			{Path: "references/workspace-patterns.md", Size: 19271, Hash: "52ff1a341faa40e783307d37abc8d30c20f94913203c98c5e111f379da7856e8"},
+		}
+		reset("builtin_seed", "3f6f280651b8f9ebbd29e1d2c141171e106e45cb44d7943e054aa7854a7cf63d")
+		if !exists(ctx, a.db, "SELECT 1 FROM recommended_skills WHERE id=$1 AND content=$2", key, body) {
+			t.Fatal("retired canvas instructions survived upgrade")
+		}
 	})
 	t.Run("recognize legacy seed without registration", func(t *testing.T) {
 		a := platformTestApp(t)

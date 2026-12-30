@@ -1822,6 +1822,8 @@ private struct ChatActivityBar: View {
                 }
             }.scrollBounceBehavior(.basedOnSize)
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("device-sheet")
         .padding(.leading, 20).padding(.trailing, 10).padding(.top, 14)
         .foregroundStyle(SkiffTheme.ink).background(SkiffTheme.canvas)
         .presentationDetents([.height(CGFloat(82 + 56 * min(6, items.count))), .large])
@@ -1896,9 +1898,8 @@ private struct ChatActivityBar: View {
         case .device: deviceTitle(count)
         case .collaboration: p.text("协作中", "Collaborating")
         }
-        let tint = kind == .device ? SkiffTheme.amber : kind == .collaboration ? SkiffTheme.accentText : SkiffTheme.ink
+        let tint = kind == .collaboration ? SkiffTheme.accentText : SkiffTheme.ink
         let fill = switch kind {
-        case .device: LinearStyle.adaptive(dark: 0x2D2214, light: 0xFCF1E3)
         case .collaboration: LinearStyle.adaptive(dark: 0x20243D, light: 0xEBEEFE)
         default: LinearStyle.adaptive(dark: 0x272C38, light: 0xE2E5EE)
         }
@@ -3685,7 +3686,6 @@ struct ChatResults {
 
 private struct ResultImage: View {
     @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var p: Preferences
     let route: ResourceRoute
     let open: () -> Void
     @State private var visible = false

@@ -24,9 +24,11 @@ async function seed(page, lang, theme, mode) {
       session_id:w.session_id,action_title:w.title,summary:w.detail
     }))}];
     if (mode === "dual") {
-      const title = lang === "zh" ? "整理展览目录\n\n" + "核对每幅作品的名称、编号和展厅位置。".repeat(10) : "ExhibitionCatalogue".repeat(14);
-      state.workers.push({...state.workers[0], worker_id:"long", title, detail:"running"},
-        {...state.workers[0], worker_id:"short", title, detail:"**Index**"});
+      const run=state.workers[0];
+      run.started_at=new Date(Date.now()-74000).toISOString();
+      state.workers.push({...run,worker_id:"second",node_id:"node-linux",stop_id:"second-request"},
+        {...run,worker_id:"third",node_id:"node-linux",status:"queued",started_at:null},
+        {...run,worker_id:"other",node_id:"node-linux",session_id:"session-preview-decision"});
     }
     localStorage.setItem("skiff.preview.v2", JSON.stringify(state));
   }, { lang, theme, mode });
@@ -64,7 +66,7 @@ async function checkPills(page) {
       return [s.borderBottomLeftRadius, s.borderBottomWidth, s.boxShadow, s.backgroundColor];
     });
     assert.deepEqual(style.slice(0,3),["7px","0px","none"]);
-    assert.notEqual(style[3],"rgba(0, 0, 0, 0)");
+    assert.equal(style[3]==="rgba(0, 0, 0, 0)",(await tab.getAttribute("data-kind"))==="device");
   }
 }
 
@@ -79,6 +81,7 @@ async function flow(page, platform, lang, theme, width) {
     await page.mouse.move(0, 0);
     await page.screenshot({ path: join(dir, name + ".png"), animations: "disabled" });
   }
+  page.setDefaultTimeout(8000);
   try {
     await seed(page, lang, theme, "dual");
     await openTasks(page, lang);
@@ -87,11 +90,11 @@ async function flow(page, platform, lang, theme, width) {
     await inside(page,link);
     assert.equal(await card.locator(".task-timeline").count(),0);
     await link.click();
-    const rows=page.locator(".task-detail .task-timeline li");
-    await rows.last().waitFor();
-    assert.equal(await rows.count(),4);
-    assert.equal(await rows.last().locator(".timeline-row").evaluate(el=>el.tagName),"DIV");
-    const source=rows.nth(1).locator("button.timeline-row");
+    const timeline=page.locator(".task-detail .task-timeline li");
+    await timeline.last().waitFor();
+    assert.equal(await timeline.count(),4);
+    assert.equal(await timeline.last().locator(".timeline-row").evaluate(el=>el.tagName),"DIV");
+    const source=timeline.nth(1).locator("button.timeline-row");
     await inside(page,source);
     await source.click();
     await page.locator(target).waitFor();
@@ -110,38 +113,34 @@ async function flow(page, platform, lang, theme, width) {
     await inside(page, collaboration.locator(".message-source"));
     await inside(page, forward.locator(".message-source"));
     await checkPills(page);
+    assert.equal(await page.locator(".worker-card .activity-heading").filter({hasText:"Linux Server"}).count(),2);
     await capture("conversation-dual");
     await page.locator(".runtime-tabs [data-kind=device]").click();
-    const panel = page.locator(platform === "web" && width < 768 ? ".running-sheet" : ".runtime-panel");
-    await panel.locator(".runtime-stop").first().waitFor();
-    const phone = await panel.evaluate(el => el.matches(".running-sheet"));
-    if (phone && theme === "dark") await page.evaluate(() => document.documentElement.style.fontSize = "22px");
-    await capture("running");
-    const workers = panel.locator(".running-worker-row");
-    assert.equal(await workers.count(), 3);
-    const long = workers.nth(1), short = workers.last();
-    if (phone) {
-      const one = await frame(short.locator(".running-title"));
-      const two = await frame(long.locator(".running-title"));
-      assert.equal(await short.locator(".running-title").textContent(), "Index");
-      assert.ok(Math.abs(two.height - 2 * one.height) <= 1);
-      assert.ok(await long.locator(".running-title").evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth));
-      console.log("Title heights", one.height, two.height);
-    } else {
-      const title = long.locator(".runtime-title");
-      assert.ok(await title.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"));
+    const panel = page.locator("dialog.working-devices");
+    const rows=panel.locator(".running-worker-row");
+    await rows.nth(1).waitFor();
+    assert.equal(await rows.count(),2);
+    const phone = platform==="web" && width<768;
+    assert.equal(await panel.evaluate(el=>el.classList.contains("phone")),phone);
+    const box=await inside(page,panel);
+    const viewport=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
+    assert.ok(Math.abs(box.x+box.width/2-viewport.width/2)<=1);
+    assert.ok(Math.abs(phone ? box.bottom-viewport.height : box.y+box.height/2-viewport.height/2)<=1);
+    assert.equal(await panel.locator("h3").textContent(),lang==="zh"?"2 台设备在工作":"2 devices at work");
+    assert.deepEqual(await rows.locator(".runtime-title").allTextContents(),["MacBook Pro","Linux Server"]);
+    for(const row of await rows.all()){
+      assert.match(await row.locator("time").textContent(),/^01:\d\d$/);
+      assert.ok((await inside(page,row.locator(".runtime-stop"))).height>=44);
     }
-    assert.ok((await long.textContent()).includes(lang === "zh" ? "展厅位置" : "ExhibitionCatalogue"));
-    for (const row of await workers.all()) {
-      const box = await frame(row);
-      for (const item of await row.locator("svg, .runtime-stop").all()) {
-        const rect = await frame(item);
-        assert.ok(Math.abs(rect.y + rect.height/2 - box.y - box.height/2) <= 1);
-      }
-    }
-    await short.locator(".runtime-stop").click();
-    await workers.nth(2).waitFor({state:"detached"});
-    await workers.first().locator("button").first().click();
+    await capture("devices");
+    await rows.last().locator(".runtime-stop").click();
+    await rows.nth(1).waitFor({state:"detached"});
+    await panel.getByText(lang==="zh"?"1 台设备在工作":"1 device at work",{exact:true}).waitFor();
+    const workers=await page.evaluate(()=>JSON.parse(localStorage.getItem("skiff.preview.v2")).workers);
+    assert.deepEqual(workers.map(w=>w.status),["running","waiting_user","queued","canceled","canceled","running"]);
+    assert.equal(await rows.locator(".runtime-title").textContent(),"MacBook Pro");
+    await capture("remaining");
+    await rows.locator(".runtime-title").click();
     await page.locator(".task-detail").waitFor();
     await seed(page, lang, theme, "single");
     await openTasks(page, lang);
@@ -164,6 +163,8 @@ async function flow(page, platform, lang, theme, width) {
     assert.equal(await collaboration.evaluate(el=>el.classList.contains("queued-turn")),true);
     assert.deepEqual(errors, []);
     console.log(platform, theme, lang, width, "PASS");
+  } catch(error) {
+    await capture("failed"); throw error;
   } finally {
     page.off("pageerror", record);
   }

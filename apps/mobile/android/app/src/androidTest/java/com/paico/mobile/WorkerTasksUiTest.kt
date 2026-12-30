@@ -95,9 +95,9 @@ class WorkerTasksUiTest {
         assertEquals(8 * density, input.top - single.bottom, 1f)
         shot("single")
         running.performClick()
-        compose.onNodeWithTag("running-worker-w-running").assertIsDisplayed()
+        compose.onNodeWithTag("device-demo-mac").assertIsDisplayed()
         shot("running-list")
-        running.performClick()
+        androidx.test.espresso.Espresso.pressBack()
         compose.runOnIdle { model.openSourceConversation("bot-3", "s-review") }
         ready { model.viewedConversation == "s-review" }
         assertEquals("bot-3", model.selection.bot)
@@ -117,7 +117,8 @@ class WorkerTasksUiTest {
         ready { model.book.sessions.single { it.id == "s-review" }.messages.none { it.id == "m-review-forward" } }
         compose.onNodeWithTag("queued-m-review-collab").assertIsDisplayed()
 
-        compose.runOnIdle { model.cancelWorker("w-review") }
+        compose.runOnIdle { model.submitWorkerDecision("s-review", model.book.sessions.single { it.id == "s-review" }
+            .messages.single { it.question_card?.worker_decision?.worker_id == "w-review" }, "cancel") }
         ready { model.workspace.workers.none { it.id == "w-review" && it.active } }
         attention.assertDoesNotExist()
         assertTrue(model.workspace.workers.any { it.id == "w-queued" && it.active })

@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ResourceLinks } from "./ui";
-import { ArrowRightLeft, CodeXml, Download, Eye, FolderOpen } from "lucide-react";
+import { Zip, ZipPassThrough } from "fflate";
+import { Archive, ArrowRightLeft, CodeXml, Download, Eye, FolderOpen } from "lucide-react";
 import { formatStorage } from "../api/storage";
 import { canvasSpec, type CanvasClient } from "../api/canvasHost";
 import { CanvasResource } from "./CanvasResource";
@@ -211,19 +212,49 @@ function Reference({entry,card,client,canvas,zh,localNodeId,offline,label,image}
     observer.observe(trigger.current);
     return ()=>{observer.disconnect();controller.abort();if(url)URL.revokeObjectURL(url);};
   },[bitmap,offline,card.id,card.rev]);
-  async function saveFile(){
+  const files=card.kind==="files" ? card.items.filter(f=>f.status!=="cleared") : [];
+  async function saveFiles(items:ResourceEntry[]){
     if(!client.current() || download.current)return;
     const controller=new AbortController();
+    const {signal}=controller;
     download.current=controller;
     setBusy(true);
     try {
-      const bytes=await client.bytes(card.id,file,controller.signal);
-      if(!controller.signal.aborted && client.current())save(file.name,[bytes]);
+      const parts:Blob[]=[];
+      const archive=items.length>1 && new Zip((error,bytes)=>{
+        if(error)throw error;
+        parts.push(new Blob([bytes]));
+      });
+      let count=0;
+      let failure="";
+      for(const [index,item] of items.entries()){
+        let bytes:Uint8Array<ArrayBuffer>;
+        try { bytes=await client.bytes(card.id,item,signal); }
+        catch(e){
+          if(signal.aborted || !client.current())return;
+          failure=reason((e as Error).message);
+          continue;
+        }
+        if(signal.aborted || !client.current())return;
+        if(!archive)return save(item.name,[bytes]);
+        const entry=new ZipPassThrough((index+1)+"-"+safeFilename(item.name));
+        archive.add(entry);
+        entry.push(bytes,true);
+        count++;
+      }
+      if(archive && count){
+        archive.end();
+        save("files.zip",parts);
+      }
+      if(failure)show(!archive?failure:t(`已读取 ${count} 项，${items.length-count} 项失败`,
+        `${count} ready, ${items.length-count} failed`),{tone:"error",detail:archive?failure:undefined});
     }catch(e){
-      if(!controller.signal.aborted && client.current())show(reason((e as Error).message),{tone:"error"});
+      if(!signal.aborted && client.current())show(reason((e as Error).message),{tone:"error"});
     }finally{
-      download.current=null;
-      setBusy(false);
+      if(download.current===controller){
+        download.current=null;
+        setBusy(false);
+      }
     }
   }
   const button=<button type="button" ref={trigger} className={bitmap?"inline-result-image":"inline-result-link"}
@@ -234,7 +265,7 @@ function Reference({entry,card,client,canvas,zh,localNodeId,offline,label,image}
     {error && <small role="alert">{reason(error)}</small>}</button>;
   if(!open)return button;
   const actions=<>
-    {"id" in file && <small className="preview-origin">{file.device_name}</small>}
+    {"id" in file && <small className="preview-origin">{file.device_name} · {formatStorage(file.size_bytes)}</small>}
     {card.kind==="artifact" && card.versions.length>1 && "version" in file &&
       <select aria-label={t("版本","Version")} value={file.version} disabled={busy}
         onChange={e=>select(card.versions.find(v=>v.version===Number(e.target.value)))}>
@@ -250,8 +281,10 @@ function Reference({entry,card,client,canvas,zh,localNodeId,offline,label,image}
           code==="INTERRUPTED" ? t("打开文件夹时中断","Opening the folder was interrupted") : reason(code),{tone:"error"});
       }
     }}><FolderOpen size={18}/></button>}
-    <button type="button" disabled={busy} aria-label={t("下载 ","Download ")+name} title={t("下载","Download")} onClick={saveFile}>
+    <button type="button" disabled={busy} aria-label={t("下载 ","Download ")+name} title={t("下载","Download")} onClick={()=>saveFiles([file])}>
       {busy?"…":<Download size={18}/>}</button>
+    {files.length>1 && <button type="button" disabled={busy} aria-label={t("全部下载","Download all")}
+      title={t("全部下载","Download all")} onClick={()=>saveFiles(files)}><Archive size={18}/></button>}
   </>;
   const surface={title:name,zh,close,actions};
   return <>{button}{createPortal("id" in file ? bitmap&&src&&!error

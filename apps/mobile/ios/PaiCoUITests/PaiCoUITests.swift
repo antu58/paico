@@ -516,9 +516,7 @@ final class PaiCoUITests: XCTestCase {
             func tap(_ key: String) {
                 let button = app.buttons[key].firstMatch
                 XCTAssertTrue(button.waitForExistence(timeout: 10), key)
-                if key.hasPrefix("skiff-activity-device-") {
-                    button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-                } else { button.tap() }
+                button.tap()
             }
             func capture(_ name: String) {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.45))
@@ -528,7 +526,9 @@ final class PaiCoUITests: XCTestCase {
                 add(shot)
             }
             if phone {
-                tap("skiff-phone-tab-me")
+                let me = app.tabBars.buttons[language == "zh" ? "我的" : "Me"].firstMatch
+                XCTAssertTrue(me.waitForExistence(timeout: 10))
+                me.tap()
                 XCTAssertFalse(app.buttons["skiff-profile-schedules"].exists)
                 XCTAssertFalse(app.staticTexts["通知中心"].exists)
                 capture("me")
@@ -558,7 +558,10 @@ final class PaiCoUITests: XCTestCase {
             capture("chat")
             tap("skiff-runtime-device")
             capture("running")
-            tap("skiff-activity-device-worker-stage2-run")
+            XCTAssertTrue(app.staticTexts["skiff-activity-device-preview-mac"].exists)
+            tap("device-sheet-close")
+            tap("activity-toggle-worker-stage2-run")
+            tap("activity-task-worker-stage2-run")
             capture("drawer")
             tap("task-source-worker-stage2-run")
             capture("source")
@@ -855,8 +858,8 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(row.waitForExistence(timeout: 12))
             row.tap()
         }
-        let toggle = app.buttons[phone ? "已完成 3 步" : "3 steps completed"].firstMatch
-        let detail = app.staticTexts[phone ? "已完成 · 搜索记忆" : "Completed · Searching memory"].firstMatch
+        let toggle = app.buttons[phone ? "共 3 步" : "3 steps"].firstMatch
+        let detail = app.staticTexts[phone ? "搜索记忆" : "Searching memory"].firstMatch
         let card = app.buttons["activity-toggle-mac"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 12))
         XCTAssertGreaterThanOrEqual(toggle.frame.height, 44 - 1e-6)
@@ -866,7 +869,7 @@ final class PaiCoUITests: XCTestCase {
         screenshot("tool-steps-\(theme)-collapsed")
         toggle.tap()
         XCTAssertTrue(detail.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts[phone ? "已完成 · 查看设备" : "Completed · Checking devices"].exists)
+        XCTAssertTrue(app.staticTexts[phone ? "查看设备" : "Checking devices"].exists)
         XCTAssertFalse(app.staticTexts["hidden"].exists)
         XCTAssertTrue(card.isHittable)
         screenshot("tool-steps-\(theme)-expanded")
@@ -1383,10 +1386,10 @@ final class PaiCoUITests: XCTestCase {
             open("outgoing")
             let run = app.buttons["activity-toggle-run"]
             XCTAssertTrue(run.waitForExistence(timeout: 5))
-            XCTAssertTrue(run.label.contains("调用 MacBook Pro"))
-            XCTAssertTrue(app.buttons["activity-toggle-peer"].label.contains("艾拉 → 开发派派"))
-            XCTAssertTrue(app.buttons["activity-toggle-update"].label.contains("收到 MacBook Pro 回执"))
-            XCTAssertTrue(app.buttons["activity-toggle-peer-update"].label.contains("开发派派 → 艾拉"))
+            XCTAssertTrue(run.label.contains("向 MacBook Pro 发起请求"))
+            XCTAssertTrue(app.buttons["activity-toggle-peer"].label.contains("向 开发派派 发起请求"))
+            XCTAssertTrue(app.buttons["activity-toggle-update"].label.contains("收到 MacBook Pro 的回执"))
+            XCTAssertTrue(app.buttons["activity-toggle-peer-update"].label.contains("收到 开发派派 的回执"))
             screenshot("cards-" + theme + "-send")
             let receipt = app.buttons["activity-toggle-update"]
             receipt.tap()
@@ -1399,8 +1402,9 @@ final class PaiCoUITests: XCTestCase {
             open("incoming")
             let receive = app.buttons["activity-toggle-receive"]
             XCTAssertTrue(receive.waitForExistence(timeout: 5))
-            XCTAssertTrue(receive.label.contains("艾拉 → 开发派派 · T-137"))
-            XCTAssertTrue(receive.label.contains("复核发布说明") && receive.label.contains("交接要点"))
+            XCTAssertTrue(receive.label.contains("收到 艾拉 的请求"))
+            XCTAssertTrue(receive.label.contains("复核发布说明"))
+            XCTAssertFalse(receive.label.contains("交接要点"))
             let task = app.buttons["activity-task-receive"]
             XCTAssertFalse(task.exists)
             screenshot("cards-" + theme + "-receive")
@@ -1409,17 +1413,13 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'file://'")).firstMatch.exists)
             screenshot("cards-" + theme + "-expanded")
             task.tap()
-            let toggle = app.buttons["timeline-toggle-receive"]
-            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-            XCTAssertEqual(toggle.label, "展开")
+            let source = app.buttons["task-source-receive"]
+            XCTAssertTrue(source.waitForExistence(timeout: 5))
+            XCTAssertTrue(source.label.contains("复核发布说明"))
+            XCTAssertFalse(source.label.contains("通过"))
             screenshot("cards-" + theme + "-timeline")
-            toggle.tap()
-            XCTAssertEqual(toggle.label, "收起")
-            screenshot("cards-" + theme + "-full")
-            toggle.tap()
-            XCTAssertEqual(toggle.label, "展开")
-            app.buttons["task-source-receive"].tap()
-            XCTAssertTrue(toggle.waitForNonExistence(timeout: 4))
+            source.tap()
+            XCTAssertTrue(source.waitForNonExistence(timeout: 4))
             XCTAssertTrue(receive.exists)
             app.terminate()
         }
@@ -1435,8 +1435,14 @@ final class PaiCoUITests: XCTestCase {
             app.launch()
             for scene in ["typing", "reply", "stream", "queue", "multi", "decision"] {
                 let id = scene == "decision" ? "preview-decision" : "controls-" + scene
-                let row = app.buttons["skiff-sidebar-session-" + id].firstMatch
-                if !row.waitForExistence(timeout: 3) { app.navigationBars.buttons.firstMatch.tap() }
+                if scene == "typing" {
+                    let bot = app.buttons["skiff-member-row-preview-bot"].firstMatch
+                    XCTAssertTrue(bot.waitForExistence(timeout: 10))
+                    bot.tap()
+                }
+                app.buttons["skiff-chat-member-details"].tap()
+                app.buttons["话题"].firstMatch.tap()
+                let row = app.buttons["skiff-history-session-" + id].firstMatch
                 XCTAssertTrue(row.waitForExistence(timeout: 10))
                 row.tap()
                 let send = app.buttons["skiff-send-message"]
@@ -1487,15 +1493,19 @@ final class PaiCoUITests: XCTestCase {
                     screenshot("controls-" + theme + "-tabs")
                     for kind in ["device", "collaboration"] {
                         app.buttons["skiff-runtime-" + kind].tap()
-                        let stop = kind == "device" ? "device-work" : "collaboration-order"
-                        XCTAssertTrue(app.buttons["skiff-stop-" + stop + "-controls-multi"].waitForExistence(timeout: 4))
+                        let stop = kind == "device" ? "device-preview-mac" : "collaboration-order-controls-multi"
+                        XCTAssertTrue(app.buttons["skiff-stop-" + stop].waitForExistence(timeout: 4))
                         screenshot("controls-" + theme + "-" + kind)
+                        if kind == "device" {
+                            app.buttons["device-sheet-close"].tap()
+                            XCTAssertTrue(app.buttons["device-sheet-close"].waitForNonExistence(timeout: 5))
+                        }
                         XCTAssertEqual(history.frame, viewport)
                         XCTAssertEqual(anchor.frame.minY, y, accuracy: 1)
                     }
                     app.buttons["skiff-stop-collaboration-order-controls-multi"].tap()
                     app.buttons["skiff-runtime-device"].tap()
-                    app.buttons["skiff-stop-device-work-controls-multi"].tap()
+                    app.buttons["skiff-stop-device-preview-mac"].tap()
                     XCTAssertTrue(app.buttons["skiff-stop-reply-controls-multi"].waitForExistence(timeout: 6))
                 } else {
                     let choice = app.buttons["skiff-worker-decision-option-preview-decision-markdown"]
@@ -1533,6 +1543,8 @@ final class PaiCoUITests: XCTestCase {
             row.tap()
             let stop = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-stop-reply-")).firstMatch
             XCTAssertTrue(stop.isHittable)
+            XCTAssertTrue(app.buttons["skiff-runtime-device"].waitForExistence(timeout: 5))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.45))
             screenshot("timeline-active-" + theme)
             XCTAssertFalse(app.buttons["skiff-send-message"].exists)
             stop.tap()
@@ -4497,14 +4509,14 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(busy.waitForExistence(timeout: 8))
             busy.tap()
             XCTAssertTrue(running.waitForExistence(timeout: 8))
-            XCTAssertTrue(running.label.contains(en ? "Devices running · 2" : "设备运行中 · 2"))
+            XCTAssertTrue(running.label.contains(en ? "2 devices at work" : "2 台设备在工作"))
             running.tap()
-            let queued = app.descendants(matching: .any)["skiff-activity-device-preview-worker-queued"].firstMatch
-            let executing = app.descendants(matching: .any)["skiff-activity-device-preview-worker-running"].firstMatch
+            let queued = app.descendants(matching: .any)["skiff-activity-device-preview-server"].firstMatch
+            let executing = app.descendants(matching: .any)["skiff-activity-device-preview-mac"].firstMatch
             XCTAssertTrue(queued.waitForExistence(timeout: 5))
             XCTAssertTrue(executing.exists)
             screenshot("Current conversation workers " + suffix)
-            running.tap()
+            app.buttons["device-sheet-close"].tap()
             XCTAssertTrue(queued.waitForNonExistence(timeout: 5))
 
             composer.tap()
@@ -4516,7 +4528,7 @@ final class PaiCoUITests: XCTestCase {
                 running.tap()
                 XCTAssertTrue(queued.waitForExistence(timeout: 5))
                 screenshot("Running over draft " + suffix)
-                running.tap()
+                app.buttons["device-sheet-close"].tap()
                 XCTAssertTrue(queued.waitForNonExistence(timeout: 5))
                 XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
                 XCTAssertTrue((composer.value as? String)?.contains("Check") == true)
@@ -5352,25 +5364,24 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(session.waitForExistence(timeout: 12))
             session.tap()
             app.buttons["skiff-runtime-device"].tap()
-            let row = app.buttons["skiff-activity-device-preview-worker-queued"]
-            let short = app.buttons["skiff-activity-device-preview-worker-running"]
-            let stop = app.buttons["skiff-stop-device-preview-worker-queued"]
+            let row = app.staticTexts["skiff-activity-device-preview-server"]
+            let short = app.staticTexts["skiff-activity-device-preview-mac"]
+            let stop = app.buttons["skiff-stop-device-preview-server"]
             XCTAssertTrue(row.waitForExistence(timeout: 5))
             screenshot("Summaries-" + (phone ? "phone-" : "tablet-") + theme)
-            XCTAssertTrue(row.label.contains(String(body.suffix(32))))
-            XCTAssertTrue(short.label.contains("汇总工作进展"))
-            let delta = row.frame.height - short.frame.height
-            print("Running summaries \(theme) long=\(row.frame) short=\(short.frame) stop=\(stop.frame)")
-            XCTAssertTrue(phone ? (8...32).contains(delta) : abs(delta) <= 1)
-            XCTAssertEqual(row.frame.midY, stop.frame.midY, accuracy: 1)
-            // The system scales a partially presented sheet, including its 44 pt controls.
+            XCTAssertEqual(row.label, "Linux")
+            XCTAssertTrue(short.label.contains("Studio"))
+            let sheet = app.otherElements["device-sheet"].firstMatch
+            XCTAssertTrue(sheet.staticTexts["skiff-activity-device-preview-server"].exists)
+            XCTAssertFalse(sheet.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", String(body.suffix(32)))).firstMatch.exists)
+            XCTAssertEqual(row.frame.midY, stop.frame.midY, accuracy: 2)
             XCTAssertGreaterThanOrEqual(stop.frame.width, phone ? 42 : 44)
-            XCTAssertTrue(stop.isHittable && short.isHittable)
+            XCTAssertTrue(stop.isHittable)
             stop.tap()
             XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
-            XCTAssertTrue(short.isHittable)
-            short.tap()
-            if phone { XCTAssertTrue(short.waitForNonExistence(timeout: 5)) }
+            XCTAssertTrue(short.exists)
+            app.buttons["device-sheet-close"].tap()
+            XCTAssertTrue(short.waitForNonExistence(timeout: 5))
             XCTAssertTrue(app.buttons["activity-toggle-preview-worker-running"].waitForExistence(timeout: 5))
             app.terminate()
         }
@@ -5387,30 +5398,33 @@ final class PaiCoUITests: XCTestCase {
                                    "-AppleLanguages", zh ? "(zh-Hans)" : "(en)", "-AppleLocale", zh ? "zh_CN" : "en_US"]
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].waitForExistence(timeout: 15))
-            let session = app.buttons["skiff-sidebar-session-preview-active-workers"]
+            let session = app.buttons[phone ? "skiff-sidebar-session-preview-active-workers" : "skiff-tablet-tab-preview-active-workers"]
             XCTAssertTrue(session.waitForExistence(timeout: 8))
             session.tap()
             app.buttons["skiff-runtime-device"].tap()
-            let queued = app.buttons["skiff-stop-device-preview-worker-queued"]
-            let running = app.buttons["skiff-stop-device-preview-worker-running"]
+            let queued = app.buttons["skiff-stop-device-preview-server"]
+            let running = app.buttons["skiff-stop-device-preview-mac"]
             XCTAssertTrue(queued.waitForExistence(timeout: 8))
             XCTAssertTrue(running.isHittable && queued.isHittable)
             XCTAssertTrue(queued.label.hasSuffix(zh ? " 执行" : " execution"))
             XCTAssertTrue(running.label.hasSuffix(zh ? " 执行" : " execution"))
-            let queuedCard = app.buttons["activity-toggle-preview-worker-queued"]
-            let runningCard = app.buttons["activity-toggle-preview-worker-running"]
-            XCTAssertTrue(queuedCard.label.contains(zh ? "排队中" : "Queued"))
-            XCTAssertTrue(runningCard.label.contains(zh ? "执行中" : "Running"))
+            XCTAssertTrue(app.staticTexts[zh ? "排队中" : "Queued"].exists)
+            XCTAssertTrue(app.staticTexts["skiff-activity-device-preview-mac"].label.contains("Studio"))
             screenshot("Active workers " + suffix)
             queued.tap()
-            let canceled = zh ? "已取消" : "Canceled"
             XCTAssertTrue(queued.waitForNonExistence(timeout: 8))
-            XCTAssertTrue(queuedCard.label.contains(canceled))
-            XCTAssertFalse(queued.exists)
             XCTAssertTrue(running.isHittable)
+            XCTAssertTrue(app.staticTexts[zh ? "1 台设备在工作" : "1 device at work"].waitForExistence(timeout: 5))
+            screenshot("One device " + suffix)
             running.tap()
             XCTAssertTrue(running.waitForNonExistence(timeout: 8))
-            XCTAssertTrue(runningCard.label.contains(canceled))
+            XCTAssertTrue(app.buttons["device-sheet-close"].waitForNonExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["skiff-runtime-device"].exists)
+            for id in ["queued", "running"] {
+                let card = app.buttons["activity-toggle-preview-worker-" + id]
+                XCTAssertTrue(card.exists)
+                XCTAssertFalse(card.label.contains(zh ? "已取消" : "Canceled"))
+            }
             screenshot("Canceled workers " + suffix)
             app.terminate()
         }

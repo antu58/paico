@@ -51,13 +51,12 @@ struct ResourcePage: View {
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
     @State var controls = MessageResourceControls()
-    @State var source = false
     @State private var zoom = PreviewZoom()
 
     var body: some View {
         Group {
             if let file = controls.filePreview {
-                FilePreviewScreen(preview: file) { dismiss() }
+                FilePreviewScreen(preview: file, route: route) { dismiss() }
                     .onChange(of: file.issue) { _, issue in if let issue { file.stop(issue) } }
             } else {
                 NavigationStack {
@@ -66,9 +65,10 @@ struct ResourcePage: View {
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             if route.item.isHTML {
-                                ToolbarItem(placement: .topBarLeading) { SourceButton(source: $source) }
+                                ToolbarItem(placement: .topBarLeading) { SourceButton(source: $controls.source) }
                             }
-                            ToolbarItem(placement: .topBarTrailing) {
+                            ToolbarItemGroup(placement: .topBarTrailing) {
+                                ResourceDownload(route: route)
                                 SkiffSheetButton(.close) { dismiss() }.keyboardShortcut(.cancelAction)
                             }
                         }
@@ -85,14 +85,16 @@ struct ResourcePage: View {
                     core.load(route.id, controls)
                     await controls.readCanvas?.value
                 } else if route.replyID == nil,
-                          let row = state.chatConversation(route.sessionID)?.messages.first(where: { $0.id == route.id }),
+                          let row = state.chatConversation(route.sessionID)?.message(route.id),
                           row.canvasCandidate?.version == item.version {
                     controls.surface = host.attach(row)
                 }
                 if !Task.isCancelled && controls.surface == nil { read() }
             } else if route.card.kind == .artifact, controls.preview == nil { read() }
         }
-        .onChange(of: source) { _, showing in if showing && controls.preview == nil && controls.work == nil { read() } }
+        .onChange(of: controls.source || controls.surface == nil) { _, inactive in
+            if inactive && controls.preview == nil && controls.work == nil { read() }
+        }
         .onChange(of: state.isCurrent(route.card, route.sessionID, route.owner), initial: true) { _, valid in
             if !valid { dismiss() }
         }
@@ -107,7 +109,7 @@ struct ResourcePage: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let surface = controls.surface, !source {
+        if let surface = controls.surface, !controls.source {
             CanvasMount(surface: surface).id(ObjectIdentifier(surface))
         } else if let error = controls.errors[route.item.key] {
             let reason = resourceError(error)
@@ -115,11 +117,52 @@ struct ResourcePage: View {
         } else if let preview = controls.preview {
             switch preview {
             case .source(let text):
-                if route.item.isHTML && !source { StaticPage(html: text) }
+                if route.item.isHTML && !controls.source { StaticPage(html: text) }
                 else { FileSource(text: text) }
             case .image(let image): ZoomedRaster(image: image, zoom: $zoom)
             }
+        } else if route.card.kind == .files && route.kind == nil {
+            ContentUnavailableView(p.text("暂不支持预览，请下载查看", "Download to view this file"), systemImage: "doc")
         } else { ProgressView() }
+    }
+}
+
+struct ResourceDownload: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    let route: ResourceRoute
+    @State private var controls = MessageResourceControls()
+    @State private var selection: [MessageResource.Item] = []
+
+    var body: some View {
+        let download = p.text("下载", "Download")
+        let icon = Label(download, systemImage: "arrow.down.to.line")
+        let files = route.card.visibleItems
+        Group {
+            if controls.work != nil {
+                Button(p.text("取消", "Cancel")) { controls.stop() }
+            } else if files.count > 1 {
+                Menu {
+                    Button(download) { selection = [route.item] }
+                    Button(p.text("全部下载", "Download all")) { selection = files }
+                } label: { icon }
+            } else {
+                Button { selection = [route.item] } label: { icon }
+            }
+        }
+        .accessibilityIdentifier("resource-download")
+        .fileImporter(isPresented: Binding(get: { !selection.isEmpty }, set: { _ in }),
+                      allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
+            defer { selection = [] }
+            guard !selection.isEmpty, state.isCurrent(route.card, route.sessionID, route.owner) else { return }
+            guard case .success(let folders) = result, let folder = folders.first else {
+                state.showLocalToast(zh: "无法访问所选目录", en: "Could not access this folder",
+                                     resourceType: "message", resourceID: route.card.id, error: true)
+                return
+            }
+            controls.read(selection, card: route.card, state: state, sessionID: route.sessionID, owner: route.owner, folder: folder)
+        } onCancellation: { selection = [] }
+        .onDisappear { controls.stop() }
     }
 }
 

@@ -902,6 +902,8 @@ struct TaskActivity: Codable, Identifiable, Equatable {
     var source_bot_id: String?
     var source_bot_name: String?
     var reply_to_card_id: String?
+    enum Channel: String, Codable { case returned, undelivered, disconnected, timeout, interrupted, receiptError = "receipt_error" }
+    var channel_status: Channel?
     var receipt_source: String?
     var created_at: String?
     var created_seq: Int64?
@@ -935,6 +937,7 @@ struct TaskActivity: Codable, Identifiable, Equatable {
         source_bot_name = try c.decodeIfPresent(String.self, forKey: .source_bot_name)
         reply_to_card_id = try c.decodeIfPresent(String.self, forKey: .reply_to_card_id)
         receipt_source = try c.decodeIfPresent(String.self, forKey: .receipt_source)
+        channel_status = try? c.decode(Channel.self, forKey: .channel_status)
         created_at = try c.decodeIfPresent(String.self, forKey: .created_at)
         created_seq = try c.decodeIfPresent(Int64.self, forKey: .created_seq)
         activity_type = try c.decode(String.self, forKey: .activity_type)

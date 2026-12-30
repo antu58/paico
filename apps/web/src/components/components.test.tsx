@@ -43,6 +43,11 @@ describe("core components", () => {
       expect(html).not.toMatch(/<progress|65%/);
     }
   });
+  it("uses the assigned device even when another device has the same engine",()=>{
+    const state=previewSeed();
+    const worker={...state.workers[0],node_id:"node-linux"};
+    expect(renderToStaticMarkup(<WorkerCard worker={worker} state={state}/>)).toContain("Linux Server");
+  });
   it("conversation order keeps the unread mark inside a running ring",()=>{
     const html=renderToStaticMarkup(<SessionStatusRing session={{status:"running",unread_count:2,needs_you:false}}/>);
     expect(html).toContain('data-status="running"');
