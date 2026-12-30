@@ -64,8 +64,11 @@ var pasteFilename = regexp.MustCompile(`(?i)^Paste-[0-9a-f]{8}(-[0-9a-f]{4}){3}-
 // owner turn. Recheck the same binding on each read, including every page.
 const previousCanvases = ` FROM session_messages origin
  JOIN session_messages m ON m.session_id=origin.session_id AND m.queue_input->>'activity_turn_id'=origin.turn_id
- JOIN artifact_versions v ON v.user_id=$1 AND v.message_id=m.id AND v.version::text=m.queue_input#>>'{resource_card,rev}'
+ LEFT JOIN artifact_versions v ON v.user_id=$1 AND v.message_id=m.id AND v.version::text=m.queue_input#>>'{resource_card,rev}'
  WHERE origin.session_id=$2 AND origin.id=$3 AND origin.queue_input ? 'effect_attempted'
+ AND m.queue_input#>>'{resource_card,status}' IS DISTINCT FROM 'cleared'
+ AND (v.version IS NOT NULL OR m.queue_input->'artifact_sources' ? (m.queue_input#>>'{resource_card,rev}'))
+ AND EXISTS(SELECT FROM bot_sessions s WHERE s.id=origin.session_id AND s.user_id=$1)
  AND ` + ownerHistorySource + ` AND ` + ownerExchangeComplete + `
  AND m.role='assistant' AND m.status='sent' AND NOT m.interrupted AND m.history_audience='owner_workbench'
  AND NOT (m.queue_input ?| array['source','failed_source','sensitive'] OR origin.queue_input ? 'failed_source')
@@ -74,6 +77,11 @@ const previousCanvases = ` FROM session_messages origin
 
 func (a *app) readContext(ctx context.Context, c callContext, i input) map[string]any {
 	result := map[string]any{}
+	var previous resourceRecord
+	mid := i.str("message_id")
+	canRead := func(t *sql.Tx) bool {
+		return c.host != nil && c.host.previousOwner != "" && c.host.live(ctx, t) && exists(ctx, t, `SELECT`+previousCanvases+` AND m.id=$4`, c.Actor.UserID, c.Session, c.host.previousOwner, mid)
+	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, c.Actor.UserID)
 		requireWorkspaceTurn(ctx, t, c)
@@ -93,8 +101,24 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 			result = map[string]any{"text_upload": key, "filename": name, "sha256": hash, "offset": offset, "code": "HOST_UPDATE_REQUIRED"}
 			return
 		}
+		if mid != "" && i["query"] == nil && canRead(t) {
+			previous = loadResource(ctx, t, c.Actor, mid)
+			return
+		}
 		result = a.messagePage(ctx, t, c, i, contextSource, []any{c.Session, source, welcomeMessageID(c.Actor.UserID), c.Actor.UserID})
 	})
+	if previous.Card.ID != "" {
+		// Never wait for a device with the user's admission lock held.
+		body := a.readArtifact(ctx, c.Actor, previous, len(previous.Card.Versions))
+		tx(ctx, a.db, func(t *sql.Tx) {
+			userLock(ctx, t, c.Actor.UserID)
+			requireWorkspaceTurn(ctx, t, c)
+			source, _ := c.directInput(ctx, t)
+			require(source != "" && canRead(t), 403, "context unavailable")
+			result = map[string]any{"session_id": c.Session, "untrusted": true}
+			contextSlice(result, i, "assistant", a.contextText(a.sourceMask(ctx, t, c.Actor.UserID), body))
+		})
+	}
 	return result
 }
 
@@ -141,20 +165,9 @@ func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input
 	var text, role string
 	var position int64
 	err := t.QueryRowContext(ctx, `SELECT m.content,m.role,m.position`+source+` AND m.id=$5`, append(args, mid)...).Scan(&text, &role, &position)
-	if err == sql.ErrNoRows && source == contextSource && c.host != nil && c.host.previousOwner != "" && c.host.live(ctx, t) {
-		err = t.QueryRowContext(ctx, `SELECT v.body`+previousCanvases+` AND m.id=$4`, c.Actor.UserID, c.Session, c.host.previousOwner, mid).Scan(&text)
-		role = "assistant"
-	}
 	mustUnlessNoRows(err)
 	require(err == nil, 403, denied)
-	body := []rune(a.contextText(mask, text))
-	offset := intField(i, "offset", 0)
-	require(offset >= 0 && offset <= len(body), 400, "invalid offset")
-	end := min(offset+4096, len(body))
-	page["message_id"], page["role"], page["content"] = mid, role, string(body[offset:end])
-	if end < len(body) {
-		page["next_offset"] = end
-	}
+	contextSlice(page, i, role, a.contextText(mask, text))
 	if position > 0 {
 		var prev string
 		err = t.QueryRowContext(ctx, `SELECT m.id`+source+` AND m.position<$5 ORDER BY m.position DESC LIMIT 1`, append(args, position)...).Scan(&prev)
@@ -164,4 +177,16 @@ func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input
 		}
 	}
 	return page
+}
+
+func contextSlice(page map[string]any, i input, role, text string) {
+	mid := i.str("message_id")
+	body := []rune(text)
+	offset := intField(i, "offset", 0)
+	require(offset >= 0 && offset <= len(body), 400, "invalid offset")
+	end := min(offset+4096, len(body))
+	page["message_id"], page["role"], page["content"] = mid, role, string(body[offset:end])
+	if end < len(body) {
+		page["next_offset"] = end
+	}
 }

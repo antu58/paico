@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -31,12 +32,27 @@ func canvasArgs(body, mode string, assets ...string) map[string]any {
 // Seed a historical declaration without exposing its old write protocol.
 func (f *resourceFixture) legacyCanvas(args map[string]any) string {
 	f.t.Helper()
-	c := args["canvas"]
-	delete(args, "canvas")
-	mid := f.action("artifact", args, 200)
-	args["canvas"] = c
-	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=jsonb_set(queue_input-'inline_resource','{resource_card,versions,-1,canvas}',$2) WHERE id=$1`, mid, string(mustJSON(c)))
-	return mid
+	c := f.a.calls[f.sender]
+	body := args["content"].(string)
+	name := args["name"].(string)
+	meta := args["canvas"].(canvasSpec)
+	rec := resourceRecord{Card: resourceCard{Schema: 1, Rev: 1, ID: id(), Kind: "artifact", Title: name}, Turn: c.Turn, CanvasChecked: true}
+	mid, update := args["message_id"].(string)
+	if update {
+		rec = loadResource(f.ctx, f.a.db, f.p, mid)
+		rec.Card.Versions[len(rec.Card.Versions)-1].Canvas = nil
+	}
+	ver := len(rec.Card.Versions) + 1
+	rec.Card.Versions = append(rec.Card.Versions, artifactVersion{Version: ver, Canvas: &meta, resourceFile: resourceFile{name, int64(len(body)), "text/html"}})
+	tx(f.ctx, f.a.db, func(t *sql.Tx) {
+		if update {
+			rec.update(f.ctx, t)
+		} else {
+			exec(f.ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,history_audience) VALUES($1,$2,'assistant',$3,$4,$5)`, rec.Card.ID, c.Session, name, string(mustJSON(rec)), originOwner)
+		}
+		exec(f.ctx, t, `INSERT INTO artifact_versions(user_id,message_id,version,body) VALUES($1,$2,$3,$4)`, f.p.UserID, rec.Card.ID, ver, body)
+	})
+	return rec.Card.ID
 }
 
 func TestCanvasAdmission(t *testing.T) {
@@ -323,6 +339,74 @@ func TestCanvasInline(t *testing.T) {
 	}
 	f.action("artifact", args, 409)
 	callPlatformAs(t, a, p.Subject, "GET", path, "readCanvas", "", false, 409)
-	f.fact(`SELECT FROM artifact_versions WHERE user_id=$1 AND message_id=$2 HAVING count(*)=2`, p.UserID, mid)
+	f.fact(`SELECT FROM session_messages m WHERE m.id=$2 AND NOT EXISTS(SELECT FROM artifact_versions WHERE user_id=$1 AND message_id=m.id)
+	 AND m.queue_input::text NOT LIKE '%private-marker%' AND m.queue_input->'artifact_sources' ?& ARRAY['1','2']`, p.UserID, mid)
+	for i, want := range []string{body, "<b>next</b>"} {
+		w := callPlatformAs(t, a, p.Subject, "GET", fmt.Sprintf("%s%s/versions/%d", resourceAPI, mid, i+1), "readArtifactVersion", "", false, 200)
+		if w.Body.String() != want {
+			t.Fatal("wrong version")
+		}
+	}
 	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM workers WHERE user_id=$1) AND NOT EXISTS(SELECT FROM items WHERE user_id=$1)`, p.UserID)
+}
+
+func TestArtifactOrigin(t *testing.T) {
+	f := newCollaborationFixture(t)
+	a, p, ctx := f.a, f.p, f.ctx
+	a.gatewayIP = "127.0.0.1"
+	c := a.calls[f.sender]
+	c.SourceMessageID = id()
+	exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content,queue_input) VALUES($1,$2,'user',$3,'sample','{"owner_workbench":true}')`, c.SourceMessageID, c.Session, c.Turn)
+	c.issueTools(map[string]any{})
+	a.calls[f.sender] = c
+	rf := resourceFixture{collaborationFixture: f}
+	old := rf.legacyCanvas(canvasArgs("<main>legacy</main>", "snapshot"))
+	write := func(name string, status int) string {
+		return rf.action("artifact", map[string]any{"name": name, "content": "<main>sample</main>"}, status)
+	}
+	get := func(mid string, v int, status int) string {
+		t.Helper()
+		return callPlatformAs(t, a, p.Subject, "GET", fmt.Sprintf("%s%s/versions/%d", resourceAPI, mid, v), "readArtifactVersion", "", false, status).Body.String()
+	}
+	rf.action("artifact", map[string]any{"name": "new.htm", "content": "<main>fresh</main>", "message_id": old, "expected_version": 1}, 200)
+	if get(old, 1, 200) != "<main>legacy</main>" || get(old, 2, 200) != "<main>fresh</main>" {
+		t.Fatal("mixed versions")
+	}
+	for _, ext := range []string{".htm", ".HTML", ".svg", ".md", ".txt"} {
+		mid := write("name"+ext, 200)
+		if get(mid, 1, 200) != "<main>sample</main>" {
+			t.Fatal(ext)
+		}
+		f.fact(`SELECT FROM session_messages WHERE id=$1 AND queue_input#>>'{artifact_sources,1,node_id}'='fixture-host' AND queue_input#>>'{artifact_sources,1,file_id}' LIKE $2 AND NOT EXISTS(SELECT FROM artifact_versions WHERE message_id=$1)`, mid, "artifact-%"+strings.ToLower(ext))
+	}
+	mid := write("sample.html", 200)
+	rec := loadResource(ctx, a.db, p, mid)
+	src := rec.Artifacts[1]
+	f.fact(`SELECT FROM session_intent_receipts WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND scope='session-cache' AND intent_key=$4 AND result_id=$5`, p.UserID, c.Bot, c.Session, src.Node, src.Cache)
+	view := callPlatformAs(t, a, p.Subject, "GET", resourceAPI+mid, "getMessageResource", "", false, 200).Body.String()
+	for _, secret := range []string{src.Cache, src.File, src.Hash, "artifact_sources"} {
+		if strings.Contains(view, secret) {
+			t.Fatal("leaked host locator")
+		}
+	}
+	set := func(key, value string) {
+		exec(ctx, a.db, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,ARRAY['artifact_sources','1',$2],to_jsonb($3::text)) WHERE id=$1`, mid, key, value)
+	}
+	set("sha256", digest("changed"))
+	get(mid, 1, 409)
+	callPlatformAs(t, a, p.Subject, "GET", resourceAPI+mid+"/versions/1/canvas", "readCanvas", "", false, 409)
+	set("sha256", src.Hash)
+	set("cache_id", id())
+	get(mid, 1, 403)
+	set("cache_id", src.Cache)
+	set("stamp", "retired")
+	get(mid, 1, 403)
+	set("stamp", src.Stamp)
+	exec(ctx, a.db, `UPDATE bots SET host_node_id='desk' WHERE id=$1`, c.Bot)
+	get(mid, 1, 200)
+	write("offline.md", 409)
+	exec(ctx, a.db, `UPDATE agent_nodes SET online=false WHERE user_id=$1 AND id='fixture-host'`, p.UserID)
+	get(mid, 1, 409)
+	get(old, 1, 200)
+	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id=$1 AND content='offline.md')`, c.Session)
 }

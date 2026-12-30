@@ -22,6 +22,20 @@
 
 作品每卡最多 50 版，每版 ≤64 KiB UTF-8，支持 HTML、SVG、Markdown 和纯文本。`versions` 升序，末项当前，预览、下载均绑定版本号。HTML 和 SVG 均不可信。仅授权的 standalone HTML 可在隔离页面执行内联脚本，不得访问宿主 DOM、桥接、网络、本地文件或外部导航。隔离失败明确提示，源码按需查看。勿以 MIME 或扩展名作为信任依据。文件预览同理。
 
+## 作品存放与版本
+
+实体和云宿主在注册时声明 `session_artifacts`，并使用已有的 `session_cache`、`chat_uploads` 与 Host v1。新作品的每个版本只保存在当次创作派派所属宿主的 `hosts/<隔离目录>/<派派>/sessions/<会话>/<缓存代号>/tmp/artifact-<32 位小写十六进制>.<html|htm|svg|md|txt>`。缓存代号取自 `session-cache` 的本代回执。用户指定的文件名仅用于展示和下载。写入临时文件以 `.artifact-` 起头，发布完成后移除。按话题统计和清理沿用整个缓存代号目录。
+
+Core 通过同账号、同设备的 `resource_request` 发送 `put_artifact` 或 `read_artifact`。消息绑定用户、节点、派派和会话，`resource.identity` 是缓存代号，`resource.artifact` 是受管文件名，不接受路径。写入带正文，读回只在应答中携带正文，均核对操作、代号、文件名和 SHA-256。宿主只写新文件，重放同一操作只核实同一份内容。云宿主写前核配额，落盘后上报使用量。断线、缺文件、被替换、暂停或撤权均显式返回，未确认不签发授权。
+
+Core 私有 `queue_input.artifact_sources` 按版本号保存 `node_id, stamp, bot_id, session_id, cache_id, file_id, sha256`。公开清单只投影展示信息与通过检查的受控数据。切换宿主或移动话题不改变历史版本来源。`artifact_versions` 仅用于读取和回收存量正文。旧作续改的新版本同样走宿主。
+
+## 正文图表与图组
+
+同段相邻的两张图并排展示，图注取自各自的替代文字。单图、长图、代码和隔段图片独立排版。只有自包含 HTML 能用 `<script id="paico-timeline" type="application/json">` 内的一个 JSON 对象声明图表。声明包括非空单位 `unit`、选中分钟 `initial` 和至少两个按分钟严格递增的 `points`。每个点含 0 到 1439 的整数 `minute`、数字 `value`、可选图注 `label` 和位图条目代号 `image`。首尾必须有图，每张图都取自本轮获准的文件。跨派派仍仅回传同一次委托内选定的只读引用。
+
+令 V 为该版本链接。`#cover` 和 `#chart` 在正文中使用图片写法，`#time`、`#at=分钟`、`#table`、`#gallery` 为链接，`#poster` 为网页预览图。选时由客户端按消息和版本保存。曲线在相邻点间以 `t²(3−2t)` 插值，图像选最近的有图时间。页面只在用户点开时加载。经授权的隔离页可接收仅含整数 `paicoMinute` 的消息，页面外的时间控件与正文共享进度。应用不接收页面发出的指令。普通 HTML 和 Markdown 无脚本权限。
+
 ## 画布 v1
 
 工作台 `capabilities.canvas=1` 与可信宿主支持的模式同时成立才可展示。仅完整、已发送、无其他业务卡或附件的派派作品的最新 HTML 版本可带 `canvas`。统一使用 `resources.artifact`（`publish_artifact`）提供 `name,content`，在主人直发轮修订时同时传 `message_id,expected_version`。Core 仅为通过自包含检查的 HTML 生成 `kind:"html",mode:"standalone",assets:[]`。历史声明保持原有语义，以下显式声明和状态回传只适用于存量作品。

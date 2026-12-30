@@ -695,3 +695,33 @@ func TestMessageResourceTimelineRelay(t *testing.T) {
 		t.Fatal("missing original image")
 	}
 }
+
+func TestArtifactOnRunner(t *testing.T) {
+	f := syntheticResources(t)
+	ctx, a, p := f.ctx, f.a, f.p
+	exec(ctx, a.db, "UPDATE bots SET host_node_id='source' WHERE user_id=$1", p.UserID)
+	args := map[string]any{"name": "photo.html", "content": "<p>sample</p>"}
+	op := digest(id())
+	key := f.action("artifact", args, 200, op)
+	src := loadResource(ctx, a.db, p, key).Artifacts[1]
+	files, err := filepath.Glob(filepath.Join(f.root, "state-source", "hosts", "*", src.Bot, "sessions", f.origin, src.Cache, "tmp", "*"))
+	if err != nil || len(files) != 1 || filepath.Base(files[0]) != src.File {
+		t.Fatal("missing host file", err)
+	}
+	b, err := os.ReadFile(files[0])
+	if err != nil || string(b) != args["content"] {
+		t.Fatal("wrong body", err)
+	}
+	// Replaying an admitted command returns exactly its saved result. A
+	// subsequent read always checks the file, even if the device stayed online.
+	if f.action("artifact", args, 200, op) != key {
+		t.Fatal("changed identity")
+	}
+	url := resourceAPI + key + "/versions/1"
+	callPlatform(t, a, "GET", url+"/canvas", "readCanvas", "", false, 200)
+	must(os.WriteFile(files[0], []byte("<p>edited</p>"), 0600))
+	callPlatform(t, a, "GET", url+"/canvas", "readCanvas", "", false, 409)
+	callPlatform(t, a, "GET", url, "readArtifactVersion", "", false, 409)
+	must(os.Remove(files[0]))
+	callPlatform(t, a, "GET", url, "readArtifactVersion", "", false, 404)
+}

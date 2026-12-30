@@ -38,13 +38,16 @@ func TestSyntheticResourcePeer(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer ws.Close()
-			c := config{NodeID: node, DeviceType: "desktop", Name: node, UserID: args.User, ReceivedDir: filepath.Join(args.Root, "target"), StateDir: t.TempDir()}
+			c := config{NodeID: node, DeviceType: "desktop", Name: node, UserID: args.User, ReceivedDir: filepath.Join(args.Root, "target"), StateDir: filepath.Join(args.Root, "state-"+node)}
+			if err := os.Mkdir(c.StateDir, 0700); err != nil {
+				t.Fatal(err)
+			}
 			c.files = newLocalFiles()
 			if node == "source" {
 				c.selectFiles([]string{filepath.Join(args.Root, node, "notes.txt")})
 			}
 			conn := testConnection(ws)
-			if err = conn.Send(protocol.Message{Type: "register", HostProtocol: 1, NodeID: node, UserID: c.UserID, Name: node, MessageResources: true, Capabilities: c.capabilities()}); err != nil {
+			if err = conn.Send(protocol.Message{Type: "register", HostProtocol: 1, NodeID: node, UserID: c.UserID, Name: node, MessageResources: true, SessionCache: true, ChatUploads: true, SessionArtifacts: true, Capabilities: c.capabilities()}); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithCancel(t.Context())

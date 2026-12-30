@@ -1,5 +1,6 @@
 # 会话对话、排队打断、引用待答、附件与画布 · 共通清单
 
+- [自动] #1084 `TestSessionArtifact`、`TestCanvasInline`、`TestArtifactOnRunner`、`TestOwnerCanvasRevision`、`TestArtifactOrigin`。HTML、HTM、SVG、Markdown、TXT 新版本只写创作派派当时宿主的话题临时目录。重放不重复落盘，旧版本按原宿主和摘要读，断线、换机、撤权、跨租户、同名篡改、目录替换都不得回退到数据库，历史正文只读。
 - [自动] #1092c `TestMessageResourceTimeline`、`TestMessageResourceRelay`。用真实工具结果与最终派派消息串起原图、时间数据和 HTML。验证相邻双图与隔段单图、独立图注、按需读取、时间联动、跨派委托只读回传。普通 HTML、代码围栏、缺帧、伪造引用、过期或撤权不得执行脚本或追加授权。
 - [实拍复核] #1092c 两组不同内容，核对深浅色、手机和平板。播放暂停、拖动选时、读数小图、表格跳回、预览返回、图集缩放切换与保存须在同一条真实消息验证。另查窄屏大字、长图、流式代码、表格、竖滑、纯文字回复与滚动位置。
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)

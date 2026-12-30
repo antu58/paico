@@ -913,6 +913,7 @@ test('one artifact contract returns Markdown without a second canvas dialect', {
   assert.equal(action.additionalProperties,false);
   assert.equal(action.properties.content.maxLength,65536);
   assert.match(action.description,/Markdown/);
+  assert.match(action.description,/temporary.*host/i);
   assert.match(action.description,/paico-timeline/);
   assert.match(action.description,/paicoMinute/);
   assert.match(action.description,/code changes require the owner/i);

@@ -1475,6 +1475,7 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	registration.WorkerImages = true
 	registration.ChatUploads = registration.MessageResources
 	registration.SessionCache = registration.ChatUploads
+	registration.SessionArtifacts = true
 	registration.ProbeAgentsSupported = true
 	registration.ManagedCLISupported = c.toolbox != nil
 	client, m, err := host.Dial(ctx, c.Server, token, registration)

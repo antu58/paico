@@ -21,6 +21,8 @@ func (d *deviceOperations) handleResource(m protocol.Message) {
 			defer func() { <-d.probeReaders }()
 			reply := protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID}
 			switch m.Resource.Op {
+			case "put_artifact", "read_artifact":
+				reply.Error = d.config.sessionStore().Artifact(m, &reply, nil)
 			case "session_cache_size", "clear_session_cache":
 				size, err := d.config.sessionStore().Cache(m)
 				if err != nil {

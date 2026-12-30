@@ -1,6 +1,6 @@
 # 消息里的作品与状态接力
 
-`resources.artifact` 以文件名和正文保存小作品（最多 64 KiB UTF-8）。主人在原会话修改时带 `message_id` 和 `expected_version`。正文链接打开全屏预览，保留返回与下载。作品的本地脚本仅在自包含检查和预览授权通过后隔离运行。历史原生控件继续按其原始声明和状态处理。工作台与授权字段见[画布 v1](../../packages/protocol/message-resources.md#画布-v1)。
+`resources.artifact` 以文件名和正文保存小作品（最多 64 KiB UTF-8）。每个新版本写入创作派派宿主的[话题临时目录](../../packages/protocol/message-resources.md#作品存放与版本)，历史正文按原版本只读。主人在原会话修改时带 `message_id` 和 `expected_version`。正文链接打开全屏预览，保留返回与下载。作品的本地脚本仅在自包含检查和预览授权通过后隔离运行。历史原生控件继续按其原始声明和状态处理。工作台与授权字段见[画布 v1](../../packages/protocol/message-resources.md#画布-v1)。
 
 ## 何时展示
 
