@@ -300,7 +300,7 @@ func TestContextWindowWatermark(t *testing.T) {
 				return d, x.call.SourceMessageID
 			}
 			wide, first := talk("wide")
-			f.clearContextCache()
+			f.clearSessionFiles()
 			f.contextModel("sonnet", 16<<10)
 			small, newest := talk("small")
 			if tc.damage != "" {

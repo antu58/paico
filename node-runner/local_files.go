@@ -103,9 +103,11 @@ func (c config) takeReveal(ticket string) string {
 }
 
 type fileRequest struct {
-	ID     string   `json:"id"`
-	Action string   `json:"action"`
-	Paths  []string `json:"paths"`
+	ID        string   `json:"id"`
+	Action    string   `json:"action"`
+	Paths     []string `json:"paths"`
+	SessionID string   `json:"session_id"`
+	Version   string   `json:"version"`
 }
 
 func (t *tokenSource) handleFiles(r fileRequest) {
@@ -117,6 +119,13 @@ func (t *tokenSource) handleFiles(r fileRequest) {
 	paths := []string{}
 	switch {
 	case !t.registered.Load():
+		err = os.ErrPermission
+	case r.Action == "session" && validID.MatchString(r.SessionID) && len(r.Paths) == 0:
+		conn := t.desktop.Load()
+		body, _ := json.Marshal(r.Version)
+		if conn != nil && conn.Send(protocol.Message{Type: protocol.SessionFiles, ConnectionID: conn.generation, RequestID: r.ID, SessionID: r.SessionID, Payload: body}) == nil {
+			return
+		}
 		err = os.ErrPermission
 	case r.Action == "check" && len(r.Paths) == 1:
 		path := r.Paths[0]

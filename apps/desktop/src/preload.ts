@@ -119,6 +119,7 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
     ipcRenderer.on("skiff:runner-change",receive);
     return ()=>ipcRenderer.off("skiff:runner-change",receive);
   },
+  sessionFiles: (user: string, session: string, version?: string) => ipcRenderer.invoke("skiff:session-files", user, session, version),
   skillCacheStats: (): Promise<SkillCacheStats> => ipcRenderer.invoke("skiff:skill-cache-stats"),
   clearSkillCache: (): Promise<SkillCacheResult> => ipcRenderer.invoke("skiff:skill-cache-clear"),
   configureRunner: (config: unknown) =>

@@ -104,6 +104,7 @@ export interface DesktopBridge {
   clearUserAvatarCache?(userId?: string, keepSha256?: string | null): Promise<boolean>;
   runnerStatus(): Promise<RunnerState>;
   onRunnerChange?(listener:()=>void):()=>void;
+  sessionFiles?(user:string, session:string, version?:string): Promise<{size_bytes:number; version?:string; error?:string}>;
   skillCacheStats?(): Promise<SkillCacheStats>;
   clearSkillCache?(): Promise<SkillCacheResult>;
   configureRunner(config: {

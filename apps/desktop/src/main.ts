@@ -202,7 +202,7 @@ let runnerConfig:
 let runnerMessage = "";
 const nodeUpdate = new NodeUpdate(line => runner?.socket.write(line), () => !!runner);
 const skillCache = new SkillCacheControl();
-const fileReplies = new Map<string, (paths?: string[]) => void>();
+const fileReplies = new Map<string, (result?: unknown) => void>();
 
 function localRunner(user: unknown) {
   if (!runner?.socket.writable || !runnerConfig || runnerConfig.user_id !== user ||
@@ -235,12 +235,14 @@ function toolboxStatus(user: unknown, node: unknown) {
   return result;
 }
 
-function fileRequest(child: Socket, action: "select"|"check"|"reveal", paths: string[] = []) {
-  return new Promise<string[]>((resolve, reject) => {
+function fileRequest(child: Socket, action: "select"|"check"|"reveal", paths: string[]): Promise<string[]>;
+function fileRequest(child: Socket, action: "session", request: {session_id:string; version:string}): Promise<unknown>;
+function fileRequest(child: Socket, action: string, data: string[] | {session_id:string; version:string}) {
+  return new Promise<unknown>((resolve, reject) => {
     const id = randomUUID().replaceAll("-", "");
     const fail = () => finish();
-    const timer = setTimeout(fail, 5000);
-    function finish(result?: string[]) {
+    const timer = setTimeout(fail, action === "session" ? 25000 : 5000);
+    function finish(result?: unknown) {
       clearTimeout(timer);
       child.off("close", fail);
       fileReplies.delete(id);
@@ -249,7 +251,7 @@ function fileRequest(child: Socket, action: "select"|"check"|"reveal", paths: st
     }
     child.once("close", fail);
     fileReplies.set(id, finish);
-    child.write(JSON.stringify({files:{id,action,paths}})+"\n", err => { if(err) fail(); });
+    child.write(JSON.stringify({files:{id,action,...(Array.isArray(data)?{paths:data}:data)}})+"\n", err => { if(err) fail(); });
   });
 }
 
@@ -392,6 +394,15 @@ async function startRunner() {
             progress:progress && {action:progress.action,bytes:progress.bytes,total:progress.total,error:progress.error}})));
         } catch { toolboxRead?.finish(); }
       }
+      return;
+    }
+    if (line.startsWith("SKIFF_SESSION_FILES ")) {
+      const match = /^SKIFF_SESSION_FILES ([a-f0-9]{32}) (.+)$/.exec(line);
+      if (match && child === runner?.socket) try {
+        const {size_bytes,version,error} = JSON.parse(match[2]);
+        if (Number.isSafeInteger(size_bytes) && size_bytes >= 0 &&
+          (!version || /^[a-f0-9]{64}$/.test(version))) fileReplies.get(match[1])?.({size_bytes,version,error});
+      } catch { /* invalid reply times out */ }
       return;
     }
     if (line.startsWith("SKIFF_FILES ")) {
@@ -661,6 +672,11 @@ function installIpc() {
     profile && clearUserAvatarCache(join(profile.root,"user-avatars"), userId, keepSha256),
   );
   handle("skiff:runner-status", async () => { if (authStore.publicSession()) await accountProfile(); return status(); });
+  handle("skiff:session-files", (user: string, session_id: string, version = "") => {
+    if (typeof session_id !== "string" || !/^[a-f0-9]{32}$/.test(session_id) ||
+        typeof version !== "string" || version && !/^[a-f0-9]{64}$/.test(version)) throw Error("Invalid session");
+    return fileRequest(localRunner(user), "session", {session_id, version});
+  }, false, true);
   handle("skiff:toolbox-status", toolboxStatus, false, true);
   handle("skiff:skill-cache-stats", async () => skillCache.run(runnerBinary(), (await accountProfile()).root, runner?.socket ?? null, false), true);
   handle("skiff:skill-cache-clear", async () => skillCache.run(runnerBinary(), (await accountProfile()).root, runner?.socket ?? null, true), true);

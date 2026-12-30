@@ -97,11 +97,10 @@ func TestContextDamagedCorrection(t *testing.T) {
 	}
 }
 
-func (f topicTest) clearContextCache() {
-	f.a.gatewayIP = "127.0.0.1"
-	url := "/api/v1/sessions/" + f.origin + "/cache"
-	version := platformObject(f.t, callPlatformAs(f.t, f.a, f.p.Subject, "GET", url, "getSessionCache", "", false, 200))["version"].(string)
-	callPlatformAs(f.t, f.a, f.p.Subject, "DELETE", url+"?version="+version, "clearSessionCache", "", false, 200)
+func (f topicTest) clearSessionFiles() {
+	tx(f.ctx, f.a.db, func(q *sql.Tx) {
+		retireLocalSessionFiles(f.ctx, q, f.p.UserID, f.bots[0], f.origin, "fixture-host")
+	})
 }
 
 func (f topicTest) contextExchange(question, answer string) (string, string) {
@@ -154,7 +153,7 @@ func TestContextWindowRecovery(t *testing.T) {
 				t.Fatal("incomplete initial view")
 			}
 			if strings.HasPrefix(name, "clear") {
-				f.clearContextCache()
+				f.clearSessionFiles()
 			}
 			if name == "legacyRestart" {
 				exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=queue_input-'context_budget'-'context_generation' WHERE session_id=$1`, f.origin)
@@ -201,7 +200,7 @@ func TestContextWindowRecovery(t *testing.T) {
 			want := 44
 			if name == "clearTwice" || name == "secondRestart" || name == "damagedBudget" {
 				if name == "clearTwice" {
-					f.clearContextCache()
+					f.clearSessionFiles()
 				} else {
 					if name == "damagedBudget" {
 						exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{context_budget}','null') WHERE session_id=$1 AND turn_id=$2 AND role='user'`, f.origin, m.TurnID)

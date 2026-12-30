@@ -1364,7 +1364,7 @@ type tokenSource struct {
 	starts      sync.Map
 	registered  atomic.Bool
 	local       config
-	updater     atomic.Pointer[connection]
+	desktop     atomic.Pointer[connection]
 	current     atomic.Value
 	updates     chan struct{}
 	maintenance *desktopCacheMaintenance
@@ -1415,7 +1415,7 @@ func (t *tokenSource) read(r io.Reader) {
 			if update.Files != nil {
 				t.handleFiles(*update.Files)
 			}
-			if c := t.updater.Load(); c != nil && update.UpdateStatus != "" && c.generation == update.ConnectionID {
+			if c := t.desktop.Load(); c != nil && t.local.SelfUpdate && update.UpdateStatus != "" && c.generation == update.ConnectionID {
 				_ = c.Send(protocol.Message{Type: "update_status", Status: update.UpdateStatus, RequestID: update.RequestID})
 			}
 			if update.CacheID != "" {
@@ -1573,10 +1573,12 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 		defer kernel.Close()
 	}
 	selfUpdate := registration.SelfUpdate && validID.MatchString(generation)
-	if selfUpdate {
-		tokens.updater.Store(conn)
+	if c.DeviceType == "desktop" {
+		tokens.desktop.Store(conn)
+		defer tokens.desktop.Store(nil)
 	}
 	operations.kernel = kernel
+	operations.queue = queue
 	if ctrl := tokens.control; ctrl != nil {
 		operations.config.SelfUpdate = selfUpdate
 		ctrl.operations.Store(operations)
@@ -1588,7 +1590,6 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 	if selfUpdate {
 		fmt.Fprintln(tokens.output(), "SKIFF_UPDATE registered", generation)
 		defer func() {
-			tokens.updater.Store(nil)
 			fmt.Fprintln(tokens.output(), "SKIFF_UPDATE disconnected", generation)
 		}()
 	}
@@ -1611,6 +1612,14 @@ func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, sampl
 			if (m.Type == "seat_drain" || m.Type == "seat_resume") && m.ConnectionID == generation && validID.MatchString(m.RequestID) {
 				if operations.seatFence(m.RequestID, m.Type == "seat_drain") {
 					wg.Go(func() { operations.reportSeat(m.RequestID) })
+				}
+				return true
+			}
+			if m.Type == protocol.SessionFilesResult && m.ConnectionID == generation && validID.MatchString(m.RequestID) {
+				var result protocol.SessionFileInfo
+				if json.Unmarshal(m.Payload, &result) == nil {
+					body, _ := json.Marshal(result)
+					fmt.Fprintf(tokens.output(), "SKIFF_SESSION_FILES %s %s\n", m.RequestID, body)
 				}
 				return true
 			}

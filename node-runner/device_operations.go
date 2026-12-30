@@ -114,6 +114,7 @@ type deviceOperations struct {
 	ctx             context.Context
 	conn            *connection
 	workers         *connection
+	queue           *workerQueue
 	config          config
 	mu              sync.Mutex
 	sessions        map[string]*localSession

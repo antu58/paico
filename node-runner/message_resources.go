@@ -21,6 +21,12 @@ func (d *deviceOperations) handleResource(m protocol.Message) {
 			defer func() { <-d.probeReaders }()
 			reply := protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID}
 			switch m.Resource.Op {
+			case "retire_worker_session":
+				if d.queue == nil || d.queue.retireSession(m) != nil {
+					reply.Error = "INTERRUPTED"
+				} else {
+					reply.Resource = &protocol.ResourceRPC{Op: m.Resource.Op, Identity: m.Resource.Identity}
+				}
 			case "session_cache_size", "clear_session_cache":
 				size, err := d.config.sessionStore().Cache(m)
 				if err != nil {

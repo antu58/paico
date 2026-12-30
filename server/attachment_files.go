@@ -78,7 +78,7 @@ func attachmentMissing(err error) bool { return err == (attachmentFileError{http
 
 // Files may exceed fileCall's small control-response limit. Do not follow any
 // returned URL: only the deployment-owned control/data origins are contacted.
-func attachmentFileCall(ctx context.Context, method, target, token string, body []byte, headers map[string]string, limit int64) ([]byte, error) {
+func openAttachmentFile(ctx context.Context, method, target, token string, body []byte, headers map[string]string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -91,10 +91,23 @@ func attachmentFileCall(ctx context.Context, method, target, token string, body 
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		resp.Body.Close()
 		return nil, attachmentFileError{resp.StatusCode}
 	}
+	return resp, nil
+}
+
+func attachmentFileCall(ctx context.Context, method, target, token string, body []byte, headers map[string]string, limit int64) ([]byte, error) {
+	resp, err := openAttachmentFile(ctx, method, target, token, body, headers)
+	if err != nil {
+		return nil, err
+	}
+	return boundedContent(resp, limit)
+}
+
+func boundedContent(resp *http.Response, limit int64) ([]byte, error) {
+	defer resp.Body.Close()
 	result, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err == nil && int64(len(result)) > limit {
 		err = fmt.Errorf("attachment file response too large")
@@ -287,6 +300,14 @@ func (a *app) readAttachmentObject(ctx context.Context, meta chatAttachment) ([]
 }
 
 func readManagedFile(ctx context.Context, token, fileID string, limit int64) ([]byte, error) {
+	resp, err := openManagedFile(ctx, token, fileID, "")
+	if err != nil {
+		return nil, err
+	}
+	return boundedContent(resp, limit)
+}
+
+func openManagedFile(ctx context.Context, token, fileID, interval string) (*http.Response, error) {
 	if !fileObjectIDPattern.MatchString(fileID) {
 		return nil, fmt.Errorf("invalid managed file identity")
 	}
@@ -302,5 +323,9 @@ func readManagedFile(ctx context.Context, token, fileID string, limit int64) ([]
 	if json.Unmarshal(b, &grant) != nil || grant.Token == "" || !grant.ExpiresAt.After(time.Now()) {
 		return nil, fmt.Errorf("invalid attachment read credential")
 	}
-	return attachmentFileCall(ctx, http.MethodGet, os.Getenv("FILE_DATA_URL")+path+"/content", grant.Token, nil, nil, limit)
+	headers := map[string]string{"Accept-Encoding": "identity"}
+	if interval != "" {
+		headers["Range"] = interval
+	}
+	return openAttachmentFile(ctx, http.MethodGet, os.Getenv("FILE_DATA_URL")+path+"/content", grant.Token, nil, headers)
 }

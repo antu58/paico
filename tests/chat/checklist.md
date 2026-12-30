@@ -18,7 +18,7 @@
 - [自动] #1047 `runtime/bot-runtime/host.test.mjs` 用无工具真实子进程回放建派资料、纯文本标题、选句、回执和工作台、定时、外部会话 JSON。逐字核对最终结果，显式工具请求、残缺请求和旧过渡字段不得下发。
 - [自动] #1032 `TestToolActivityReplay`、`TestPublicStepBeforeTool` 核对开始与结束、三次工具共用一条系统消息，过渡正文不入消息，原卡独立，按序号去重。旧轮、未授权、伪装为过渡正文的工具 JSON 和带参数的帧不落库，步骤不冒充正文、推送或会话历史。
 - [自动] `TestTopicSplitDevice` 覆盖在跑任务移入新话题时清理缓存的竞争。执行期间原会话和新话题均拒绝清理，结束后原会话可清理，任务回执只到新话题。
-- [自动] `App.test.tsx`、`SessionCache.test.tsx` 核对派派行只打开主会话，派派信息的更多菜单始终清理本派主会话，即使当前选中话题。前一条历史消息移除时，当前工具行不重挂，追加正文不重读千条旧步骤。
+- [自动] `App.test.tsx`、`SessionCache.test.tsx` 核对派派行只打开主会话，派派信息的「清空聊天记录」只指向本派主会话，即使当前选中话题。前一条历史消息移除时，当前工具行不重挂，追加正文不重读千条旧步骤。
 - [实拍复核] #1032 `ChatReply.audit.cjs chrome dark 320 zh tool-steps` 逐页核对 334 组工具步骤的顺序和按需渲染，停在历史处更新消息不跳位。`ChatReply.audit.cjs chrome light 390 zh tool-steps` 和分端清单中的实时步骤场景，核对无过渡正文、单行更新、折叠展开、设备卡和头像，深浅色及窄宽屏均无重复等待行。
 - [实拍复核] #1020 `tests/chat/ui/reply.audit.cjs` 的 `markdown`、`PaiCoUITests/PaiCoUITests/testMarkdownReplyLight`、`ChatReplyUiTest#markdownReplyDark` 在真实会话显示[同一条长回复](../fixtures/chat/markdown/reply.md)和用户原文。逐张核对浅深色、窄屏大字、首标题免线、二级标题上分隔、三级标题紧随、嵌套列表、提示、引用、长路径换行、单行语言栏和横滚代码。复制保留缩进且不带语言或光标。表头单行、数字列等宽右齐，横滑、全屏、复制、折叠沿用 #1010。上滑有渐隐，用户消息和文档样式不变。
 - [自动] #1020 `python3 tests/run.py tests/chat/ui/reply.audit.cjs chrome light 1280 zh markdown`、`PaiCoTests/HostSetupTests/testMarkdownReplyStream`、`ChatReplyUiTest#markdownStream` 连续追加正文、代码和表格，检查流式内容与结束后相同，光标不进入剪贴板，已读位置不跳动，可独立解析的已结束段落继续复用。
@@ -27,8 +27,9 @@
 - [自动] #1009 `node --test runtime/bot-runtime/host.test.mjs` 回放 12 次工具后无工具收尾，保留全部结果，误发工具只纠正一次，无多余调用或 JSON 外泄。
 - [自动] `TestUnansweredImages` 回放未答三图、再三图、纯文字。新消息正文和图片优先，旧图受张数和总字节约束，宿主获知省略，下一轮不再继承已回答的图片。
 - [自动] `TestLateChat` 迟到的直发引导、队列提升不取消新轮，归档后拒绝写入。
-- [自动] #1011 `TestSessionCache`、`TestSessionCacheDraft`、`TestSessionCacheChatProcess`、`TestSessionCacheWorkerTemp`（长指令只读副本和临时脚本落在会话内，指令先行释放）、`TestSessionAttachmentsPostgres`、`TestP2PTransferEndToEnd`、`TestChatUploadCleanup`、`TestSessionCacheDirectory`。主会话和归档话题显式清理、删除话题联动、归档保留、忙碌与越权拒绝、清理大小（同机升级前的接收目录副本不计入离线估算，旧云端托管副本沿用单份回收）、草稿与作品撤权、离线重连、迟到重试不碰新目录。用 `SKIFF_TEST_P2P_HEADLESS=1` 单跑直传用例复核无头节点。实读消息、原件、记忆、技能、项目、接收目录和外部链接目标。
-- [实拍复核] #1011 `session-cache.audit.cjs`、`SessionCacheTests`、`SessionCacheUiTest`。逐端检查深浅色和宽窄屏，清理前后图片、长文件名、普通附件、网页与脚本保留名称，清理后无请求或可点击预览。派派行无空菜单，「信息」右上角更多菜单在「删除」前提供「清理会话缓存」。话题仍可单独清理，删除确认说明释放大小和保留范围。
+- [自动] #1093 `TestSessionHistory`、`TestSessionCacheDraft`、`TestSessionAttachmentsPostgres`、`TestTopicSplitDevice` 校验本人确认、过期确认、越权与忙碌拒绝。清空保留主会话和归档状态，删除消息、压缩游标、附件、作品、待发与对应归档，保留长期记忆。多次离线清空后以最新位置补清，重试不伤新消息。
+- [自动] #1093 `TestSessionCache`、`TestSessionCacheChatProcess`、`TestSessionCacheWorkerTemp`、`TestP2PTransferEndToEnd`、`TestChatUploadCleanup`、`TestSessionCacheDirectory`。两台电脑同一话题，桌面仅清已认证本机受管目录的上传、截图和临时设计稿，保留文字、历史库作品、另一台副本、项目同名文件、个人目录、外部链接目标和下载。拒绝冒用设备、重复凭证及旧代号。离线清理重试到确认，另用 `SKIFF_TEST_P2P_HEADLESS=1` 验无头节点。
+- [实拍复核] #1093 `session-cache.audit.cjs`、`SessionCacheTests`、`SessionCacheUiTest`。四端从设置进入存储空间，按派派、主会话或话题区分仅清本机和全端清空，核对一级与二级确认、数字和忙碌提示。旧图清理后只在点按时加载，新图可见才取。大 PDF 和视频按需分段，关闭立即释放，更多菜单主动下载。
 - [自动] `TestChatUploadLifecycle` 回放设备托管图片进入宿主并校验像素、裸路径拒绝、取消排队与过期草稿回收，保留已发副本。
 - [自动] `TestQuotaTransfer` 云空间不足保留专用错误码，释放空间后可重试。
 - [自动] `TestFastDeviceReceipt` 与 `TestParallelDeviceReply` 以真实 WebSocket 连接两台隔离设备，同轮同任务只在最后一份结果就绪时续答一次。原卡顺序、错误取消、隐藏字段、过期轮次和重复回执隔离。

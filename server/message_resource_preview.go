@@ -58,6 +58,23 @@ func resourceRange(value string, size int64) (int64, int64, bool) {
 	return start, end + 1, start >= 0 && start <= end
 }
 
+func responseRange(w http.ResponseWriter, r *http.Request, size int64) (int64, int64, int) {
+	h := w.Header()
+	h.Set("Accept-Ranges", "bytes")
+	h.Set("X-Accel-Buffering", "no")
+	ranges := r.Header.Values("Range")
+	if len(ranges) == 0 {
+		return 0, size, 200
+	}
+	start, end, ok := resourceRange(ranges[0], size)
+	if !ok || len(ranges) != 1 {
+		h.Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+		w.WriteHeader(416)
+		return 0, 0, 416
+	}
+	return start, end, 206
+}
+
 func (a *app) readMessageFile(w http.ResponseWriter, r *http.Request, p actor, rec *resourceRecord, idx int) {
 	item, src := rec.Card.Items[idx], rec.Sources[idx]
 	ctx, query := r.Context(), r.URL.Query()
@@ -84,17 +101,9 @@ func (a *app) readMessageFile(w http.ResponseWriter, r *http.Request, p actor, r
 		}
 	}
 	if media {
-		h.Set("Accept-Ranges", "bytes")
-		h.Set("X-Accel-Buffering", "no")
-		if ranges := r.Header.Values("Range"); len(ranges) > 0 {
-			var ok bool
-			start, end, ok = resourceRange(ranges[0], item.Size)
-			if !ok || len(ranges) != 1 {
-				h.Set("Content-Range", fmt.Sprintf("bytes */%d", item.Size))
-				w.WriteHeader(416)
-				return
-			}
-			status = 206
+		start, end, status = responseRange(w, r, item.Size)
+		if status == 416 {
+			return
 		}
 	}
 	started := false
