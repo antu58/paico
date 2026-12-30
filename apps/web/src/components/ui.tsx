@@ -1,6 +1,6 @@
 import { usePaiPresence } from "./PaiPresence";
 import { useCopyText } from "./useCopyText";
-import { Children, isValidElement, memo, type ComponentProps, type ReactNode, useContext, useMemo, useEffect, useRef, useState } from "react";
+import { createContext, Children, isValidElement, memo, type ComponentProps, type ReactNode, useContext, useMemo, useEffect, useRef, useState } from "react";
 import { ChevronDown, Copy, Maximize2 } from "lucide-react";
 import type { Root, Element } from "hast";
 import ReactMarkdown, { type Components } from "react-markdown";
@@ -221,21 +221,28 @@ function plainLines() {
   };
 }
 
+export const ResourceLinks=createContext<(url:string,label:ReactNode,image:boolean)=>ReactNode>((_,label)=>label);
+function MarkdownLink({href,children}:ComponentProps<"a">) {
+  const render=useContext(ResourceLinks);
+  if(href?.startsWith("/api/v1/message-resources/"))return render(href,children,false);
+  return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
+}
 function MarkdownImage({src,alt,title}:ComponentProps<"img">) {
-  const api=useContext(ChatImageApi);
+  const api=useContext(ChatImageApi),render=useContext(ResourceLinks);
+  if(typeof src==="string" && src.startsWith("/api/v1/message-resources/"))return render(src,alt||title,true);
   if(api && typeof src==="string") {
     // Pass only an attachment ID to the authenticated client, never a Markdown URL.
     const path=src.startsWith(location.origin+"/") ? src.slice(location.origin.length) : src;
     const id=/^\/api\/v1\/attachments\/([a-zA-Z0-9_-]+)\/content$/.exec(path)?.[1];
     if(id)return <AttachmentImage key={id} api={api} attachment={{id,filename:alt||title||""}}/>;
   }
-  return <img src={src||undefined} alt={alt} title={title}/>;
+  return typeof src==="string" && /^\/(?!\/|api\/)/.test(src) ? <img src={src} alt={alt} title={title}/> : <>{alt||title}</>;
 }
 
 const MarkdownPart = memo(function MarkdownPart({content,reply,readOnly,preserveLines,lang="zh",streaming,cache,preview}:MarkdownProps & {preview?:boolean}) {
   const components = useMemo<Components>(()=>({
     img: MarkdownImage,
-    a: ({children,href}) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
+    a: MarkdownLink,
     pre: ({children}) => <CopyBlock reply={reply} lang={lang}>{children}</CopyBlock>,
     table: ({children}) => preview
       ? <div className="markdown-table"><TableViewport label={lang==="zh"?"表格":"Table"}>{children}</TableViewport></div>

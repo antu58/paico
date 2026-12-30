@@ -11,7 +11,7 @@ import (
 // Replay a dispatch followed by a plain-text receipt, without relying on a
 // model to issue a separate task update. Use the real card/worker triggers.
 func TestDispatchTask(t *testing.T) {
-	for _, mode := range []string{"success", "covered", "failure", "blocked", "retry", "retry-failed", "retry-blocked", "parallel", "continue", "explicit", "keep", "reopen", "one-way", "other-turn", "cancel", "interrupted", "wait"} {
+	for _, mode := range []string{"success", "covered", "failure", "lost", "blocked", "retry", "retry-failed", "retry-blocked", "parallel", "partial-stop", "continue", "explicit", "keep", "reopen", "one-way", "other-turn", "cancel", "interrupted", "wait"} {
 		t.Run(mode, func(t *testing.T) {
 			f, _, mid := personalFixture(t)
 			ctx, a, user := f.ctx, f.a, f.p.UserID
@@ -24,7 +24,7 @@ func TestDispatchTask(t *testing.T) {
 			job := f.action(f.sender, "cards.send", args, 202)
 			worker, task := job["activity"].(string), job["task_id"].(string)
 			var target, parallel string
-			if mode == "parallel" {
+			if mode == "parallel" || mode == "partial-stop" {
 				args["task_id"], args["need_callback"] = task, false
 				parallel = f.action(f.sender, "cards.send", args, 202)["activity"].(string)
 			}
@@ -52,7 +52,7 @@ func TestDispatchTask(t *testing.T) {
 			}
 			result := "succeeded"
 			switch mode {
-			case "cancel":
+			case "cancel", "partial-stop":
 				result = "canceled"
 			case "failure", "retry", "retry-failed", "retry-blocked", "parallel":
 				result = "failed"
@@ -64,14 +64,20 @@ func TestDispatchTask(t *testing.T) {
 				f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND epoch=2", task)
 				return
 			}
-			finish(worker, result)
+			if mode == "lost" {
+				tx(ctx, a.db, func(t *sql.Tx) { failWorkerLeases(ctx, t, user, []string{worker}, "disconnect_expired") })
+				f.fact("SELECT FROM ("+chatCardProjection+") c WHERE reply_to_card_id=$1 AND receipt_source='dispatch'", worker)
+				f.fact("SELECT FROM bot_sessions WHERE id=$1 AND last_message_preview IN ('收到调度反馈','Dispatch feedback')", f.origin)
+			} else {
+				finish(worker, result)
+			}
 			if mode == "explicit" {
-				f.fact("SELECT FROM bot_sessions WHERE id=$1 AND last_message_preview IN ('设备执行已完成','Device execution completed')", f.origin)
+				f.fact("SELECT FROM bot_sessions WHERE id=$1 AND last_message_preview IN ('收到设备回执','Received device reply')", f.origin)
 			}
 			if parallel != "" {
 				finish(parallel, "succeeded")
 			}
-			if callback && mode != "cancel" {
+			if callback && result != "canceled" {
 				f.fact("SELECT FROM items WHERE id=$1 AND status='doing'", task)
 				j, _ := f.claim()
 				if mode == "explicit" {
@@ -82,7 +88,7 @@ func TestDispatchTask(t *testing.T) {
 					if !a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "执行超时"}, nil) {
 						t.Fatal("failed receipt lost")
 					}
-					f.fact("SELECT FROM items WHERE id=$1 AND status='blocked' AND summary LIKE '%execution_timeout%'", task)
+					f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND closed_at IS NULL", task)
 					f.turn = id()
 					exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2 WHERE id=$1", f.origin, f.turn)
 					args["task_id"] = task
@@ -158,9 +164,14 @@ func TestDispatchTask(t *testing.T) {
 				a.recoverDispatchTasks(ctx)
 				open := mode == "explicit" || mode == "keep"
 				f.fact("SELECT FROM items WHERE id=$1 AND (status='doing')=$2 AND (status='done')<>$2", task, open)
-			case "failure", "interrupted", "blocked", "retry-failed", "parallel":
+			case "failure", "lost", "interrupted", "blocked", "retry-failed", "parallel", "partial-stop":
 				f.fact("SELECT WHERE NOT EXISTS (SELECT FROM task_events WHERE task_id=$1 AND event_type='task.done')", task)
-				f.fact("SELECT FROM items WHERE id=$1 AND status='blocked' AND summary<>'' AND cancel_reason='' AND ($2<>'failure' OR summary LIKE '%execution_timeout%') AND ($2<>'retry-failed' OR summary LIKE '%execution_failed%')", task, mode)
+				a.recoverDispatchTasks(ctx)
+				f.fact("SELECT FROM items i WHERE id=$1 AND status='doing' AND closed_at IS NULL AND cancel_reason='' AND NOT ("+dispatchReady+")", task)
+				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE task_id=$1 AND status='pending')", task)
+				if mode == "failure" || mode == "retry-failed" {
+					f.fact("SELECT FROM task_cards WHERE task_id=$1 AND status='failed' AND result_summary LIKE $2", task, map[string]string{"failure": "%execution_timeout%", "retry-failed": "%execution_failed%"}[mode])
+				}
 			case "cancel":
 				f.fact("SELECT FROM items WHERE id=$1 AND status='canceled' AND closed_at IS NOT NULL AND cancel_reason<>''", task)
 			default:

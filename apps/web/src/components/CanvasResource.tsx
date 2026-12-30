@@ -107,7 +107,7 @@ export function CanvasResource({spec,client,owner,session,zh,actions,close,child
       {children}
       <button type="button" className="secondary" onClick={reload}>{zh?"重新载入预览":"Reload preview"}</button>
     </> : !ready && <small role="status">{zh?"正在加载预览…":"Loading preview…"}</small>}
-    <div key={identity+attempt} hidden={!ready || source!==undefined} ref={target} data-zoomed={zoom>1||undefined}
+    <div key={identity+attempt} hidden={!ready || source!==undefined} ref={target} className={spec.mode==="standalone"?"preview-web":undefined} data-zoomed={zoom>1||undefined}
       style={{minHeight:96,overflow:"auto",...(zoom>1?{width:"min("+720*zoom+"px, "+100*zoom+"%)"}:{})}}/>
   </PreviewSurface>;
 }

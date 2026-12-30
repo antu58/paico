@@ -1,11 +1,8 @@
 import { thinkingLabel } from "../api/agentModels";
 import { useEffect, useState } from "react";
 import type { Bot, HandoffCard, SkiffApi } from "../api/models";
-import { Bot as BotIcon, Monitor } from "lucide-react";
-import { Avatar } from "./ui";
-import { memberDisplayName } from "../api/memberNames";
 import { markdownSummary } from "./markdownSummary";
-import { ActivityDisclosure, TaskStatus } from "./CollaborationCard";
+import { ActivityDisclosure, cardHeading } from "./CollaborationCard";
 
 type CardApi = Pick<SkiffApi,"attachmentContent"|"taskReport"|"taskCards">;
 type Props = {lang:"zh"|"en";api:CardApi};
@@ -91,46 +88,25 @@ export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTa
     && (card.status==="canceled" || (!card.need_callback && ["done","failed"].includes(card.status)));
   const reference = !history && (terminalRequest || (receipt && ["device","pai"].includes(card.from_kind)));
   const [busy,setBusy] = useState(false);
-  const replyFailed = receipt && card.from_kind==="device" && card.status==="failed" && (card.phase==="succeeded" || card.outcome==="done");
-  const status = receipt && card.status==="failed" ? "failed" : (receipt ? card.outcome : card.phase) || card.status;
   const active = !receipt && ["pending","running"].includes(card.status);
   const pai = zh?"派派":"Pai", device = zh?"设备":"Device";
   const sender = card.from_name || (card.from_kind==="device" ? device : card.from_kind==="pai" ? pai :
     card.from_kind==="schedule" ? (zh?"定时":"Schedule") : (zh?"主人":"Owner"));
   const recipient = card.to_name || (card.to_kind==="device" ? device : pai);
-  const reason=card.reason || (receipt ? card.description : card.result_summary || "").split("\n",1)[0].trim();
-  const hint = replyFailed ? (zh?"请让派派根据设备结果重新整理回复。":"Ask Pai to try again using the device results.") :
-    ["failed","canceled","cancelled"].includes(status)
-    ? (/^[\p{L}\p{N}][\p{L}\p{N} ，。！？：、,.!?:;-]{0,71}$/u.test(reason) && !/^(failed|cancell?ed)$/i.test(reason)
-      ? reason : status==="failed" ? (zh?"未能完成任务":"Work could not be completed") : (zh?"执行已停止":"Work stopped"))
-    : terminalRequest ? (zh?"结果已返回":"Results available") : (zh?"资料已交给派派整理":"Results sent to Pai for review");
   const stopButton = active && stop && <button type="button" className="activity-stop" disabled={busy} onClick={async()=>{
     setBusy(true);try{await stop(card.id)}finally{setBusy(false)}
   }}>{zh?"停止":"Stop"}</button>;
   if (!history && ["device","pai"].includes(card.from_kind)) {
     const computer = card.to_kind==="device" || card.from_kind==="device";
     const incoming = !computer && !receipt && current && (card.to_bot_id ? card.to_bot_id===current.bot_id : card.to_name===current.name);
-    const source = receipt || incoming;
-    const peerId = source ? card.from_bot_id : card.to_bot_id;
-    const peer = !computer && bots.find(b=>peerId ? b.bot_id===peerId : b.name===(source?sender:recipient));
-    const name = peer ? memberDisplayName(peer,lang) : source ? sender : recipient;
-    const title = markdownSummary(card.title);
-    const local = current ? memberDisplayName(current,lang) : source ? recipient : sender;
-    const action = !computer ? (source ? name+" → "+local : local+" → "+name) :
-      replyFailed ? (zh?"设备已完成，但派派整理回复失败":"Device finished, but Pai couldn’t prepare a reply") :
-      receipt ? (zh?"收到 "+name+" 回执":"Update from "+name) : (zh?"调用 ":"Using ")+name;
-    const line = !computer && [card.reply_preview,card.reason,active ? card.progress_note : undefined,card.request_preview]
-      .find(value=>value?.trim())?.trim().split(/\r?\n/,1)[0];
-    const summary = line ? markdownSummary(line.slice(0,120))+(line.length>120?"…":"") : "";
-    return <ActivityDisclosure id={card.id} className="handoff-card" device={computer} stopButton={!incoming && stopButton}
-      icon={computer ? <Monitor size={16}/> : peer ? <Avatar bot={peer} size={16}/> : <BotIcon size={16}/>}
-      heading={[action,!computer || source ? card.task_code : title || (active && card.progress_note)].filter(Boolean).join(" · ")}
-      subject={computer ? undefined : title} summary={summary} status={status} lang={lang} openTask={openTask}>
-      {computer && title && <strong>{title}</strong>}
+    const title=markdownSummary(card.title);
+    return <ActivityDisclosure id={card.id} className="handoff-card" stopButton={!incoming && stopButton}
+      heading={cardHeading(card,lang,bots,current?.bot_id)} lang={lang} openTask={openTask}>
+      {title && <strong>{title}</strong>}
       {card.model && <span>{card.model}{card.thinking && " · "+thinkingLabel(card.thinking,lang)}</span>}
       {!receipt && <span>{markdownSummary(card.description)}</span>}
       {active && (!computer || title) && card.progress_note && <span>{markdownSummary(card.progress_note)}</span>}
-      {reference ? <><span>{hint}</span><ReferenceDetail {...{card,api,lang}}/></> : <>
+      {reference ? <>{card.reason && <span>{markdownSummary(card.reason)}</span>}<ReferenceDetail {...{card,api,lang}}/></> : <>
         {card.result_summary && <span>{markdownSummary(card.result_summary)}</span>}
         <CardFiles {...{card,api,lang}}/>
       </>}
@@ -144,7 +120,6 @@ export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTa
     <header>
       <strong>{card.task_code}</strong>
       <span>{sender} → {recipient}</span>
-      <TaskStatus lang={lang} status={status} device={card.to_kind==="device"}/>
       {stopButton}
     </header>
     <span>{card.description}</span>

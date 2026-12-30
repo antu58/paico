@@ -14,6 +14,7 @@ require (
 	github.com/pion/webrtc/v4 v4.1.6
 	github.com/rivo/uniseg v0.4.7
 	github.com/shirou/gopsutil/v4 v4.25.6
+	github.com/yuin/goldmark v1.7.13
 	golang.org/x/sys v0.44.0
 	modernc.org/sqlite v1.39.1
 )

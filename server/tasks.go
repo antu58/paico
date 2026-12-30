@@ -69,8 +69,13 @@ const cardReference = `CASE WHEN c.kind='receipt' AND c.from_kind='pai'
     WHEN ` + deviceFailureReceipt + ` AND ` + hasDetail + ` AND ` + safeResultLine + ` THEN substr(c.description,strpos(c.description,chr(10))+1)
     ELSE c.description END`
 
+const workerReceiptSource = `CASE WHEN w.status='succeeded' THEN 'reply' ELSE coalesce(w.failure->>'source','unknown') END`
+const receiptSource = `CASE WHEN c.kind='receipt' THEN CASE
+    WHEN c.from_kind='device' THEN ` + workerReceiptSource + `
+    WHEN c.from_kind='pai' THEN CASE WHEN original.status='done' THEN 'reply' ELSE 'dispatch' END END END`
+
 const cardFields = `SELECT c.id,c.id AS activity_id,c.task_id,i.code AS task_code,c.task_epoch,c.kind,c.created_seq,c.created_at,c.updated_at,
-    c.from_kind,c.to_kind,c.from_bot_id,c.to_bot_id,c.node_id,c.need_callback,c.reply_to_card_id,
+    c.from_kind,c.to_kind,c.from_bot_id,c.to_bot_id,c.node_id,c.need_callback,c.reply_to_card_id,` + receiptSource + ` AS receipt_source,
     coalesce(nullif(n.alias,''),n.name) AS node_name,
     CASE WHEN c.from_kind='device' THEN coalesce(nullif(n.alias,''),n.name) ELSE f.name END AS from_name,
     CASE WHEN c.to_kind='device' THEN coalesce(nullif(n.alias,''),n.name) ELSE b.name END AS to_name,
@@ -128,17 +133,18 @@ var chatCardProjection = cardFields + `
 
 // A receipt is a separate handoff. Its anchor lives in the receiver's
 // conversation. Keep the result on the original request, once.
-var taskActivities = `SELECT c.id,c.task_id,c.task_epoch,c.reply_to_card_id,c.from_bot_id AS source_bot_id,sender.name AS source_bot_name,
+var taskActivities = `SELECT c.id,c.created_at,c.created_seq,` + receiptSource + ` AS receipt_source,c.task_id,c.task_epoch,c.reply_to_card_id,c.from_bot_id AS source_bot_id,sender.name AS source_bot_name,
     CASE WHEN c.kind='receipt' THEN c.to_bot_id ELSE coalesce(c.from_bot_id,c.to_bot_id) END AS bot_id,
     coalesce(w.session_id,CASE WHEN c.kind='receipt' THEN c.delivery_session_id ELSE coalesce(c.origin_session_id,c.target_session_id) END) AS session_id,
     CASE WHEN c.kind='receipt' THEN 'receipt' WHEN c.to_kind='device' THEN 'device_run'
          WHEN c.schedule_id IS NOT NULL THEN 'schedule' ELSE 'collaboration' END AS activity_type,
-    coalesce(w.status,CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END) AS status,
+    coalesce(CASE WHEN c.kind='request' THEN w.status END,CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END) AS status,
     CASE WHEN c.kind='receipt' THEN c.progress_note
          ELSE coalesce(nullif(CASE WHEN c.from_kind='schedule' THEN c.result_summary ELSE ` + resultPreview + ` END,''),nullif(` + cardProgress + `,''),nullif(c.title,''),left(c.description,160)) END AS summary,
     c.node_id,n.name AS node_name,n.alias AS node_alias,c.to_bot_id AS target_bot_id,b.name AS target_bot_name,
-    c.updated_at,CASE WHEN c.to_kind='device' THEN coalesce(w.message_id,c.origin_message_id) ELSE c.origin_message_id END AS message_id,c.title AS action_title,w.failure
-    FROM ` + deliveryCards + ` c LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.id)
+    c.updated_at,CASE WHEN c.to_kind='device' THEN coalesce(w.message_id,c.origin_message_id) ELSE c.origin_message_id END AS message_id,c.title AS action_title,CASE WHEN c.kind='request' THEN w.failure END AS failure
+    FROM ` + deliveryCards + ` c LEFT JOIN task_cards original ON (original.user_id,original.id)=(c.user_id,c.reply_to_card_id)
+    LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,coalesce(c.reply_to_card_id,c.id))
     LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
     LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
     LEFT JOIN bots sender ON (sender.user_id,sender.id)=(c.user_id,c.from_bot_id)
@@ -147,18 +153,18 @@ var taskActivities = `SELECT c.id,c.task_id,c.task_epoch,c.reply_to_card_id,c.fr
 var taskSelect = `SELECT i.id,i.code,(SELECT id FROM scheduled_tasks st WHERE st.user_id=i.user_id AND st.task_id=i.id) AS schedule_id,
 	i.bot_id,coalesce(b.name,'') AS bot_name,i.session_id,coalesce(s.title,'') AS session_title,
 	i.title,i.description,i.summary,i.status,i.version,i.epoch,i.done_means,i.completion_note,i.cancel_reason,i.last_activity_at,i.created_at,i.updated_at,i.closed_at,
-	coalesce((SELECT json_agg(a ORDER BY a.updated_at DESC,a.id) FROM (SELECT * FROM (
-	 SELECT id,id AS activity_id,task_id,task_epoch,reply_to_card_id,source_bot_id,source_bot_name,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,message_id,action_title,failure,
+	coalesce((SELECT json_agg(a ORDER BY a.created_at DESC,a.created_seq DESC,a.id) FROM (SELECT * FROM (
+	 SELECT id,id AS activity_id,task_id,task_epoch,reply_to_card_id,source_bot_id,source_bot_name,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,message_id,action_title,failure,created_at,created_seq,receipt_source,
         NULL::text AS approval_id,NULL::text AS expires_at,NULL::text AS decision_kind,NULL::bigint AS revision,NULL::text AS decision_id
 	 FROM (` + taskActivities + `) a WHERE a.task_id=i.id
 	 UNION ALL SELECT d.id,d.id,i.id,d.task_epoch,NULL,NULL,NULL,'needs_you',
-        CASE WHEN d.status='pending' AND d.expires_at<=now() THEN 'expired' ELSE coalesce(` + publicCardStatus + `,'needs-you') END,
+        CASE WHEN d.status='pending' AND (d.expires_at<=now() OR d.task_epoch<>i.epoch OR d.kind<>'worker-decision' AND i.status NOT IN ` + taskActive + `) THEN 'expired' ELSE coalesce(` + publicCardStatus + `,'needs-you') END,
         coalesce(d.payload_json#>>'{card,description}',d.payload_json#>>'{card,title}',$2::text),
-        NULL,NULL,NULL,NULL,NULL,d.updated_at,owner.bot_id,d.session_id,d.id,NULL,NULL,
+        NULL,NULL,NULL,NULL,NULL,d.updated_at,owner.bot_id,d.session_id,d.id,NULL,NULL,d.created_at,NULL,NULL,
         d.payload_json#>>'{card,approval_id}',d.payload_json#>>'{card,expires_at}',d.payload_json#>>'{card,kind}',d.revision,d.id
      FROM decisions d JOIN bot_sessions owner ON (owner.user_id,owner.id)=(d.user_id,d.session_id)
      WHERE d.user_id=i.user_id AND d.task_id=i.id
-     ) recent ORDER BY (status IN ('needs-you','queued','running','waiting_user')) DESC,updated_at DESC,id LIMIT (50 + (SELECT count(*) FROM task_cards open WHERE open.user_id=i.user_id AND open.task_id=i.id AND open.status IN ('pending','running')))) a),'[]') AS activities
+     ) recent ORDER BY (status IN ('needs-you','queued','running','waiting_user')) DESC,created_at DESC,created_seq DESC,id LIMIT (50 + (SELECT count(*) FROM task_cards open WHERE open.user_id=i.user_id AND open.task_id=i.id AND open.status IN ('pending','running')))) a),'[]') AS activities
 	FROM items i
 	LEFT JOIN bots b ON (b.user_id,b.id)=(i.user_id,i.bot_id)
 	LEFT JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(i.user_id,i.bot_id,i.session_id)
@@ -174,7 +180,10 @@ func taskStatusFilter(status string) string {
 		return ""
 	case "in_progress":
 		return " AND i.status IN " + taskInProgress
-	case "planned", "todo", "doing", "needs-you", "blocked", "done", "canceled":
+	case "needs-you":
+		return ` AND EXISTS(SELECT FROM decisions d WHERE (d.user_id,d.task_id,d.task_epoch)=(i.user_id,i.id,i.epoch)
+		 AND d.status='pending' AND (d.expires_at IS NULL OR d.expires_at>now()) AND (d.kind='worker-decision' OR i.status IN ` + taskActive + `))`
+	case "planned", "todo", "doing", "blocked", "done", "canceled":
 		return " AND i.status='" + status + "'"
 	default:
 		fail(400, "invalid task status filter")
@@ -483,6 +492,10 @@ func (a *app) updateTaskTool(ctx context.Context, call callContext, i input) jso
 			return
 		}
 		key := taskReference(ctx, t, call.Actor.UserID, i, false)
+		if i.str("status") == "needs-you" && call.Collaboration {
+			require(call.SourceTaskID != "" && (key == "" || key == call.SourceTaskID), 403, "question must stay on its source task")
+			key = call.SourceTaskID
+		}
 		if i.str("status") == "needs-you" && call.pass().direct {
 			require(!exists(ctx, t, proposedInTurn+` AND ($3 OR queue_input#>>'{topic_split,status}'<>'pending')`, call.Session, call.Turn, key == ""), 409, "TOPIC_SPLIT_RESOLVED: use the original proposal")
 		}

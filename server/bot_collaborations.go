@@ -81,7 +81,7 @@ func (a *app) collaborationTool(w http.ResponseWriter, ctx context.Context, tool
 		if worker != "" {
 			require(exists(ctx, a.db, "SELECT 1 FROM workers WHERE user_id=$1 AND bot_id=$2 AND id=$3", user, call.Bot, safeID(worker)), 403, "task access denied")
 		}
-		items := many(ctx, a.db, `SELECT w.id AS worker_id,w.task_id,i.code AS task_code,w.node_id,COALESCE(NULLIF(n.alias, ''), n.name) AS node_name,w.session_id,w.engine,w.provider,w.model,w.thinking,w.status,left(w.task,240) AS task_summary,CASE WHEN w.session_id=$6 AND w.status IN ('succeeded','failed','canceled') THEN `+cardPreview("w.log_summary")+` END AS log_summary,CASE WHEN w.session_id=$6 THEN w.failure END AS failure,
+		items := many(ctx, a.db, `SELECT w.id AS worker_id,CASE WHEN w.status IN ('queued','running') THEN `+workerStopID+` END AS stop_id,w.task_id,i.code AS task_code,w.node_id,COALESCE(NULLIF(n.alias, ''), n.name) AS node_name,w.session_id,w.engine,w.provider,w.model,w.thinking,w.status,left(w.task,240) AS task_summary,CASE WHEN w.session_id=$6 AND w.status IN ('succeeded','failed','canceled') THEN `+cardPreview("w.log_summary")+` END AS log_summary,CASE WHEN w.session_id=$6 THEN w.failure END AS failure,
 			greatest(0, floor(extract(epoch from (CASE WHEN w.status IN ('queued','running','waiting_user') THEN clock_timestamp() ELSE w.updated_at END)-w.created_at)))::bigint AS elapsed_seconds,
 			w.status='waiting_user' AS needs_you,w.pending_question_id FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
 			LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
@@ -180,6 +180,11 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			return
 		}
 		to = resolvePaiTarget(ctx, t, user, to)
+		if g := call.images; g != nil {
+			require(g.Recipient == to && g.Bot == call.Bot && g.Session == call.Session, 403, "image recipient mismatch")
+			g.check(ctx, t, user)
+			require(exists(ctx, t, `SELECT FROM bots WHERE user_id=$1 AND id=$2 AND host_node_id=$3 AND host_epoch=$4 AND deleted_at IS NULL AND deleting_at IS NULL`, user, to, g.Target, g.Epoch), 409, "image_target_changed")
+		}
 		task := a.resolveTaskAttachment(ctx, t, user, call.Bot, i, nil)
 		call.checkIngressTarget(task)
 		depends, targetTaskID := i.str("depends_on_id"), i.str("target_task_id")
@@ -276,7 +281,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			// Redact the full request before taking a line or cutting through a credential.
 			safe := a.searchRedact(a.sourceMask(ctx, t, user).text(body))
 			line, _, _ := strings.Cut(strings.TrimSpace(safe), "\n")
-			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'assistant','',clock_timestamp(),jsonb_build_object('card_id',$1::text,'request_preview',$3::text))`, key, target, textPreview(line, 121))
+			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'assistant','',clock_timestamp(),jsonb_strip_nulls(jsonb_build_object('card_id',$1::text,'request_preview',$3::text,'image_delivery',$4::jsonb)))`, key, target, textPreview(line, 121), string(mustJSON(call.images)))
 		}
 		touchTask(ctx, t, user, task, call.Session)
 		setResult(key)
@@ -326,5 +331,9 @@ func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, su
 	err := t.QueryRowContext(ctx, `UPDATE task_cards SET status=$3,result_summary=$4
  WHERE user_id=$1 AND id=$2 AND status='running' AND to_kind='pai' RETURNING coalesce(task_id,'')`, user, key, status, summary).Scan(&task)
 	mustUnlessNoRows(err)
+	if err == nil && status == "done" {
+		returnResults(ctx, t, user, key)
+	}
+	retireImages(ctx, t, user)
 	settleDispatch(ctx, t, user, task)
 }

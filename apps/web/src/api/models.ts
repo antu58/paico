@@ -141,7 +141,9 @@ export type Session = ChatDefaults & {
   next_before_cursor?: string;
   draft_attachments?: Attachment[];
 };
+export type ReceiptSource = "dispatch"|"reply"|"unknown";
 export type HandoffCard = {
+  receipt_source?: ReceiptSource;
   id:string; task_id?:string; task_code?:string; kind:"request"|"receipt"|"decision";
   title?:string; from_bot_id?:string; to_bot_id?:string;
   from_name?:string; to_name?:string; from_kind:string; to_kind:string;
@@ -171,6 +173,7 @@ export type Message = {
   reply_kind?: ReplyTarget["kind"] | null;
   quote?: Quote | null;
   resource_card?: import("./messageResources").ResourceCard;
+  resource_links?: import("./messageResources").ResourceCard[];
   task_card?:HandoffCard;
   message_id: string;
   client_message_id?: string;
@@ -263,6 +266,8 @@ export type QuestionCard = DecisionRef & { device?:string; bot_id?:string|null; 
 export type ExecutionRoute = DecisionRef & {status:"ready"|"select_node"|"agent_unavailable"|"node_offline"|"device_paused"|"update_required"|"updating";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
 export type WorkerSummary = DecisionRef & {id:string;status:"queued"|"running"|"waiting_user"|"succeeded"|"failed"|"canceled"|"cancelled";summary?:string;error?:string;updated_at?:string};
 export type Worker = {
+  stop_id?:string | null;
+  started_at?:string | null;
   session_id?: string | null;
   task_id?:string|null;
   worker_id: string;
@@ -280,6 +285,7 @@ export type Worker = {
 };
 export type TaskStatus = "planned"|"todo"|"doing"|"needs-you"|"blocked"|"done"|"canceled";
 export type TaskActivity = {
+  created_at?:string; created_seq?:number; receipt_source?: ReceiptSource;
   id:string; message_id?:string|null; action_title?:string|null; activity_type:"device_run"|"collaboration"|"receipt"|"schedule"|"needs_you"; status:string; summary:string;
   task_epoch?:number; reply_to_card_id?:string|null; source_bot_id?:string|null; source_bot_name?:string|null;
   task_id?:string|null; activity_id?:string; approval_id?:string|null; expires_at?:string|null; decision_kind?:string|null; revision?:number|null; decision_id?:string|null; bot_id?:string|null; session_id?:string|null;
@@ -525,7 +531,7 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   consumeResetCredit(nodeId:string,agentId:string,creditId:string|null,idempotencyKey:string):Promise<ResetCreditResult>;
   subscribe?(userId: string, signal: AbortSignal, onChange: (event?: import("./notifications").WorkspaceEvent) => void, onDisconnect?: () => void, onReady?: () => void): Promise<void>;
   mutate(action: Action): Promise<Workspace>;
-  cancelWorker(workerId: string): Promise<void>;
+  cancelWorkers(session: string, activities: string[]): Promise<number>;
   cancelCollaboration(id: string): Promise<void>;
   retryNotification?(id: string): Promise<{status: "accepted"; notification_id: string}>;
   dismissNotification?(id: string): Promise<UserNotification>;

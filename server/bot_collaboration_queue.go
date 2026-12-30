@@ -171,16 +171,16 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
                 FROM device_receipt_peers p WHERE (p.user_id,p.receipt_id)=($1,$2)
                     AND (c.user_id,c.id)=(p.user_id,p.peer_id) AND c.status='pending'
                 RETURNING c.created_seq,c.reply_to_card_id,c.description,c.attachments,p.execution_status)
-            SELECT c.reply_to_card_id,c.description,c.attachments,c.execution_status,w.failure
+            SELECT c.reply_to_card_id,c.description,c.attachments,c.execution_status,w.failure,`+workerReceiptSource+`
             FROM consumed c JOIN workers w ON (w.user_id,w.id)=($1,c.reply_to_card_id) ORDER BY c.created_seq`, user, j.ID, preflight.code)
 			must(err)
 			defer rows.Close()
 			for rows.Next() {
-				var activity, body, status string
+				var activity, body, status, source string
 				var attachments json.RawMessage
 				var raw []byte
-				must(rows.Scan(&activity, &body, &attachments, &status, &raw))
-				peer := map[string]any{"activity": activity, "status": status}
+				must(rows.Scan(&activity, &body, &attachments, &status, &raw, &source))
+				peer := map[string]any{"activity": activity, "status": status, "receipt_source": source}
 				if len(attachments) > 2 {
 					peer["attachments"] = attachments
 				}
@@ -228,7 +228,7 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *collaborationJob) string {
 	mask := d.app.sourceMask(ctx, t, j.User)
 	if j.WorkerID != "" {
-		meta := one(ctx, t, `SELECT 'my_device_result' AS event,i.code AS task,i.title AS task_title,i.status AS task_status,w.id AS activity,
+		meta := one(ctx, t, `SELECT 'my_device_result' AS event,i.code AS task,i.title AS task_title,i.status AS task_status,w.id AS activity,`+workerReceiptSource+` AS receipt_source,
    coalesce(nullif(n.alias,''),n.name,w.node_id) AS device,w.status,w.engine,w.provider,w.model,w.thinking,w.failure,
    i.done_means,w.task_epoch,r.report_id,r.report_chars,r.received_bytes AS report_bytes,
    CASE WHEN r.report_id IS NOT NULL THEN true END AS report_available
@@ -239,6 +239,9 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 		var event map[string]any
 		must(json.Unmarshal(mask.json(meta), &event))
 		event["source"] = "device_tool"
+		if event["receipt_source"] != "reply" {
+			event["source"] = event["receipt_source"]
+		}
 		if len(j.peers) > 0 {
 			event["prior_device_results"] = mask.json(mustJSON(j.peers))
 		}
@@ -362,6 +365,9 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
 }
 
 func (d *collaborationDispatcher) runJob(parent context.Context, j *collaborationJob) {
+	if d.deliverImageTurn(parent, j) {
+		return
+	}
 	j.hostJob.message = j.Prompt
 	d.app.startHost(j.hostJob)
 }
@@ -445,6 +451,12 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			d.app.stopWorkers(ctx, t, j.User, cause, turnWorkers, j.Session, j.Turn)
 		}
 		blocked := collaborationBlocked(ctx, t, j.User, j.ID, j.Session)
+		if state == "running" && !blocked && j.Schedule == "" && (runErr == nil || errors.Is(runErr, modelEmpty)) {
+			reply.linkResults(ctx, t, j.User, j.Session, j.Turn)
+			if len(reply.resources) != 0 {
+				runErr = nil
+			}
+		}
 		success := runErr == nil && (state == "running" || state == "done")
 		if state != "running" || blocked {
 			runErr = nil
@@ -527,6 +539,9 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 	})
 	if !ok {
 		return false, ""
+	}
+	if j.From == "owner" || j.Parent != "" || j.Attachments != "[]" {
+		d.app.flushImageCleanup(ctx, j.User)
 	}
 	d.app.chatStreams.finish(j.User, j.Session, j.Turn, streamStatus, replyID)
 	d.app.foregroundDispatcher().signal()

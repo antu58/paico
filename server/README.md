@@ -186,7 +186,7 @@ Task 字段：`id,code,bot_id,bot_name,session_id,session_title,title,descriptio
 | update_task | `task_id` 或 `task_code`，另可给 `title,description,summary,status`；仅负责派派，blocked 只读，终态只能由主人通过 reopen 命令重开 |
 | cards.send(to="owner")（兼容 ask_task） | `task_id` 或 `task_code`、`description`（旧接口为 `question`）、可选 `options` 与 `expected_version`，返回带原卡活动的 Task |
 | executions.list / executions.inspect | 主人直发轮查本会话的设备执行、任务、目标和实时进度。activity 为设备执行 ID |
-| executions.cancel / executions.steer | 仅本账号、本派派、本会话。取消排队、执行或待决工作；引导仅对排队和执行生效。待决返回 waiting_user，须由主人处理原卡或明确取消；已结束返回终态与安全摘要。引导不授予权限，不改变父任务、设备和工作区 |
+| executions.cancel / executions.steer | 仅本账号、本派派、本会话。仅按本轮所见 `stop_id` 取消排队和运行中的工作。多设备或同名有歧义先问。引导仅限排队和执行，待决必须由主人处理原卡。已结束返回终态与安全摘要。引导不授予权限，不改变父任务、设备和工作区 |
 | run_on_node / dispatch_worker | 可带 `task_id` 或 `task_code`；省略时优先沿用可信延续轮绑定的任务，否则新建。只能关联 doing，须先开始 |
 | send_to_bot | `task_id` 或 `task_code` 关联本次协作的父任务（同样须先开始）；`target_task_id?` 定向到接单派派的原任务会话，可省略 `to_bot_id`；新单依次使用显式父任务、定向任务，作为父任务必须处于 doing；两者都没有才创建任务；`expect_reply?` 默认为 `true`，单向交办传 `false` |
 | forward_to_session / route_to_active_task_session | `target_task_id?` 或原 `target_session_id/target_worker_id`；转达给同派派另一原会话，父任务活跃即可命中，无需活跃 Worker |

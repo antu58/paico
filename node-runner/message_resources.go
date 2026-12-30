@@ -28,6 +28,13 @@ func (d *deviceOperations) handleResource(m protocol.Message) {
 				} else {
 					reply.Resource = &protocol.ResourceRPC{Op: m.Resource.Op, Identity: m.Resource.Identity, SizeBytes: size}
 				}
+			case "read_upload":
+				data, err := d.config.sessionStore().ReadUploadChunk(m)
+				if err != nil {
+					reply.Error = "ACCESS_REVOKED"
+				} else {
+					reply.Data = data
+				}
 			case "delete_upload":
 				if err := d.deleteUpload(m); err != nil {
 					reply.Error = "INTERRUPTED"

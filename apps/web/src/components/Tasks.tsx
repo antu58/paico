@@ -1,5 +1,6 @@
 import { recoverRead } from "../api/recoverRead";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { handoffText } from "./CollaborationCard";
 import { RiverEmpty } from "./RiverEmpty";
 import { ArrowLeft, Circle, CircleAlert, SlidersHorizontal, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search } from "lucide-react";
 import type { TaskActivity, Task, SkiffApi, Workspace } from "../api/models";
@@ -33,24 +34,17 @@ const current = (task:Task, a:TaskActivity) => a.task_epoch == null || task.epoc
 // Only the original, live question can be reviewed.
 function reviewable(task:Task, a:TaskActivity) {
   return current(task,a) && a.activity_type === "needs_you" && a.status === "needs-you" &&
-    !!a.bot_id && !!a.session_id && a.id !== task.id;
+    !!a.bot_id && !!a.session_id && a.id !== task.id && (!a.expires_at || Date.parse(a.expires_at)>Date.now());
 }
 function groupOf(task:Task) {
-  return task.status === "blocked" || (active(task) && task.activities.some(a => reviewable(task,a)))
-    ? "needs-you" : task.status;
+  if (task.activities.some(a => reviewable(task,a))) return "needs-you";
+  return task.status==="blocked" || task.status==="needs-you" ? "doing" : task.status;
 }
 
 export function taskAttention(tasks:Task[],lang:Lang) {
   return tasks.some(t=>groupOf(t)==="needs-you") ? statuses["needs-you"][lang] : undefined;
 }
 
-const activityStatuses:Record<string,[string,string]>={
-  queued:["排队中","Queued"], running:["执行中","Running"], waiting_user:["等待答复","Awaiting a reply"], "needs-you":["待确认","Pending"],
-  succeeded:["已完成","Completed"], completed:["已完成","Completed"], done:["已完成","Completed"],
-  failed:["失败","Failed"], canceled:["已取消","Canceled"], cancelled:["已取消","Canceled"],
-  allowed:["已允许","Allowed"], denied:["已拒绝","Denied"], expired:["已超时失效","Expired"], confirmed:["已确认","Confirmed"],
-  delivered:["已送达","Delivered"], blocked:["受阻","Blocked"],
-};
 function memberName(state:Workspace,id:string|null|undefined,fallback:string|null|undefined,lang:Lang){
   const bot=state.bots.find(b=>b.bot_id===id);return bot?memberDisplayName(bot,lang):fallback||"";
 }
@@ -61,34 +55,6 @@ function taskTime(value:string,lang:Lang,clock=false){
   if(minutes<1) return lang==="zh"?"刚刚":"Now";
   if(minutes<60) return minutes+(lang==="zh"?" 分钟前":"m ago");
   return [date.getMonth()+1,date.getDate()].map(x=>String(x).padStart(2,"0")).join("-");
-}
-
-function TimelineRow({summary, children, jump, lang}:{
-  summary?:string;children:React.ReactNode;jump?:()=>void;lang:Lang
-}) {
-  const ref=useRef<HTMLSpanElement>(null);
-  const [expanded,setExpanded]=useState(false);
-  const [overflow,setOverflow]=useState(false);
-  const zh=lang==="zh";
-  const hint=zh?"查看原消息":"View original message";
-  useEffect(()=>{
-    const el=ref.current;
-    if (!el) return;
-    const measure=()=>setOverflow(el.scrollHeight>3*parseFloat(getComputedStyle(el).lineHeight)+1);
-    measure();
-    if (typeof ResizeObserver==="undefined") return;
-    const observer=new ResizeObserver(measure);
-    observer.observe(el);
-    return ()=>observer.disconnect();
-  },[summary,!!jump]);
-  const content=<>{children}{summary&&<span ref={ref} className="timeline-body" data-expanded={expanded}>{summary}</span>}</>;
-  return <>
-    {jump?<button type="button" className="timeline-row" title={hint} aria-description={hint} onClick={jump}>{content}</button>
-      :<div className="timeline-row">{content}</div>}
-    {summary&&overflow&&<button type="button" className="timeline-toggle" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
-      {expanded?(zh?"收起":"Collapse"):(zh?"展开":"Expand")}
-    </button>}
-  </>;
 }
 
 function TaskProgress({task,decisions,lang,openTask}:{task:Task;decisions:TaskActivity[];lang:Lang;openTask:OpenTask}) {
@@ -118,38 +84,27 @@ function Timeline({task,state,lang,openTask}:{task:Task;state:Workspace;lang:Lan
         <span><strong>{name}</strong> {zh?"创建了任务":"created the task"}</span>
         <time>{taskTime(task.created_at,lang,true)}</time>
       </div></li>
-      {[...task.activities].sort((a,b)=>timestamp(a.updated_at)-timestamp(b.updated_at) ||
-        Number(!!a.reply_to_card_id)-Number(!!b.reply_to_card_id)).map(a=>{
-        const done=["done","succeeded","completed","confirmed","allowed","delivered"].includes(a.status);
+      {[...task.activities].sort((a,b)=>timestamp(a.created_at||a.updated_at)-timestamp(b.created_at||b.updated_at) ||
+        (a.created_seq||0)-(b.created_seq||0) || Number(!!a.reply_to_card_id)-Number(!!b.reply_to_card_id)).map(a=>{
         const waiting=reviewable(task,a);
-        const tone=done?"completed":waiting?"waiting":a.status==="failed" || a.status==="running"?a.status:"neutral";
-        const badge=!current(task,a) && a.status==="needs-you" ? (zh?"上次提问":"Previous question")
-          : a.activity_type==="receipt" && done ? (zh?"已接收":"Received")
-          : activityStatuses[a.status]?.[zh?0:1] || (zh?"已更新":"Updated");
-        const device=nodeNameForId(state.nodes,a.node_id??undefined,a.node_alias||a.node_name||"",lang)||(zh?"设备":"device");
+        const time=a.created_at||a.updated_at;
+        const device=nodeNameForId(state.nodes,a.node_id??undefined,a.node_alias||a.node_name||"",lang)||(zh?"设备":"Device");
         const target=memberName(state,a.target_bot_id,a.target_bot_name,lang)||(zh?"派派":"Pai");
-        const sender=a.node_id?device:memberName(state,a.source_bot_id,a.source_bot_name,lang)||(zh?"派派":"a Pai");
-        let action:string;
-        switch (a.activity_type) {
-          case "device_run": action=zh?"使用 "+device+" 执行"+(a.action_title||"任务"):"ran "+(a.action_title||"a task")+" on "+device; break;
-          case "collaboration": action=zh?"与 "+target+" 协作":"worked with "+target; break;
-          case "receipt": action=zh?"接收 "+sender+" 的回执":"has a report from "+sender; break;
-          case "schedule": action=zh?"执行定时任务":"ran a scheduled task"; break;
-          case "needs_you": action=waiting?(zh?"等待你的确认":"requested your confirmation"):(zh?"发起确认":"requested a decision"); break;
-        }
+        const sender=a.node_id?device:memberName(state,a.source_bot_id,a.source_bot_name,lang)||(zh?"派派":"Pai");
+        const action=a.activity_type==="receipt" ? handoffText(lang,a.receipt_source??"unknown",sender,a.action_title)
+          : a.activity_type==="schedule" ? zh?"发起定时任务":"Scheduled request"
+          : a.activity_type==="needs_you" ? waiting ? zh?"等待你的确认":"Awaiting your decision" : zh?"发起确认":"Requested a decision"
+          : handoffText(lang,"out",a.activity_type==="device_run"?device:target,a.action_title);
         const link=a.bot_id&&a.session_id&&(a.activity_type!=="needs_you"||a.id!==task.id);
-        return <li key={a.activity_type+a.id} data-tone={tone}>
-          <TimelineRow summary={a.summary!==a.action_title?a.summary:undefined} lang={lang}
-            jump={link?()=>openTask(a.bot_id!,a.session_id!,a):undefined}>
-            <span><strong>{memberName(state,a.bot_id,a.activity_type==="receipt"?a.target_bot_name:a.source_bot_name,lang)||name}</strong> {action}
-              {!(waiting&&a.activity_type==="needs_you")&&<> · <span>{badge}</span></>}
-            </span>
-            <span className="timeline-end">
-              {link && waiting && <span>{zh?"去处理":"Review"}</span>}
-              <time title={a.updated_at}>{taskTime(a.updated_at,lang,true)}</time>
-              {link && <ChevronRight size={13} aria-hidden/>}
-            </span>
-          </TimelineRow>
+        const line=<><span className="timeline-action" title={action}>{action}</span>
+          <span className="timeline-end">
+            {link && waiting && <span>{zh?"去处理":"Review"}</span>}
+            <time title={time}>{taskTime(time,lang,true)}</time>
+            {link && <ChevronRight size={13} aria-hidden/>}
+          </span></>;
+        return <li key={a.activity_type+a.id} data-tone={waiting?"waiting":"neutral"}>
+          {link ? <button type="button" className="timeline-row" aria-description={zh?"查看原消息":"View original message"}
+            onClick={()=>openTask(a.bot_id!,a.session_id!,a)}>{line}</button> : <div className="timeline-row">{line}</div>}
         </li>;
       })}
     </ol>

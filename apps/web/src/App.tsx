@@ -1027,15 +1027,16 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       mutationLock.current = false;
     }
   };
-  async function cancelTask(id: string, kind: "worker" | "collaboration"): Promise<boolean> {
+  async function cancelTask(target: string | {session:string;activities:string[]}): Promise<boolean> {
     const epoch = authEpoch.current;
     let canceled = false;
     try {
-      if (kind === "collaboration") await api.cancelCollaboration(id);
-      else await api.cancelWorker(id);
-      canceled = true;
-      if (epoch === authEpoch.current)
-        noticeSuccess(lang === "zh" ? "已请求取消任务" : "Task cancellation requested");
+      if (typeof target==="string") {
+        await api.cancelCollaboration(target);
+        canceled=true;
+      } else canceled=await api.cancelWorkers(target.session,target.activities)>0;
+      if (epoch === authEpoch.current && canceled)
+        noticeSuccess(lang === "zh" ? "已请求停止" : "Stop requested");
     } catch (e) {
       if (epoch === authEpoch.current) {
         const ended = e instanceof RemoteRequestError && (e.status === 404 || e.status === 409);
@@ -1905,8 +1906,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           sessions={sessions}
           selectSession={selectSession}
           mutate={mutate}
-          cancelWorker={id => cancelTask(id, "worker")}
-          cancelCollaboration={id => cancelTask(id, "collaboration")}
+          cancelWorker={activities => cancelTask({session:session!.session_id, activities})}
+          cancelCollaboration={cancelTask}
           send={send}
           outbox={outbox} retryLocal={retryLocal}
           chatOperation={chatOperation}

@@ -2,6 +2,7 @@
 import {act} from "react";
 import {createRoot, type Root} from "react-dom/client";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
+import {Markdown} from "./ui";
 import {MessageResource} from "./MessageResource";
 import {ToastProvider} from "./Toast";
 import {createResourceClient} from "../api/resourceRequests";
@@ -31,16 +32,19 @@ afterEach(()=>{
 function render(item=file,localNodeId?:string,zh=false,key="owner/session",offline=false){
   const card:ResourceCard={schema:1,id:"c",title:"",rev:1,kind:"files",items:[item]};
   return act(async()=>root.render(<ToastProvider lang={zh?"zh":"en"}>
-    <MessageResource key={key} body="" card={card} client={client} update={()=>{}} nodes={[]} zh={zh} localNodeId={localNodeId} offline={offline}/>
+    <MessageResource key={key} card={card} client={client} update={()=>{}} nodes={[]} zh={zh} localNodeId={localNodeId} offline={offline}/>
   </ToastProvider>));
 }
-const button=(label:string)=>host.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`);
+const button=(label:string)=>document.querySelector<HTMLElement>(`[aria-label^="${label}"]`);
 const click=(label:string)=>act(async()=>button(label)!.click());
 
 it("only offers an explicitly supported preview, refreshes a missing kind once",async()=>{
   for(const preview_kind of ["none","other","toString"] as const){
     await render({...file,preview_kind} as ResourceFile);
-    expect(button("Preview")).toBeNull();
+    await click("Preview");
+    expect(document.querySelector("dialog")?.textContent).toContain("Preview unavailable");
+    expect(button("Download")).toBeTruthy();
+    await click("Back to chat");
   }
   expect(files).not.toHaveBeenCalled();
   files.mockResolvedValue({schema:1,id:"c",title:"",rev:1,kind:"files",items:[file]});
@@ -48,45 +52,46 @@ it("only offers an explicitly supported preview, refreshes a missing kind once",
   await render({...file,preview_kind:undefined});
   expect(files).toHaveBeenCalledTimes(1);
   await click("Preview");
-  expect(host.querySelector("h1")?.textContent).toBe("Heading");
-  expect(host.querySelector("img,script,a,iframe")).toBeNull();
-  expect(host.textContent).toContain("1 MiB");
+  expect(document.querySelector("h1")?.textContent).toBe("Heading");
+  expect(document.querySelector("dialog :is(img,script,a,iframe)")).toBeNull();
+  expect(document.body.textContent).toContain("1 MiB");
 });
 it("opens historical HTML in a scriptless modal and keeps it open while reading source",async()=>{
   preview.mockResolvedValueOnce({text:"<h1>Preview</h1><script>bad()</script>",truncated:false});
   await render({...file,name:"plan.html",mime_type:"text/html",preview_kind:"text"});
-  expect(host.querySelector("iframe,dialog")).toBeNull();
+  expect(document.querySelector("iframe,dialog")).toBeNull();
   await click("Preview");
-  expect(host.querySelector("iframe")?.getAttribute("sandbox")).toBe("");
-  const dialog=host.querySelector("dialog")!;
-  await act(async()=>dialog.querySelector("button")!.click());
+  expect(document.querySelector("iframe")?.getAttribute("sandbox")).toBe("");
+  const dialog=document.querySelector("dialog")!;
+  await act(async()=>Array.from(dialog.querySelectorAll("button")).find(b=>b.textContent==="Source"||b.textContent==="Preview")!.click());
   expect(dialog.open).toBe(true);
   expect(dialog.querySelector("pre")?.textContent).toContain("<script>");
-  await act(async()=>dialog.querySelector("button")!.click());
+  await act(async()=>Array.from(dialog.querySelectorAll("button")).find(b=>b.textContent==="Source"||b.textContent==="Preview")!.click());
   expect(dialog.querySelector("iframe")).toBeTruthy();
 });
 it.each(["html","svg","xml"])("forces %s to inert source despite mismatched metadata",async ext=>{
   await render({...file,name:"sample."+ext,mime_type:"image/png"});
   await click("Preview");
-  expect(host.querySelector("pre")?.textContent).toContain("<script>");
-  expect(host.querySelector("h1,img,script,a")).toBeNull();
+  expect(document.querySelector("pre")?.textContent).toContain("<script>");
+  expect(document.querySelector("dialog :is(h1,img,script,a)")).toBeNull();
 });
 it("reveals only by exact local IDs, preserves preview and points to the original",async()=>{
   await render(file,"n");
-  expect(button("Download")).toBeTruthy();
+  expect(button("Download")).toBeNull();
   Object.defineProperty(window,"skiffDesktop",{configurable:true,value:{isDesktop:true,revealResourceFile:reveal}});
   for(const id of [undefined,"","N"," n","other"]){
     await render(file,id);
+    await click("Preview");
     expect(button("Download")).toBeTruthy();
     expect(button("Show in folder")).toBeNull();
+    await click("Back to chat");
   }
   await render(file,"n");
-  expect(button("Download")).toBeNull();
+  await click("Preview");
+  expect(button("Download")).toBeTruthy();
   await click("Show in folder");
   expect(reveal).toHaveBeenCalledWith("c","f","n");
-  await click("Preview");
-  expect(host.textContent).toContain("original");
-  expect(host.textContent).not.toContain("ownload");
+  expect(document.body.textContent).toContain("original");
 });
 it.each([
   ["NOT_LOCAL","不在本机","not on this device"],["NOT_FOUND","移动或删除","moved or deleted"],
@@ -97,7 +102,9 @@ it.each([
   for(const zh of [true,false]){
     reveal.mockRejectedValueOnce(Error(code));
     await render(file,"n",zh);
+    await click(zh?"预览":"Preview");
     await click(zh?"在文件夹中打开":"Show in folder");
+    await click(zh?"返回对话":"Back to chat");
     expect(document.body.textContent).toContain(zh?cn:en);
   }
   expect(bytes).not.toHaveBeenCalled();
@@ -105,8 +112,8 @@ it.each([
 it("disposes visible or pending content on close, offline, account and conversation changes",async()=>{
   await render();
   await click("Preview");
-  await click("Close preview");
-  expect(host.querySelector("h1")).toBeNull();
+  await click("Back to chat");
+  expect(document.querySelector("h1")).toBeNull();
   for(const [key,offline] of [["owner/other",false],["other/other",false],["other/other",true]] as const){
     let finish!:()=>void;
     preview.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({text:"late",truncated:false});}));
@@ -115,53 +122,53 @@ it("disposes visible or pending content on close, offline, account and conversat
     await render(file,undefined,false,key,offline);
     expect(signal.aborted).toBe(true);
     await act(async()=>finish());
-    expect(host.textContent).not.toContain("late");
+    expect(document.body.textContent).not.toContain("late");
   }
 });
 
 it("clears stale content on workspace access revocation and reauthorizes after recovery",async()=>{
   const node={node_id:"n",name:"Mac",type:"device" as const,agents:[],online:true,owned:true};
   const show=(owned:boolean)=>act(async()=>root.render(
-    <MessageResource card={{schema:1,id:"c",title:"",rev:1,kind:"files",items:[file]}} body=""
+    <MessageResource card={{schema:1,id:"c",title:"",rev:1,kind:"files",items:[file]}}
       client={client} update={()=>{}} nodes={[{...node,owned}]} zh={false}/>));
   await show(true);
   await click("Preview");
-  expect(host.querySelector("h1")).toBeTruthy();
+  expect(document.querySelector("h1")).toBeTruthy();
   await show(false);
-  expect(host.querySelector(".resource-preview")).toBeNull();
+  expect(document.querySelector(".resource-preview")).toBeNull();
   await show(true);
   preview.mockRejectedValueOnce(Error("ACCESS_REVOKED"));
   await click("Preview");
-  expect(host.querySelector("[role=alert]")?.textContent).toBe("Access revoked");
+  expect(document.querySelector("[role=alert]")?.textContent).toBe("Access revoked");
   expect(preview).toHaveBeenCalledTimes(2);
 });
 
 it("cancels a pending read on file switch and ignores its late response",async()=>{
-  await act(async()=>root.render(<MessageResource body="" card={{schema:1,id:"c",title:"",rev:1,kind:"files",
+  await act(async()=>root.render(<MessageResource card={{schema:1,id:"c",title:"",rev:1,kind:"files",
     items:[file,{...file,id:"other",name:"other.txt",preview_kind:"text"}]}}
     client={client} update={()=>{}} nodes={[]} zh={false}/>));
   let finish!:()=>void;
   preview.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({text:"late",truncated:false});}))
     .mockResolvedValueOnce({text:"active",truncated:false});
-  await act(async()=>host.querySelector<HTMLButtonElement>(".resource-summary")!.click());
+  expect(document.querySelector(".resource-summary,.file-resource")).toBeNull();
   await click("Preview plan");
   const signal=preview.mock.lastCall![2];
   await click("Preview other");
   expect(signal.aborted).toBe(true);
   await act(async()=>finish());
-  expect(host.textContent).not.toContain("late");
-  expect(host.querySelector("pre")?.textContent).toBe("active");
+  expect(document.body.textContent).not.toContain("late");
+  expect(document.querySelector("pre")?.textContent).toBe("active");
 });
 
 it("dismisses the previous message's reader when a different card opens",async()=>{
   await act(async()=>root.render(<>{["a","b"].map(id=>
-    <MessageResource key={id} body="" card={{schema:1,id,title:"",rev:1,kind:"files",items:[{...file,name:id+".md"}]}}
+    <MessageResource key={id} card={{schema:1,id,title:"",rev:1,kind:"files",items:[{...file,name:id+".md"}]}}
       client={client} update={()=>{}} nodes={[]} zh={false}/>)}</>));
   await click("Preview a");
   const signal=preview.mock.lastCall![2];
   await click("Preview b");
   expect(signal.aborted).toBe(true);
-  expect(host.querySelectorAll(".resource-preview")).toHaveLength(1);
+  expect(document.querySelectorAll(".resource-preview")).toHaveLength(1);
   expect(button("Preview a")?.getAttribute("aria-expanded")).toBe("false");
 });
 
@@ -172,11 +179,40 @@ it("keeps the same image viewer while loading and releases failed images",async(
   preview.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({image:new Blob(),truncated:false});}));
   await render({...file,name:"photo.heic",preview_kind:"image"});
   await click("Preview");
-  const panel=host.querySelector("dialog");
+  const panel=document.querySelector("dialog");
   expect(panel?.querySelector("[role=status]")).toBeTruthy();
   await act(async()=>finish());
-  expect(host.querySelector("dialog")===panel).toBe(true);
-  await act(async()=>{host.querySelector("img")!.dispatchEvent(new Event("error"));});
-  expect(host.querySelector("[role=alert]")?.textContent).toBe("Preview unavailable");
+  expect(document.querySelector("dialog")===panel).toBe(true);
+  await act(async()=>{document.querySelector("dialog img")!.dispatchEvent(new Event("error"));});
+  expect(document.querySelector("[role=alert]")?.textContent).toBe("Preview unavailable");
   expect(revoke).toHaveBeenCalledWith("blob:preview");
+});
+
+it("binds only this answer's Markdown destinations, loads visible bitmaps once and releases them on unmount",async()=>{
+ let visible!:()=>void;
+ const revoke=vi.fn();
+ vi.stubGlobal("IntersectionObserver",class {constructor(cb:IntersectionObserverCallback){visible=()=>cb([{isIntersecting:true} as IntersectionObserverEntry],this as unknown as IntersectionObserver)}observe(){} disconnect(){}});
+ vi.stubGlobal("URL",{createObjectURL:()=>"blob:image",revokeObjectURL:revoke});
+ preview.mockResolvedValueOnce({image:new Blob(["image"],{type:"image/png"}),truncated:false});
+ const cards:ResourceCard[]=[{schema:1,id:"r",rev:1,kind:"files",title:"plan",items:[file,{...file,id:"p",name:"photo.png",mime_type:"image/png",preview_kind:"image"}]}];
+ const content="这里是[计划](/api/v1/message-resources/r/files/f)。\n\n![图](/api/v1/message-resources/r/files/p)\n\n[不存在](/api/v1/message-resources/z/files/f) ![伪造](/api/v1/message-resources/z/files/p) [站外](https://example.test/)";
+ await act(async()=>root.render(<MessageResource links={cards} client={client} update={()=>{}} nodes={[]} zh={false}>
+    <Markdown reply content={content}/></MessageResource>));
+ expect(document.querySelector(".message-resource,.file-resource,.artifact-resource")).toBeNull();
+ expect(document.querySelector("a[href^='https://example.test/']")).toBeTruthy();
+ expect(document.querySelector("[href*='/z/'],[src*='/z/']")).toBeNull();
+ expect(preview).not.toHaveBeenCalled();
+ await act(async()=>visible());
+ expect(preview).toHaveBeenCalledOnce();
+ expect(document.querySelector(".markdown img")?.getAttribute("src")).toBe("blob:image");
+ await click("Preview photo");
+ expect(document.querySelector("dialog img")?.getAttribute("src")).toBe("blob:image");
+ expect(button("Download")).toBeTruthy();
+ expect(preview).toHaveBeenCalledOnce();
+ await click("Back to chat");
+ await click("Preview plan");
+ expect(document.querySelector("dialog h1")?.textContent).toBe("Heading");
+ expect(document.querySelector("dialog")?.textContent).toContain("Mac");
+ await act(async()=>root.render(null));
+ expect(revoke).toHaveBeenCalledWith("blob:image");
 });

@@ -298,18 +298,18 @@ func TestCollaborationTopicPreview(t *testing.T) {
 			t.Errorf("topic preview = %q, want %q", got, want)
 		}
 	}
-	preview("排队中 · 设置与横排图规范")
+	preview("← 收到请求 · 设置与横排图规范")
 	j, _ := f.claim()
-	preview("进行中 · 设置与横排图规范")
+	preview("← 收到请求 · 设置与横排图规范")
 	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='en-US' WHERE id=$1", f.p.UserID)
-	preview("In progress · 设置与横排图规范")
+	preview("← Request received · 设置与横排图规范")
 	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='zh-CN' WHERE id=$1", f.p.UserID)
 	body := "已核对两种布局。\n" + strings.Repeat("规范", 6000)
 	if !f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: body}, nil) {
 		t.Fatal("completion")
 	}
-	preview("已完成 · 设置与横排图规范")
-	f.fact(`SELECT FROM (`+chatSessionSelect+`WHERE id=$1) s WHERE last_message_preview='已完成 · 设置与横排图规范'`, origin)
+	preview("← 收到请求 · 设置与横排图规范")
+	f.fact(`SELECT FROM (`+chatSessionSelect+`WHERE id=$1) s WHERE last_message_preview='← 收到回执 · 设置与横排图规范'`, origin)
 	f.fact(`SELECT FROM (SELECT `+publicSessionMessageColumns+` FROM session_messages m`+messageDecision+`
 		WHERE m.id=$2 AND m.queue_input->>'card_id'=m.id) r WHERE content='' AND task_card->>'reply_preview'='已核对两种布局。'
 		AND task_card->>'result_summary' IS NULL`, f.p.UserID, j.ID)
@@ -339,12 +339,12 @@ func TestCollaborationPreviewPrivacy(t *testing.T) {
 		}
 	}
 	f.fact("SELECT FROM task_cards WHERE id=$1 AND description=$2", c["id"], body)
-	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE is_main AND last_message_preview='排队中 · 复核 资料'", target)
-	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE is_main AND last_message_preview='排队中 · 复核 资料'", f.origin)
+	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE is_main AND last_message_preview='← 收到请求 · 复核 资料'", target)
+	f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE is_main AND last_message_preview='→ 发起请求 · 复核 资料'", f.origin)
 	for raw, want := range map[string]string{
-		"[旧资料](file:///" + strings.Repeat("长", 130) + ")": "排队中 · 旧资料",
-		"FILE:///fixture": "排队中",
-		"[链接](https://example.org) file:///fixture": "排队中 · 链接",
+		"[旧资料](file:///" + strings.Repeat("长", 130) + ")": "← 收到请求 · 旧资料",
+		"FILE:///fixture": "← 收到请求",
+		"[链接](https://example.org) file:///fixture": "← 收到请求 · 链接",
 	} {
 		exec(f.ctx, f.a.db, "UPDATE task_cards SET title=$2 WHERE id=$1", c["id"], raw)
 		f.fact("SELECT FROM ("+chatSessionSelect+"WHERE id=$1) s WHERE last_message_preview=$2", target, want)
@@ -353,11 +353,11 @@ func TestCollaborationPreviewPrivacy(t *testing.T) {
 
 func TestCollaborationTopicLinks(t *testing.T) {
 	for _, tc := range []struct{ locale, raw, title, preview string }{
-		{"zh-CN", "FILE:///fixture", "协作话题", "排队中"},
-		{"en-US", "file:///project(1)/internal-note.txt", "Collaboration topic", "Queued"},
-		{"zh-CN", "复核 [资料](file:///project(v2)/internal-note.txt)", "复核 资料", "排队中 · 复核 资料"},
-		{"zh-CN", "看 [甲](file:///a(b(c))/报告(1).txt) 和 [乙](https://example.org)", "看 甲 和 乙", "排队中 · 看 甲 和 乙"},
-		{"zh-CN", "看 [甲](file:///a(b(c(d(e))))/" + strings.Repeat("字", 50) + ".txt)", "看 甲", "排队中 · 看 甲"},
+		{"zh-CN", "FILE:///fixture", "协作话题", "← 收到请求"},
+		{"en-US", "file:///project(1)/internal-note.txt", "Collaboration topic", "← Request received"},
+		{"zh-CN", "复核 [资料](file:///project(v2)/internal-note.txt)", "复核 资料", "← 收到请求 · 复核 资料"},
+		{"zh-CN", "看 [甲](file:///a(b(c))/报告(1).txt) 和 [乙](https://example.org)", "看 甲 和 乙", "← 收到请求 · 看 甲 和 乙"},
+		{"zh-CN", "看 [甲](file:///a(b(c(d(e))))/" + strings.Repeat("字", 50) + ".txt)", "看 甲", "← 收到请求 · 看 甲"},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
 			f := topicFixture(t, "核对")

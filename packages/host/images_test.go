@@ -1,11 +1,13 @@
 package host
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -61,4 +63,54 @@ func TestTurnImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(file, "image/png", digest, -1)
+}
+
+func TestReadManagedImageChunk(t *testing.T) {
+	s := SessionStore{State: t.TempDir(), User: strings.Repeat("1", 32), Node: "desk"}
+	b := bytes.Repeat([]byte{9}, protocol.ResourceChunk+17)
+	tr := protocol.Transfer{ChatBotID: strings.Repeat("a", 32), ChatSessionID: strings.Repeat("b", 32), ChatCacheID: strings.Repeat("c", 32), ID: strings.Repeat("d", 32), FileName: "ok.png", FileSize: int64(len(b)), SHA256: fmt.Sprintf("%x", sha256.Sum256(b)), TargetNodeID: "desk"}
+	dir, err := s.Directory(tr.ChatBotID, tr.ChatSessionID, tr.ChatCacheID, true, tr.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	file := filepath.Join(dir.Name(), tr.FileName)
+	if err := os.WriteFile(file, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := protocol.Message{UserID: s.User, NodeID: s.Node, SessionID: tr.ChatSessionID, Transfer: &tr, Resource: &protocol.ResourceRPC{Op: "read_upload"}}
+	for offset := 0; offset < len(b); offset += protocol.ResourceChunk {
+		m.Resource.Offset = int64(offset)
+		data, err := s.ReadUploadChunk(m)
+		if err != nil || !bytes.Equal(data, b[offset:min(offset+protocol.ResourceChunk, len(b))]) {
+			t.Fatal("bad chunk", err)
+		}
+	}
+	for _, patch := range []func(*protocol.Message){
+		func(m *protocol.Message) { m.UserID = "other" },
+		func(m *protocol.Message) { m.SessionID = "other" },
+		func(m *protocol.Message) { m.NodeID = "other" },
+		func(m *protocol.Message) { m.Transfer.ChatCacheID = strings.Repeat("e", 32) },
+		func(m *protocol.Message) { m.Transfer.FileName = "../ok.png" },
+		func(m *protocol.Message) { m.Transfer.SavedPath = file },
+		func(m *protocol.Message) { m.Resource.Path = file },
+		func(m *protocol.Message) { m.Resource.Offset = -1 },
+		func(m *protocol.Message) { m.Resource.Offset = int64(len(b)) },
+	} {
+		forged, copyOfTr, q := m, tr, *m.Resource
+		forged.Transfer, forged.Resource = &copyOfTr, &q
+		patch(&forged)
+		if _, err := s.ReadUploadChunk(forged); err == nil {
+			t.Fatal("wrong tenant, scope, path or offset accepted")
+		}
+	}
+	if err := os.Rename(file, file+".target"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file+".target", file); err != nil {
+		t.Skip("symlink unavailable")
+	}
+	if _, err := s.ReadUploadChunk(m); err == nil {
+		t.Fatal("symlink followed")
+	}
 }

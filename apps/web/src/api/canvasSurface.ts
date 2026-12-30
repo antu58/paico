@@ -146,8 +146,9 @@ export function canvasPanel(blocks:Block[],pictures:Map<string,HTMLCanvasElement
   return {panel,restore};
 }
 
-async function exchange(base:string,work:Work,signal:AbortSignal,body?:object) {
-  const url=base.replace(/\/$/,"")+"/api/v1/message-resources/"+encodeURIComponent(work.message_id)+"/versions/"+work.version+"/canvas";
+async function exchange(base:string,work:Work & {reply_id?:string},signal:AbortSignal,body?:object) {
+  const url=base.replace(/\/$/,"")+"/api/v1/message-resources/"+encodeURIComponent(work.message_id)+"/versions/"+work.version+"/canvas"+
+    (work.reply_id&&!body?"?reply_id="+encodeURIComponent(work.reply_id):"");
   const response=await authorizedFetch(url,{signal,cache:"no-store",credentials:"omit",redirect:"error",
     referrerPolicy:"no-referrer",...(body?{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{})},!body);
   if (response.status!==200 || response.redirected) {

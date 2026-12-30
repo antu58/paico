@@ -146,7 +146,7 @@ func cancelLivePermissions(ctx context.Context, t *sql.Tx, user, node string) {
 	for _, v := range live {
 		settleDecision(ctx, t, v.User, v.Session, v.Activity, "canceled", nil)
 		f := protocol.ExecutionFailure("approval_unavailable", 0, userLanguage(ctx, t, v.User) == region.English).WithDiagnostics(protocol.WorkerDiagnostics{Stage: "cancel"})
-		changed(ctx, t, "UPDATE workers SET status='failed',pending_question_id=NULL,log_summary=$3,failure=$4,updated_at=now() WHERE user_id=$1 AND id=$2", v.User, v.Worker, f.Reason, string(mustJSON(f)))
+		changed(ctx, t, "UPDATE workers SET status='failed',pending_question_id=NULL,log_summary=$3,failure=$4,updated_at=now() WHERE user_id=$1 AND id=$2", v.User, v.Worker, f.Reason, storedFailure(f, "dispatch"))
 		syncWorker(ctx, t, v.User, v.Worker)
 		storeWorkerCommand(ctx, t, workerJob{Job: protocol.Job{ID: v.Worker, NodeID: v.Node, UserID: v.User}}, protocol.WorkerCancel, id(), nil)
 	}
@@ -181,7 +181,7 @@ func (a *app) expireWorkerPermissions(ctx context.Context) {
 			settleDecision(ctx, t, d.User, session, d.Activity, "expired", nil)
 			failure := protocol.ExecutionFailure("approval_expired", 0, userLanguage(ctx, t, d.User) == region.English).WithDiagnostics(protocol.WorkerDiagnostics{Stage: "cancel"})
 			changed(ctx, t, `UPDATE workers SET status='failed',pending_question_id=NULL,failure=$3,log_summary=$4,
-                updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, d.User, j.ID, string(mustJSON(failure)), failure.Reason)
+                updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, d.User, j.ID, storedFailure(failure, "dispatch"), failure.Reason)
 			syncWorker(ctx, t, d.User, j.ID)
 			a.stopWorkers(ctx, t, d.User, "upstream_timeout", sameWorkerTask, j.ID)
 			storeWorkerCommand(ctx, t, j, protocol.WorkerCancel, question, nil)
@@ -374,11 +374,11 @@ func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decisi
 	err = rows.Err()
 	rows.Close()
 	must(err)
-	var refs []byte
+	var refs, inputs []byte
 	var session string
-	must(t.QueryRowContext(ctx, `SELECT n.device_type IN ('desktop','server'),CASE WHEN c.grant_ref IS NULL THEN coalesce(c.origin_session_id,'') ELSE '' END,jsonb_path_query_array(c.attachments,'$[*] ? (@.kind == "file").ref')
+	must(t.QueryRowContext(ctx, `SELECT n.device_type IN ('desktop','server'),CASE WHEN c.grant_ref IS NULL THEN coalesce(c.origin_session_id,'') ELSE '' END,jsonb_path_query_array(c.attachments,'$[*] ? (@.kind == "file").ref'),(SELECT queue_input->'image_inputs' FROM session_messages WHERE id=w.message_id)
  FROM workers w JOIN task_cards c USING(user_id,id) JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
- WHERE w.user_id=$1 AND w.id=$2`, job.UserID, job.ID).Scan(&job.NativeExecution, &session, &refs))
+ WHERE w.user_id=$1 AND w.id=$2`, job.UserID, job.ID).Scan(&job.NativeExecution, &session, &refs, &inputs))
 	var images []string
 	must(json.Unmarshal(refs, &images))
 	if job.NativeExecution || len(images) > 0 {
@@ -392,7 +392,17 @@ func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decisi
 		}
 		if len(images) > 0 {
 			require(node != nil && node.workerImages, 409, "image_unavailable")
-			bindWorkerImages(ctx, t, &job.Job, images, "")
+			if inputs == nil {
+				bindWorkerImages(ctx, t, &job.Job, images)
+			} else {
+				var selected []turnImage
+				must(json.Unmarshal(inputs, &selected))
+				require(len(selected) == len(images), 409, "image_unavailable")
+				for k, im := range selected {
+					require(im.ID == images[k], 409, "image_unavailable")
+				}
+				job.Images = imageResources(ctx, t, job.UserID, job.BotID, job.SessionID, job.NodeID, job.CacheID, selected)
+			}
 		}
 	}
 	storeWorkerCommand(ctx, t, job, protocol.WorkerResume, decision.QuestionID, &decision)
@@ -421,10 +431,17 @@ func stopWorkerTx(ctx context.Context, t *sql.Tx, job workerJob, session, decisi
 		}
 	}
 	changed(ctx, t, `UPDATE workers SET status='canceled',pending_question_id=NULL,log_summary=$3,failure=$4,updated_at=now()
-        WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID, f.Reason, string(mustJSON(f)))
+        WHERE user_id=$1 AND id=$2 AND status IN ('queued','running','waiting_user')`, job.UserID, job.ID, f.Reason, storedFailure(f, "dispatch"))
 	syncWorker(ctx, t, job.UserID, job.ID)
 	storeWorkerCommand(ctx, t, job, protocol.WorkerCancel, decisionID, nil)
 	return f.Reason
+}
+
+func (a *app) cancelSessionWorkers(w http.ResponseWriter, r *http.Request) {
+	a.requireOwner(r)
+	i := readInput(w, r)
+	scheduleFields(i, "activities")
+	jsonOut(w, 200, a.stopSelectedWorkers(r.Context(), who(r), safeID(r.PathValue("id")), i["activities"], nil))
 }
 
 func (a *app) cancelWorker(w http.ResponseWriter, r *http.Request) {
@@ -488,10 +505,18 @@ func (a *app) controlMemberWorker(ctx context.Context, p actor, worker string, c
 			return
 		}
 		require(owner == p.Subject, 403, "device owner mismatch")
+		if call != nil && status == "waiting_user" {
+			result["reason"] = "owner_decision_required"
+			return
+		}
 		if guidance == "" {
 			if call == nil {
 				a.stopWorkers(ctx, t, p.UserID, "execution_canceled", sameWorkerTask, worker)
 			} else {
+				if call.pass().direct && string(history) != "[]" {
+					result["reason"] = "use_current_stop_id"
+					return
+				}
 				cancelWorkerTx(ctx, t, job, session, firstConfigured(question, id()))
 				onTransactionCommit(t, func() { a.workerCanceled(context.WithoutCancel(ctx), p.UserID, job.NodeID) })
 				result["accepted"] = true
@@ -502,10 +527,6 @@ func (a *app) controlMemberWorker(ctx context.Context, p actor, worker string, c
 		requireDeviceWork(ctx, t, p.UserID, job.NodeID)
 		if reason := a.blockLegacyResume(ctx, t, job, session, firstConfigured(question, id())); reason != "" {
 			result["status"], result["reason"] = "canceled", reason
-			return
-		}
-		if status == "waiting_user" {
-			result["reason"] = "owner_decision_required"
 			return
 		}
 		receipt := toolIntent(ctx)
@@ -540,6 +561,7 @@ func (a *app) controlMemberWorker(ctx context.Context, p actor, worker string, c
 
 func (a *app) workerCanceled(ctx context.Context, user, node string) {
 	a.pushWorkerCommands(ctx, user, node)
+	a.flushImageCleanup(ctx, user)
 	a.cleanupDeletedSkills(ctx, user)
 	a.collaborationDispatcher().signal()
 }

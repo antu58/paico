@@ -209,7 +209,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		for idx, file := range localFiles {
 			require(file.NodeID == j.host.n.host.node && !j.host.n.TrustedCloud, 409, "HOST_CHANGED: file does not belong to this computer")
 			var same bool
-			err := t.QueryRowContext(ctx, `SELECT session_id=$4 AND size_bytes=$5 AND filename=$6 AND NOT deleting FROM chat_uploads
+			err := t.QueryRowContext(ctx, `SELECT session_id=$4 AND size_bytes=$5 AND filename=$6 AND NOT deleting AND NOT EXISTS(SELECT FROM session_intent_receipts d WHERE `+imageCopy+`) FROM chat_uploads u
 				WHERE user_id=$1 AND node_id=$2 AND saved_path=$3`, p.UserID, file.NodeID, file.Path, j.session, file.SizeBytes, file.Name).Scan(&same)
 			mustUnlessNoRows(err)
 			if err == sql.ErrNoRows {

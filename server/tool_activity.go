@@ -81,7 +81,7 @@ func (a *app) toolActivity(ctx context.Context, x *hostTurn, v protocol.TurnStre
 		steps[n-1].Status = v.Status
 		if v.Status == "succeeded" {
 			switch v.Tool {
-			case "dispatch_worker", "send_to_bot", "ask_task", "publish_canvas", "publish_artifact", "reference_files", "propose_transfer":
+			case "dispatch_worker", "send_to_bot", "ask_task", "publish_artifact", "reference_files", "propose_transfer":
 				steps = steps[:n-1]
 			}
 		}

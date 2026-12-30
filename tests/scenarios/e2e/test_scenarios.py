@@ -481,8 +481,10 @@ class Evidence(unittest.TestCase):
         for n in range(1, 4):
             body = f'<button>{n}</button>'
             versions.append(dict(version=n, mime_type='text/html', size_bytes=len(body), canvas=dict(mode='standalone')))
-            item = dict(id=mid, rev=n, kind='artifact', versions=versions.copy())
-            history.append([dict(id=mid, role='assistant', session_id=sid, resource_card=item)])
+            item = dict(id=mid, rev=n, kind='artifact', versions=versions[-1:])
+            history.append([dict(id=uid(), role='assistant', status='sent', session_id=sid, resource_links=[item],
+                                 reply_to_message_id=f.send.return_value['message_id'],
+                                 content=f'[card.html](/api/v1/message-resources/{mid}/versions/{n})')])
             grants[n] = dict(version=n, owner=f.owner, session_id=sid, message_id=mid, mode='standalone',
                              html=body, size_bytes=len(body), sha256=hashlib.sha256(body.encode()).hexdigest())
         f.messages.side_effect = history

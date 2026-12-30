@@ -25,7 +25,18 @@ func canvasArgs(body, mode string, assets ...string) map[string]any {
 	if mode == "snapshot" {
 		kind = "snapshot"
 	}
-	return map[string]any{"title": "Example", "name": "demo.html", "content": body, "mime_type": "text/html", "canvas": canvasSpec{1, kind, true, mode, assets}}
+	return map[string]any{"name": "demo.html", "content": body, "canvas": canvasSpec{1, kind, true, mode, assets}}
+}
+
+// Seed a historical declaration without exposing its old write protocol.
+func (f *resourceFixture) legacyCanvas(args map[string]any) string {
+	f.t.Helper()
+	c := args["canvas"]
+	delete(args, "canvas")
+	mid := f.action("artifact", args, 200)
+	args["canvas"] = c
+	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=jsonb_set(queue_input-'inline_resource','{resource_card,versions,-1,canvas}',$2) WHERE id=$1`, mid, string(mustJSON(c)))
+	return mid
 }
 
 func TestCanvasAdmission(t *testing.T) {
@@ -41,9 +52,9 @@ func TestCanvasAdmission(t *testing.T) {
 	rf := resourceFixture{collaborationFixture: f}
 	const body = `<button id="b">B</button><script>canvas.bind("b",{"focus":"B"})</script>`
 	args := canvasArgs(body, "isolated")
-	mid := rf.action("artifact", args, 200)
-	second := rf.action("artifact", args, 200)
-	snapshot := rf.action("artifact", canvasArgs(`<a href="https://example.test">Title</a>`, "snapshot"), 200)
+	mid := rf.legacyCanvas(args)
+	second := rf.legacyCanvas(args)
+	snapshot := rf.legacyCanvas(canvasArgs(`<a href="https://example.test">Title</a>`, "snapshot"))
 	path := func(key string) string { return resourceAPI + key + "/versions/1/canvas" }
 	get := func() map[string]any {
 		t.Helper()
@@ -131,7 +142,7 @@ func TestCanvasAdmission(t *testing.T) {
 	}
 	f.fact(`SELECT FROM event_outbox WHERE type='canvas.updated' AND user_id=$1 AND resource_id=$2 HAVING count(*) BETWEEN 4 AND 5 AND bool_and(payload - 'session_id' - 'message_id' - 'version'='{}')`, p.UserID, mid)
 	args["message_id"], args["expected_version"] = mid, 1
-	rf.action("artifact", args, 200)
+	rf.legacyCanvas(args)
 	callPlatformAs(t, a, p.Subject, "GET", path(mid), "readCanvas", "", false, 409)
 	put(next, 409)
 	checkAck(chat(key, 202, e)["message"].(map[string]any))
@@ -177,13 +188,13 @@ func TestCanvasImages(t *testing.T) {
 	key := files.Items[0].ID
 	body := `<img src="asset:` + key + `">`
 	for _, bad := range []string{body + `<script>throw 1</script>`, body + `<img src="https://example.test/x">`, strings.Replace(body, "<img", "<img onerror=bad", 1)} {
-		if f.get(f.action("artifact", canvasArgs(bad, "images", key), 200)).Versions[0].Canvas != nil {
-			t.Fatal("unsafe image grant")
-		}
+		rejected := f.legacyCanvas(canvasArgs(bad, "images", key))
+		callPlatform(t, f.a, "GET", resourceAPI+rejected+"/versions/1/canvas", "readCanvas", "", false, 410)
 	}
 	unknown := id()
-	f.action("artifact", canvasArgs(`<img src="asset:`+unknown+`">`, "images", unknown), 403)
-	mid := f.action("artifact", canvasArgs(body, "images", key), 200)
+	unauthorized := f.legacyCanvas(canvasArgs(`<img src="asset:`+unknown+`">`, "images", unknown))
+	callPlatform(t, f.a, "GET", resourceAPI+unauthorized+"/versions/1/canvas", "readCanvas", "", false, 403)
+	mid := f.legacyCanvas(canvasArgs(body, "images", key))
 	get := func(status int) *httptest.ResponseRecorder {
 		return callPlatform(t, f.a, "GET", resourceAPI+mid+"/versions/1/canvas", "readCanvas", "", false, status)
 	}
@@ -231,7 +242,7 @@ func TestArtifactPreview(t *testing.T) {
 		var row struct {
 			Card resourceCard `json:"resource_card"`
 		}
-		must(json.Unmarshal(one(f.ctx, f.a.db, projectedMessages+" WHERE m.id=$2", f.p.UserID, mid), &row))
+		must(json.Unmarshal(one(f.ctx, f.a.db, `SELECT m.content,(`+resourceProjection+`)->'resource_card' AS resource_card FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND m.id=$2`, f.p.UserID, mid), &row))
 		if c := row.Card.Versions[0].Canvas; c == nil || c.Mode != "standalone" || !c.Complete || c.Assets == nil {
 			t.Fatal("missing HTML grant in chat", legacy)
 		}
@@ -258,8 +269,7 @@ func TestArtifactPreview(t *testing.T) {
 	}
 	args["content"] = body
 	args["canvas"] = map[string]any{"schema": 1, "complete": true, "kind": "html", "mode": "standalone", "assets": []string{}}
-	key := f.action("artifact", args, 200)
-	callPlatform(t, f.a, "GET", resourceAPI+key+"/versions/1/canvas", "readCanvas", "", false, 403)
+	f.action("artifact", args, 400)
 }
 
 func TestCanvasInline(t *testing.T) {
@@ -274,20 +284,20 @@ func TestCanvasInline(t *testing.T) {
 	a.calls[f.sender] = c
 	const html = `<!doctype html><style>button{color:red}</style><svg><circle r="8"/></svg><button onclick="this.remove()">Example</button><script>const original='private-marker'</script>`
 	body := html + strings.Repeat(" ", (64<<10)-len(html))
-	args := map[string]any{"title": "动效", "content": body}
+	args := map[string]any{"name": "动效.html", "content": body}
 	op := digest(id())
-	got := f.tool(f.sender, "publish_canvas", args, 200, op)
+	got := f.tool(f.sender, "publish_artifact", args, 200, op)
 	mid, ok := got["message_id"].(string)
-	if !ok || len(got) != 2 || got["rev"] != float64(1) || f.tool(f.sender, "publish_canvas", args, 200, op)["message_id"] != mid {
+	if !ok || len(got) != 3 || got["markdown"] != "[动效.html]("+resourceAPI+mid+"/versions/1)" || got["rev"] != float64(1) || f.tool(f.sender, "publish_artifact", args, 200, op)["message_id"] != mid {
 		t.Fatal("bad or duplicate receipt")
 	}
-	row := one(ctx, a.db, projectedMessages+" WHERE m.id=$2", p.UserID, mid)
+	row := one(ctx, a.db, `SELECT m.content,(`+resourceProjection+`)->'resource_card' AS resource_card FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id WHERE s.user_id=$1 AND m.id=$2`, p.UserID, mid)
 	var m struct {
 		Content string
 		Card    resourceCard `json:"resource_card"`
 	}
 	must(json.Unmarshal(row, &m))
-	if m.Content != "动效" || m.Card.ID != mid || len(m.Card.Versions) != 1 || m.Card.Versions[0].Canvas == nil || m.Card.Versions[0].Canvas.Mode != "standalone" || bytes.Contains(row, []byte("private-marker")) {
+	if m.Content != "动效.html" || m.Card.ID != mid || len(m.Card.Versions) != 1 || m.Card.Versions[0].Canvas == nil || m.Card.Versions[0].Canvas.Mode != "standalone" || bytes.Contains(row, []byte("private-marker")) {
 		t.Fatal("invalid projection")
 	}
 	f.fact(`SELECT FROM event_outbox WHERE resource_id=$1 AND type='message.created' AND payload->>'session_id'=$2 AND payload::text NOT LIKE '%private-marker%'`, mid, c.Session)
@@ -300,17 +310,18 @@ func TestCanvasInline(t *testing.T) {
 	callPlatformAs(t, a, id(), "GET", path, "readCanvas", "", false, 404)
 	callPlatformAs(t, a, p.Subject, "PUT", path, "saveCanvas", `{"edit_id":"e","base_rev":0,"state":{}}`, false, 403)
 	for _, bad := range []string{"  ", "plain text", "<iframe></iframe>", "<input type=file>", "<meta http-equiv=refresh content='0;url=/go'>", "<script src='//example.invalid/a'></script>", "<svg><image href='https://example.invalid'/></svg>", "<form action='/send'></form>", "<img src=x>", "<base href='/'>"} {
-		f.action("canvas", map[string]any{"title": "Bad", "content": bad}, 400)
+		key := f.action("artifact", map[string]any{"name": "bad.html", "content": bad}, 200)
+		callPlatformAs(t, a, p.Subject, "GET", resourceAPI+key+"/versions/1/canvas", "readCanvas", "", false, 403)
 	}
-	f.action("canvas", map[string]any{"title": "Bad", "content": html, "name": "fake.html"}, 400)
-	f.action("canvas", map[string]any{"title": "Bad", "content": html, "canvas": map[string]any{}}, 400)
-	f.action("canvas", map[string]any{"title": "Bad", "content": html + strings.Repeat("界", 22000)}, 413)
+	f.action("canvas", map[string]any{"title": "Bad", "content": html, "name": "fake.html"}, 403)
+	f.action("artifact", map[string]any{"name": "demo.html", "content": html, "canvas": map[string]any{}}, 400)
+	f.action("artifact", map[string]any{"name": "bad.html", "content": html + strings.Repeat("界", 22000)}, 413)
 	args["message_id"], args["expected_version"], args["content"] = mid, 1, "<b>next</b>"
-	if f.action("canvas", args, 200) != mid {
+	if f.action("artifact", args, 200) != mid {
 		t.Fatal("lost identity")
 	}
-	f.action("canvas", args, 409)
+	f.action("artifact", args, 409)
 	callPlatformAs(t, a, p.Subject, "GET", path, "readCanvas", "", false, 409)
-	f.fact(`SELECT FROM artifact_versions WHERE user_id=$1 HAVING count(*)=2`, p.UserID)
+	f.fact(`SELECT FROM artifact_versions WHERE user_id=$1 AND message_id=$2 HAVING count(*)=2`, p.UserID, mid)
 	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM workers WHERE user_id=$1) AND NOT EXISTS(SELECT FROM items WHERE user_id=$1)`, p.UserID)
 }

@@ -38,7 +38,6 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Plus,
-  Monitor,
   X,
 } from "lucide-react";
 import {
@@ -71,12 +70,11 @@ import {
 import { activeOutgoingCollaborations, chatMessages, isSystemNote, decisionRef, deviceRequestId, isActiveWorker, sessionWorkers } from "../api/sessions";
 import { DialogSurface, Popover } from "./overlays";
 
-import { cardStatus, CollaborationCard, ActivityDisclosure } from "./CollaborationCard";
+import { handoffText, CollaborationCard, ActivityDisclosure } from "./CollaborationCard";
 import { markdownSummary } from "./markdownSummary";
 import { nodeDisplayName, nodeNameForId } from "../api/nodeNames";
 import { SystemNote } from "./MemoryUpdate";
 import { ToolSteps } from "./ToolSteps";
-import { DeviceIcon } from "./NodeActions";
 import { ActivityBar, type Activity } from "./ActivityBar";
 import { SessionChannel } from "./SessionChannel";
 import { TopicPanel } from "./SessionList";
@@ -93,7 +91,6 @@ import { PastedText, type AttachmentDraft } from "../api/attachmentDrafts";
 import { isChatImage } from "../api/deviceFiles";
 import { maxAttachmentBytes, attachmentErrorMessage, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
 import { ChatImageApi, DraftAttachments, MessageAttachments } from "./ChatAttachments";
-import { canvasSpec } from "../api/canvasHost";
 import { MessageResource } from "./MessageResource";
 import type { ResourceCard } from "../api/messageResources";
 import type { ResourceClient } from "../api/resourceRequests";
@@ -278,19 +275,18 @@ export function WorkerCard({
 }) {
   const device = state.nodes.find(n => n.node_id === worker.node_id || n.agents.some(a => a.agent_id === worker.agent_id));
   const deviceLabel = device ? nodeDisplayName(device,lang) : (lang === "zh" ? "设备" : "Device");
-  const detail = worker.detail === worker.status || cardStatus(worker.detail) !== "unknown" ? "" : markdownSummary(worker.detail);
+  const detail = worker.detail === worker.status ? "" : markdownSummary(worker.detail);
   const title = markdownSummary(worker.title);
-  return <ActivityDisclosure className="worker-card" device lang={lang} openTask={openTask} status={worker.status}
-    icon={device ? <DeviceIcon node={device} size={16}/> : <Monitor size={16}/>}
-    heading={[(lang==="zh"?"调用 ":"Using ")+deviceLabel,title].filter(Boolean).join(" · ")}>
+  return <ActivityDisclosure className="worker-card" lang={lang} openTask={openTask}
+    heading={handoffText(lang,"out",deviceLabel,title)}>
     <strong>{title}</strong>
     {detail && <span>{detail}</span>}
   </ActivityDisclosure>;
 }
 export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSummary;lang?:"zh"|"en";openTask?:()=>void}) {
   const detail = markdownSummary(worker.error || worker.summary);
-  return <ActivityDisclosure className="worker-card" device lang={lang} openTask={openTask} status={worker.status}
-    icon={<Monitor size={16}/>} heading={lang==="zh"?"调用设备":"Using device"}>
+  return <ActivityDisclosure className="worker-card" lang={lang} openTask={openTask}
+    heading={handoffText(lang,"out",lang==="zh"?"设备":"Device")}>
     {detail || (lang==="zh"?"暂无执行说明":"No execution details")}
   </ActivityDisclosure>;
 }
@@ -510,7 +506,7 @@ export function BotView({
   selectSession: (id: string) => void;
   retryMain?: () => void;
   mutate: Mutate;
-  cancelWorker: (workerId: string) => Promise<boolean>;
+  cancelWorker: (activities: string[]) => Promise<boolean>;
   cancelCollaboration: (id: string) => Promise<boolean>;
   send: (
     content: string,
@@ -581,7 +577,7 @@ export function BotView({
   const markdownCache = useMemo(chatMarkdownCache, [state.account?.user_id]);
   const collaborationById = new Map(state.collaborations?.map(c => [c.id, c]));
   const linkedWorkers = session ? sessionWorkers(session, state.workers) : [];
-  const activeWorkers = linkedWorkers.filter(w => isActiveWorker(w.status));
+  const activeWorkers = state.workers.filter(w=>session && w.session_id===session.session_id && w.bot_id===bot.bot_id && isActiveWorker(w.status));
   const activeCollaborations = session ? activeOutgoingCollaborations(session.session_id, state.collaborations) : [];
   const zh = lang === "zh";
   const tasks = state.tasks;
@@ -788,18 +784,27 @@ export function BotView({
   }
   const bridge=window.skiffDesktop;
   const desktop=Boolean(bridge?.isDesktop);
-  const phone = mobile && !desktop;
   const activities: Activity[] = [];
   const stopLabel = zh ? "停止回复" : "Stop response";
+  const devices=new Map<string,Worker[]>();
   for (const worker of activeWorkers) {
-    const record = state.workers.find(w => w.worker_id === worker.id);
-    const node = state.nodes.find(n => n.node_id === record?.node_id || n.agents.some(a => a.agent_id === record?.agent_id));
-    const task = linkedTask(worker.id, worker.task_id);
-    activities.push({kind:"device", id:worker.id, status:worker.status,
-      name:node ? nodeDisplayName(node,lang) : zh ? "设备" : "Device",
-      title:task?.title.trim() || (phone && record?.detail !== worker.status && markdownSummary(record?.detail))
-        || record?.title.trim() || (zh ? "设备任务" : "Device task"),
-      open:() => openRunning?.(worker.id,task), stop:() => cancelWorker(worker.id)});
+    const id=worker.node_id;
+    if (!id) continue;
+    const group=devices.get(id);
+    if(group) group.push(worker);
+    else devices.set(id,[worker]);
+  }
+  for(const [id,group] of devices) {
+    const node=state.nodes.find(n=>n.node_id===id);
+    const name=node?nodeDisplayName(node,lang):zh?"设备":"Device";
+    const duplicate=state.nodes.some(n=>n.node_id!==id && devices.has(n.node_id) && nodeDisplayName(n,lang)===name);
+    const running=group.filter(w=>w.status==="running");
+    const start=Math.min(...running.map(w=>Date.parse(w.started_at||"")).filter(Number.isFinite));
+    const first=group[0];
+    activities.push({kind:"device",id,name:duplicate?name+" · "+id.slice(-6):name,
+      status:running.length?"running":"queued", started:Number.isFinite(start)?start:undefined,
+      open:group.length===1?()=>openRunning?.(first.worker_id,linkedTask(first.worker_id,first.task_id)):undefined,
+      stop:()=>cancelWorker(group.map(w=>w.stop_id||w.worker_id))});
   }
   for (const order of activeCollaborations) {
     const peer = state.bots.find(b => b.bot_id === order.to_bot_id);
@@ -1047,10 +1052,16 @@ export function BotView({
               const cardOnly = m.role === "assistant" && (topic || workspace || m.task_card || proposal || approval || collaboration ||
                 !question && trimmed === m.question_card?.worker_decision?.summary);
               const text = trimmed && !cardOnly && !failed ? body : undefined;
-              const canvasTitle = resources && updateResource && trimmed === m.resource_card?.title && canvasSpec(m)?.mode === "standalone";
-              const markdown = text && !canvasTitle && (m.role==="user" && !m.source
+              const resourceTitle = resources && updateResource && trimmed === m.resource_card?.title;
+              const markdown = text && !resourceTitle && (m.role==="user" && !m.source
                 ? <UserMessageBody content={text} lang={lang} cache={markdownCache}/>
                 : <Markdown reply={m.role==="assistant"} lang={lang} content={text} cache={markdownCache}/>);
+              const linked=(children:React.ReactNode)=><MessageResource
+                      key={JSON.stringify([state.account?.user_id, session.session_id, archived, m.message_id, m.resource_card?.rev,m.resource_links])}
+                      canvas={{message:m, owner:state.account?.user_id ?? "", session:session.session_id,
+                        client:!readOnly && !state.offline && !approval && !collaboration && settled ? attachmentApi.canvas?.(state.account?.user_id ?? "",session.session_id) : undefined}}
+                      card={m.resource_card} links={m.resource_links} client={resources!} update={updateResource!} zh={zh}
+                      nodes={state.nodes} localNodeId={localNode?.node_id} offline={disconnected || state.offline}>{children}</MessageResource>;
               const ref = workspace && m.execution_route ? undefined : decisionRef(m);
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");
@@ -1089,7 +1100,9 @@ export function BotView({
                     {topic ? <TopicCard key={JSON.stringify([state.account?.user_id,session.session_id,m.message_id])}
                       message={m} session={session} lang={lang} bots={state.bots} offline={state.offline}/> : m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
                       current={bot} bots={state.bots} openTask={openWorker(m.task_card.id,m.task_card.task_id)}
-                      stop={readOnly ? undefined : id=>m.task_card?.to_kind==="device"?cancelWorker(id):cancelCollaboration(id)}/>
+                      stop={readOnly ? undefined : m.task_card.to_kind==="device" ?
+                        activeWorkers.some(w=>w.worker_id===m.task_card?.id) ?
+                          id=>cancelWorker([activeWorkers.find(w=>w.worker_id===id)?.stop_id||id]) : undefined : cancelCollaboration}/>
                       : failed ? failure : proposal ? <PaiProposal key={JSON.stringify([state.account?.user_id,session.session_id,m.message_id,m.question_card?.revision])}
                           message={m} session={session.session_id} zh={zh} mutate={mutate}
                           disabled={readOnly || !notificationsReady || state.offline || !!m.execution_route}
@@ -1100,13 +1113,9 @@ export function BotView({
                           lang={lang} select={selectSession} openTask={openWorker(collaboration.id,collaboration.task_id)}/>
                       : target?.kind==="question" && text
                         ? <button type="button" className="reply-question" onClick={()=>selectReply(m)}>{text}</button>
-                        : markdown}
-                    {m.resource_card && resources && updateResource && <MessageResource
-                      key={JSON.stringify([state.account?.user_id, session.session_id, archived, m.message_id, m.resource_card.rev])}
-                      canvas={{message:m, owner:state.account?.user_id ?? "", session:session.session_id,
-                        client:!readOnly && !state.offline && !approval && !collaboration && settled ? attachmentApi.canvas?.(state.account?.user_id ?? "",session.session_id) : undefined}}
-                      card={m.resource_card} body={canvasTitle ? "" : trimmed} client={resources} update={updateResource} zh={zh}
-                      nodes={state.nodes} localNodeId={localNode?.node_id} offline={disconnected || state.offline}/>}
+                        : m.resource_links?.length && resources && updateResource ? linked(markdown) : markdown}
+                    {m.resource_card && resources && updateResource && linked(null)}
+
                     {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&m.card_status!=="missing"&&!workspace&&!approval&&!proposal&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
                     {workspace&&m.question_card&&<WorkspaceActionQuestion key={JSON.stringify([state.account?.user_id,session.session_id,m.question_card.workspace_action?.proposal_id,m.question_card.revision])}
                       card={m.question_card} status={m.card_status} state={state} lang={lang} disabled={readOnly || !ref || !session.needs_you || state.offline ||
@@ -1171,7 +1180,7 @@ export function BotView({
           {(input, mentions) => <>
           {(hasActivity || mentions.panel) && <ComposerOverlay scroll={scroll}>
             {hasActivity && <ActivityBar key={session.session_id}
-              items={activities} lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
+              items={activities} lang={lang} phone={mobile && !desktop} disabled={composerDisabled} queue={queued.map(m=>({
                 id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
                 action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id,
                   ...(type==="session.queue.interrupt"?{turn_id:turn||session.active_turn_id||undefined}:{})})

@@ -150,6 +150,21 @@ func TestHostDispatchRoute(t *testing.T) {
 	f.fact("SELECT FROM workers WHERE node_id='test-device' HAVING count(*)=2")
 }
 
+func TestDelegateReturnsQuestionsUpstream(t *testing.T) {
+	f := newCollaborationFixture(t)
+	f.send(f.sender, f.bots[1], nil, 202)
+	job, _ := f.claim()
+	data, token, finish := f.a.startTestCard(t, job)
+	for _, tool := range data.AllowedTools {
+		if tool == "ask_task" {
+			t.Fatal("delegate can bypass requesting Pai")
+		}
+	}
+	f.action(token, "cards.send", map[string]any{"to": "owner", "description": "Which file?"}, 403)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE status='pending')")
+	finish("Which file?")
+}
+
 func TestHostReceiptTask(t *testing.T) {
 	for _, when := range []string{"receipt", "followup", "choice"} {
 		t.Run(when, func(t *testing.T) {

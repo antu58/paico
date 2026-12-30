@@ -35,6 +35,7 @@ func syncWorker(ctx context.Context, t *sql.Tx, user, worker string) {
 func syncWorkerActivity(ctx context.Context, t *sql.Tx, user, worker, session, status, task string, reportUnavailable bool) {
 	terminal := status == "succeeded" || status == "failed" || status == "canceled"
 	if terminal {
+		retireImages(ctx, t, user)
 		logWorkerTerminal(ctx, t, user, worker, status, reportUnavailable)
 		if session != "" && status != "canceled" {
 			placeDeviceReceipt(ctx, t, user, worker, session)
@@ -52,7 +53,20 @@ func syncWorkerActivity(ctx context.Context, t *sql.Tx, user, worker, session, s
  FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.user_id=$1 AND w.id=$2 AND w.session_id<>c.origin_session_id`, user, worker)
 	if terminal || status == "waiting_user" {
 		lang := userLanguage(ctx, t, user)
-		preview := map[string]string{"succeeded": localized(lang, "设备执行已完成", "Device execution completed"), "failed": localized(lang, "设备执行失败", "Device execution failed"), "canceled": localized(lang, "设备执行已取消", "Device execution canceled"), "waiting_user": localized(lang, "设备执行需要你确认", "Device execution needs your confirmation")}[status]
+		preview := localized(lang, "设备动态", "Device activity")
+		if status == "waiting_user" {
+			preview = localized(lang, "需要你确认", "Confirmation needed")
+		} else if status != "canceled" {
+			var source string
+			must(t.QueryRowContext(ctx, `SELECT CASE WHEN EXISTS(SELECT FROM task_cards c WHERE c.user_id=w.user_id AND c.reply_to_card_id=w.id)
+			 THEN `+workerReceiptSource+` ELSE '' END FROM workers w WHERE w.user_id=$1 AND w.id=$2`, user, worker).Scan(&source))
+			switch source {
+			case "reply":
+				preview = localized(lang, "收到设备回执", "Received device reply")
+			case "dispatch":
+				preview = localized(lang, "收到调度反馈", "Dispatch feedback")
+			}
+		}
 		exec(ctx, t, `UPDATE bot_sessions s SET status=CASE WHEN active_turn_id IS NOT NULL OR EXISTS(
 		 SELECT FROM workers WHERE user_id=$1 AND session_id=$2 AND status IN ('queued','running')) THEN 'running' ELSE 'idle' END,
 		 unread_count=unread_count+1,last_message_at=now(),last_message_preview=$3,updated_at=now() WHERE user_id=$1 AND id=$2`, user, session, preview)

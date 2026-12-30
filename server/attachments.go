@@ -354,26 +354,14 @@ func (a *app) bindChatAttachments(ctx context.Context, t *sql.Tx, p actor, bot, 
 	return selected
 }
 
-// A chat upload belongs to a single target. Dispatch never initiates a transfer.
-func bindWorkerImages(ctx context.Context, t *sql.Tx, j *protocol.Job, ids []string, message string) {
-	var card []json.RawMessage
-	rows, err := t.QueryContext(ctx, `SELECT json_build_object('id',a.id,'filename',a.filename,'mime_type',a.mime_type,'path',u.saved_path,'sha256',u.sha256),
- json_build_object('kind','file','ref',a.id,'size',a.size_bytes,'display_name',a.filename)
+// Pre-existing dispatches bind their original owner attachments on resume.
+func bindWorkerImages(ctx context.Context, t *sql.Tx, j *protocol.Job, ids []string) {
+	var selected []turnImage
+	must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,a.mime_type,u.sha256,a.size_bytes::text AS size_bytes
  FROM session_attachments a JOIN chat_uploads u USING(user_id,session_id,id)
  WHERE a.user_id=$1 AND a.bot_id=$2 AND a.session_id=$3 AND u.node_id=$4 AND a.id=ANY($5)
- AND a.kind='image' AND a.message_id IS NOT NULL AND ($6='' OR a.message_id=$6)
- AND NOT a.deleting AND NOT u.deleting AND u.saved_path IS NOT NULL ORDER BY a.created_at,a.id`, j.UserID, j.BotID, j.SessionID, j.NodeID, pq.Array(ids), message)
-	must(err)
-	defer rows.Close()
-	for rows.Next() {
-		var resource, ref json.RawMessage
-		must(rows.Scan(&resource, &ref))
-		j.Images = append(j.Images, resource)
-		card = append(card, ref)
-	}
-	must(rows.Err())
-	require(len(j.Images) == len(ids), 409, "image_unavailable")
-	if message != "" {
-		exec(ctx, t, "SELECT set_config('paico.attachments',$1,true)", string(mustJSON(card)))
-	}
+ AND a.kind='image' AND a.message_id IS NOT NULL AND NOT a.deleting ORDER BY a.created_at,a.id`,
+		j.UserID, j.BotID, j.SessionID, j.NodeID, pq.Array(ids)), &selected))
+	require(len(selected) == len(ids), 409, "image_unavailable")
+	j.Images = imageResources(ctx, t, j.UserID, j.BotID, j.SessionID, j.NodeID, j.CacheID, selected)
 }

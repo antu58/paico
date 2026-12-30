@@ -91,11 +91,11 @@ it.each([
   expect(host.querySelector("button")?.textContent).toBe("Cancel task");
 });
 
-it("localizes the waiting worker status", async () => {
+it("keeps the waiting decision out of handoff labels", async () => {
   await act(async () => root.render(<SessionWorkerCard worker={{id:"worker",status:"waiting_user"}} lang="en"/>));
-  expect(host.querySelector(".task-status")?.textContent).toBe("Waiting for you");
+  expect(host.textContent).toBe("→ Request to Device");
   await act(async () => root.render(<SessionWorkerCard worker={{id:"worker",status:"waiting_user"}} lang="zh"/>));
-  expect(host.querySelector(".task-status")?.textContent).toBe("等待你确认");
+  expect(host.textContent).toBe("→ 向 设备 发起请求");
 });
 
 it("submits text alone without inventing an option", async () => {

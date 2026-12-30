@@ -21,22 +21,6 @@ type canvasSpec struct {
 	Assets   []string `json:"assets"`
 }
 
-func canvasDeclaration(ctx context.Context, t *sql.Tx, p actor, session, body string, raw json.RawMessage) *canvasSpec {
-	var c canvasSpec
-	if len(canvas.Object(raw)) != 5 || json.Unmarshal(raw, &c) != nil || c.Schema != 1 || !c.Complete || c.Assets == nil || len(c.Assets) > 4 {
-		return nil
-	}
-	static := c.Kind == "snapshot" && c.Mode == "snapshot"
-	html := c.Kind == "html" && (c.Mode == "isolated" || c.Mode == "images")
-	if !static && !html || (c.Mode == "images") != (len(c.Assets) > 0) || canvas.Compile(body, c.Mode, c.Assets) == nil {
-		return nil
-	}
-	for _, key := range c.Assets {
-		canvasFile(ctx, t, p, session, key)
-	}
-	return &c
-}
-
 type canvasEdit struct {
 	Message string          `json:"message_id"`
 	Version int             `json:"version"`
@@ -157,6 +141,18 @@ func (a *app) canvas(w http.ResponseWriter, r *http.Request) {
 	}
 	rec := canvasResource(ctx, a.db, p, mid, v)
 	ver := rec.Card.Versions[v-1]
+	if reply := r.URL.Query().Get("reply_id"); reply != "" {
+		// A delegated standalone work runs in the viewing answer's scope.
+		// No edit, source session or other version is delegated.
+		require(ver.Canvas.Mode == "standalone", 403, "ACCESS_REVOKED: read-only work required")
+		err := a.db.QueryRowContext(ctx, `SELECT s.id FROM session_messages m JOIN bot_sessions s ON s.id=m.session_id
+          JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
+          WHERE s.user_id=$1 AND m.id=$2 AND m.role='assistant' AND m.status='sent' AND NOT m.interrupted
+          AND s.activated_at IS NOT NULL AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL
+          AND m.queue_input->'resource_refs'->>$3=$4 AND `+workbenchSession, p.UserID, safeID(reply), mid, strconv.Itoa(v)).Scan(&rec.Session)
+		require(err != sql.ErrNoRows, 403, "ACCESS_REVOKED: reply scope")
+		must(err)
+	}
 	var body string
 	err = a.db.QueryRowContext(ctx, `SELECT body FROM artifact_versions WHERE user_id=$1 AND message_id=$2 AND version=$3`, p.UserID, mid, v).Scan(&body)
 	require(err != sql.ErrNoRows, 410, "canvas removed")

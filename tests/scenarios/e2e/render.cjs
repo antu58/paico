@@ -129,9 +129,10 @@ async function render({origin, workspace, streams, sid, name, canvas, decision, 
       }
     } else if (canvas) {
       stage = 'preview';
-      const item = chat.locator('[data-message-id="'+canvas.message_id+'"]');
+      await chat.locator('[data-resource-id="'+canvas.message_id+'"][data-version="'+canvas.version+'"]').click();
+      const item = page.locator('dialog.preview-surface[open]');
       if (canvas.mode!=='standalone' && surface!=='borrow') {
-        await item.locator('[role="region"],.artifact-resource').first().waitFor();
+        await item.locator('[role="region"],.canvas-panel').first().waitFor();
         await shot(item);
         result.controls = await item.locator('[aria-pressed],input[type=range]').count();
         return {...result,stage:'surface'};

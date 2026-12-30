@@ -1,14 +1,15 @@
 import type { CanvasState, Saved, Work } from "./canvasState";
 import type { Message } from "./models";
 
-export type Spec = Work & {mode:"standalone"|"isolated"|"images"|"snapshot"; assets:string[]; size_bytes:number};
-export function canvasSpec(message:Message):Spec|undefined {
-  const card=message.resource_card;
+export type Spec = Work & {reply_id?:string;mode:"standalone"|"isolated"|"images"|"snapshot"; assets:string[]; size_bytes:number};
+export function canvasSpec(message:Message,id=message.message_id):Spec|undefined {
+  const linked=id!==message.message_id;
+  const card=linked ? message.resource_links?.find(c=>c.id===id) : message.resource_card;
   if (message.role!=="assistant" || message.status!=="sent" || message.interrupted ||
       message.task_card || message.secret_export_card || message.question_card || message.card_status ||
       message.engine_switch || message.reply_kind==="question" ||
       message.execution_route || message.source || (message.attachment_count??0)!==0 || message.attachments?.length || message.local_files?.length ||
-      card?.kind!=="artifact" || card.status==="cleared" || card.id!==message.message_id) return;
+      card?.kind!=="artifact" || card.status==="cleared" || card.id!==id) return;
   const last=card.versions.at(-1);
   if (!last || !Number.isSafeInteger(last.version) || last.version<1 || last.version>50 || !Number.isSafeInteger(last.size_bytes) || last.mime_type!=="text/html" || !/\.html?$/i.test(last.name) ||
       last.size_bytes<1 || last.size_bytes>65536) return;
@@ -20,7 +21,8 @@ export function canvasSpec(message:Message):Spec|undefined {
   if (!(mode==="snapshot" && c.kind==="snapshot" && !c.assets.length ||
         (mode==="isolated" || mode==="standalone") && c.kind==="html" && !c.assets.length ||
         mode==="images" && c.kind==="html" && c.assets.length)) return;
-  return {message_id:card.id,version:last.version,size_bytes:last.size_bytes,mode,assets:c.assets};
+  if(linked && mode!=="standalone")return;
+  return {...(linked?{reply_id:message.message_id}:{}),message_id:card.id,version:last.version,size_bytes:last.size_bytes,mode,assets:c.assets};
 }
 
 // These are authenticated host-side events. Provenance, gesture and privacy flags

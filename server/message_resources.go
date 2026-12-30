@@ -61,6 +61,7 @@ type resourceSource struct {
 }
 type resourceRecord struct {
 	Card          resourceCard     `json:"resource_card"`
+	Inline        bool             `json:"inline_resource,omitempty"`
 	CanvasChecked bool             `json:"canvas_checked,omitempty"`
 	Sources       []resourceSource `json:"resource_sources,omitempty"`
 	TargetStamp   string           `json:"resource_target,omitempty"`
@@ -112,10 +113,13 @@ func (rec *resourceRecord) update(ctx context.Context, t *sql.Tx) {
 }
 
 func (a *app) createResource(ctx context.Context, c callContext, tool string, i input) map[string]any {
-	user, title := c.Actor.UserID, required(i.str("title"))
-	require(localFileText(title, 120), 400, "invalid title")
+	user, title := c.Actor.UserID, i.raw("name")
+	if tool == "propose_transfer" {
+		title = required(i.str("title"))
+		require(localFileText(title, 120), 400, "invalid title")
+	}
 	receipt := toolIntent(ctx)
-	rec := resourceRecord{Session: c.Session, Turn: c.Turn, Card: resourceCard{Schema: 1, ID: id(), Rev: 1, Title: title}}
+	rec := resourceRecord{Session: c.Session, Turn: c.Turn, Inline: tool != "propose_transfer", Card: resourceCard{Schema: 1, ID: id(), Rev: 1, Title: title}}
 	check := func(t *sql.Tx) bool {
 		userLock(ctx, t, user)
 		requireWorkspaceTurn(ctx, t, c)
@@ -131,19 +135,12 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 	}
 	result := func() map[string]any {
 		out := map[string]any{"message_id": rec.Card.ID, "rev": rec.Card.Rev}
-		if rec.Card.Kind == "files" {
-			ids := make([]string, len(rec.Card.Items))
-			for i, item := range rec.Card.Items {
-				ids[i] = item.ID
-			}
-			out["item_ids"] = ids
+		if rec.Card.Kind != "transfer" {
+			out["markdown"] = linkedReply("", []resourceCard{rec.Card})
 		}
 		return out
 	}
-	if tool == "publish_canvas" {
-		i["name"], i["mime_type"] = jsonString("canvas.html"), jsonString("text/html")
-	}
-	if tool == "publish_artifact" || tool == "publish_canvas" {
+	if tool == "publish_artifact" {
 		rec.Card.Kind = "artifact"
 	} else {
 		// A replay must not re-inspect a source that has since moved.
@@ -153,6 +150,10 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 			return result()
 		}
 		a.prepareFiles(ctx, c, &rec, i, tool == "propose_transfer")
+		if rec.Inline {
+			title = rec.Card.Items[0].Name
+			rec.Card.Title = title
+		}
 	}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		if check(t) {
@@ -161,37 +162,27 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 		a.checkSourceText(ctx, t, user, title, i.raw("content"), i.raw("name"))
 		update := i["message_id"] != nil
 		if rec.Card.Kind == "artifact" {
+			require(!update || c.pass().direct, 403, "only the owner conversation can revise an artifact")
 			require(update == (i["expected_version"] != nil), 400, "message_id and expected_version required together")
 			if update {
 				rec = loadResource(ctx, t, c.Actor, i.str("message_id"))
 				require(rec.Session == c.Session && rec.Card.Kind == "artifact", 404, "NOT_FOUND: artifact not found")
 				require(int64(len(rec.Card.Versions)) == i.integer("expected_version"), 409, "CONFLICT: stale version")
-				if tool == "publish_canvas" {
-					latest := rec.Card.Versions[len(rec.Card.Versions)-1].Canvas
-					require(latest != nil && latest.Mode == "standalone", 409, "CONFLICT: not an inline canvas")
-				}
 				rec.Card.Title, rec.Turn = title, c.Turn
 			}
 			body, name := i.raw("content"), i.raw("name")
 			ext := strings.ToLower(path.Ext(name))
 			types := map[string]string{".html": "text/html", ".htm": "text/html", ".svg": "image/svg+xml", ".txt": "text/plain", ".md": "text/markdown"}
-			require(protocol.ValidUploadName(name) && !strings.HasPrefix(name, ".") && !strings.Contains(name, ":") && types[ext] == i.str("mime_type") && !strings.ContainsRune(body, 0), 400, "invalid artifact")
+			require(protocol.ValidUploadName(name) && !strings.HasPrefix(name, ".") && !strings.Contains(name, ":") && types[ext] != "" && !strings.ContainsRune(body, 0), 400, "invalid artifact")
 			require(len(body) <= 64<<10 && len(rec.Card.Versions) < 50, 413, "TOO_LARGE: artifact limit")
 
 			if update {
 				rec.Card.Versions[len(rec.Card.Versions)-1].Canvas = nil
 			}
-			v := artifactVersion{Version: len(rec.Card.Versions) + 1, resourceFile: resourceFile{name, int64(len(body)), i.str("mime_type")}}
+			v := artifactVersion{Version: len(rec.Card.Versions) + 1, resourceFile: resourceFile{name, int64(len(body)), types[ext]}}
 			rec.CanvasChecked = v.MIME == "text/html"
-			if rec.CanvasChecked {
-				raw := i["canvas"]
-				if raw != nil {
-					v.Canvas = canvasDeclaration(ctx, t, c.Actor, rec.Session, body, raw)
-				} else if canvas.Standalone(body) {
-					v.Canvas = &canvasSpec{1, "html", true, "standalone", []string{}}
-				} else {
-					argument(tool != "publish_canvas", 400, argInvalidField, "Expected self-contained HTML")
-				}
+			if rec.CanvasChecked && canvas.Standalone(body) {
+				v.Canvas = &canvasSpec{1, "html", true, "standalone", []string{}}
 			}
 			rec.Card.Versions = append(rec.Card.Versions, v)
 		} else {
@@ -205,11 +196,21 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 		} else {
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,history_audience,created_at)
  VALUES($1,$2,'assistant',$3,$4,$5,clock_timestamp())`, rec.Card.ID, c.Session, title, string(mustJSON(rec)), originOwner)
-			changed(ctx, t, `UPDATE bot_sessions SET last_message_at=clock_timestamp(),last_message_preview=$3,updated_at=clock_timestamp(),unread_count=unread_count+1 WHERE user_id=$1 AND id=$2`, user, c.Session, title)
+			if !rec.Inline {
+				changed(ctx, t, `UPDATE bot_sessions SET last_message_at=clock_timestamp(),last_message_preview=$3,updated_at=clock_timestamp(),unread_count=unread_count+1 WHERE user_id=$1 AND id=$2`, user, c.Session, title)
+			}
 		}
 		if rec.Card.Kind == "artifact" {
 			exec(ctx, t, `INSERT INTO artifact_versions(user_id,message_id,version,body) VALUES($1,$2,$3,$4)`, user, rec.Card.ID, len(rec.Card.Versions), i.raw("content"))
 
+		}
+		if rec.Card.Kind != "transfer" {
+			changed(ctx, t, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{result_refs}',
+              coalesce(queue_input->'result_refs','{}')||jsonb_build_object($4::text,$5::int))
+              WHERE (session_id=$2 AND role='user' AND turn_id=$3) OR id IN (
+               SELECT c.origin_message_id FROM `+deliveryCards+` c WHERE c.user_id=$1 AND c.delivery_session_id=$2
+               AND c.turn_id=$3 AND c.status='running' AND c.origin='owner_workbench' AND c.grant_ref IS NULL)`,
+				user, c.Session, c.Turn, rec.Card.ID, rec.Card.Rev)
 		}
 		if c.pass().direct {
 			changed(ctx, t, `UPDATE session_messages SET queue_input=queue_input||'{"effect_attempted":true}' WHERE session_id=$1 AND turn_id=$2 AND role='user'`, c.Session, c.Turn)
@@ -294,6 +295,10 @@ func resourceRPC(ctx context.Context, n *nodeConn, m protocol.Message) protocol.
 
 func (a *app) prepareFiles(ctx context.Context, c callContext, rec *resourceRecord, i input, transfer bool) {
 	p, node := c.Actor, i.str("node_id")
+	if c.DeviceReceipt {
+		activity := i.str("worker_id")
+		require(c.host != nil && c.host.card != nil && activity != "" && (activity == c.host.card.WorkerID || slices.ContainsFunc(c.host.card.peers, func(peer map[string]any) bool { return peer["activity"] == activity })), 403, "ACCESS_REVOKED: activity scope")
+	}
 	card := &rec.Card
 	card.Kind = "files"
 	if transfer {

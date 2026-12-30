@@ -170,7 +170,7 @@ func TestTopicSplitDevice(t *testing.T) {
 			}
 			answer, wantStatus, notices := "已核对，余款 1400 元", "done", 1
 			if phase == "failed" {
-				answer, wantStatus, notices = "核对失败，请检查设备。", "blocked", 0
+				answer, wantStatus, notices = "核对失败，请检查设备。", "doing", 0
 			}
 			finish(answer)
 			d := a.collaborationDispatcher()

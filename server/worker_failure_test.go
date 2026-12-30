@@ -162,7 +162,7 @@ func Test671FailureReceipt(t *testing.T) {
 			list := f.tool(f.sender, "use_action", map[string]any{"action": "tasks.list", "input": map[string]any{"task_id": out["task_id"]}}, 200)
 			exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
 			wake, _ := f.claim()
-			f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND description='' AND result_summary IS NULL AND reason IS NOT NULL AND length(reason)<72", wake.ID)
+			f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND receipt_source='reply' AND description='' AND result_summary IS NULL AND reason IS NOT NULL AND length(reason)<72", wake.ID)
 			if tc.name == "timeout" {
 				f.fact(`SELECT FROM (`+chatCardProjection+`) h JOIN (`+cardProjection+` WHERE c.id=$4) d USING(id)
 					WHERE h.id=$4 AND h.task_id=$1 AND h.from_kind=$2 AND length(d.description)>0 AND d.description NOT LIKE $3

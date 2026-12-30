@@ -48,17 +48,17 @@ it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s"
     <Handoff {...props} current={current} card={request}/>
     <Handoff {...props} current={ella} card={{...request,id:"send"}}/>
     <Handoff {...props} current={ella} card={{...card,id:"device"}}/>
-    <Handoff {...props} current={ella} card={{...card,id:"update",kind:"receipt",from_kind:"device",from_name:"Mac",to_kind:"pai"}}/>
+    <Handoff {...props} current={ella} card={{...card,id:"update",kind:"receipt",receipt_source:"reply",from_kind:"device",from_name:"Mac",to_kind:"pai"}}/>
   </>));
   for (const id of ["a","send"]) {
     const button=host.querySelector(`[data-card-id="${id}"] .activity-toggle`)!;
-    expect(button.textContent).toContain(zh?"艾拉 → 开发派派":"Ella → Dev Pai");
+    expect(button.textContent).toContain(id==="a" ? (zh?"← 收到 艾拉 的请求":"← Request from Ella") : (zh?"→ 向 开发派派 发起请求":"→ Request to Dev Pai"));
     expect(button.textContent).toContain("Release");
-    expect(button.textContent).toContain("Notes");
+    expect(button.textContent).not.toContain("Notes");
   }
-  expect(host.textContent).toContain(zh?"调用 Mac":"Using Mac");
-  expect(host.textContent).toContain(zh?"收到 Mac 回执":"Update from Mac");
-  expect(host.querySelectorAll('.avatar-size-16[data-variant="transparent"]')).toHaveLength(2);
+  expect(host.textContent).toContain(zh?"→ 向 Mac 发起请求":"→ Request to Mac");
+  expect(host.textContent).toContain(zh?"← 收到 Mac 的回执":"← Reply from Mac");
+  expect(host.querySelector(".activity-summary,.activity-toggle .task-status")).toBeNull();
   expect(host.textContent).not.toContain("testing");
   await toggle();
   expect(host.textContent).toContain("Notes Check file A B 1 2");
@@ -67,9 +67,9 @@ it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s"
   expect(host.querySelector(".activity-content")).toBeNull();
 });
 
-it("shows the latest empty anchor in topics, with only a short reply on the folded card",async()=>{
+it("shows the latest empty anchor in topics, without echoing results on a folded handoff",async()=>{
   const reply="已核对两种布局。";
-  const receipt:HandoffCard={...card,kind:"receipt",outcome:"done",to_kind:"pai",to_name:"B",title:"横排图规范",
+  const receipt:HandoffCard={...card,kind:"receipt",receipt_source:"reply",outcome:"done",to_kind:"pai",to_name:"B",title:"横排图规范",
     description:"",reply_preview:reply,need_callback:false};
   const session={...emptySession("topic","B","横排图规范"),source_bot_id:"missing",
     messages:[{role:"assistant" as const,content:"",task_card:receipt,message_id:"a",created_at:card.created_at}]};
@@ -78,8 +78,8 @@ it("shows the latest empty anchor in topics, with only a short reply on the fold
     <AllSessions sessions={[session]} select={vi.fn()} mutate={vi.fn()}/>
     <Handoff card={receipt} lang="zh" api={{attachmentContent:vi.fn(),taskCards}}/>
   </>));
-  expect(host.querySelector(".all-session-text small")?.textContent).toBe("已完成 · 横排图规范");
-  expect(host.querySelector(".activity-toggle")?.textContent).toContain(reply);
+  expect(host.querySelector(".all-session-text small")?.textContent).toBe("← 收到 A 的回执 · 横排图规范");
+  expect(host.querySelector(".activity-toggle")?.textContent).not.toContain(reply);
   expect(taskCards).not.toHaveBeenCalled();
   await toggle();
   expect(host.textContent).toContain("全文末尾");
@@ -94,18 +94,18 @@ it("never copies an unfiltered request into a folded card and simplifies cached 
     <Handoff card={{...request,id:"b",request_preview:"请核对 token=[redacted] 完成情况。"}} lang="zh" api={{attachmentContent:vi.fn()}}/>
   </>));
   expect(host.textContent).not.toContain("QA1063CANARY");
-  expect(host.textContent).toContain("请核对 token=[redacted] 完成情况。");
+  expect(host.textContent).not.toContain("token=");
   expect(host.querySelector(".all-session-text small")?.textContent).toBe("排队中 · 复核 资料");
   await toggle();
   expect(host.querySelector(".activity-content")?.textContent).toContain("QA1063CANARY");
 });
 
-it("keeps a status without a title and does not replace a newer message with a card",()=>{
+it("keeps a direction without a title and does not replace a newer message with a card",()=>{
   const anchor={role:"assistant" as const,content:"",message_id:"a",created_at:card.created_at,task_card:{...card,status:"canceled"}};
   const session={...emptySession("topic","B"),messages:[anchor]};
   const next={...session,session_id:"next",last_message_preview:"后续回复",messages:[anchor,{...anchor,message_id:"b",task_card:undefined,content:"后续回复"}]};
   act(()=>root.render(<AllSessions sessions={[session,next]} select={vi.fn()} mutate={vi.fn()}/>));
-  expect([...host.querySelectorAll(".all-session-text small")].map(el=>el.textContent)).toEqual(["已取消","后续回复"]);
+  expect([...host.querySelectorAll(".all-session-text small")].map(el=>el.textContent)).toEqual(["→ 向 Mac 发起请求","后续回复"]);
 });
 
 it("discloses the dispatched model and native effort only on expansion",async()=>{
@@ -193,13 +193,13 @@ it("stops only the request, anchors the separate receipt and pages the reference
 });
 
 const raw="### Report\n| input | result |\n[file](file:///fixture)\n"+"details ".repeat(300);
-it.each([{outcome:"done"},{outcome:"failed",phase:"succeeded"}])("does not mask a failed device reply: %o",async state=>{
-  const receipt:HandoffCard={...card,...state,kind:"receipt",from_kind:"device",to_kind:"pai",status:"failed",description:"设备输出"};
+it.each([{outcome:"done"},{outcome:"failed",phase:"succeeded"}])("keeps the handoff neutral when preparing a reply fails: %o",async state=>{
+  const receipt:HandoffCard={...card,...state,kind:"receipt",receipt_source:"reply",from_kind:"device",from_name:"dev",to_kind:"pai",status:"failed",description:"设备输出"};
   act(()=>root.render(<Handoff card={receipt} lang="zh" api={{attachmentContent:vi.fn()}}/>));
-  expect(host.textContent).toContain("设备已完成，但派派整理回复失败");
-  expect(host.querySelector(".task-status")?.getAttribute("data-status")).toBe("failed");
+  expect(host.textContent).toBe("← 收到 dev 的回执");
+  expect(host.querySelector(".task-status")).toBeNull();
   await toggle();
-  expect(host.textContent).toContain("重新整理");
+  expect(host.textContent).not.toMatch(/重新整理|已完成|未能完成|失败|受阻|[!✓]/);
   expect(host.textContent).toContain("设备输出");
 });
 
@@ -209,7 +209,7 @@ it.each(["device","pai"])("keeps cached %s references out of the transcript",asy
   act(()=>root.render(<Handoff card={receipt} lang="zh" api={{attachmentContent:vi.fn()}}/>));
   expect(host.textContent).not.toMatch(/###|file:|details/);
   await toggle();
-  expect(host.textContent).toContain("资料已交给派派整理");
+  expect(host.textContent).not.toContain("资料已交给派派整理");
   expect(host.textContent).toContain("details");
   expect(host.textContent).not.toMatch(/###|file:/);
 });
@@ -261,4 +261,16 @@ it("opens history on demand and uses the last creation sequence as an exclusive 
   expect(taskCards.mock.calls.map(([,cursor])=>cursor)).toEqual([0,2]);
   expect(host.querySelectorAll("[data-card-id]")).toHaveLength(51);
   expect(host.textContent).not.toContain("Earlier");
+});
+
+it("attributes a lost connection to dispatch and ignores a cached result label",()=>{
+  const receipt:HandoffCard={...card,kind:"receipt",from_kind:"device",from_name:"dev",to_kind:"pai",
+    receipt_source:"dispatch",status:"failed",title:"桌面版预览",reason:"设备离线",description:"检查执行工具状态和任务要求"};
+  const session={...emptySession("topic","B"),last_message_preview:"失败 · 桌面版预览",
+    messages:[{role:"assistant" as const,content:"",task_card:receipt,message_id:"a",created_at:card.created_at}]};
+  act(()=>root.render(<><AllSessions sessions={[session]} select={vi.fn()} mutate={vi.fn()}/>
+    <Handoff card={receipt} lang="zh" api={{attachmentContent:vi.fn()}}/></>));
+  for (const node of [".activity-toggle",".all-session-text small"]) {
+    expect(host.querySelector(node)?.textContent).toBe("← 收到调度反馈 · dev · 桌面版预览");
+  }
 });

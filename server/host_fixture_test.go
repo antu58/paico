@@ -146,6 +146,10 @@ func (a *app) connectTestHostID(t *testing.T, p actor, node string) {
 			case protocol.DeviceSecrets:
 				reply = store.Reply(m)
 			case protocol.ResourceRequest:
+				if h, ok := imagePeers.Load(a); ok && m.Transfer != nil {
+					reply = h.(*imagePeer).handle(node, m)
+					break
+				}
 				if m.Transfer == nil {
 					if m.Resource.Op == "clear_session_cache" {
 						reply = protocol.Message{Type: protocol.ResourceResult, RequestID: m.RequestID, Resource: m.Resource}

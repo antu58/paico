@@ -107,7 +107,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		i["task_id"] = mustJSON(call.SourceTaskID)
 	}
 	switch tool {
-	case "wait_once", "manage_topics", "send_topic", "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "reference_files", "publish_artifact", "publish_canvas", "propose_transfer", "trigger_update":
+	case "wait_once", "manage_topics", "send_topic", "steer_worker", "send_to_bot", "dispatch_worker", "run_on_node", "create_task", "ask_task", "create_skill", "create_mcp_server", "reference_files", "publish_artifact", "propose_transfer", "trigger_update":
 		name := tool
 		if name == "run_on_node" {
 			name = "dispatch_worker"
@@ -127,7 +127,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	}
 
 	switch tool {
-	case "reference_files", "publish_artifact", "publish_canvas", "propose_transfer":
+	case "reference_files", "publish_artifact", "propose_transfer":
 		require(modelAction, 403, "use_action required")
 		jsonOut(w, 200, a.createResource(ctx, call, tool, i))
 		return
@@ -222,6 +222,10 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		a.connectorTool(ctx, w, tool, call, i, token, approvedDestination)
 		return
 	case "cancel_worker", "steer_worker":
+		if tool == "cancel_worker" && i["activities"] != nil {
+			jsonOut(w, 200, a.stopSelectedWorkers(ctx, p, call.Session, i["activities"], &call))
+			return
+		}
 		var guidance string
 		if tool == "steer_worker" {
 			guidance = required(i.str("guidance"))
@@ -238,6 +242,12 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		a.inspectWorkerProgress(w, ctx, call, worker)
 		return
 	case "send_to_bot", "list_collaborations", "reply_collaboration":
+		if tool == "send_to_bot" && i["attachments"] != nil {
+			if question := a.prepareImages(ctx, &call, i, false); question != "" {
+				jsonOut(w, 202, map[string]any{"status": "image_approval_required", "question_id": question})
+				return
+			}
+		}
 		a.collaborationTool(w, ctx, tool, call, i)
 		return
 	}
@@ -285,6 +295,12 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	case "dispatch_worker":
 		if modelAction || call.host != nil {
 			defer modelDispatchError(w)
+		}
+		if i["attachments"] != nil {
+			if question := a.prepareImages(ctx, &call, i, true); question != "" {
+				jsonOut(w, 202, map[string]any{"status": "image_approval_required", "question_id": question})
+				return
+			}
 		}
 		var replayed bool
 		job := a.dispatch(ctx, p, bot, i, call.Permission, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, replayed: &replayed})

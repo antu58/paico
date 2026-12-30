@@ -33,17 +33,22 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 	if p.mode == "wait_once" {
 		return []toolRule{memory, skills, cancel, {true, true, []string{"dispatch_worker", "send_to_bot"}}}
 	}
+	// Delegates return ordinary questions upstream. Live permission prompts
+	// have their own device-bound decision path.
+	device := p.internal && c.DeviceReceipt && c.RootOrigin == originOwner
+	delegate := p.internal && c.RootOrigin == originOwner && c.host != nil && c.host.card != nil && c.host.card.From == "pai" && c.host.card.Kind == "request"
+	ask := !c.Collaboration || c.SourceTaskID != "" && c.host != nil && c.host.card != nil && c.host.card.Kind == "receipt" && (c.host.card.Parent == "" || c.host.card.From == "owner")
 	return []toolRule{
 		memory, skills, cancel,
 		{p.internal && f.pi, false, []string{"web_search", "fetch_content"}},
-		{p.direct, false, []string{"save_secret", "read_context", "publish_canvas"}},
+		{p.direct, false, []string{"save_secret", "read_context"}},
 		{p.direct && f.topics, false, []string{"list_topics", "read_topic", "send_topic", "manage_topics"}},
 		{p.direct && f.main, false, []string{"suggest_topic_split"}},
 		{p.internal && c.RootOrigin == originOwner, false, []string{"list_secrets"}},
 		{p.execute, true, []string{"dispatch_worker"}},
 		{p.internal && c.RootOrigin == originOwner, true, []string{"wait_once"}},
 		{p.execute, false, []string{"send_to_bot", "update_task"}},
-		{p.mode != "none", false, []string{"ask_task"}},
+		{p.mode != "none" && ask, false, []string{"ask_task"}},
 		{p.workspace || p.execute, false, []string{"lookup_nodes", "lookup_bots"}},
 		{p.workspace, false, []string{"list_tasks"}},
 		{p.internal, false, []string{"list_mcp_actions", "call_mcp_tool", "read_mcp_result", "list_collaborations", "create_task", "list_schedules"}},
@@ -53,7 +58,9 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 			"list_mcp_servers", "create_mcp_server", "update_mcp_server", "delete_mcp_server"}},
 		{p.direct, true, []string{"create_pai", "delete_pai", "update_self_profile", "create_schedule", "update_schedule", "delete_schedule"}},
 		{p.direct, false, []string{"list_workers", "inspect_worker_progress", "steer_worker", "search_workspace", "trigger_update"}},
-		{p.direct || p.internal && c.DeviceReceipt && c.RootOrigin == originOwner, false, []string{"reference_files", "publish_artifact", "propose_transfer"}},
+		{p.direct || device, false, []string{"reference_files"}},
+		{p.direct || device || delegate, false, []string{"publish_artifact"}},
+		{p.direct || device && (c.host == nil || c.host.card != nil && c.host.card.Parent == ""), false, []string{"propose_transfer"}},
 	}
 }
 

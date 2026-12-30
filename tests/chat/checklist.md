@@ -2,6 +2,9 @@
 
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
+- [自动] #1084 `TestMessageResourceIntegration`、`TestMessageResourcePreview`、`TestCanvasAdmission` 和宿主工具契约。普通回复统一 Markdown，混排多项、漏引、无正文、合并、旧消息、换版、失权和跨派派回传均只引用真实可读资源。传输依旧单独确认。
+- [实拍复核] #1084 四端点击正文链接全屏查看网页与文件，返回保留位置，下载原件。图片进入可见区再读取，能放大和下载。普通 HTML 不运行脚本，隔离交互限授权作品。离线、撤权与伪造链接不泄漏文件。
+
 - [实拍复核] #1057 `chat-attachments.audit.js` 与移动端同话题重放多张长图、横图和文件混排；历史重开仍横滑、等宽高、居中裁切，点开显示原比例。非图片只见文件链接；点击后独立预览 HTML、代码、文本与 PDF。源码与预览反复切换、同修订补标记或列表重绘均不退页；关闭保留阅读位置，iPhone 从详情、搜索逐级返回四个 Tab 根页均有底栏。
 - [自动] #1057 `messageResources.test.ts`、`MessageResourcesTest`、`MessageResourceTests` 回放历史 HTML 缺失、null 和空对象标记；文件保留，不能由无效标记获得脚本权限。
 - [实拍复核] #1057 `tests/chat/ui/chat-queue-browser.audit.cjs running` 与移动端同步回放：同时有排队、设备、协作时，逐项点按只切换输入框上方同一明细，再点收起，停止、引导与定位保持独立。保留草稿与消息位置。

@@ -1,42 +1,29 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Bot as BotIcon, Check, ChevronDown, ChevronRight, Minus } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { memberDisplayName } from "../api/memberNames";
-import type { Bot, Collaboration, CollaborationStatus, Session } from "../api/models";
+import type { Bot, Collaboration, HandoffCard, ReceiptSource, Session } from "../api/models";
 import { sessionDisplayTitle } from "../api/sessions";
 import type { Lang } from "../preferences";
-import { Avatar } from "./ui";
 import { markdownSummary } from "./markdownSummary";
 
-const labels: Record<CollaborationStatus, Record<Lang, string>> = {
-  queued: {zh: "排队中", en: "Queued"},
-  running: {zh: "协作中", en: "Collaborating"},
-  waiting_user: {zh: "去确认", en: "Review"},
-  completed: {zh: "已完成", en: "Completed"},
-  failed: {zh: "失败", en: "Failed"},
-  canceled: {zh: "已取消", en: "Canceled"},
-};
-
-export function TaskStatus({status, lang, device = false}: {status: string; lang: Lang; device?: boolean}) {
-  const normalized = cardStatus(status);
-  const label = normalized === "unknown" ? (lang === "zh" ? "未知状态" : "Unknown status") :
-    device && normalized === "waiting_user" ? (lang === "zh" ? "等待你确认" : "Waiting for you") :
-    device && normalized === "running" ? (lang === "zh" ? "执行中" : "Running") : labels[normalized][lang];
-  return <span className="task-status" data-status={normalized}>
-    {normalized === "completed" ? <Check size={14} aria-hidden/> :
-     normalized === "canceled" ? <Minus size={13} aria-hidden/> :
-     <i className="task-status-mark" aria-hidden/>}{label}
-  </span>;
+export function handoffText(lang:Lang, direction:"out"|"in"|ReceiptSource, name:string, title?:string|null) {
+  const zh=lang==="zh";
+  const action = direction==="out" ? zh?`→ 向 ${name} 发起请求`:`→ Request to ${name}`
+    : direction==="in" ? zh?`← 收到 ${name} 的请求`:`← Request from ${name}`
+    : direction==="reply" ? zh?`← 收到 ${name} 的回执`:`← Reply from ${name}`
+    : direction==="dispatch" ? zh?"← 收到调度反馈":"← Dispatch feedback"
+    : zh?"← 收到反馈":"← Feedback";
+  return [action, direction==="dispatch" || direction==="unknown" ? name : "", markdownSummary(title)].filter(Boolean).join(" · ");
 }
 
-export function cardStatus(status: string): CollaborationStatus | "unknown" {
-  switch (status) {
-    case "done": case "succeeded": return "completed";
-    case "pending": return "queued";
-    case "cancelled": return "canceled";
-    case "queued": case "running": case "waiting_user": case "completed": case "failed": case "canceled":
-      return status;
-    default: return "unknown";
-  }
+export function cardHeading(card:HandoffCard, lang:Lang, bots:readonly Bot[], current?:string) {
+  const direction = card.kind==="receipt" ? card.receipt_source ?? "unknown" : card.to_bot_id && card.to_bot_id===current ? "in" : "out";
+  const from=direction!=="out", id=from?card.from_bot_id:card.to_bot_id;
+  const peer=id && bots.find(b=>b.bot_id===id);
+  const device=(from?card.from_kind:card.to_kind)==="device";
+  const name=peer?memberDisplayName(peer,lang):(from?card.from_name:card.to_name) ||
+    (device ? lang==="zh"?"设备":"Device" : lang==="zh"?"派派":"Pai");
+  return handoffText(lang,direction,name,card.title);
 }
 
 export function SessionPreview({session, bots, lang, compact}: {session:Session; bots: readonly Bot[]; lang: Lang; compact?:boolean}) {
@@ -44,12 +31,10 @@ export function SessionPreview({session, bots, lang, compact}: {session:Session;
   const card = !last?.content.trim() && last?.task_card;
   const summary = (!compact || session.collaboration_id || card) && markdownSummary(session.last_message_preview);
   let label: string;
-  if (summary && summary !== sessionDisplayTitle(session,lang).trim()) {
+  if (card) {
+    label = cardHeading(card,lang,bots,session.bot_id);
+  } else if (summary && summary !== sessionDisplayTitle(session,lang).trim()) {
     label = summary;
-  } else if (card) {
-    const status = cardStatus(card.outcome || card.phase || card.status);
-    const state = status === "unknown" ? (lang==="zh"?"任务":"Task") : labels[status][lang];
-    label = [state,markdownSummary(card.title)].filter(Boolean).join(" · ");
   } else {
     const source = session.source_bot_id && bots.find(b => b.bot_id === session.source_bot_id);
     if (!source) return null;
@@ -58,9 +43,8 @@ export function SessionPreview({session, bots, lang, compact}: {session:Session;
   return <small className="session-source" title={compact ? undefined : label}>{label}</small>;
 }
 
-export function ActivityDisclosure({icon, heading, subject, summary, status, lang, children, device, openTask, stopButton, className="", id}: {
-  subject?: string; summary?: string;
-  icon: ReactNode; heading: string; status: string; lang: Lang; children: ReactNode; device?: boolean;
+export function ActivityDisclosure({heading, lang, children, openTask, stopButton, className="", id}: {
+  heading: string; lang: Lang; children: ReactNode;
   openTask?: () => void; stopButton?: ReactNode; className?: string; id?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -79,14 +63,9 @@ export function ActivityDisclosure({icon, heading, subject, summary, status, lan
     before.current = null;
     return ()=>motion.cancel();
   },[expanded]);
-  return <div ref={card} className={"collaboration-card activity-card " + className} data-card-id={id} data-status={cardStatus(status)}>
+  return <div ref={card} className={"collaboration-card activity-card " + className} data-card-id={id}>
     <button type="button" className="activity-toggle" aria-expanded={expanded} onClick={toggle}>
-      {icon}
-      <span className="activity-heading" title={heading}>{heading}
-        {subject && <span className="activity-subject" title={subject}>{subject}</span>}
-        {!expanded && summary && <span className="activity-summary">{summary}</span>}
-      </span>
-      <TaskStatus {...{status,lang,device}}/>
+      <span className="activity-heading" title={heading}>{heading}</span>
       <ChevronDown size={14} aria-hidden/>
     </button>
     {expanded && <div className="activity-content">
@@ -113,9 +92,8 @@ export function CollaborationCard({order, bot, lang, select, openTask}: {
   const note = markdownSummary(order.status === "failed" ? order.result_summary || order.error_message :
     order.status === "completed" ? order.result_summary : order.progress_note);
   const title = markdownSummary(order.title);
-  return <ActivityDisclosure icon={bot ? <Avatar bot={bot} size={16}/> : <BotIcon size={16} aria-hidden/>}
-    heading={[(zh?"交办给 ":"Delegated to ")+name,title].filter(Boolean).join(" · ")}
-    id={order.id} status={order.status} lang={lang} openTask={openTask}>
+  return <ActivityDisclosure heading={handoffText(lang,"out",name,title)}
+    id={order.id} lang={lang} openTask={openTask}>
     <strong>{title}</strong>
     {note && <span>{note}</span>}
     <button className="collaboration-open" type="button" onClick={() => select(order.target_session_id)}>

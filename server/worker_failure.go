@@ -137,6 +137,15 @@ func terminalFailure(m protocol.Message, summary, lang string) *protocol.WorkerF
 }
 
 // Internal transitions already have an owner-safe, localized reason.
+// Source is assigned after validating the connection, never copied from a node.
+// Older failures lack this fact and are deliberately left unattributed.
+func storedFailure(f *protocol.WorkerFailure, source string) string {
+	return string(mustJSON(struct {
+		*protocol.WorkerFailure
+		Source string `json:"source"`
+	}{f, source}))
+}
+
 func workerFailureJSON(code, reason, lang string) string {
 	f := protocol.ExecutionFailure(code, 0, lang == region.English)
 	f.Reason = reason
@@ -144,7 +153,7 @@ func workerFailureJSON(code, reason, lang string) string {
 	if code == "device_offline" {
 		stage = "delivery"
 	}
-	return string(mustJSON(f.WithDiagnostics(protocol.WorkerDiagnostics{Stage: stage})))
+	return storedFailure(f.WithDiagnostics(protocol.WorkerDiagnostics{Stage: stage}), "dispatch")
 }
 
 // Scan single rows without translating a failure back through its display text.

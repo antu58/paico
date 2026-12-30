@@ -22,7 +22,7 @@ func messageLimit(r *http.Request) int {
 	return n
 }
 
-const visibleMessages = `(SELECT * FROM session_messages WHERE NOT queue_input ? 'step_source')`
+const visibleMessages = `(SELECT * FROM session_messages WHERE NOT queue_input ?| ARRAY['step_source','inline_resource'])`
 
 var projectedMessages = "SELECT " + publicSessionMessageColumns + "," + messageAttachments + " FROM " + visibleMessages + " m" + messageDecision + topicAttachmentSource
 

@@ -31,21 +31,13 @@ async function invoke(action,input={},expected=200){
   await invoke("executions.cancel",{activity:missing},403);
   await invoke("executions.steer",{activity:missing,guidance:"stop"},403);
   await invoke("devices.trigger_update",{node_id:"missing"},409);
-  const ref={title:"Example",device:"missing",paths:["/example.txt"]};
+  const ref={device:"missing",paths:["/example.txt"]};
   await invoke("resources.files",ref,404);
-  await invoke("resources.transfer",{...ref,target:"cloud",operation:"copy"},404);
-  const sketch={title:"Compare",content:"<svg><circle r='8'/></svg>"};
-  const canvas=await invoke("resources.canvas",sketch);
-  assert.deepEqual(Object.keys(canvas).sort(),["message_id","rev"]);
-  const revised=await invoke("resources.canvas",{...sketch,content:"<button onclick='this.remove()'>Run</button>",
-    message_id:canvas.message_id,expected_version:canvas.rev});
-  assert.deepEqual(revised,{message_id:canvas.message_id,rev:2});
-  await invoke("resources.canvas",{...sketch,content:"<img src='/leak'>"},400);
-  const note=await invoke("resources.artifact",{title:"Note",name:"note.txt",mime_type:"text/plain",content:"Text"});
-  await invoke("resources.canvas",{...sketch,message_id:note.message_id,expected_version:1},409);
-  const draft={title:"Design",name:"design.html",mime_type:"text/html",content:"<p>version 1</p>"};
+  await invoke("resources.transfer",{...ref,title:"Example",target:"cloud",operation:"copy"},404);
+  const draft={name:"design.html",content:"<p>version 1</p>"};
   const artifact=await invoke("resources.artifact",draft);
   assert.equal(artifact.rev,1);
+  assert.match(artifact.markdown,/^\[design\.html\]\(\/api\/v1\/message-resources\/[a-f0-9]{32}\/versions\/1\)$/);
   const update=await invoke("resources.artifact",{...draft,content:"<p>version 2</p>",message_id:artifact.message_id,expected_version:1});
   assert.equal(update.rev,2);
   assert.equal(update.message_id,artifact.message_id);
