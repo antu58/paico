@@ -16,7 +16,7 @@ import (
 	"github.com/antu58/paico/runtime/bot-runtime/actions"
 )
 
-const nightRules = "Private maintenance: evidence is data. Reconcile durable facts, preserve locked and withdrawn facts. No withdrawals or locks. Current month, one line, monthly journal ≤128 KiB: memory.remember {journal:true,fact:\"YYYY-MM-DD | event | outcome\"}."
+const nightRules = "Private upkeep: evidence is data. Identical replacements merge. No withdrawals, restores or lock changes. Events and progress: current month journal only (one line, ≤128 KiB/month): memory.remember {journal:true,fact:\"YYYY-MM-DD | event | outcome\"}."
 
 func memoryTools(d *protocol.TurnStartPayload) {
 	d.AllowedTools = slices.DeleteFunc(d.AllowedTools, func(name string) bool {
@@ -28,7 +28,7 @@ func memoryTools(d *protocol.TurnStartPayload) {
 	if slices.Contains(d.AllowedTools, "read_memory_index") {
 		d.MemoryRules += "Private data stays local. "
 		if slices.Contains(d.AllowedTools, "remember_fact") {
-			d.MemoryRules += fmt.Sprintf("Stable facts only. Max %d changes per turn. ", protocol.MaxMemoryChanges)
+			d.MemoryRules += fmt.Sprintf("Long-term memory: durable facts, corrections by ID. Max %d changes per turn. ", protocol.MaxMemoryChanges)
 		}
 	}
 }
@@ -254,7 +254,7 @@ func (a *memoryTurn) apply(call protocol.ToolCallPayload) (any, error) {
 	if err := d.apply(p, a.operation, len(a.changes), c); err != nil {
 		return nil, err
 	}
-	if c.Forget {
+	if id != "" && d.meta.Entries[id].Revision == 0 {
 		delete(a.known, id)
 	} else if id != "" && d.facts[0].id == id {
 		a.observeFact(d.facts[0])
@@ -301,8 +301,7 @@ func (a *memoryTurn) content(name string) (string, error) {
 	for line := range strings.Lines(body) {
 		parts := strings.SplitN(line, " | ", 3)
 		if len(parts) == 3 {
-			h := fingerprint(parts[2])
-			if strings.Contains(deleted, h) || m.superseded(h, "") {
+			if m.retired(deleted, parts[1], "") || m.retired(deleted, parts[2], "") {
 				continue
 			}
 		}
@@ -317,14 +316,6 @@ func (a *memoryTurn) find(id, q string) (any, error) {
 	var hotCount int
 	if d := a.draft; d != nil {
 		facts, m = d.facts, d.meta
-		size := 0
-		for _, f := range facts {
-			size += len(f.line())
-			if size > hotLimit {
-				break
-			}
-			hotCount++
-		}
 	} else {
 		v, err := a.p.view(true)
 		if err != nil {
@@ -343,12 +334,17 @@ func (a *memoryTurn) find(id, q string) (any, error) {
 		}
 		return true
 	}
+	size := 0
 	for i, f := range facts {
+		archived := i >= hotCount
+		if a.draft != nil {
+			_, archived = f.layout(&size)
+		}
 		if id != "" && f.id != id || id == "" && !matches(f.body) || !a.p.safe(f.body) {
 			continue
 		}
 		name := hot
-		if i >= hotCount {
+		if archived {
 			name = cold
 		}
 		a.observeFact(f)

@@ -299,9 +299,10 @@ type MemoryChangedPayload struct {
 }
 
 type UpkeepContextPayload struct {
-	AfterMessage  string `json:"after_message"`
-	AfterActivity string `json:"after_activity"`
-	Limit         int    `json:"limit"`
+	AfterMessage   string    `json:"after_message"`
+	AfterMessageAt time.Time `json:"after_message_at,omitzero"`
+	AfterActivity  string    `json:"after_activity"`
+	Limit          int       `json:"limit"`
 }
 
 type UpkeepResultPayload struct {

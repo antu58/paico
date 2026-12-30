@@ -5,6 +5,9 @@
 
 本模块以服务端与宿主契约为核心。会话内记忆更新提示见[各端会话清单](../chat/index.md#各端清单)。
 
+- [自动] #1090 `TestMemoryReconcile`、`TestMemoryArchive`、`TestMemoryUpkeepNet` 回放重复写、跨话题按 ID 改口、历史重复合并与锁定保护。大小写、指数、换行或条件不同不自动合并。长条目在热页未满时也能按词和 ID 读冷库全文。撤回与旧版本不能从月志回流。只有长期净变化发回执并更新时间。
+- [自动] #1090 `TestHostSecretSourceCommitAndNightCursor`、`TestMemoryUpkeepCursor`、`TestMemoryUpkeepBudget` 核对新旧游标、旧 ID 丢失后重锚不回扫、新游标锚点删除后续读、同刻不同 ID、长输入首尾、敏感内容与帧预算。拒绝、跳过和分项诊断不含正文。
+- [自动] #1093 `TestMemoryInvalidate`、`TestMemoryReceiptInvalidation` 在整理、回执待确认和重连时定向作废会话。迟到整理回执无效，当前回执只生效一次；兄弟话题能继续提交，热页、冷库和原时间保留，只有整派销毁才删记忆。
 - [自动] `TestWorkspaceMemoryBoundary`、`TestNoStandaloneMemoryRead` 与 `deploy/test_contract_checks.py` 验证信息页仅显示最后更新时间。即使是在线主人也没有读取正文或单条、手工写记忆的独立路由，宿主拒绝绕过对话的读取帧。更正、查找与遗忘由派派在对话内完成。
 - [自动] `TestMemorySummaryBudget`、`TestMemoryDraft`、`TestMemoryJournalHistory`、`TestMemoryViewFences` 与 `BenchmarkMemory` 对照长短混合的百条、千条和万条样本。摘要按字节预算保留主人锁定项和完整 ID，能按原 ID 找到归档全文。暂存中历史不能冒充现行偏好，撤回使旧稿失效，失败操作不污染同轮其他改动。
 - [自动] #1032 `TestMemoryOnDemand` 验证历史规则按需查询、记住新规则落盘、跨轮改撤和换模不复活，未调用前零正文。

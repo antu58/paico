@@ -259,7 +259,7 @@ func TestHostSecretSourceCommitAndNightCursor(t *testing.T) {
 			break
 		}
 	}
-	if strings.Count(seen, "周报使用中文") != 1 || strings.Count(seen, "另一个约定") != 1 || strings.Contains(seen, secret) || strings.Contains(seen, "中断") || strings.Contains(seen, "周周") {
+	if strings.Count(seen, "周报使用中文") != 1 || strings.Count(seen, "另一个约定") != 1 || strings.Contains(seen, secret) || strings.Contains(seen, "中断") || strings.Count(seen, "不能截断") != 1 {
 		t.Fatal("unsafe night evidence or cursor gap")
 	}
 	f.fact(`SELECT FROM bot_sessions WHERE id=$1 AND title='我的周报'`, f.origin)

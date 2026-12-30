@@ -132,6 +132,7 @@ type hostLink struct {
 	pending       map[string]*hostWait
 	turns         map[string]*hostTurn
 	memoryCommits sync.Map
+	upkeep        sync.Map // bot -> last issued upkeep request
 	pings         sync.Map
 }
 
@@ -225,6 +226,16 @@ func (a *app) invalidateHost(p actor, node, bot, session string) {
 			if !assigned {
 				continue
 			}
+		}
+		if bot != "" && session != "" {
+			n.host.upkeep.Delete(bot)
+			n.host.memoryCommits.Range(func(key, _ any) bool {
+				r := key.(memoryReceipt)
+				if r.bot == bot && r.session == session {
+					n.host.memoryCommits.Delete(key)
+				}
+				return true
+			})
 		}
 		if n.sendControl(protocol.Message{Type: protocol.HostInvalidate, RequestID: id(), ConnectionID: n.generation, BotID: bot, SessionID: session}) != nil {
 			n.ws.Close()
@@ -356,7 +367,11 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 			if !a.hostOwns(ctx, t, n, m) {
 				return
 			}
-			if m.SessionID != "" && !l.recordMemoryUpdate(ctx, t, p.UserID, m) {
+			if m.SessionID == "" {
+				if m.TurnID != "" || !l.upkeep.CompareAndDelete(m.BotID, m.RequestID) {
+					return
+				}
+			} else if !l.recordMemoryUpdate(ctx, t, p.UserID, m) {
 				return
 			}
 			exec(ctx, t, "UPDATE bots SET memory_updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2", p.UserID, m.BotID)
@@ -427,13 +442,15 @@ func (a *app) hostOwns(ctx context.Context, q querier, n *nodeConn, m protocol.M
 }
 func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m protocol.Message) {
 	var req protocol.UpkeepContextPayload
-	if json.Unmarshal(m.Payload, &req) != nil || req.Limit < 1 || req.Limit > 64 {
+	if m.SessionID != "" || m.TurnID != "" || json.Unmarshal(m.Payload, &req) != nil || req.Limit < 1 || req.Limit > 64 ||
+		req.AfterMessage != "" && !validID.MatchString(req.AfterMessage) {
 		return
 	}
 	user := n.host.actor.UserID
 	out := protocol.UpkeepResultPayload{Messages: []json.RawMessage{}, Closures: []json.RawMessage{}, Timezone: userZone(ctx, a.db, user).String()}
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
+		n.host.upkeep.Delete(m.BotID) // A newer request supersedes even an unanswered run.
 		if n.paused.Load() || !memoryUpkeepConfig().enabled || !a.hostOwns(ctx, t, n, m) || !exists(ctx, t, `SELECT FROM users WHERE id=$1 AND memory_upkeep_enabled AND NOT EXISTS(SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND active_turn_id IS NOT NULL)`, user, m.BotID) {
 			return
 		}
@@ -448,26 +465,18 @@ func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m protocol.Message) {
 		out.Chat = &protocol.TurnEngine{Engine: chat.Engine, Provider: chat.Provider, Model: chat.Model, Thinking: chat.Thinking, Speed: chat.Speed, MessageID: m.RequestID}
 		out.Enabled = true
 		mask := a.sourceMask(ctx, t, user)
-		rows, err := t.QueryContext(ctx, `SELECT origin.id,origin.content,to_char(origin.created_at AT TIME ZONE $5,'YYYY-MM-DD') FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerInput+` AND origin.status='sent' AND `+ownerExchangeComplete+` AND origin.history_audience='' AND NOT (origin.queue_input ?| array['sensitive','failed_source']) AND (origin.created_at,origin.id)>(coalesce((SELECT x.created_at FROM session_messages x JOIN bot_sessions bs ON bs.id=x.session_id WHERE bs.user_id=$1 AND bs.bot_id=$2 AND x.id=$3),'-infinity'),$3) ORDER BY origin.created_at,origin.id LIMIT $4`, user, m.BotID, req.AfterMessage, req.Limit, out.Timezone)
-		must(err)
-		defer rows.Close()
-		for rows.Next() {
-			var body, day string
-			must(rows.Scan(&req.AfterMessage, &body, &day))
-			body = a.upkeepText(a.receiptSafeText(mask.text(body)))
-			// Never turn a truncated instruction into durable evidence.
-			if body != "" && len(body) <= 2048 {
-				out.Messages = append(out.Messages, mustJSON(map[string]string{"id": req.AfterMessage, "content": body, "date": day}))
-			}
-		}
-		must(rows.Err())
-		rows.Close()
+		a.upkeepMessages(ctx, t, user, m.BotID, &req, &out, mask)
 		after, _ := strconv.ParseInt(req.AfterActivity, 10, 64)
 		out.Closures, after = a.upkeepClosures(ctx, t, user, m.BotID, after, mask)
 		req.AfterActivity = strconv.FormatInt(after, 10)
 		out.Next = mustJSON(req)
+		if len(out.Messages)+len(out.Closures) != 0 {
+			n.host.upkeep.Store(m.BotID, m.RequestID)
+		}
 	})
-	n.sendHost(hostEnvelope(protocol.UpkeepResult, m, out))
+	if !n.sendHost(hostEnvelope(protocol.UpkeepResult, m, out)) {
+		n.host.upkeep.CompareAndDelete(m.BotID, m.RequestID)
+	}
 }
 func guardAgent(ctx context.Context, t *sql.Tx, user, node, key, engine string) {
 	if !exists(ctx, t, `SELECT FROM agent_nodes WHERE user_id=$1 AND id=$2 AND host_protocol=1`, user, node) {

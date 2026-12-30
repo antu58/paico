@@ -543,7 +543,7 @@ func TestHostMemoryCommitFence(t *testing.T) {
 	want(protocol.HostState)
 	p := k.stores[bot]
 	expected := 0
-	for _, mode := range []string{"unacknowledged", "denied", "failed", "canceled", "read_only", "not_granted", "sensitive", "committed", "none", "read_only"} {
+	for _, mode := range []string{"unacknowledged", "denied", "failed", "canceled", "invalidated", "read_only", "not_granted", "sensitive", "committed", "none", "read_only"} {
 		m.Type = protocol.TurnOffer
 		m.TurnID, m.RequestID, m.SessionID = nonce(), nonce(), nonce()
 		e := protocol.TurnEngine{MessageID: nonce(), Engine: "claude"}
@@ -572,6 +572,12 @@ func TestHostMemoryCommitFence(t *testing.T) {
 		foreign := m
 		foreign.SessionID = nonce()
 		k.Handle(foreign)
+		foreign.Type = protocol.HostInvalidate
+		k.Handle(foreign)
+		if mode == "invalidated" {
+			foreign.SessionID = m.SessionID
+			k.Handle(foreign)
+		}
 		if mode == "canceled" || mode == "unacknowledged" {
 			cancel := m
 			cancel.Type = protocol.TurnCancel

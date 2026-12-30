@@ -266,10 +266,30 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 		return true
 	}
 	if m.Type == protocol.HostInvalidate {
+		// Upkeep combines evidence across this Pai's sessions. The result is
+		// indivisible, but a foreground draft belongs to exactly one session.
+		targeted := m.BotID != "" && m.SessionID != ""
+		if targeted {
+			if k.nightly[m.BotID] != nil {
+				log.Print("event=memory_upkeep_skip reason=session_invalidated")
+				k.stopNight(m.BotID)
+			}
+			for id, r := range k.offers {
+				if r.frame.BotID == m.BotID && r.frame.SessionID == m.SessionID {
+					delete(k.offers, id)
+				}
+			}
+		}
 		k.invalidate(m.BotID, m.SessionID)
-		for _, t := range k.turns {
-			if t.body != nil && (m.BotID == "" || m.BotID == t.frame.BotID) && (m.SessionID == "" || m.SessionID == t.frame.SessionID) {
+		for id, t := range k.turns {
+			if m.BotID != "" && m.BotID != t.frame.BotID || m.SessionID != "" && m.SessionID != t.frame.SessionID {
+				continue
+			}
+			if t.body != nil {
 				k.rejectBody(t, protocol.CodeHostChanged)
+			} else if targeted {
+				t.cancel()
+				delete(k.turns, id)
 			}
 		}
 		return true
@@ -427,7 +447,7 @@ func (k *Kernel) commit(m protocol.Message, t *localTurn, v protocol.TurnCommitt
 			a.failed(memoryDenied("memory commit not authorized"))
 		} else if net, err := p.commit(t.ctx, m.TurnID, a.changes, nil); err != nil {
 			a.failed(err)
-		} else if net != nil && *net != (protocol.MemoryChangedPayload{}) {
+		} else if net != nil {
 			m.RequestID = v.MessageID
 			k.reply(m, protocol.MemoryChanged, *net)
 		}

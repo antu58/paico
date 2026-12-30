@@ -40,17 +40,18 @@ func (p *primary) prepare(night *checkpoint) (*memoryDraft, error) {
 		before: make(map[string]string, len(v.facts)), copies: make(map[string]int, len(v.facts)), files: map[string]string{},
 	}
 	if night != nil {
+		// An older Core can advance the ID without sending a timestamp.
+		d.meta.Cursor = protocol.UpkeepContextPayload{}
 		if night.day <= d.meta.Last || json.Unmarshal(night.next, &d.meta.Cursor) != nil {
 			return nil, errConflict
 		}
 		d.day, d.meta.Last = night.day, night.day
 	}
 	for _, f := range d.facts {
-		h := fingerprint(f.body)
 		d.before[f.id] = f.body
-		d.copies[h]++
+		d.copies[factKey(f.body)]++
 		if d.meta.Entries[f.id].Revision == 0 {
-			d.meta.Entries[f.id] = version{Revision: 1, Hashes: []string{h}}
+			d.meta.Entries[f.id] = version{Revision: 1, Hashes: []string{fingerprint(f.body)}}
 		}
 	}
 	return d, nil
@@ -78,13 +79,14 @@ func (d *memoryDraft) apply(p *primary, op string, i int, c Change) error {
 		return memoryDenied("upkeep cannot lock facts")
 	}
 	idx := -1
-	h := fingerprint(c.Body)
+	key := factKey(c.Body)
 	if c.Entry == "" {
 		if c.Revision != 0 || c.Forget {
 			return os.ErrInvalid
 		}
 		c.Entry = "m_" + checksum(fmt.Sprintf("%s:%d", op, i))[:12]
-		if d.copies[h] > 0 || d.meta.Entries[c.Entry].Revision > 0 {
+		if d.copies[key] > 0 || d.meta.Entries[c.Entry].Revision > 0 {
+			d.meta.skipped++
 			return nil
 		}
 	} else {
@@ -93,56 +95,81 @@ func (d *memoryDraft) apply(p *primary, op string, i int, c Change) error {
 		if idx < 0 || c.Revision < 1 || v.Revision != c.Revision || c.Hash != "" && c.Hash != checksum(d.facts[idx].line()) {
 			return errConflict
 		}
-		if !c.Forget && d.facts[idx].body == c.Body {
+		if !c.Forget && factKey(d.facts[idx].body) == key {
+			d.meta.skipped++
 			return nil
 		}
-		if c.Forget {
-			if d.night != nil {
-				return memoryDenied("upkeep cannot withdraw facts")
+		if c.Forget && d.night != nil {
+			return memoryDenied("upkeep cannot withdraw facts")
+		}
+		// A known ID corrected to an existing fact converges on its survivor.
+		if !c.Forget && d.copies[key] > 0 {
+			if v.Locked {
+				return memoryDenied("cannot merge a locked fact")
 			}
-			for _, h := range append(v.Hashes, fingerprint(d.facts[idx].body)) {
-				if !strings.Contains(d.deleted, h) {
-					d.deleted += c.Entry + " " + h + "\n"
-				}
-			}
-			d.files[tomb] = d.deleted
-			delete(d.meta.Entries, c.Entry)
+			c.Forget = true
 		}
 	}
 	f := fact{c.Entry, d.day, c.Body}
-	if !c.Forget {
-		if err := d.remember(f.id, h, c.Locked); err != nil {
-			return err
-		}
+	if c.Forget {
+		d.retire(d.facts[idx])
+	} else if err := d.remember(f, c.Locked); err != nil {
+		return err
 	}
 	// Do not remove the previous value until all checks have succeeded.
 	if idx >= 0 {
-		d.copies[fingerprint(d.facts[idx].body)]--
+		if !c.Forget {
+			d.copies[factKey(d.facts[idx].body)]--
+		}
 		d.facts = slices.Delete(d.facts, idx, idx+1)
 	}
 	if !c.Forget {
-		d.copies[h]++
+		d.copies[key]++
 		d.facts = slices.Insert(d.facts, 0, f)
 	}
 	return nil
 }
 
-func (d *memoryDraft) remember(id, hash string, locked bool) error {
-	v := d.meta.Entries[id]
+func (d *memoryDraft) retire(f fact) {
+	key, hash := factKey(f.body), fingerprint(f.body)
+	d.copies[key]--
+	before := len(d.deleted)
+	for _, h := range append(d.meta.Entries[f.id].Hashes, hash) {
+		if d.copies[key] > 0 && (h == hash || h == legacyFingerprint(f.body)) {
+			continue
+		}
+		if !strings.Contains(d.deleted, h) {
+			d.deleted += f.id + " " + h + "\n"
+		}
+	}
+	if len(d.deleted) == before {
+		d.deleted += f.id + " -\n" // Only this ID was retired. Its text is still live.
+	}
+	d.files[tomb] = d.deleted
+	delete(d.meta.Entries, f.id)
+}
+
+func (d *memoryDraft) remember(f fact, locked bool) error {
+	v := d.meta.Entries[f.id]
 	if d.night != nil && v.Locked {
 		return memoryDenied("upkeep cannot change locked facts")
 	}
 	restore := ""
 	if d.night == nil {
-		restore = id
+		restore = f.id
 	}
-	if strings.Contains(d.deleted, id+" ") || strings.Contains(d.deleted, hash) || d.meta.superseded(hash, restore) {
+	if strings.Contains(d.deleted, f.id+" ") || d.meta.retired(d.deleted, f.body, restore) {
 		return errForgotten
 	}
 	v.Revision++
 	v.Locked = v.Locked || locked
-	v.Hashes = append(v.Hashes, hash)
-	d.meta.Entries[id] = v
+	if old, ok := d.before[f.id]; ok {
+		if h := fingerprint(old); !slices.Contains(v.Hashes, h) {
+			v.Hashes = append(v.Hashes, h)
+		}
+	}
+	v.Hashes = append(v.Hashes, fingerprint(f.body))
+	d.meta.Entries[f.id] = v
 	return nil
 }
 
@@ -154,7 +181,7 @@ func (d *memoryDraft) journal(p *primary, c Change) error {
 	if _, err := time.Parse(time.DateOnly, parts[0]); err != nil || len(parts) != 3 || strings.TrimSpace(parts[1]) == "" || strings.TrimSpace(parts[2]) == "" {
 		return invalidMemory("journal requires YYYY-MM-DD | event | outcome")
 	}
-	if h := fingerprint(parts[2]); strings.Contains(d.deleted, h) || d.meta.superseded(h, "") {
+	if d.meta.retired(d.deleted, parts[1], "") || d.meta.retired(d.deleted, parts[2], "") {
 		return errForgotten
 	}
 	name := "memory/journal/" + d.day[:7] + ".md"
@@ -166,12 +193,15 @@ func (d *memoryDraft) journal(p *primary, c Change) error {
 			return err
 		}
 	}
+	if strings.Contains(body, c.Body+"\n") {
+		d.meta.skipped++
+		return nil
+	}
 	if len(body)+len(c.Body) >= 128<<10 {
 		return memoryDenied("monthly journal exceeds 128 KiB")
 	}
-	if !strings.Contains(body, c.Body+"\n") {
-		d.files[name] = body + c.Body + "\n"
-	}
+	d.files[name] = body + c.Body + "\n"
+	d.meta.journal++
 	return nil
 }
 
@@ -184,6 +214,16 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 		if err = d.apply(p, op, i, c); err != nil {
 			return nil, metadata{}, err
 		}
+	}
+	if night != nil {
+		// Old primaries may already contain copies. Keep a stable ID, preferring locks.
+		d.facts = slices.DeleteFunc(d.facts, func(f fact) bool {
+			if d.meta.Entries[f.id].Locked || d.copies[factKey(f.body)] < 2 {
+				return false
+			}
+			d.retire(f)
+			return true
+		})
 	}
 	m, files := d.meta, d.files
 	for _, f := range d.facts {
@@ -205,7 +245,7 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 	if rest != d.archive {
 		files[cold] = rest
 	}
-	if len(files) > 0 {
+	if m.net != (protocol.MemoryChangedPayload{}) {
 		source := "chat"
 		if night != nil {
 			source = "upkeep"

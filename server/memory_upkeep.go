@@ -4,11 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 	_ "time/tzdata"
-	"unicode/utf8"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 type upkeepConfig struct {
@@ -57,14 +60,71 @@ func (a *app) memoryUpkeepSettings(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, 200, map[string]any{"enabled": enabled && c.enabled, "interval_minutes": c.interval.Minutes(), "active_bots_eligible": bots, "schedule_mode": "nightly", "nightly_hour": c.hour, "timezone": zone.String()})
 }
 
-func clipMemoryBytes(s string, n int) string {
-	if len(s) <= n {
-		return s
+// Check the whole source before either end is clipped. A credential may span the cut.
+func (a *app) upkeepEvidence(mask sourceMask, body string) string {
+	body = a.upkeepText(a.receiptSafeText(mask.text(body)))
+	if !protocol.SafeEvidence(body) {
+		return ""
 	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
+	return strings.TrimSpace(body)
+}
+
+func (a *app) upkeepMessages(ctx context.Context, t *sql.Tx, user, bot string, req *protocol.UpkeepContextPayload, out *protocol.UpkeepResultPayload, mask sourceMask) {
+	// Upgrade a v1 ID-only cursor even when no new evidence is available.
+	if req.AfterMessage != "" && req.AfterMessageAt.IsZero() {
+		err := t.QueryRowContext(ctx, `SELECT x.created_at FROM session_messages x JOIN bot_sessions s ON s.id=x.session_id
+ WHERE s.user_id=$1 AND s.bot_id=$2 AND x.id=$3`, user, bot, req.AfterMessage).Scan(&req.AfterMessageAt)
+		if err == sql.ErrNoRows {
+			// No timestamp can be recovered. Re-anchor once, never replay the entire bot.
+			req.AfterMessage = ""
+			mustUnlessNoRows(t.QueryRowContext(ctx, `SELECT origin.id,origin.created_at FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id
+ WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerHistorySource+`
+ ORDER BY origin.created_at DESC,origin.id DESC LIMIT 1`, user, bot).Scan(&req.AfterMessage, &req.AfterMessageAt))
+			log.Print("event=memory_upkeep_skip reason=missing_legacy_anchor")
+			return
+		}
+		must(err)
 	}
-	return s[:n]
+	rows, err := t.QueryContext(ctx, `SELECT origin.id,origin.created_at,origin.content,to_char(origin.created_at AT TIME ZONE $6,'YYYY-MM-DD')
+ FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id
+ WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerHistorySource+` AND `+ownerExchangeComplete+`
+ AND NOT (origin.queue_input ? 'failed_source') AND (origin.created_at,origin.id)>($3,$4)
+ ORDER BY origin.created_at,origin.id LIMIT $5`, user, bot, req.AfterMessageAt, req.AfterMessage, req.Limit, out.Timezone)
+	must(err)
+	defer rows.Close()
+	left, filtered, clipped := 128<<10, 0, 0
+	for rows.Next() {
+		var id, body, day string
+		var at time.Time
+		must(rows.Scan(&id, &at, &body, &day))
+		body = a.upkeepEvidence(mask, body)
+		if body == "" {
+			filtered++
+		} else {
+			const limit, gap = 8192, "\n…\n"
+			msg := map[string]any{"id": id, "date": day}
+			if len(body) > limit {
+				const half = (limit - len(gap)) / 2
+				body = protocol.BoundProgressText(body, half, false) + gap + protocol.BoundProgressText(body, half, true)
+				msg["truncated"] = true
+			}
+			msg["content"] = body
+			raw := mustJSON(msg)
+			left -= len(raw) + 1
+			if left < 0 {
+				break // Leave this row for the next request, including after JSON escaping.
+			}
+			if msg["truncated"] != nil {
+				clipped++
+			}
+			out.Messages = append(out.Messages, raw)
+		}
+		req.AfterMessage, req.AfterMessageAt = id, at.UTC()
+	}
+	must(rows.Err())
+	if filtered+clipped > 0 {
+		log.Printf("event=memory_upkeep_evidence filtered=%d clipped=%d", filtered, clipped)
+	}
 }
 
 // Task events supply a stable close cursor. The current item owns the text;
@@ -90,7 +150,7 @@ func (a *app) upkeepClosures(ctx context.Context, q *sql.Tx, user, bot string, a
 		var seq int64
 		var code, status, title, summary string
 		must(rows.Scan(&seq, &code, &status, &title, &summary))
-		line := mustJSON([]string{code, status, clipMemoryBytes(a.upkeepText(a.receiptSafeText(mask.text(title))), 192), clipMemoryBytes(a.upkeepText(a.receiptSafeText(mask.text(summary))), 512)})
+		line := mustJSON([]string{code, status, protocol.BoundProgressText(a.upkeepEvidence(mask, title), 192, false), protocol.BoundProgressText(a.upkeepEvidence(mask, summary), 512, false)})
 		bytesLeft -= len(line) + 1
 		if bytesLeft < 0 {
 			break

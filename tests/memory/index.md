@@ -16,6 +16,7 @@
 
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
+| 记忆提交、整理和会话失效 | `go test -race -count=1 ./packages/host ./server -run '^Test(MemoryReconcile\|MemoryArchive\|MemoryUpkeep.*\|MemoryInvalidate\|MemoryReceiptInvalidation\|HostSecretSourceCommitAndNightCursor)$'` | 独立 PostgreSQL，回环 Host v1，含旧游标、清空、删题、撤回与锁定 |
 | 记忆编号套件 `M-1`–`M-10` | `python3 tests/run.py api --suite memory --dry-run`（定义见 `tests/memory/api/cases.py`，单条如 `--case M-3`） | 核对跨会话遵守、按 ID 读全文与撤回、续聊记忆投射、整理召回与协作记忆 |
 | 压缩后固定锚点 | `go test -race -count=1 ./packages/host -run '^Test(ContextAnchors\|MemoryOnDemand)$'` | 独立宿主目录重建、记忆按需读取和提交 |
 | 摘要、旧稿和月志 | `go test -race -count=1 ./packages/host -run "^TestMemory(SummaryBudget\|Draft\|JournalHistory\|ViewFences)$"`，基准用 `go test ./packages/host -run "^$" -bench "^BenchmarkMemory$" -benchmem` | 预算、锁定项、全文、撤回、文件替换与密钥轮换 |

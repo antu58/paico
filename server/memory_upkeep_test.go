@@ -1,0 +1,182 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"log"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+// Exercise the real node connection, including JSON escaping and Host v1's frame limit.
+func upkeepReader(f *collaborationFixture) func(any) protocol.UpkeepResultPayload {
+	f.t.Helper()
+	f.t.Setenv("MEMORY_UPKEEP_ENABLED", "true")
+	f.idle()
+	n := f.a.hosts(f.ctx, f.a.db, f.p)["fixture-host"].conn
+	next := f.observeHost()
+	return func(cursor any) protocol.UpkeepResultPayload {
+		f.t.Helper()
+		m := protocol.Message{Type: protocol.UpkeepContext, ConnectionID: n.generation, BotID: f.bots[0], HostEpoch: 1, RequestID: id(), Payload: mustJSON(cursor)}
+		f.a.hostFrame(f.ctx, n, m)
+		frame := next(protocol.UpkeepResult)
+		var result protocol.UpkeepResultPayload
+		if !matchesHost(m, frame.Message) || !frame.FitsHostFrame() || json.Unmarshal(frame.Payload, &result) != nil || !result.Enabled {
+			f.t.Fatal("invalid upkeep result")
+		}
+		return result
+	}
+}
+
+func TestMemoryUpkeepCursor(t *testing.T) {
+	f := newCollaborationFixture(t)
+	read := upkeepReader(f)
+	topic := f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "另一个话题")
+	at := time.Date(2026, 1, 14, 23, 4, 5, 123456000, time.UTC)
+	add := func(i int, session string) string {
+		key := fmt.Sprintf("%032x", i)
+		exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at)
+		VALUES($1,$2,'user',$3,'{"owner_workbench":true}',$4)`, key, session, fmt.Sprint(i), at)
+		return key
+	}
+	first, anchor := add(1, f.origin), add(2, topic)
+	type legacy struct {
+		AfterMessage string `json:"after_message"`
+		Limit        int    `json:"limit"`
+	}
+	check := func(cursor any, expected string, count int) json.RawMessage {
+		t.Helper()
+		r := read(cursor)
+		var old legacy
+		var stamp struct {
+			At string `json:"after_message_at"`
+		}
+		must(json.Unmarshal(r.Next, &old))
+		must(json.Unmarshal(r.Next, &stamp))
+		got, err := time.Parse(time.RFC3339Nano, stamp.At)
+		if len(r.Messages) != count || old.AfterMessage != expected || err != nil || !got.Equal(at) {
+			t.Errorf("wrong cursor or count: rows=%d expected=%d anchor=%t timestamp=%t", len(r.Messages), count, old.AfterMessage == expected, got.Equal(at))
+		}
+		return r.Next
+	}
+	next := check(legacy{first, 1}, anchor, 1)
+	check(legacy{anchor, 1}, anchor, 0) // Upgrade even on a quiet day.
+	after := add(3, f.origin)
+	f.a.deleteSession(f.ctx, f.p, topic, nil)
+	next = check(next, after, 1)
+	check(next, after, 0)
+	// A v1 host that discarded the optional timestamp must not replay old rows.
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
+	r := read(legacy{anchor, 1})
+	var old legacy
+	must(json.Unmarshal(r.Next, &old))
+	if len(r.Messages) != 0 || old.AfterMessage != after || !strings.Contains(logs.String(), "reason=missing_legacy_anchor") || strings.Contains(logs.String(), anchor) {
+		t.Fatal("deleted legacy anchor must re-anchor without replay or ID disclosure")
+	}
+	check(old, add(4, f.origin), 1)
+}
+
+func TestMemoryUpkeepBudget(t *testing.T) {
+	f := newCollaborationFixture(t)
+	read := upkeepReader(f)
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
+	const start, end = "私有开头", "尾部偏好"
+	secret := id()
+	for i := range 64 {
+		text := start + strings.Repeat("<界", 3000) + end
+		if i == 0 {
+			text = start + strings.Repeat("字", 1364) + " password=" + secret + " " + strings.Repeat("文", 2500) + end
+		}
+		exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at)
+		VALUES($1,$2,'user',$3,'{"owner_workbench":true}','2026-01-15T12:30:00Z')`, fmt.Sprintf("%032x", i+1), f.origin, text)
+	}
+	cursor := json.RawMessage(mustJSON(protocol.UpkeepContextPayload{Limit: 64}))
+	seen := map[string]bool{}
+	for range 65 {
+		page := read(cursor)
+		if len(page.Messages) == 0 {
+			break
+		}
+		for _, raw := range page.Messages {
+			var item struct {
+				ID, Content string
+				Truncated   bool
+			}
+			must(json.Unmarshal(raw, &item))
+			if seen[item.ID] || item.ID == fmt.Sprintf("%032x", 1) || !item.Truncated || !strings.HasPrefix(item.Content, start) || !strings.HasSuffix(item.Content, end) ||
+				!utf8.ValidString(item.Content) || strings.ContainsRune(item.Content, utf8.RuneError) || len(item.Content) > 8192 || strings.Contains(string(raw), secret) {
+				t.Fatal("duplicated, broken, unbounded or unsafe evidence")
+			}
+			seen[item.ID] = true
+		}
+		cursor = page.Next
+	}
+	if len(seen) != 63 {
+		t.Errorf("lost eligible long messages: got %d, want 63", len(seen))
+	}
+	if s := logs.String(); !strings.Contains(s, "filtered=1") || strings.Contains(s, start) || strings.Contains(s, secret) {
+		t.Error("missing or unsafe filter diagnostic")
+	}
+}
+
+func TestMemoryReceiptInvalidation(t *testing.T) {
+	f := newCollaborationFixture(t)
+	m, next := f.startOwnerTurn("待确认的原始消息")
+	answer := "ok"
+	must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "succeeded", Seq: 1, Text: &answer})))
+	var result protocol.TurnCommittedPayload
+	must(json.Unmarshal(next(protocol.TurnCommitted).Payload, &result))
+	if !result.MemoryWrite {
+		t.Fatal("no receipt to revoke")
+	}
+	n := f.a.hosts(f.ctx, f.a.db, f.p)["fixture-host"].conn
+	frame := hostEnvelope(protocol.MemoryChanged, m.Message, protocol.MemoryChangedPayload{Added: 1})
+	frame.RequestID = result.MessageID
+	other := f.a.createChatSession(f.ctx, f.a.db, f.p, m.BotID, "兄弟话题")
+	sibling := frame
+	sibling.SessionID, sibling.RequestID, sibling.TurnID = other, id(), id()
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,turn_id) VALUES($1,$2,'assistant','ok',$3)`, sibling.RequestID, other, sibling.TurnID)
+	n.registerMemory(sibling, protocol.TurnCommittedPayload{MemoryWrite: true, Status: "succeeded", MessageID: sibling.RequestID})
+	t.Setenv("MEMORY_UPKEEP_ENABLED", "true")
+	upkeep := func() protocol.Message {
+		t.Helper()
+		req := protocol.Message{Type: protocol.UpkeepContext, RequestID: id(), ConnectionID: n.generation, BotID: m.BotID, HostEpoch: m.HostEpoch, Payload: mustJSON(protocol.UpkeepContextPayload{Limit: 1})}
+		f.a.hostFrame(f.ctx, n, req)
+		r := next(protocol.UpkeepResult)
+		var out protocol.UpkeepResultPayload
+		must(json.Unmarshal(r.Payload, &out))
+		if !out.Enabled || len(out.Messages) != 1 {
+			t.Fatal("missing upkeep evidence")
+		}
+		return hostEnvelope(protocol.MemoryChanged, req, struct{}{})
+	}
+	stale := upkeep()
+	exec(f.ctx, f.a.db, `UPDATE bots SET memory_updated_at='2026-01-01 UTC' WHERE id=$1`, m.BotID)
+	exec(f.ctx, f.a.db, "DELETE FROM session_messages WHERE session_id=$1", m.SessionID)
+	f.a.invalidateHost(f.p, "", m.BotID, m.SessionID)
+	f.a.hostFrame(f.ctx, n, frame)
+	f.a.hostFrame(f.ctx, n, stale)
+	if exists(f.ctx, f.a.db, "SELECT FROM session_messages WHERE session_id=$1", m.SessionID) ||
+		!exists(f.ctx, f.a.db, "SELECT FROM bots WHERE id=$1 AND memory_updated_at='2026-01-01 UTC'", m.BotID) {
+		t.Fatal("late receipt recreated chat history or advanced the watermark")
+	}
+	f.a.hostFrame(f.ctx, n, sibling)
+	f.fact("SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'memory_update'", other)
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input) VALUES($1,$2,'user','新内容','{"owner_workbench":true}')`, id(), other)
+	fresh := upkeep()
+	exec(f.ctx, f.a.db, `UPDATE bots SET memory_updated_at=NULL WHERE id=$1`, m.BotID)
+	f.a.hostFrame(f.ctx, n, fresh)
+	f.fact("SELECT FROM bots WHERE id=$1 AND memory_updated_at IS NOT NULL", m.BotID)
+	exec(f.ctx, f.a.db, `UPDATE bots SET memory_updated_at=NULL WHERE id=$1`, m.BotID)
+	f.a.hostFrame(f.ctx, n, fresh)
+	f.fact("SELECT FROM bots WHERE id=$1 AND memory_updated_at IS NULL", m.BotID)
+}

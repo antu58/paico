@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path"
 	"path/filepath"
@@ -31,6 +32,7 @@ const (
 	stateFile    = ".state.json"
 	tomb         = ".tombstones"
 	hotLimit     = 32 << 10
+	hotFactLimit = 2 << 10
 	factLimit    = 8192
 	entryPattern = `m_[a-f0-9]{6,16}|[a-f0-9]{32}`
 )
@@ -56,6 +58,8 @@ type memoryChange struct {
 
 type metadata struct {
 	net     protocol.MemoryChangedPayload
+	journal int
+	skipped int
 	Bot     string                        `json:"bot"`
 	Epoch   int64                         `json:"epoch"`
 	Last    string                        `json:"last_upkeep_date"`
@@ -71,9 +75,20 @@ type version struct {
 }
 
 func checksum(body string) string { h := sha256.Sum256([]byte(body)); return hex.EncodeToString(h[:]) }
-func fingerprint(body string) string {
+
+// Equality of live facts must preserve case, numbers and line structure.
+// The older, broader replay fence is not safe for merging (MB/Mb, 10²/102).
+var factSpacing = strings.NewReplacer("， ", ",", "，", ",", ", ", ",", "； ", ";", "；", ";", "; ", ";", "。 ", "。", "、 ", "、")
+
+func factKey(body string) string {
+	return strings.TrimSuffix(factSpacing.Replace(strings.TrimSpace(body)), "。")
+}
+
+func legacyFingerprint(body string) string {
 	return checksum(strings.ToLower(strings.Join(strings.Fields(norm.NFKC.String(body)), " ")))
 }
+
+func fingerprint(body string) string { return legacyFingerprint(factKey(body)) }
 
 func openPrimary(root, bot string, epoch int64, prepare bool) (*primary, error) {
 	if !workerID.MatchString(bot) || epoch < 1 {
@@ -395,15 +410,27 @@ func parseFacts(page string) ([]fact, error) {
 
 func pages(facts []fact) (string, string) {
 	var page, archive strings.Builder
+	size := 0
 	for _, f := range facts {
-		s := f.line()
-		if archive.Len() != 0 || page.Len()+len(s) > hotLimit {
+		s, archived := f.layout(&size)
+		if archived {
 			archive.WriteString(s)
 		} else {
 			page.WriteString(s)
 		}
 	}
 	return page.String(), archive.String()
+}
+
+// Long details don't consume hot space. Keep short facts newest first, even
+// if a small older fact would fit in the gap after the first overflow.
+func (f fact) layout(size *int) (string, bool) {
+	line := f.line()
+	if len(f.body) > hotFactLimit {
+		return line, true
+	}
+	*size += len(line)
+	return line, *size > hotLimit
 }
 
 type Change struct {
@@ -447,24 +474,30 @@ func (p *primary) commit(ctx context.Context, operation string, changes []Change
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(files) == 0 {
-		if night == nil {
-			return nil, nil
+	if len(files) > 0 || night != nil {
+		if err = p.save(files, m); err != nil {
+			return nil, err
 		}
-		return nil, p.save(files, m)
 	}
-	if err = p.save(files, m); err != nil {
-		return nil, err
+	count := m.net.Added + m.net.Edited + m.net.Removed
+	log.Printf("event=memory_commit upkeep=%t long_term=%d journal=%d added=%d edited=%d removed=%d skipped=%d", night != nil, count, m.journal, m.net.Added, m.net.Edited, m.net.Removed, m.skipped)
+	if count == 0 {
+		return nil, nil
 	}
 	return &m.net, nil
 }
 
 // A correction fences older fingerprints against replay. An explicit
 // same-entry correction may restore one; upkeep cannot do that.
-func (m metadata) superseded(hash, restore string) bool {
+func (m metadata) retired(deleted, body, restore string) bool {
+	// Old withdrawals contain only the original normalization's digest.
+	hash, legacy := fingerprint(body), legacyFingerprint(body)
+	if strings.Contains(deleted, hash) || strings.Contains(deleted, legacy) {
+		return true
+	}
 	for key, v := range m.Entries {
 		// Legacy imports list revisions newest first, native writes append.
-		if key != restore && len(v.Hashes) > 1 && slices.Contains(v.Hashes, hash) {
+		if key != restore && len(v.Hashes) > 1 && (slices.Contains(v.Hashes, hash) || slices.Contains(v.Hashes, legacy)) {
 			return true
 		}
 	}
