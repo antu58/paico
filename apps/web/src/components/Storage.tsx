@@ -1,9 +1,9 @@
-import {createContext,useContext,useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from "react";
-import {ChevronLeft,ChevronRight,Globe,Hash,Layers3,MessageCircle,Monitor,Trash2} from "lucide-react";
+import {createContext,useContext,useEffect,useLayoutEffect,useRef,useState} from "react";
+import {ChevronLeft,ChevronRight,Hash,Layers3,MessageCircle,Monitor,Trash2} from "lucide-react";
 import {desktop} from "../desktop";
 import type {Bot,Session,SkiffApi,Workspace} from "../api/models";
 import type {Lang} from "../preferences";
-import {mediaCache} from "../api/mediaCache";
+import {mediaCache,useMediaValue} from "../api/mediaCache";
 import {memberDisplayName} from "../api/memberNames";
 import {sessionAttentionLabels,sessionDisplayTitle} from "../api/sessions";
 import {formatStorage} from "../api/storage";
@@ -16,13 +16,12 @@ export type StorageActions={
   state:Workspace;lang:Lang;topics?:SkiffApi["topics"];history?:SkiffApi["sessionHistory"];temporary:(id:string)=>boolean;
   cleared?:(session:Session,pending:boolean,through:number)=>void;
   filesCleared?:(session:Session)=>void;
+  deletePai?:(bot:Bot)=>void;
+  deleteTopic?:(session:Session)=>Promise<boolean>;
 };
 export const StorageContext=createContext<StorageActions|null>(null);
 type Size={size_bytes:number;version?:string;error?:string};
 const format=(n:number)=>formatStorage(n).replace(/\.0 /," ");
-const useMediaBytes=()=>useSyncExternalStore(mediaCache.subscribe,mediaCache.bytes);
-const local=()=>!!desktop?.isDesktop;
-const scope=(zh:boolean)=>local()?(zh?"本机":"Local"):(zh?"当前浏览器":"This browser");
 
 // Workspace owns the transcripts. Only the topic directory can tell whether
 // an older, unvisited row belongs to the owner rather than a connector.
@@ -71,9 +70,9 @@ function useSizes(context:StorageActions,bot?:string){
   const {state,lang}=context,owner=state.account?.user_id;
   const [sizes,setSizes]=useState(new Map<string,Size>());
   const [attempt,retry]=useState(0);
-  const key=JSON.stringify(rows.map(s=>[s.session_id,s.revision,s.created_at]));
+  const key=mediaCache && JSON.stringify(rows.map(s=>[s.session_id,s.revision,s.created_at]));
   useEffect(()=>{
-    if(!owner || !local())return;
+    if(!owner || !mediaCache)return;
     let stopped=false,index=0;
     const run=async()=>{
       while(!stopped && index<rows.length){
@@ -90,7 +89,7 @@ function useSizes(context:StorageActions,bot?:string){
     void run();void run();
     return ()=>{stopped=true;};
   },[owner,key,state.offline,attempt]);
-  const info=(s:Session):Size|undefined=>local()?sizes.get(s.session_id):{size_bytes:0};
+  const info=(s:Session)=>sizes.get(s.session_id);
   function total(list:Session[],extra=0){
     if(pending||failed)return failed||state.offline?(lang==="zh"?"暂时无法统计占用":"Size unavailable"):(lang==="zh"?"正在统计…":"Calculating…");
     let n=extra;
@@ -108,13 +107,15 @@ function useSizes(context:StorageActions,bot?:string){
 export function StorageEntry({open}:{open:()=>void}){
   const context=useContext(StorageContext);
   if(!context?.history)return null;
+  if(!mediaCache)return <button className="storage-entry" onClick={open}><MessageCircle size={17}/>
+    <span>{context.lang==="zh"?"管理聊天记录":"Manage chat history"}</span><ChevronRight size={16}/></button>;
   return <Entry context={context} open={open}/>;
 }
 function Entry({context,open}:{context:StorageActions;open:()=>void}){
-  const {rows,total}=useSizes(context),zh=context.lang==="zh",size=useMediaBytes();
+  const {rows,total}=useSizes(context),zh=context.lang==="zh",size=useMediaValue("bytes");
   return <button className="storage-entry" onClick={open}><Layers3 size={17}/>
     <span>{zh?"存储与缓存":"Storage & Cache"}</span>
-    <small>{local()?total(rows,size):scope(zh)}</small><ChevronRight size={16}/></button>;
+    <small>{total(rows,size)}</small><ChevronRight size={16}/></button>;
 }
 
 type Screen={close:()=>void;origin:string;botId?:string};
@@ -128,7 +129,7 @@ function StoragePage({context,close,origin,botId}:Screen & {context:StorageActio
   const zh=lang==="zh",t=(cn:string,en:string)=>zh?cn:en;
   const [pai,select]=useState(botId);
   const [id,detail]=useState<string>();
-  const [confirm,ask]=useState<"files"|"history">();
+  const [confirm,ask]=useState<"files"|"history"|"delete">();
   const [busy,setBusy]=useState(false);
   const {show}=useToast();
   const {rows,bots,total,info,refresh,pending}=useSizes(context,botId);
@@ -136,9 +137,9 @@ function StoragePage({context,close,origin,botId}:Screen & {context:StorageActio
   const name=bot?memberDisplayName(bot,lang):"";
   const list=rows.filter(s=>s.bot_id===pai).sort((a,b)=>Number(!!b.is_main)-Number(!!a.is_main));
   const session=list.find(s=>s.session_id===id);
-  const size=useMediaBytes(),file=session&&info(session),amount=session?file?.size_bytes:size;
-  const heading=t("存储与缓存","Storage & Cache");
-  const source=scope(zh);
+  const size=useMediaValue("bytes"),file=session&&info(session),amount=session?file?.size_bytes:size;
+  const heading=mediaCache?t("存储与缓存","Storage & Cache"):t("管理聊天记录","Manage chat history");
+  const source=t("本机","Local");
   const title=session?sessionDisplayTitle(session,lang):"";
   const back=session?name:bot&&!botId?heading:origin;
   const historyPresent=session && (session.messages.length || session.last_message_preview || session.next_before_cursor ||
@@ -160,9 +161,9 @@ function StoragePage({context,close,origin,botId}:Screen & {context:StorageActio
     ask(undefined);
   },[level,id,pai]);
   useEffect(()=>{if(botId && !bot)close();},[bot,botId]);
-  useEffect(()=>ask(undefined),[session?.revision,session?.created_at,state.offline]);
+  useEffect(()=>ask(undefined),[session?.revision,session?.created_at,session?.topic_status,state.offline]);
   async function clean(){
-    if(busy || !size)return;
+    if(!mediaCache || busy || !size)return;
     setBusy(true);
     try{
       const freed=await mediaCache.clear(state.sessions);
@@ -174,7 +175,10 @@ function StoragePage({context,close,origin,botId}:Screen & {context:StorageActio
     if(confirm==="history"){
       const receipt=await history!.clear(session,version);
       cleared?.(session,receipt.pending,receipt.history_cleared_through);
-    } else {
+    } else if(confirm==="delete"){
+      if(!await context.deleteTopic?.(session))return;
+      detail(undefined);
+    } else if(confirm==="files"){
       const result=await desktop?.sessionFiles?.(state.account!.user_id,session.session_id,version);
       if(!result || result.error){refresh();throw Error(result?.error);}
       filesCleared?.(session);
@@ -183,7 +187,7 @@ function StoragePage({context,close,origin,botId}:Screen & {context:StorageActio
     ask(undefined);
     refresh();
   }
-  const hero=<>
+  const hero=mediaCache && <>
     <div className="storage-hero">
       {!session && <Layers3 aria-hidden size={52} strokeWidth={1.5}/>}
       <div><small>{source}{session?t("文件缓存"," file cache"):t("临时缓存"," temporary cache")}</small>
@@ -199,24 +203,30 @@ function StoragePage({context,close,origin,botId}:Screen & {context:StorageActio
   return <div className="storage-view" tabIndex={-1} ref={page}>
     <button className="storage-back" onClick={()=>session?detail(undefined):bot&&!botId?select(undefined):close()}>
       <ChevronLeft size={17}/>{back}</button>
-    {!bot?<><div className="storage-heading"><h1>{heading}</h1><small>{local()?<Monitor size={16}/>:<Globe size={16}/>}{source}</small></div>
+    {!bot?<><div className="storage-heading"><h1>{heading}</h1>{mediaCache && <small><Monitor size={16}/>{source}</small>}</div>
       {hero}
-      <div className="storage-heading"><h2>{t("聊天记录与文件","Chats & files")}</h2><small>{source}{t("文件 "," files ")}{total(rows)}</small></div>
+      {mediaCache && <div className="storage-heading"><h2>{t("聊天记录与文件","Chats & files")}</h2><small>{source}{t("文件 "," files ")}{total(rows)}</small></div>}
       {bots.length===0?<p>{t("暂无派派","No Pais")}</p>:bots.map(b=>{
         const items=rows.filter(s=>s.bot_id===b.bot_id);
         return <button className="storage-row" key={b.bot_id} data-key={b.bot_id} onClick={()=>{remember(b.bot_id);select(b.bot_id);}}>
           <Avatar bot={b}/><span>{memberDisplayName(b,lang)}<small>{pending?t("正在统计…","Calculating…"):items.length+t(" 个话题"," topics")}</small></span>
-          <small>{total(items)}</small><ChevronRight size={17}/></button>;
+          {mediaCache && <small>{total(items)}</small>}<ChevronRight size={17}/></button>;
       })}</>:!session?<><div className="storage-pai"><Avatar bot={bot} size={54} variant="circle"/>
-        <div><h1>{name}</h1><small>{source}{t("文件 "," files ")}{total(list)}</small></div></div>
+        <div><h1>{name}</h1>{mediaCache && <small>{source}{t("文件 "," files ")}{total(list)}</small>}</div></div>
         {list.map(s=><button className="storage-row storage-topic" key={s.session_id} data-key={s.session_id}
           onClick={()=>{remember(s.session_id);detail(s.session_id);}}>
           {s.is_main?<MessageCircle size={17}/>:<Hash size={17}/>}<span>{sessionDisplayTitle(s,lang)}</span>
-          <small>{total([s])}</small><ChevronRight size={17}/></button>)}</>:<>
+          {mediaCache && <small>{total([s])}</small>}<ChevronRight size={17}/></button>)}
+        {!mediaCache && context.deletePai && <div className="storage-all">
+          <button className="storage-danger" disabled={state.offline} onClick={()=>context.deletePai?.(bot)}>
+            <Trash2 size={17}/>{t("删除派派","Delete Pai")}</button></div>}</>:<>
         <div className="storage-pai"><Avatar bot={bot} size={28}/>{name}</div><h1>{title}</h1>
         {hero}
         <div className="storage-all"><button className="storage-danger" disabled={!historyPresent||state.offline} onClick={()=>ask("history")}>
-          <Trash2 size={17}/><span>{historyPresent?t("清空聊天记录","Clear chat history"):t("暂无聊天记录","No chat history")}</span><small>{t("所有设备","All devices")}</small></button></div>
+          <Trash2 size={17}/><span>{historyPresent?t("清空聊天记录","Clear chat history"):t("暂无聊天记录","No chat history")}</span><small>{t("所有设备","All devices")}</small></button>
+          {!mediaCache && context.deleteTopic && !session.is_main && session.topic_status==="active" &&
+            <button className="storage-danger" disabled={state.offline} onClick={()=>ask("delete")}>
+              <Trash2 size={17}/>{t("删除话题","Delete topic")}</button>}</div>
         {confirm && <Confirm key={confirm} lang={lang} kind={confirm} name={name} session={session}
           get={confirm==="history"?history!.get:undefined} file={file} run={execute} close={()=>ask(undefined)}/>}
       </>}
@@ -236,10 +246,22 @@ function Confirm({kind,name,session,lang,file,get,run,close}:{
   const [version,setVersion]=useState(kind==="files"?file?.version:undefined);
   const [busy,setBusy]=useState(false),[error,fail]=useState("");
   const [attempt,retry]=useState(0);
-  const cancel=useRef<HTMLButtonElement>(null);
+  const cancel=useRef<HTMLButtonElement>(null),accept=useRef<HTMLButtonElement>(null);
   const files=kind==="files",remove=kind==="delete";
   const unavailable=t("未完成清理，请稍后再试。","Couldn’t finish. Try again later.");
-  useLayoutEffect(()=>cancel.current?.focus(),[]);
+  useLayoutEffect(()=>{
+    const first=cancel.current!,dialog=first.closest("dialog")!;
+    (busy?dialog:first).focus();
+    function cycle(event:KeyboardEvent){
+      if(event.key!=="Tab")return;
+      event.preventDefault();
+      if(busy)return;
+      const last=accept.current!;
+      (document.activeElement===first && !last.disabled?last:first).focus();
+    }
+    dialog.addEventListener("keydown",cycle);
+    return ()=>dialog.removeEventListener("keydown",cycle);
+  },[busy,error]);
   useEffect(()=>{
     if(!get)return;
     let live=true;
@@ -265,7 +287,7 @@ function Confirm({kind,name,session,lang,file,get,run,close}:{
   const action=files?t("清理 ","Clear ")+format(file!.size_bytes):remove?t("删除话题","Delete topic"):t("清空记录","Clear history");
   return <Modal className="storage-confirm" title={title} dismissible={!busy} close={close} closeLabel={t("关闭","Close")}
     footer={<><button ref={cancel} autoFocus className="secondary ghost" disabled={busy} onClick={e=>{e.stopPropagation();close();}}>{t("取消","Cancel")}</button>
-      <button className={files?"secondary":"danger"} disabled={busy||!remove&&!version} onClick={e=>{e.stopPropagation();void submit();}}>
+      <button ref={accept} className={files?"secondary":"danger"} disabled={busy||!remove&&!version} onClick={e=>{e.stopPropagation();void submit();}}>
         {busy?t("处理中…","Working…"):action}</button></>}>
     <strong>{name} · {zh?"「"+sessionDisplayTitle(session,lang)+"」":sessionDisplayTitle(session,lang)}</strong>
     <p>{files?t("仅删除本机上这个话题临时工作区内的上传文件副本、聊天截图和派派生成的临时 HTML。保留聊天文字，不影响其他设备、项目或文档原件。部分文件可能无法重新获取。",

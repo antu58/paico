@@ -92,7 +92,7 @@ private fun StorageHome(model: AppModel, members: List<Bot>, open: (String) -> U
             Text(model.t("小图、轻量 HTML 等浏览副本。清理不影响正常使用和其他设备。",
                 "Small images and lightweight HTML viewed here. Clearing these copies won’t affect normal use or other devices."),
                 color = linear.secondary, fontSize = 13.sp)
-            LinearSecondaryButton({
+            LinearPrimaryButton({
                 val rows = model.book.sessions
                 clearing = true
                 scope.launch {

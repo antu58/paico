@@ -241,7 +241,7 @@ function MarkdownLink({href,children}:ComponentProps<"a">) {
   return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
 }
 function MarkdownImage({src,alt,title}:ComponentProps<"img">) {
-  const api=useContext(ChatImageApi),render=useContext(ResourceLinks);
+  const api=useContext(ChatImageApi)?.api,render=useContext(ResourceLinks);
   if(typeof src==="string" && src.startsWith("/api/v1/message-resources/"))return render(src,alt||title,true);
   if(api && typeof src==="string") {
     // Pass only an attachment ID to the authenticated client, never a Markdown URL.

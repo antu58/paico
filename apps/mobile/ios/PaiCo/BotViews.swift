@@ -3676,7 +3676,9 @@ private struct InlinePicture: View {
     @State private var handled = 0
 
     var body: some View {
-        let prompt = reason == "large" ? p.text("点击查看大图", "Open large image") :
+        let loading = reason.isEmpty && attempt > 0
+        let prompt = loading ? p.text("正在加载…", "Loading…") :
+            reason == "large" ? p.text("点击查看大图", "Open large image") :
             reason == "manual" ? p.text("点击重新加载", "Tap to reload") :
             reason == "NODE_OFFLINE" ? p.text("来源电脑离线，稍后再试", "Source computer offline. Try later.") :
             p.text("图片暂不可用", "Image unavailable")
@@ -3703,9 +3705,9 @@ private struct InlinePicture: View {
             } else {
                 VStack(spacing: 5) {
                     Image(systemName: "photo").font(.title3)
-                    if !reason.isEmpty {
+                    if loading || !reason.isEmpty {
                         Text(prompt).font(.caption)
-                        if reason != "manual" && reason != "large" { Text(p.text("重试", "Retry")).font(.caption).foregroundStyle(SkiffTheme.accent) }
+                        if !loading && reason != "manual" && reason != "large" { Text(p.text("重试", "Retry")).font(.caption).foregroundStyle(SkiffTheme.accent) }
                     }
                 }
                 .multilineTextAlignment(.center).foregroundStyle(SkiffTheme.muted)
@@ -3718,7 +3720,7 @@ private struct InlinePicture: View {
         .frame(width: compact ? 96 : nil)
         .clipShape(RoundedRectangle(cornerRadius: radius))
         .buttonStyle(.plain).contentShape(Rectangle())
-        .accessibilityLabel(Text(verbatim: (image == nil && !reason.isEmpty ? prompt + " " : "") + title))
+        .accessibilityLabel(Text(verbatim: (image == nil && (loading || !reason.isEmpty) ? prompt + " " : "") + title))
         .accessibilityIdentifier(reason == "manual" ? "storage-picture-placeholder" :
             compact ? "chat-attachment-image" : ref.source == nil ? "chat-markdown-image" : "chat-result-image")
         .onGeometryChange(for: Bool.self) { proxy in

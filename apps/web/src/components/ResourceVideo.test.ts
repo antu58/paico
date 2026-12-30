@@ -16,11 +16,11 @@ function preview(size = 10) {
     expect(data.video).toBe(url);
     serveVideo(port, data.range, size, read, fail, lifetime.signal);
   })};
-  const get = vi.fn(async () => client);
+  const get = vi.fn(async () => client), claim=vi.fn(async()=>{});
   const handlers: Record<string, (event: unknown) => void> = {};
   runInNewContext(readFileSync(new URL("../../public/sw.js",import.meta.url),"utf8"), {
     URL, Response, MessageChannel, setTimeout, clearTimeout,
-    self:{location:{origin}, registration:{scope}, clients:{get},
+    self:{location:{origin}, registration:{scope}, clients:{get,claim},
       addEventListener:(name:string, handler:(event:unknown)=>void)=>{handlers[name]=handler;}},
   });
   function request(range: string, path = url, destination = "video", signal = new AbortController().signal) {
@@ -29,7 +29,7 @@ function preview(size = 10) {
       request:{url:path, method:"GET", destination, headers:new Headers({range}), signal}});
     return respondWith.mock.calls[0]?.[0] as Promise<Response>;
   }
-  return {request, get, read, fail, lifetime, url};
+  return {request, get, read, fail, lifetime, url, claim, message:handlers.message};
 }
 
 it("only handles same-origin video from the initiating client and never caches it", async () => {
@@ -110,4 +110,14 @@ it("drops late bytes on close and reports revocation without passing private err
   expect(closed.ok).toBe(false);
   expect(await closed.text()).toBe("");
   expect(fail).toHaveBeenCalledTimes(1);
+});
+
+it("claims a newly reloaded page only for its video handoff",()=>{
+  const {message,claim}=preview();
+  const waitUntil=vi.fn();
+  message({data:"unrelated",waitUntil});
+  expect(claim).not.toHaveBeenCalled();
+  message({data:"claim-video",waitUntil});
+  expect(claim).toHaveBeenCalledOnce();
+  expect(waitUntil).toHaveBeenCalledWith(claim.mock.results[0].value);
 });

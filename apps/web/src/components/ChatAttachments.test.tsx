@@ -22,8 +22,6 @@ let createUrl: ReturnType<typeof vi.fn>, revokeUrl: ReturnType<typeof vi.fn>;
 beforeEach(()=>{
   (globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
   sessionStorage.clear();
-  const seed=previewSeed();
-  void mediaCache.bind(seed.account!.user_id,seed.sessions);
   HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   HTMLDialogElement.prototype.close=function(){this.open=false;};
   HTMLElement.prototype.scrollTo=()=>{};
@@ -32,7 +30,7 @@ beforeEach(()=>{
   URL.createObjectURL=createUrl;URL.revokeObjectURL=revokeUrl;
   host=document.createElement("div");document.body.append(host);root=createRoot(host);
 });
-afterEach(()=>{act(()=>root.unmount());mediaCache.reset();host.remove();vi.restoreAllMocks();vi.unstubAllGlobals();expect(document.querySelector("dialog")).toBeNull();});
+afterEach(()=>{act(()=>root.unmount());host.remove();vi.restoreAllMocks();vi.unstubAllGlobals();expect(document.querySelector("dialog")).toBeNull();});
 
 const scope={target_node_id:"node-mac",user_id:"user-owner",bot_id:"bot-orange",session_id:"session-architecture"};
 const photo=new File(["png"],"shot.png",{type:"image/png"});
@@ -358,7 +356,7 @@ it("only reads a large image while its viewer is open and releases it on back",a
   act(()=>dialog.dispatchEvent(new Event("cancel",{cancelable:true})));
   expect(revokeUrl).toHaveBeenCalledWith(url);
   expect(host.querySelector("img")).toBeNull();
-  expect(mediaCache.bytes()).toBe(0);
+  expect(mediaCache).toBeUndefined();
 });
 
 it("defers Markdown images without size metadata when the source reports a large object",async()=>{
@@ -367,7 +365,7 @@ it("defers Markdown images without size metadata when the source reports a large
   await render("![湖面](/api/v1/attachments/lake/content)");
   expect(host.textContent).toContain("点击查看大图");
   expect(read).toHaveBeenCalledOnce();
-  expect(mediaCache.bytes()).toBe(0);
+  expect(mediaCache).toBeUndefined();
 });
 
 it("never falls back to a raw read for media from a former account",async()=>{
@@ -377,4 +375,17 @@ it("never falls back to a raw read for media from a former account",async()=>{
   </MessageMedia.Provider>));
   expect(read).not.toHaveBeenCalled();
   expect(host.querySelector("img")).toBeNull();
+});
+
+it("keeps the Web renderer free of media copies and clear markers across remounts",async()=>{
+  const {read,render}=markdownChat();
+  const text="![说明](/api/v1/attachments/only-view/content)";
+  await render(text);
+  const url=host.querySelector("img[alt='说明']")!.getAttribute("src");
+  await render("暂时移出");
+  expect(revokeUrl).toHaveBeenCalledWith(url);
+  await render(text);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(mediaCache).toBeUndefined();
+  expect([...Object.keys(sessionStorage),...Object.keys(localStorage)].filter(k=>k.startsWith("paico.media."))).toEqual([]);
 });

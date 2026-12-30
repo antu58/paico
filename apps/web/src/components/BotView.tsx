@@ -383,7 +383,7 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
             <button aria-label={zh?"更换头像":"Change avatar"} onClick={()=>{setMenuOpen(false);setAvatarOpen(true);}}>{zh?"更换头像":"Change avatar"}</button>
             <button onClick={()=>edit("summary")}>{zh?"编辑简介":"Edit summary"}</button>
             <div className="node-menu-divider"/>
-            <button onClick={()=>{setMenuOpen(false);setStorage(true);}}>{zh?"管理聊天记录与文件":"Manage chats and files"}</button>
+            <button onClick={()=>{setMenuOpen(false);setStorage(true);}}>{desktop?(zh?"管理聊天记录与文件":"Manage chats and files"):(zh?"管理聊天记录":"Manage chat history")}</button>
             <button className="danger" onClick={()=>{setMenuOpen(false);requestDeleteMember(bot);}}>{zh?"删除":"Delete"} </button>
           </Popover>}
       </div>
@@ -576,6 +576,7 @@ export function BotView({
   const [dragging,setDragging]=useState(false);
   const fileInput=useRef<HTMLInputElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const imageApi=useMemo(()=>({owner:state.account?.user_id??"",api:attachmentApi}),[state.account?.user_id,attachmentApi]);
   const markdownCache = useMemo(chatMarkdownCache, [state.account?.user_id]);
   const collaborationById = new Map(state.collaborations?.map(c => [c.id, c]));
   const linkedWorkers = session ? sessionWorkers(session, state.workers) : [];
@@ -1023,7 +1024,7 @@ export function BotView({
                 </Empty> : <Empty title={zh?"正在载入对话…":"Loading chat…"}/>
               )
             )}
-            {session&&<ChatImageApi.Provider value={attachmentApi}><ChatHistory key={session.session_id} rows={timeline}
+            {session&&<ChatImageApi.Provider value={imageApi}><ChatHistory key={JSON.stringify([imageApi.owner,session.session_id])} rows={timeline}
               anchor={jumpRow?.message_id ?? positions.get(session.session_id)?.row?.slice("message-".length)}>{m=>{
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
               if (m.tool_steps?.length)
@@ -1072,7 +1073,7 @@ export function BotView({
                 reply={target ? ()=>selectReply(m) : undefined} question={target?.kind==="question"}
                 sending={m.status === "queued" || local?.failed === false}/>;
               const rowKey=m.role==="user"&&m.client_message_id?"intent:"+m.client_message_id:m.message_id;
-              return <MessageMedia.Provider key={rowKey} value={{owner:state.account?.user_id??"",session:session.session_id,
+              return <MessageMedia.Provider key={rowKey} value={{owner:session.user_id||imageApi.owner,session:session.session_id,
                 position:m.position,created:m.created_at,attachments:m.attachments}}>{m.role==="system" ? <div className="date-rule" data-message-id={m.message_id}><span>{m.content}</span></div> : m.role === "user" ? (
                 <div id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} data-local-send={local?(local.failed?"failed":"sending"):undefined} className="user-message" role="group" aria-label={m.source ? undefined : zh?"我":"Me"}>
                   <div className="user-content">

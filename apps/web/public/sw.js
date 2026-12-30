@@ -30,6 +30,9 @@ self.addEventListener("activate", (event) =>
       .then(() => self.clients.claim()),
   ),
 );
+self.addEventListener("message", event => {
+  if (event.data === "claim-video") event.waitUntil(self.clients.claim());
+});
 // A native video element cannot set Authorization. Only its owning page can
 // answer a seek. No account, file identifier, or credential lives here.
 async function videoResponse({clientId, request}) {

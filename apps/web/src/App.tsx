@@ -432,7 +432,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }, [lang]);
   useEffect(() => {
     const stop=startAuthRefresh();
-    const clear=(reload=true)=>{if(api.mode!=="remote")return;void mediaCache.forget();authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());void clearUserAvatarCache();setState(null);setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setBotId("");setSessionId(null);setPendingDeleteMember(undefined);setSelected({});setCreation(null);setPage("bots");clearToasts();transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);if(reload)void load();};
+    const clear=(reload=true)=>{if(api.mode!=="remote")return;void mediaCache?.forget();authEpoch.current++;revision.current++;clearDrafts();localTurns.abort();nodeApi.clear();updateLiveChats(new Map());void clearUserAvatarCache();setState(null);setSearchOpen(false);setSearchTask(undefined);setChatTask(undefined);setMessageJump(undefined);setBotId("");setSessionId(null);setPendingDeleteMember(undefined);setSelected({});setCreation(null);setPage("bots");clearToasts();transferToasts.current.clear();completedBotOperations.current.clear();notificationLocks.current.clear();setDrawer(false);if(!desktop)setPanel(false);setAccountCenterOpen(false);setSettingsTab(undefined);setAccountProfile(undefined);if(reload)void load();};
     const unbind=api.seats?.listen({
       changed:setGate,restrict:()=>clear(false),activate:()=>void load(),verify:()=>clear(),
       evicted:afterDrain=>noticeError(currentLanguage()==="zh"
@@ -879,6 +879,9 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       setError(cleanClientError(e,lang));
     }
   }
+  function requestDeleteMember(member:Bot){
+    if(!member.deleting_at)setPendingDeleteMember({id:member.bot_id,name:member.name});
+  }
   const mutate: Mutate = async (action, onError) => {
     if(workspaceRef.current?.offline&&action.type!=="account.logout"){
       const message=lang==="zh"?"网络暂不可用，请在连接恢复后重试。":"Network unavailable. Try again when connected.";
@@ -1118,6 +1121,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       if(proposal)setMessageJump({sessionId:id,messageId:proposal});
     });
   useLayoutEffect(()=>{
+    if(!mediaCache)return;
     if(!state?.account){mediaCache.reset();return;}
     if(state.loading || state.offline){
       if(!mediaCache.ownedBy(state.account.user_id))mediaCache.reset();
@@ -1965,7 +1969,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           panelLayout={desktop && mobile ? "drawer" : "inline"}
           sessionTabs={sessionTabs}
           readingPositions={topics.positions}
-          requestDeleteMember={member => { if (!member.deleting_at) setPendingDeleteMember({id: member.bot_id, name: member.name}); }}
+          requestDeleteMember={requestDeleteMember}
           setPanel={setPanel}
           stream={visibleStream}
           streamStore={liveChatsRef}
@@ -2098,6 +2102,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const shell=(
     <TopicsContext.Provider value={topics.actions}>
     <SessionTitles state={{...state,sessions:allSessions}} temporary={id=>!!drafts.byId(id)} lang={lang} api={api}
+      deletePai={requestDeleteMember} deleteTopic={s=>mutate({type:"session.delete",session_id:s.session_id})}
       filesCleared={s=>refreshAttachmentStorage({session_id:s.session_id,bot_id:s.bot_id,user_id:owner})}
       cleared={(s,pending,through)=>{
       if(currentEpoch!==authEpoch.current)return;

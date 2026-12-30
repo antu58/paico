@@ -1,5 +1,6 @@
 import {sha256} from "@noble/hashes/sha256";
 import {bytesToHex} from "@noble/hashes/utils";
+import {useSyncExternalStore} from "react";
 import {desktop} from "../desktop";
 import type {Session} from "./models";
 
@@ -14,7 +15,7 @@ function small(blob:Blob) {
     blob.size<=inlineImageLimit && /^image\/(png|jpe?g|webp|gif|bmp|heic|heif|avif)$/.test(blob.type));
 }
 
-// Web bytes live only in this tab. Only the desktop opens a private store.
+// Only the desktop owns a cache. The Web renderer releases media with its view.
 // The persisted cutoff contains positions, never filenames, URLs or content.
 export class MediaCache {
   private owner="";
@@ -31,7 +32,7 @@ export class MediaCache {
   private epoch=0;
   private ready=Promise.resolve();
   private listeners=new Set<()=>void>();
-  constructor(private limit=16*MiB,private persistent=false){}
+  constructor(private limit=64*MiB){}
   ownedBy=(owner:string)=>this.owner===owner;
   active=(owner:string,session:string)=>this.owner===owner && this.rows.has(session);
   bytes=()=>this.size;
@@ -41,7 +42,6 @@ export class MediaCache {
     if(invalidate)this.epoch++;
     for(const fn of this.listeners)fn();
   }
-  private get storage(){return this.persistent?globalThis.localStorage:globalThis.sessionStorage;}
   private restore(name:string){
     return new Promise<void>(resolve=>{
       const open=indexedDB.open(name,1);
@@ -73,14 +73,14 @@ export class MediaCache {
       this.name=name;
       this.owner=owner;
       try {
-        const saved=this.storage?.getItem(name);
+        const saved=globalThis.localStorage?.getItem(name);
         if(saved)this.mark(JSON.parse(saved));
       } catch { /* blocked or obsolete storage */ }
       if(typeof window!=="undefined" && window.BroadcastChannel){
         this.channel=new window.BroadcastChannel(name);
         this.channel.onmessage=({data})=>data ? this.mark(data) : this.reset(false);
       }
-      if(this.persistent && typeof indexedDB!=="undefined")this.ready=this.restore(name);
+      if(typeof indexedDB!=="undefined")this.ready=this.restore(name);
     }
     const old=this.rows;
     this.rows=new Map(sessions.filter(s=>!s.deleting_at).map(s=>[s.session_id,s]));
@@ -136,7 +136,7 @@ export class MediaCache {
     this.copies.clear();
     this.size=0;
     this.db?.transaction("copies","readwrite").objectStore("copies").clear();
-    try {this.storage?.setItem(this.name,JSON.stringify(cutoff));} catch { /* in-memory cutoff */ }
+    try {globalThis.localStorage?.setItem(this.name,JSON.stringify(cutoff));} catch { /* in-memory cutoff */ }
     this.notify(true);
   }
   async clear(sessions:Session[]){
@@ -153,11 +153,11 @@ export class MediaCache {
   // owner again after enumeration so a concurrent sign-in keeps its store.
   async forget(){
     this.reset();
-    if(!this.persistent || !globalThis.indexedDB?.databases)return;
+    if(!globalThis.indexedDB?.databases)return;
     for(const {name} of await indexedDB.databases().catch(()=>[])){
       if(!name || name===this.name || !/^paico\.media\.[a-f0-9]{64}$/.test(name))continue;
       indexedDB.deleteDatabase(name);
-      try {this.storage?.removeItem(name);} catch { /* storage blocked */ }
+      try {globalThis.localStorage?.removeItem(name);} catch { /* storage blocked */ }
     }
   }
   reset(broadcast=true){
@@ -167,8 +167,8 @@ export class MediaCache {
     this.channel=undefined;
     this.db?.close();
     this.db=undefined;
-    if(this.persistent && typeof indexedDB!=="undefined")indexedDB.deleteDatabase(this.name);
-    try {this.storage?.removeItem(this.name);} catch { /* blocked storage */ }
+    if(typeof indexedDB!=="undefined")indexedDB.deleteDatabase(this.name);
+    try {globalThis.localStorage?.removeItem(this.name);} catch { /* blocked storage */ }
     this.name=this.owner="";
     this.cleared=this.size=0;
     this.positions.clear();
@@ -228,4 +228,9 @@ export class MediaCache {
   }
 }
 
-export const mediaCache=new MediaCache((desktop?64:16)*MiB,!!desktop);
+export const mediaCache=desktop?.isDesktop ? new MediaCache() : undefined;
+const zero=()=>0;
+const idle=()=>zero;
+export function useMediaValue(key:"bytes"|"revision"){
+  return useSyncExternalStore(mediaCache?.subscribe??idle,mediaCache?.[key]??zero);
+}

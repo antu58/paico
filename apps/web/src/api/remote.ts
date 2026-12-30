@@ -623,7 +623,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       signal?.throwIfAborted();
       if(staleHost(error) || authIdentity()!==identity&&!isDesktopAuthRestoring())throw error;
       if(error instanceof RemoteRequestError && [401,403].includes(error.status) && generation===authGeneration() && identity===authIdentity()){
-        void mediaCache.forget();
+        void mediaCache?.forget();
         hosts.revoke();
       }
       if(desktop&&!seats.blocked&&!(options?.canCommit && hosts.deviceDisplay)&&(isDesktopAuthRestoring()||getAuth())&&
@@ -645,7 +645,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     if (!user) {
       resetCanvases();
       if(desktop&&isDesktopAuthRestoring())return offlineWorkspace();
-      void mediaCache.forget();
+      void mediaCache?.forget();
       hosts.reset();
       void clearUserAvatarCache();
       userId = "";
@@ -696,7 +696,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       }
       userId=me.user_id;subject=me.subject;
       if(!await seats.admit(me.seat)){
-        void mediaCache.forget();
+        void mediaCache?.forget();
         hosts.reset();
         cursor="";
         cache=unfilteredCache=blank();

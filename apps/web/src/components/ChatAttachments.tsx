@@ -1,17 +1,17 @@
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { FileCode2, FileText, Image as ImageIcon, RefreshCw, LoaderCircle, X } from "lucide-react";
 import type { Attachment, SkiffApi } from "../api/models";
 import type { AttachmentDraft } from "../api/attachmentDrafts";
 import { formatStorage } from "../api/storage";
 import { imageMimeTypes, maxMessageImageBytes } from "../api/attachments";
 import { DialogSurface } from "./overlays";
-import {inlineImageLimit, mediaCache, type MediaScope} from "../api/mediaCache";
+import {inlineImageLimit, mediaCache, useMediaValue, type MediaScope} from "../api/mediaCache";
 import { ResourceVideo } from "./ResourceVideo";
 import { DownloadMenu, Filename, ImagePreview, TextPreview, PreviewSurface } from "./PreviewSurface";
 import { PdfPreview } from "./FilePreview";
 
 type ContentApi = Pick<SkiffApi,"attachmentContent">;
-export const ChatImageApi = createContext<ContentApi | null>(null);
+export const ChatImageApi = createContext<{owner:string;api:ContentApi} | null>(null);
 
 type MessageScope=MediaScope & {attachments?:Attachment[]};
 export const MessageMedia=createContext<MessageScope|undefined>(undefined);
@@ -22,6 +22,8 @@ function download(url:string,name:string){
 }
 
 export function ReloadPicture({zh,error}:{zh:boolean;error:string}){
+  if(error==="loading")return <span className="reload-picture" role="status">
+    <LoaderCircle className="attachment-spinner" size={17}/>{zh?"正在加载…":"Loading…"}</span>;
   const offline=error==="NODE_OFFLINE",missing=error==="NOT_FOUND"||error==="FILE_CHANGED";
   return <span className="reload-picture" role="status"><ImageIcon size={23} strokeWidth={1.5}/>
     {offline?(zh?"来源电脑离线，稍后再试":"Source computer offline. Try later."):missing?(zh?"找不到原图":"Original unavailable"):
@@ -33,7 +35,9 @@ export function ReloadPicture({zh,error}:{zh:boolean;error:string}){
 type PhotoProps={attachment?:Pick<Attachment,"id"|"filename"> & {size_bytes?:number};file?:File;api:ContentApi;compact?:boolean};
 export function AttachmentImage(props:PhotoProps) {
   const scope=useContext(MessageMedia);
-  const epoch=useSyncExternalStore(mediaCache.subscribe,mediaCache.revision);
+  const owner=useContext(ChatImageApi)?.owner;
+  const epoch=useMediaValue("revision");
+  if(scope && scope.owner!==owner)return null;
   return <Photo key={scope?epoch+":"+(props.attachment?.id??""):"draft"} {...props} scope={scope}/>;
 }
 
@@ -73,7 +77,7 @@ function Photo({attachment,file,api,compact,scope}:PhotoProps & {scope?:MessageS
           }
           return new Blob(parts,{type:parts[0].type});
         };
-        const blob=file??(scope?await mediaCache.load(scope,"a/"+id,read,large||attempt>0):await read());
+        const blob=file??(mediaCache&&scope?await mediaCache.load(scope,"a/"+id,read,large||attempt>0):await read());
         if(signal.aborted)return;
         if(!blob){fail("manual");return;}
         if(!imageMimeTypes.has(blob.type))throw Error("UNSUPPORTED");
@@ -106,10 +110,10 @@ function Photo({attachment,file,api,compact,scope}:PhotoProps & {scope?:MessageS
       {error?<ReloadPicture zh={zh} error={error}/>:large?
         <span className="reload-picture"><ImageIcon size={23}/>{zh?"点击查看大图":"Open large image"}</span>:url?<img src={url} alt={name} onError={()=>{
         setURL(undefined);
-        if(scope && id)mediaCache.discard(scope,"a/"+id);
+        if(scope && id)mediaCache?.discard(scope,"a/"+id);
         fail("UNSUPPORTED");
       }}/>:
-        <span className="attachment-placeholder"><LoaderCircle className="attachment-spinner" size={17}/></span>}
+        attempt?<ReloadPicture zh={zh} error="loading"/>:<span className="attachment-placeholder"><LoaderCircle className="attachment-spinner" size={17}/></span>}
     </button>
     {(url||large&&open) && !error && <ImagePreview src={url} title={name} zh={zh} thumbnailOpen={open}
       close={()=>{setOpen(false);if(large)setURL(undefined);}}
@@ -142,7 +146,7 @@ export function AttachmentFile({attachment,api,onError,zh=true}:{attachment:Atta
           const b=await api.attachmentContent(id,signal,range);
           return !range && /\.html?$/i.test(name)?b.slice(0,b.size,"text/html"):b;
         };
-        const blob=scope && !range && /\.html?$/i.test(name)
+        const blob=mediaCache && scope && !range && /\.html?$/i.test(name)
           ?await mediaCache.load(scope,"a/"+id,load,true):await load();
         const value=await blob?.text();
         if(!signal.aborted)setText(value?.includes("\0")?"":value);

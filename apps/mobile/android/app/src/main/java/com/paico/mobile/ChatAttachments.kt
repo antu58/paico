@@ -386,7 +386,8 @@ internal fun InlinePicture(model: AppModel, ref: MediaRef, title: String, size: 
                 .clickable(enabled = manual) {
                     if (size > 2 shl 20) open() else manual = false
                 }.padding(6.dp), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (manual && !failed) FileGlyph(image = true)
                     if (failed && manual) Text(if (offline) model.t("来源电脑离线，稍后再试", "Source offline. Try later.")
                         else model.t("找不到原图", "Image unavailable"), color = linear.secondary, style = MaterialTheme.typography.bodySmall)
                     Text(when {

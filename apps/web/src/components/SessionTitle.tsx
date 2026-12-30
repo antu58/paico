@@ -19,9 +19,8 @@ const TitleActions = createContext<{
   anchor?: HTMLElement;
 } | null>(null);
 
-export function SessionTitles({state, temporary, lang, api, saved, cleared, filesCleared, children}: {
+export function SessionTitles({state, temporary, lang, api, saved, cleared, filesCleared, deletePai, deleteTopic, children}: Pick<StorageActions,"cleared"|"filesCleared"|"deletePai"|"deleteTopic"> & {
   state: Workspace; temporary: (id:string)=>boolean; lang: Language; api: TitleApi & Pick<SkiffApi,"sessionHistory"|"topics">;
-  cleared?:StorageActions["cleared"]; filesCleared?:StorageActions["filesCleared"];
   saved: (original: Session, updated: Session)=>void; children: ReactNode;
 }) {
   const [target,setTarget] = useState<{id:string; bot:string; owner:string; anchor?:HTMLElement}>();
@@ -44,7 +43,7 @@ export function SessionTitles({state, temporary, lang, api, saved, cleared, file
       {id:s.session_id,bot:s.bot_id,owner:state.account.user_id,anchor:trigger});
   }
   return <TitleActions.Provider value={{canEdit,canOpen,open,anchor:target?.anchor}}>
-    <StorageContext.Provider value={{state,lang,history:api.sessionHistory,topics:api.topics,temporary,cleared,filesCleared}}>
+    <StorageContext.Provider value={{state,lang,history:api.sessionHistory,topics:api.topics,temporary,cleared,filesCleared,deletePai,deleteTopic}}>
       {children}
     </StorageContext.Provider>
     {target && current && (target.anchor ?

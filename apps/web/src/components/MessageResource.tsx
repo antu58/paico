@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useRef, useState, useReducer, useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useRef, useState, useReducer, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ResourceLinks } from "./ui";
 import { Zip, ZipPassThrough } from "fflate";
@@ -12,7 +12,7 @@ import { actions, previewLimit, type Action, type ResourceClient, type ResourceE
 import { Modal } from "./overlays";
 import { DownloadMenu, Filename, ImagePreview, TextPreview, PreviewSurface } from "./PreviewSurface";
 import { useToast } from "./Toast";
-import {inlineImageLimit, mediaCache} from "../api/mediaCache";
+import {inlineImageLimit, mediaCache, useMediaValue} from "../api/mediaCache";
 import { ClearedFile, MessageMedia, ReloadPicture } from "./ChatAttachments";
 import { FileMarkdown, FilePreview } from "./FilePreview";
 import { TimelinePart, TimelineControls, usePlayback, type Playback } from "./MediaTimeline";
@@ -58,7 +58,7 @@ type Props={
 
 export function MessageResource(props:Props) {
   const {card,links,nodes}=props;
-  const epoch=useSyncExternalStore(mediaCache.subscribe,mediaCache.revision);
+  const epoch=useMediaValue("revision");
   if(card?.kind==="transfer")return <Transfer {...props} card={card}/>;
   const cards=card?[card]:links??[];
   const devices=new Set(cards.flatMap(c=>c.kind==="files"?c.items.map(f=>f.node_id):[]));
@@ -91,16 +91,16 @@ function LinkedReply(props:Props & {cards:ResourceCard[]}) {
     if(c.kind==="files")for(const file of c.items){
       const node=props.nodes.find(n=>n.node_id===file.node_id);
       const key="f/"+c.id+"/"+file.id;
-      const missing=!!scope && mediaCache.manual(scope,key);
+      const missing=scope && mediaCache?.manual(scope,key);
       const revoked=node?.owned===false;
-      const offline=revoked || ((props.offline || node?.online===false) && !(scope && mediaCache.has(scope,key)));
+      const offline=revoked || ((props.offline || node?.online===false) && !(scope && mediaCache?.has(scope,key)));
       entries.set(path+"/files/"+file.id,{card:c,file,cleared:file.status==="cleared",offline});
       if(file.status!=="cleared" && file.size_bytes<=inlineImageLimit && previewKind(file)==="image")photos.set(file.id,{
         card:c,file,offline,error:missing?"manual":undefined,...cache.current.get(file.id),load(manual=false){
           const previous=cache.current.get(file.id);
           if(!client.current() || previous && (!manual || !previous.error) || !manual && missing)return;
           const controller=new AbortController();
-          const item:{controller:AbortController;src?:string;error?:string}={controller};
+          const item:{controller:AbortController;src?:string;error?:string}={controller,error:manual?"loading":undefined};
           cache.current.set(file.id,item);
           const {signal}=controller;
           const read=async()=>{
@@ -111,10 +111,10 @@ function LinkedReply(props:Props & {cards:ResourceCard[]}) {
             return data.image;
           };
           if(manual)redraw();
-          const load=scope?mediaCache.load(scope,key,read,manual,file.node_id):read();
+          const load=mediaCache&&scope?mediaCache.load(scope,key,read,manual,file.node_id):read();
           void load.then(image=>{
             if(signal.aborted || !client.current())return;
-            if(image)item.src=URL.createObjectURL(image);
+            if(image){item.src=URL.createObjectURL(image);item.error=undefined;}
             else item.error="manual";
             redraw();
           }).catch(e=>{if(!signal.aborted && client.current()){item.error=e.message;redraw();}});
@@ -362,6 +362,7 @@ function Reference({entry,card:initialCard,client,canvas,zh,localNodeId,offline,
     data-resource-id={initialCard.id} data-version={"version" in file?file.version:undefined} aria-expanded={open}
     aria-label={t("预览 ","Preview ")+safeFilename(entry.name)} onClick={event=>{
       event.preventDefault();event.stopPropagation();
+      if(photo?.error==="loading")return;
       if(photo?.error || photo?.offline){photo.load(true);return;}
       if(offline||!client.current())return show(reason("NODE_OFFLINE"),{tone:"error"});
       onOpen?.();
@@ -420,7 +421,7 @@ function WorkPreview({id,version,client,canvas,reason,playback,...surface}:Pick<
     const load=async()=>{
       if(version.size_bytes>previewLimit)throw Error("TOO_LARGE");
       const read=async()=>new Blob([await client.bytes(id,version,signal)],{type:version.mime_type});
-      const blob=version.mime_type==="text/html" && scope
+      const blob=mediaCache && version.mime_type==="text/html" && scope
         ?await mediaCache.load(scope,"v/"+id+"/"+version.version,read,true):await read();
       const bytes=await blob?.arrayBuffer();
       if(!signal.aborted && client.current())setText(new TextDecoder("utf-8",{fatal:true}).decode(bytes));

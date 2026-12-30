@@ -83,10 +83,18 @@ export function ResourceVideo({size, read, fail, zh}: {size:number; read:Read; f
         void serveVideo(event.ports[0], event.data.range, size, read, stop, signal);
     }, {signal});
     video.addEventListener("error", () => stop("UNSUPPORTED"), {signal});
-    if (worker.controller) video.src = src;
+    const start = () => {
+      if (!signal.aborted && worker.controller && !video.src) video.src = src;
+    };
+    if (worker.controller) start();
     else {
-      worker.addEventListener("controllerchange", () => { video.src = src; }, {once:true, signal});
-      void worker.register(basePath + "sw.js").catch(() => stop("UNSUPPORTED"));
+      worker.addEventListener("controllerchange", start, {signal});
+      // Reloading mid-install can miss the one claim made during activation.
+      void worker.register(basePath + "sw.js").then(() => worker.ready).then(({active}) => {
+        if (signal.aborted) return;
+        if (worker.controller) start();
+        else active?.postMessage("claim-video");
+      }).catch(() => stop("UNSUPPORTED"));
     }
     const timer = setTimeout(() => { if (!video.src) stop("INTERRUPTED"); }, 30000);
     return () => {
