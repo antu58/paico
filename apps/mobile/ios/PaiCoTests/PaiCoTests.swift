@@ -334,8 +334,13 @@ final class ChatCardSummaryTests: XCTestCase {
         failed.outcome = "failed"
         failed.reason = "! 未能完成 · 检查执行工具状态和任务要求"
         XCTAssertEqual(failed.line(name: "MacBook Pro", chinese: true).label, device.line(name: "MacBook Pro", chinese: true).label)
-        failed.receipt_source = "dispatch"
-        XCTAssertEqual(failed.line(name: "MacBook Pro", chinese: true).label, "↙ 来自 调度系统 · MacBook Pro · 桌面版预览")
+        var feedback = failed
+        feedback.id = "feedback"
+        feedback.receipt_source = "dispatch"
+        feedback.title = "回执整理"
+        feedback.description = "设备已返回结果，整理回执超时。"
+        XCTAssertEqual(feedback.line(name: "MacBook Pro", chinese: true).label, "↙ 来自 调度系统 · MacBook Pro · 回执整理")
+        XCTAssertEqual([failed, feedback].map(\.referenceBody), [raw, feedback.description])
         var peer = device
         peer.from_kind = "pai"
         peer.from_name = "橙子"
@@ -387,7 +392,7 @@ final class ChatCardSummaryTests: XCTestCase {
                 let content = VStack(spacing: 16) {
                     HandoffRow(card: device, jump: { _ in })
                     HandoffRow(card: peer, jump: { _ in })
-                    HandoffRow(card: failed, jump: { _ in })
+                    HandoffRow(card: feedback, jump: { _ in })
                 }.padding(.leading, 48).padding(.trailing, 20).frame(maxWidth: 740)
                     .environmentObject(prefs).environmentObject(app)
                 window.rootViewController = UIHostingController(rootView: content)

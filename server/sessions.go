@@ -86,10 +86,11 @@ const chatPeer = `CASE WHEN c.from_kind='pai' AND c.to_kind='pai' AND c.origin='
 
 var publicSessionMessageColumns = `m.id,m.session_id,m.position,m.role,m.content,
     CASE WHEN d.kind='task-question' AND d.payload_json#>'{card,worker_decision,options,0}' IS NOT NULL THEN NULL ELSE ` + replyKind + ` END AS reply_kind,` + publicQuote + ` AS quote,
-    (SELECT row_to_json(card) FROM (` + cardFields + chatPeer + chatCardDetails + ` WHERE c.kind<>'decision' AND NOT (m.role='user' AND m.queue_input ? 'quoted_message_id') AND
+    CASE WHEN m.role='assistant' AND m.queue_input ? 'receipt_feedback' THEN (m.queue_input->'receipt_feedback')::json
+    ELSE (SELECT row_to_json(card) FROM (` + cardFields + chatPeer + chatCardDetails + ` WHERE c.kind<>'decision' AND NOT (m.role='user' AND m.queue_input ? 'quoted_message_id') AND
       (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND
       (m.id=c.id AND m.session_id=CASE WHEN c.kind='receipt' THEN c.origin_session_id ELSE c.target_session_id END OR
-      c.to_kind='device' AND (w.session_id,w.message_id)=(m.session_id,m.id)))) LIMIT 1) card) AS task_card,
+      c.to_kind='device' AND (w.session_id,w.message_id)=(m.session_id,m.id)))) LIMIT 1) card) END AS task_card,
     CASE WHEN m.role='assistant' THEN (` + resourceProjection + `)->'resource_card' END AS resource_card,
     CASE WHEN m.role='assistant' AND m.queue_input ? 'resource_refs' THEN (` + resultCards + `m.queue_input->'resource_refs'` + resultSources + `) END AS resource_links,
     ` + publicTopicSplit + ` AS topic_split,m.queue_input->'topic_context' AS topic_context,m.queue_input->'topic_message' AS topic_message,

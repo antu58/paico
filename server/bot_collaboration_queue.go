@@ -228,12 +228,12 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *collaborationJob) string {
 	mask := d.app.sourceMask(ctx, t, j.User)
 	if j.WorkerID != "" {
-		meta := one(ctx, t, `SELECT 'my_device_result' AS event,i.code AS task,i.title AS task_title,i.status AS task_status,w.id AS activity,`+workerReceiptSource+` AS receipt_source,
+		meta := one(ctx, t, `SELECT 'my_device_result' AS event,i.id AS task_id,i.version,i.code AS task,i.title AS task_title,i.status AS task_status,w.id AS activity,`+workerReceiptSource+` AS receipt_source,
    coalesce(nullif(n.alias,''),n.name,w.node_id) AS device,w.status,w.engine,w.provider,w.model,w.thinking,w.failure,
    i.done_means,w.task_epoch,r.report_id,r.report_chars,r.received_bytes AS report_bytes,
    CASE WHEN r.report_id IS NOT NULL THEN true END AS report_available
    FROM workers w LEFT JOIN task_reports r ON (r.user_id,r.worker_id)=(w.user_id,w.id) AND r.connection_id IS NULL
-   LEFT JOIN items i ON (i.user_id,i.id)=(w.user_id,w.task_id)
+   LEFT JOIN items i ON (i.user_id,i.id,i.epoch)=(w.user_id,w.task_id,w.task_epoch)
    LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
    WHERE w.user_id=$1 AND w.id=$2 AND w.session_id=$3 AND w.bot_id=$4`, j.User, j.WorkerID, j.Session, j.Bot)
 		var event map[string]any
@@ -534,6 +534,9 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			}
 			status = "failed"
 			summary = systemMessage(userLanguage(ctx, t, j.User), chatFailureReason(runErr, "处理失败"))
+			if j.From == "device" && category == modelTimeout {
+				summary = "HOST_TIMEOUT"
+			}
 		}
 		settleCard(ctx, t, j.User, j.ID, status, summary, category.cliCode() != "")
 	})
@@ -600,6 +603,9 @@ func settleCard(ctx context.Context, t *sql.Tx, user, key, status, summary strin
 			status, summary = "failed", failures
 		}
 		completeCollaboration(ctx, t, user, key, status, summary, "dispatch")
+		if kind == "receipt" && status == "failed" && failures == "" {
+			receiptFeedback(ctx, t, user, key, session, summary == "HOST_TIMEOUT")
+		}
 		if schedule != "" {
 			settleScheduledCard(ctx, t, user, schedule, status, summary, login)
 		}
@@ -608,5 +614,35 @@ func settleCard(ctx context.Context, t *sql.Tx, user, key, status, summary strin
 			return
 		}
 		key = parent
+	}
+}
+
+// The device's anchor still opens its unmodified report. The failed receipt
+// owns a separate, display-only notice, not another card or model turn.
+func receiptFeedback(ctx context.Context, t *sql.Tx, user, key, session string, timeout bool) {
+	lang := userLanguage(ctx, t, user)
+	text := localized(lang, "设备已返回结果，整理回执时中断。", "The device replied. Processing the reply was interrupted.")
+	if timeout {
+		text = localized(lang, "设备已返回结果，整理回执超时。", "The device replied. Processing the reply timed out.")
+	}
+	var preview string
+	err := t.QueryRowContext(ctx, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input)
+ SELECT $4,m.session_id,'assistant','',c.updated_at,jsonb_build_object('receipt_feedback',jsonb_build_object(
+   'id',$4::text,'activity_id',c.id,'kind','receipt','receipt_source','dispatch','reply_to_message_id',m.id,
+   'task_id',c.task_id,'task_code',i.code,'created_at',c.updated_at,'created_seq',c.created_seq,
+   'from_kind',c.from_kind,'from_name',coalesce(nullif(n.alias,''),nullif(n.name,''),$8::text),'to_kind',c.to_kind,'to_bot_id',c.to_bot_id,
+   'status',c.status,'need_callback',false,'title',$5::text,'description',$6::text))
+ FROM task_cards c JOIN `+visibleMessages+` m ON (m.session_id,m.id)=($3,c.origin_message_id)
+ JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.reply_to_card_id)
+ JOIN items i ON (i.user_id,i.id,i.epoch)=(c.user_id,c.task_id,c.task_epoch)
+ LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
+ WHERE c.user_id=$1 AND c.id=$2 AND c.from_kind='device' AND c.origin='owner_workbench'
+ AND c.grant_ref IS NULL AND `+workerReceiptSource+`='reply'
+ RETURNING concat_ws(' · ',$7::text,queue_input#>>'{receipt_feedback,from_name}',$5)`, user, key, session, id(),
+		localized(lang, "回执整理", "Reply processing"), text, localized(lang, "↙ 来自 调度系统", "↙ From Dispatch"), localized(lang, "设备", "Device")).Scan(&preview)
+	mustUnlessNoRows(err)
+	if err == nil {
+		changed(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=clock_timestamp(),
+ last_message_preview=$3,updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, user, session, preview)
 	}
 }

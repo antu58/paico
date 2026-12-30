@@ -4,14 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"os"
 	"testing"
 	"time"
+
+	"github.com/antu58/paico/packages/protocol"
 )
 
 // Replay a dispatch followed by a plain-text receipt, without relying on a
 // model to issue a separate task update. Use the real card/worker triggers.
 func TestDispatchTask(t *testing.T) {
-	for _, mode := range []string{"success", "covered", "failure", "lost", "blocked", "retry", "retry-failed", "retry-blocked", "parallel", "partial-stop", "continue", "explicit", "keep", "reopen", "one-way", "other-turn", "cancel", "interrupted", "wait"} {
+	for _, mode := range []string{"success", "covered", "failure", "lost", "lost-summary", "blocked", "retry", "retry-failed", "retry-blocked", "retry-no-go", "parallel", "parallel-no-go", "close-no-go", "partial-stop", "continue", "explicit", "keep", "reopen", "one-way", "other-turn", "cancel", "interrupted", "wait"} {
 		t.Run(mode, func(t *testing.T) {
 			f, _, mid := personalFixture(t)
 			ctx, a, user := f.ctx, f.a, f.p.UserID
@@ -24,7 +27,7 @@ func TestDispatchTask(t *testing.T) {
 			job := f.action(f.sender, "cards.send", args, 202)
 			worker, task := job["activity"].(string), job["task_id"].(string)
 			var target, parallel string
-			if mode == "parallel" || mode == "partial-stop" {
+			if mode == "parallel" || mode == "parallel-no-go" || mode == "partial-stop" {
 				args["task_id"], args["need_callback"] = task, false
 				parallel = f.action(f.sender, "cards.send", args, 202)["activity"].(string)
 			}
@@ -46,7 +49,16 @@ func TestDispatchTask(t *testing.T) {
 			finish := func(worker, status string) {
 				tx(ctx, a.db, func(tx *sql.Tx) {
 					userLock(ctx, tx, user)
-					changed(ctx, tx, "UPDATE workers SET status=$2,log_summary=CASE WHEN $2='failed' AND $1=$3 THEN '[execution_timeout] fixture' WHEN $2='failed' THEN '[execution_failed] fixture' ELSE $2 END WHERE id=$1", worker, status, job["activity"])
+					summary := status
+					if status == "failed" {
+						summary = "[execution_failed] fixture"
+						if worker == job["activity"] {
+							summary = "[execution_timeout] fixture"
+						}
+					} else if worker == job["activity"] && (mode == "retry-no-go" || mode == "parallel-no-go" || mode == "close-no-go") {
+						summary = "FAIL / NO-GO"
+					}
+					changed(ctx, tx, "UPDATE workers SET status=$2,log_summary=$3 WHERE id=$1", worker, status, summary)
 					syncWorker(ctx, tx, user, worker)
 				})
 			}
@@ -64,7 +76,7 @@ func TestDispatchTask(t *testing.T) {
 				f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND epoch=2", task)
 				return
 			}
-			if mode == "lost" {
+			if mode == "lost" || mode == "lost-summary" {
 				tx(ctx, a.db, func(t *sql.Tx) { failWorkerLeases(ctx, t, user, []string{worker}, "disconnect_expired") })
 				f.fact("SELECT FROM ("+chatCardProjection+") c WHERE reply_to_card_id=$1 AND receipt_source='dispatch'", worker)
 				f.fact("SELECT FROM ("+taskActivities+") c WHERE task_id=$2 AND channel_status='disconnected' GROUP BY task_id HAVING count(*)=2", user, task)
@@ -101,7 +113,10 @@ func TestDispatchTask(t *testing.T) {
 					a.recoverDispatchTasks(ctx)
 					f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND epoch=1", task)
 					j, _ = f.claim()
-				case "continue", "keep", "retry", "retry-failed":
+				case "close-no-go":
+					startContinuation(f, j)
+					f.action(f.sender, "tasks.update", map[string]any{"task_id": task, "status": "done", "expected_version": 1}, 200)
+				case "continue", "keep", "retry", "retry-failed", "retry-no-go":
 					startContinuation(f, j)
 					if mode == "keep" {
 						f.action(f.sender, "tasks.update", map[string]any{"task_id": task, "status": "doing"}, 200)
@@ -120,7 +135,7 @@ func TestDispatchTask(t *testing.T) {
 					}
 				}
 				var err error
-				if mode == "interrupted" {
+				if mode == "interrupted" || mode == "lost-summary" {
 					err = context.DeadlineExceeded
 				}
 				if mode == "covered" {
@@ -128,6 +143,9 @@ func TestDispatchTask(t *testing.T) {
 				}
 				if !a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: "核对结果已收到"}, err) {
 					t.Fatal("receipt not stored")
+				}
+				if mode == "lost-summary" {
+					f.fact("SELECT FROM (SELECT "+publicSessionMessageColumns+" FROM "+visibleMessages+" m"+messageDecision+" WHERE m.session_id=$2) v WHERE task_card->>'kind'='receipt' AND task_card->>'receipt_source'='dispatch' HAVING count(*)=1", user, f.origin)
 				}
 				if mode == "covered" {
 					a.collaborationDispatcher().releaseOutputs(ctx, time.Now().Add(time.Second))
@@ -167,7 +185,10 @@ func TestDispatchTask(t *testing.T) {
 				a.recoverDispatchTasks(ctx)
 				open := mode == "explicit" || mode == "keep"
 				f.fact("SELECT FROM items WHERE id=$1 AND (status='doing')=$2 AND (status='done')<>$2", task, open)
-			case "failure", "lost", "interrupted", "blocked", "retry-failed", "parallel", "partial-stop":
+			case "close-no-go":
+				f.fact("SELECT FROM items WHERE id=$1 AND status='done' AND version=2", task)
+				f.fact("SELECT FROM task_events WHERE task_id=$1 AND event_type='task.done' AND actor_kind='pai' HAVING count(*)=1", task)
+			case "failure", "lost", "lost-summary", "interrupted", "blocked", "retry-failed", "parallel", "parallel-no-go", "partial-stop":
 				f.fact("SELECT WHERE NOT EXISTS (SELECT FROM task_events WHERE task_id=$1 AND event_type='task.done')", task)
 				a.recoverDispatchTasks(ctx)
 				f.fact("SELECT FROM items i WHERE id=$1 AND status='doing' AND closed_at IS NULL AND cancel_reason='' AND NOT ("+dispatchReady+")", task)
@@ -179,7 +200,7 @@ func TestDispatchTask(t *testing.T) {
 				f.fact("SELECT FROM items WHERE id=$1 AND status='canceled' AND closed_at IS NOT NULL AND cancel_reason<>''", task)
 			default:
 				f.fact("SELECT FROM items WHERE id=$1 AND status='done' AND closed_at IS NOT NULL", task)
-				if mode == "retry" || mode == "retry-blocked" {
+				if mode == "retry" || mode == "retry-blocked" || mode == "retry-no-go" {
 					f.fact("SELECT FROM items WHERE id=$1 AND summary='succeeded'", task)
 				}
 				f.fact("SELECT FROM task_events WHERE task_id=$1 AND event_type='task.done' AND actor_kind='system' HAVING count(*)=1", task)
@@ -208,5 +229,73 @@ func TestDispatchTaskOfflineResumeCancel(t *testing.T) {
 	callPlatform(t, a, "POST", "/api/v1/workers/"+worker+"/cancel", "cancelWorker", "", false, 200)
 	if !exists(t.Context(), a.db, `SELECT FROM workers WHERE id=$1 AND status='canceled' AND NOT EXISTS(SELECT FROM worker_commands WHERE worker_id=$1 AND command_type='worker_resume')`, worker) {
 		t.Fatal("offline cancellation left an executable resume")
+	}
+}
+
+func TestDispatchTaskReceipt(t *testing.T) {
+	data, err := os.ReadFile("../tests/fixtures/chat/dispatch-receipt.json")
+	must(err)
+	var cases []struct {
+		Name, Request, Report, Answer, Status, Issue string
+		Explicit                                     bool
+	}
+	must(json.Unmarshal(data, &cases))
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			f, _, mid := personalFixture(t)
+			a, ctx, user := f.a, f.ctx, f.p.UserID
+			call := a.calls[f.sender]
+			call.SourceMessageID = mid
+			a.calls[f.sender] = call
+			ws := runtimeDeviceSocket(t, f)
+			exec(ctx, a.db, "UPDATE users SET preferred_locale='zh-CN' WHERE id=$1", user)
+			args := map[string]any{"to": "device:My laptop", "description": firstConfigured(tc.Request, "修好未通过项，直到可交付"), "need_callback": true}
+			if tc.Explicit {
+				args["task_id"] = f.action(f.sender, "tasks.create", map[string]any{"title": "验收"}, 201)["id"]
+			}
+			task := f.action(f.sender, "cards.send", args, 202)["task_id"]
+			job := readSharedDispatch(t, ws).Job
+			a.finishPlainChat(f.p, f.origin, f.turn, "已派工", "", true)
+			must(ws.WriteJSON(protocol.Message{Type: protocol.WorkerResult, WorkerID: job.ID, Status: "succeeded", Log: tc.Report}))
+			reauditHeartbeat(t, ws)
+			j, _ := f.claim()
+			if j.Body != tc.Report {
+				t.Fatal("device reply changed")
+			}
+			d := a.collaborationDispatcher()
+			issue := map[string]error{"timeout": context.DeadlineExceeded, "interrupted": context.Canceled}[tc.Issue]
+			answer := firstConfigured(tc.Answer, "已收到检查结果。")
+			if !d.saveOutcome(j, chatModelReply{Text: answer}, issue) {
+				t.Fatal("receipt not saved")
+			}
+			d.saveOutcome(j, chatModelReply{}, context.DeadlineExceeded)
+			d.releaseOutputs(ctx, time.Now().Add(time.Second))
+			f.fact("SELECT FROM session_messages WHERE session_id=$1 AND content=$2 HAVING count(*)=$3::boolean::int", f.origin, answer, issue == nil)
+			a.recoverDispatchTasks(ctx)
+			f.fact("SELECT FROM items WHERE id=$1 AND status=$2 AND (closed_at IS NULL)=($2='doing')", task, tc.Status)
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE task_id=$1) AND NOT EXISTS(SELECT FROM bot_sessions WHERE id=$2 AND needs_you)", task, f.origin)
+			channel := "returned"
+			if issue != nil {
+				channel = "receipt_error"
+			}
+			f.fact("SELECT FROM ("+taskActivities+") v WHERE task_id=$2 AND ((id=$3 AND channel_status='returned') OR (id=$4 AND channel_status=$5)) HAVING count(*)=2", user, task, job.ID, j.ID, channel)
+			rows := "SELECT " + publicSessionMessageColumns + " FROM " + visibleMessages + " m" + messageDecision + " WHERE m.session_id=$2"
+			f.fact("SELECT FROM ("+rows+") v WHERE task_card->>'receipt_source'='reply' AND task_card->>'id'=$3 HAVING count(*)=1", user, f.origin, j.ID)
+			if issue == nil {
+				f.fact("SELECT FROM ("+rows+") v WHERE task_card->>'receipt_source'='dispatch' HAVING count(*)=0", user, f.origin)
+				return
+			}
+			detail := map[string]string{"timeout": "%超时%", "interrupted": "%中断%"}[tc.Issue]
+			f.fact(`WITH msgs AS (`+rows+`)
+ SELECT FROM msgs m JOIN msgs r ON m.task_card->>'reply_to_message_id'=r.id
+ WHERE r.task_card->>'id'=$3 AND m.task_card->>'id'<>$3 AND m.position>r.position
+ AND m.task_card->>'receipt_source'='dispatch' AND m.task_card->>'title'='回执整理' AND m.task_card->>'description' LIKE $4
+ AND m.content='' AND m.status='sent' AND coalesce(m.error,'')='' AND NOT m.interrupted
+ AND m.task_card->>'output_report_id' IS NULL AND m.task_card->'attachments' IS NULL
+ AND (SELECT count(*) FROM msgs WHERE task_card->>'receipt_source'='dispatch')=1
+ AND NOT EXISTS(SELECT FROM msgs WHERE status='failed' OR coalesce(error,'')<>'')`, user, f.origin, j.ID, detail)
+			f.fact("SELECT FROM ("+chatSessionSelect+" WHERE id=$1) v WHERE last_message_preview='↙ 来自 调度系统 · My laptop · 回执整理'", f.origin)
+			f.fact("SELECT FROM task_cards WHERE task_id=$1 HAVING count(*)=2", task)
+		})
 	}
 }

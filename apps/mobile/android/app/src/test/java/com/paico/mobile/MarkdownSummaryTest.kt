@@ -36,6 +36,9 @@ class MarkdownSummaryTest {
         assertEquals("↙ 来自 Mac", failed.line("Mac", false).label)
         assertEquals("↙ From Mac", failed.copy(outcome = "failed", phase = "succeeded").line("Mac", true).label)
         assertEquals("↙ 来自 调度系统 · Mac", failed.copy(receipt_source = "dispatch").line("Mac", false).label)
+        val feedback = failed.copy(id = "feedback", receipt_source = "dispatch", title = "回执整理", description = "设备已返回结果，整理回执超时。")
+        assertEquals("↙ 来自 调度系统 · Mac · 回执整理", feedback.line("Mac", false).label)
+        assertEquals(listOf(raw, feedback.description), listOf(failed, feedback).map { it.referenceBody })
         assertEquals("↙ 收到 反馈 · Mac", device.line("Mac", false).label)
     }
 

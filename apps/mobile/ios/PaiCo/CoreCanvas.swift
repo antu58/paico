@@ -496,6 +496,7 @@ extension AppState {
     private let source: String
     private var initial: WKNavigation?
     private var closed = false
+    private let loading = UIActivityIndicatorView(style: .medium)
     private let retry = UIButton(type: .system)
     private var minute: Int?
 
@@ -509,7 +510,13 @@ extension AppState {
         guard let minute, !closed, !web.isLoading else { return }
         web.evaluateJavaScript("window.postMessage({paicoMinute:\(minute)}, '*')")
     }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { sendTime() }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        sendTime()
+        // A finished navigation may still show WebKit's empty backing store.
+        webView.callAsyncJavaScript("await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))",
+            arguments: [:], in: nil, in: .defaultClient) { [weak loading] _ in loading?.stopAnimating() }
+    }
 
     init(_ html: String) {
         source = html
@@ -529,6 +536,10 @@ extension AppState {
             """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(web)
+        loading.frame = bounds
+        loading.autoresizingMask = web.autoresizingMask
+        loading.backgroundColor = .systemBackground
+        addSubview(loading)
         retry.setTitle(Locale.preferredLanguages.first?.hasPrefix("zh") == true ?
             "安全预览失败，重试" : "Safe preview failed. Retry", for: .normal)
         retry.addTarget(self, action: #selector(loadPage), for: .touchUpInside)
@@ -541,6 +552,7 @@ extension AppState {
 
     @objc private func loadPage() {
         retry.isHidden = true
+        loading.startAnimating()
         let rules = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "artifact-offline-v1",
             encodedContentRuleList: rules) { [weak self] list, _ in
@@ -583,12 +595,14 @@ extension AppState {
     }
 
     private func fail() {
+        loading.stopAnimating()
         web.isHidden = true
         retry.isHidden = false
     }
 
     func stop() {
         closed = true
+        loading.stopAnimating()
         web.stopLoading()
         web.removeFromSuperview()
     }

@@ -32,12 +32,16 @@ async function seed({theme,lang,actions,failed}) {
     Object.assign(run,{status:"done",phase:"succeeded"});
     Object.assign(update,{status:"failed",outcome:"failed",phase:"succeeded",need_callback:false,reply_to_card_id:run.id});
   }
+  const feedback={id:"feedback",kind:"receipt",status:"failed",need_callback:false,receipt_source:"dispatch",
+    from_kind:"device",from_name:update.from_name,to_kind:"pai",to_bot_id:ella,reply_to_message_id:update.id,
+    task_id:run.task_id,task_code:run.task_code,created_at:now,created_seq:update.created_seq,
+    title:zh?"回执整理":"Reply processing",description:zh?"设备已返回结果，整理回执超时。":"The device replied. Processing the reply timed out."};
   const row=card=>({role:"assistant",content:"",message_id:card.id,created_at:now,task_card:card});
   if (actions) {
     run.title=zh?"整理本周发布资料，复核各端安装包版本和更新说明并汇总测试结果":"Review release notes, compare desktop and mobile builds and summarize test results";
     run.description=zh?"正在核对更新记录，检查各端发布说明。":"Checking the release history and comparing versions.";
   }
-  const outgoing={...emptySession("outgoing",ella,"发布准备"),messages:(failed?[run,update]:[run,{...request,id:"send"},update,reply]).map(row)};
+  const outgoing={...emptySession("outgoing",ella,"发布准备"),messages:(failed?[run,update,feedback]:[run,{...request,id:"send"},update,reply]).map(row)};
   const incoming={...emptySession("incoming",dev,title),messages:[row(request)]};
   state.sessions=[outgoing,incoming];
   state.workers=failed?[]:[{worker_id:run.id,stop_id:run.id,bot_id:ella,session_id:"outgoing",status:"running",
@@ -84,11 +88,15 @@ async function check(page,platform,theme,lang) {
   await enter("发布准备");
   await toggle("run").waitFor();
   if(failed){
-    await verify(zh?"艾拉":"Ella",zh?["↗ 发给 MacBook Pro","↙ 来自 MacBook Pro"]:
-      ["↗ To MacBook Pro","↙ From MacBook Pro"]);
-    assert.doesNotMatch(await page.locator(".chat-inner").innerText(),/失败|已完成|failed|finished|✓|!/i);
+    await verify(zh?"艾拉":"Ella",zh?["↗ 发给 MacBook Pro","↙ 来自 MacBook Pro","↙ 来自 调度系统 · MacBook Pro · 回执整理"]:
+      ["↗ To MacBook Pro","↙ From MacBook Pro","↙ From Dispatch · MacBook Pro · Reply processing"]);
+    assert.doesNotMatch(await page.locator(".chat-inner").innerText(),/失败|已完成|超时|failed|finished|timed out|✓|!/i);
+    await shot("receipt-folded");
     await toggle("update").click();
     await page.locator(".reference-text").filter({hasText:"发布资料"}).waitFor();
+    await toggle("feedback").click();
+    await page.locator('[data-card-id="feedback"] .reference-text').filter({hasText:zh?"整理回执超时":"timed out"}).waitFor();
+    assert.equal(await page.locator(".reference-text").count(),2);
     await shot("receipt");
     return;
   }

@@ -403,7 +403,10 @@ func (a *app) startHost(j *foregroundJob) {
 			payload["schedule_contract"] = "Recurring task. The final report goes to the owner. NO_REPLY means silent. Finishing this run does not require closing the task; closing it stops future runs."
 		}
 		if x.call.DeviceReceipt {
-			continuation := "Continue the original task with this device result. Report verified outcomes; task status may settle automatically after this turn."
+			continuation := "Continue the original task with this device result. A successful run confirms a reply, not that the goal was met. Report only verified outcomes."
+			if x.call.RootOrigin == originOwner {
+				continuation += " Compare the result with the request. If unresolved, continue or ask the owner only when needed. Use tasks.update to keep the task open or explicitly close it."
+			}
 			if data.MemoryMode == "read_write" {
 				continuation += " Use memory.remember for knowledge the user asked to save."
 			}

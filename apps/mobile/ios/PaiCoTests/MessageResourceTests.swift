@@ -110,6 +110,10 @@ final class MessageResourceTests: XCTestCase {
         return nil
     }
 
+    private func pageLoader(_ web: WKWebView) -> UIActivityIndicatorView? {
+        web.superview?.subviews.compactMap { $0 as? UIActivityIndicatorView }.first
+    }
+
     private func render(_ name: String, _ state: AppState, _ card: MessageResource,
                         _ controls: MessageResourceControls, dark: Bool = false, thread: Bool = false,
                         waitingFor request: XCTestExpectation? = nil) async throws {
@@ -813,7 +817,7 @@ final class MessageResourceTests: XCTestCase {
             for _ in 0..<100 {
                 if let web = find(WKWebView.self, in: window) {
                     let time = try? await web.evaluateJavaScript("document.querySelector('time')?.textContent") as? String
-                    if time == player.time, try painted(web) {
+                    if time == player.time, pageLoader(web)?.isAnimating == false, try painted(web) {
                         visible = time
                         break
                     }
@@ -1711,6 +1715,14 @@ extension MessageResourceTests {
                 "surface": [], "html": source
             ]
             let response = try JSONSerialization.data(withJSONObject: grant)
+            let doc = try CanvasDocument(response, scope: .init(account: "one", session: "s"),
+                message: "c", item: XCTUnwrap(card.versions?.last), loginExpiry: .distantFuture)
+            let panel = CanvasPanel(doc, message: "c", version: 1, origin: "fixture")
+            let page = try XCTUnwrap(find(WKWebView.self, in: panel.view))
+            let loading = try XCTUnwrap(pageLoader(page))
+            XCTAssertTrue(loading.isAnimating)
+            panel.close()
+            XCTAssertFalse(loading.isAnimating)
             if dark {
                 var row = ChatMessage(id: "answer", user: false, content: "[网页](/api/v1/message-resources/c/versions/1)")
                 row.status = "sent"
@@ -1735,11 +1747,12 @@ extension MessageResourceTests {
                 .environmentObject(app).environmentObject(app.preferences))
             window.makeKeyAndVisible()
             for _ in 0..<100 {
-                if let web = find(WKWebView.self, in: window),
+                if let web = find(WKWebView.self, in: window), pageLoader(web)?.isAnimating == false,
                    (try? await web.evaluateJavaScript("document.querySelector('b')?.textContent") as? String) == "待机" { break }
                 try await Task.sleep(for: .milliseconds(100))
             }
             let web = try XCTUnwrap(find(WKWebView.self, in: window))
+            XCTAssertFalse(try XCTUnwrap(pageLoader(web)).isAnimating)
             XCTAssertFalse(web.configuration.websiteDataStore.isPersistent)
             func capture(_ name: String) async throws {
                 try await Task.sleep(for: .milliseconds(400))

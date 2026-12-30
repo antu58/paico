@@ -1,5 +1,8 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
+- [自动] #1084 `go test -race -count=1 ./server -run '^TestDispatchTaskReceipt$'`。按[回执样本](../fixtures/chat/dispatch-receipt.json)从真实派工回放。否决、尚无交付结论、仅确认收到和显式父单不自动结项或进待办。统计失败次数与已修复的明确交付可结项。核对、统计等数据交付若无终态结论，须由负责派派确认原委托动作且完整复述设备给出的数值结果。仅收到、动作不符或数值不符都不结项。修复任务复述剩余数量也不能当作核算交付。保留 `TestTopicSplitDevice` 原输入和跨话题提醒断言。回执整理超时或中断保留真实回包，调度只追加一次，投影、顺序、会话预览和恢复一致。`TestReferenceReceiptProjection` 核对隐藏原回包不附加公开提示，设备名称为空时只展示通用设备名。`TestDeviceHandoffReceiptHistory` 对照同一段不可信文本有无交付结论，未证实不发完成提醒，派派可按原任务编号明确接手。
+- [自动] `TestDispatchTask/lost-summary` 复测失联后的调度代收口，整理再中断也不冒充设备回话。`TestReferenceReceiptProjection` 核原回包与英文调度说明分开，内部错误码不外发。
+
 - [自动] `TestPeerOriginalImage`、Web `Handoff`、iOS `testFirstPersonCards`、Android `deviceAndPeerReferences` 核对跨派和跨机托管图片仅在原位展开后显示文件名。临时副本不提供下载，不把副本代号交给聊天附件接口，普通附件与报告保持可点。
 - [自动] #1094d `Tasks.test.tsx` 同一次通信出错时去程和回程仍可区分。回执整理中断时设备正常执行的圆点保持绿色。`Test671FailureReceipt` 核对相同失败码有完整业务结论时标绿，含 Windows 无符号进程退出码时标记执行中断，动态列表仍可读。
 - [自动] #1094d `TestHandoffPerspectives`、`TestCollaborationTopicPreview`、`TestTopicRelay`。私聊双方沿同一次交接反向定位，有真实回包才写发送方的回执行。无回包、拒派、系统反馈、单向委托不冒充派派发言。原话仅按权展开，通知、未读、模型轮次不增加。任务详情只看通信级圆点。
@@ -54,7 +57,7 @@
 - [自动] `TestDeviceImageDispatch`、`TestDeviceAttachments`、`TestTurnImages`：带图直发经工具续轮派工，核对当前消息、卡片、执行输入与原图字节，同机支持传图才默认附本轮原图，显式选择去重，空数组只派文字；跨机默认只派任务，显式索图须逐项核对授权，过期和越界引用拒绝。
 - [自动] `TestDispatchProgress`、`TestAsyncDeviceReport`、`TestDeviceHandoffPendingDecision`、`TestDeviceHandoffReceiptHistory`：派工后回读实际 task_code 与 queued/running 状态，状态未知仅确认提交，待决卡与快速终态保留。
 - [自动] `TestHostWorkerNative/blocked`、`TestDispatchTask/blocked`、`TestFailureConclusionPreservesEvidence`、`TestNativeReadReplay`、`Test671FailureReceipt`：设备显式受阻即使进程正常退出也按失败结算，安全短原因经脱敏进入任务与回执，无原因仍兼容；回执后自动建单仍未结，不自动转受阻，无完成事件。正文引述受阻协议不误判。
-- [自动] `TestDispatchTask/retry`、`TestHostDispatchConflict`：自动建单超时后在回执轮或原代未结时重派，成功且回执处理完才结项并更新摘要。并行失败、续跑失败、其他阻断与显式管理任务不误结。
+- [自动] `TestDispatchTask/retry`、`TestDispatchTask/*-no-go`、`TestHostDispatchConflict`：自动建单超时或未交付后在回执轮或原代未结时重派，成功且回执处理完才结项并更新摘要。并行未交付、续跑失败、其他阻断与显式管理任务不误结。负责派派仍可按当代版本明确结项。
 - [自动] `Test671FailureReceipt/timeout`、`TestSingleLineFailureReceipt`：失败设备回执首句在聊天摘要和按卡展开正文合计只出现一次，操作建议、历史原文与派派收到的错误码不丢失。
 - [自动] `TestHostDispatchConflict`：派派在自己的受阻任务上重新派工，无活跃执行且无待决卡时原代恢复进行中，版本和状态事件各更新一次；拒绝重复执行、计划中或已关闭任务，模型得到可操作原因和结项后新建提示，日志只记脱敏分类。
 - [自动] `TestDispatchTask/success`、`TestDispatchTask/explicit` 主人工作台自动派工无验收条件，最后一张成功设备回执使本代任务由系统结项时，同轮答复只保存一次并生成一条重要消息提醒。重复结算不重发，显式父任务未结项时即使同会话其他任务已完成也只展示普通进度。`TestDispatchTask/covered` 已由主人直答覆盖的回执照常结项，不重复展示或通知。

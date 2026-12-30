@@ -205,6 +205,22 @@ it.each([{outcome:"done"},{outcome:"failed",phase:"succeeded"}])("keeps the hand
   expect(host.textContent).toContain("设备输出");
 });
 
+it("keeps the returned report and dispatch notice independently readable",async()=>{
+  const receipt:HandoffCard={...card,kind:"receipt",from_kind:"device",from_name:"Mac",to_kind:"pai",to_name:"A",status:"failed",receipt_source:"reply",description:"",need_callback:false};
+  const notice:HandoffCard={...receipt,id:"notice",receipt_source:"dispatch",title:"回执整理",description:"设备已返回结果，整理回执超时。"};
+  const taskCards=vi.fn(async()=>({cards:[{...receipt,description:"原始报告"}]}));
+  const api={attachmentContent:vi.fn(),taskCards};
+  act(()=>root.render(<>{[receipt,notice].map(row=><Handoff key={row.id} card={row} lang="zh" api={api}/>)}</>));
+  expect(Array.from(host.querySelectorAll(".activity-toggle"),e=>e.getAttribute("aria-label"))).toEqual(["↙ 来自 Mac","↙ 来自 调度系统 · Mac · 回执整理"]);
+  expect(host.textContent).not.toMatch(/超时|失败|已完成|原始报告|[!✓]/);
+  await toggle("notice");
+  expect(host.textContent).toContain(notice.description);
+  expect(taskCards).not.toHaveBeenCalled();
+  await toggle();
+  expect(Array.from(host.querySelectorAll(".reference-text"),e=>e.textContent)).toEqual(["原始报告",notice.description]);
+  expect(taskCards).toHaveBeenCalledOnce();
+});
+
 it.each(["device","pai"])("keeps cached %s references out of the transcript",async from_kind=>{
   const receipt:HandoffCard={...card,from_kind,to_kind:"pai",kind:"receipt",outcome:"done",
     description:raw,result_summary:raw,progress_note:raw,need_callback:false};

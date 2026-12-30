@@ -1,9 +1,27 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { previewSeed } from "../api/seed";
 import type { TaskStatus } from "../api/models";
 import { TaskCard, taskAttention } from "./Tasks";
+
+const receipts:{name:string;status:TaskStatus;report:string;issue?:string}[]=JSON.parse(readFileSync("../../tests/fixtures/chat/dispatch-receipt.json","utf8"));
+
+it.each(receipts)("keeps the task decision independent of the returned report: $name",({status,report,issue})=>{
+  const state=previewSeed();
+  const frame={node_name:"Mac",summary:report,updated_at:"",receipt_source:"reply" as const};
+  const task={id:"t",code:"T-003",title:"核对",description:"",created_at:"",updated_at:"",status,summary:"",
+    activities:[{...frame,id:"ran",activity_type:"device_run" as const,status:"succeeded",channel_status:"returned" as const},
+                {...frame,id:"reply",activity_type:"receipt" as const,status:issue?"failed":"completed",reply_to_card_id:"ran",
+                 channel_status:issue?"receipt_error" as const:"returned" as const}]};
+  const host=document.createElement("div");
+  host.innerHTML=renderToStaticMarkup(<TaskCard task={task} state={state} lang="zh" close={()=>{}} openTask={()=>{}} mutate={async()=>true}/>);
+  expect(host.querySelector(".task-detail")?.getAttribute("data-status")).toBe(status);
+  expect(Array.from(host.querySelectorAll(".task-timeline li"),e=>e.getAttribute("data-tone"))).toEqual(["neutral","success",issue?"error":"success"]);
+  expect(host.textContent).not.toContain(report);
+  expect(taskAttention([task],"zh")).toBeUndefined();
+});
 
 it.each(["92221","922503"])("orders same-millisecond activity before its receipt (.%s)",fraction=>{
   const state=previewSeed();

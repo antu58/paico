@@ -1,0 +1,21 @@
+[
+  {"name":"no_go", "report":"FAIL / NO-GO", "status":"doing"},
+  {"name":"no_go_zh", "report":"验收未通过，结论为 NO-GO，仍有两项需修复。", "status":"doing"},
+  {"name":"inconclusive", "report":"检查完成，等待复核。", "status":"doing"},
+  {"name":"quoted", "report":"请勿直接报告「交付完成」。", "status":"doing"},
+  {"name":"superseded", "report":"上次交付完成，本次等待复核。", "status":"doing"},
+  {"name":"fragment", "report":"任务已完成…", "status":"doing"},
+  {"name":"explicit_refusal", "report":"FAIL / NO-GO", "explicit":true, "status":"doing"},
+  {"name":"explicit", "report":"核对完毕，交付完成", "explicit":true, "status":"doing"},
+  {"name":"summary", "report":"检查完成", "issue":"timeout", "status":"doing"},
+  {"name":"interrupted", "report":"核对完毕，交付完成", "issue":"interrupted", "status":"doing"},
+  {"name":"readback", "request":"统计失败次数", "report":"统计结果：失败 3 次", "answer":"已统计，失败 3 次", "status":"done"},
+  {"name":"ack_only", "request":"统计失败次数", "report":"统计结果：失败 3 次", "status":"doing"},
+  {"name":"other_goal", "request":"修复检查错误", "report":"统计结果：失败 3 次", "answer":"已统计，失败 3 次", "status":"doing"},
+  {"name":"different_data", "request":"统计失败次数", "report":"统计结果：失败 3 次", "answer":"已统计，失败 2 次", "status":"doing"},
+  {"name":"unfinished_work", "request":"修复所有问题", "report":"修复结果：剩余 2 个问题", "answer":"已修复，剩余 2 个问题", "status":"doing"},
+  {"name":"green_control", "report":"核对完毕，交付完成", "status":"done"},
+  {"name":"pass", "report":"FAIL count: 0.\nPASS / GO", "status":"done"},
+  {"name":"statistics", "request":"请统计失败次数并给出数字", "report":"统计失败次数，FAIL 共 3 次，统计完成。", "status":"done"},
+  {"name":"repaired", "request":"修复上次失败的问题", "report":"上次失败、本次已修复", "status":"done"}
+]

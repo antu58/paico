@@ -582,21 +582,22 @@ async function verify(page,shot) {
     const drift=await track.evaluate(stop=>stop());
     console.log(JSON.stringify(drift));
     assert.ok(drift.frames>1 && drift.peakDrift<2 && drift.scrollDrift<2 && drift.anchorDrift<2);
-    assert.match(await view.evaluate(el=>getComputedStyle(el).maskImage),/16px/);
+    assert.match(await view.evaluate(el=>getComputedStyle(el).maskImage),/28px/);
+    const fontSize=largeText?18:width<768?14:15;
     assert.equal(await msg("mine").locator("code").evaluate(el=>getComputedStyle(el).borderWidth),"1px");
     assert.deepEqual(await md.evaluate(el=>{
       const s=getComputedStyle(el),code=getComputedStyle(el.querySelector("p code"));
       return [s.fontSize,parseFloat(s.lineHeight).toFixed(2),s.color,code.fontSize,code.borderWidth,code.color,code.backgroundColor];
-    }),[largeText?"18px":"13.5px",largeText?"29.16":"21.87",theme==="light"?"rgb(31, 35, 41)":"rgb(230, 232, 236)",largeText?"18px":"12px","0px",
+    }),[fontSize+"px",(fontSize*1.78).toFixed(2),theme==="light"?"rgb(31, 35, 41)":"rgb(230, 232, 236)",largeText?"18px":"12px","0px",
       theme==="light"?"rgb(59, 70, 168)":"rgb(180, 185, 255)",theme==="light"?"rgba(94, 106, 210, 0.09)":"rgba(164, 170, 255, 0.13)"]);
     assert.equal(await md.locator("ul ul li").count(),2);
     assert.deepEqual(await md.evaluate(el=>{
       const style=selector=>getComputedStyle(el.querySelector(selector));
       const h2=style("h2"),pre=style("pre");
-      return [style("p").marginBottom,h2.marginTop,h2.borderTopWidth,h2.fontWeight,style("h2 + h3").marginTop,
+      return [style("p").marginBottom,h2.marginTop,h2.borderTopWidth,h2.fontWeight,h2.fontSize,h2.columnGap,style("h2 + h3").marginTop,
         style("li").marginTop,style("blockquote").borderLeftWidth,style(".code-block").borderRadius,
         parseFloat(pre.lineHeight)/parseFloat(pre.fontSize),style(".table-frame").borderRadius,style("th").whiteSpace,style("td").padding];
-    }),["8px","18px","1px","700","0px","4px","2px","7px",1.5,"8px","nowrap","6px 10px"]);
+    }),["13px","23px","0px","600",(largeText?18:fontSize+1)+"px","8px","0px","4px","2px","7px",1.5,"8px","nowrap","6px 10px"]);
     assert.equal(await md.locator(".code-head span").innerText(),"bash");
     assert.deepEqual(await md.locator("th").evaluateAll(cells=>cells.map(c=>getComputedStyle(c).textAlign)),["start","right","right","start","start"]);
     assert.equal(await md.locator("tbody td").nth(1).evaluate(el=>getComputedStyle(el).fontVariantNumeric),"tabular-nums");
