@@ -110,6 +110,12 @@ func TestSessionCacheDraft(t *testing.T) {
 }
 
 func TestSessionCacheArtifact(t *testing.T) {
+	for _, node := range []string{"source", "target"} {
+		t.Run(node, func(t *testing.T) { checkSessionCacheArtifact(t, node) })
+	}
+}
+
+func checkSessionCacheArtifact(t *testing.T, node string) {
 	f := syntheticResources(t)
 	ctx, a, p, session := f.ctx, f.a, f.p, f.origin
 	bot := a.calls[f.sender].Bot
@@ -128,15 +134,26 @@ func TestSessionCacheArtifact(t *testing.T) {
 	}
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM artifact_versions WHERE message_id=$1)", key)
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", session)
-	tx(ctx, a.db, func(t *sql.Tx) { retireLocalSessionFiles(ctx, t, p.UserID, bot, session, "source") })
-	a.cleanupDirectories(ctx, p.UserID, "source")
-	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id='source')", p.UserID)
-	f.fact(`SELECT FROM session_messages WHERE id=$1 AND queue_input#>>'{resource_card,versions,0,status}'='cleared'
-		AND queue_input#>>'{resource_card,versions,1,status}' IS NULL AND queue_input->'artifact_sources' ? '2'`, key)
-	f.fact(`SELECT FROM (`+projectedMessages+` WHERE m.id=$2) row WHERE row.resource_links#>>'{0,status}'='cleared' AND row.content='可读文字'`, p.UserID, link)
-	url := resourceAPI + key + "/versions/"
-	callPlatform(t, a, "GET", url+"1", "readArtifactVersion", "", false, 410)
-	if r := callPlatform(t, a, "GET", url+"2", "readArtifactVersion", "", false, 200); r.Body.String() != "<p>version two</p>" {
-		t.Fatal("wrong remaining host version")
+	tx(ctx, a.db, func(t *sql.Tx) { retireLocalSessionFiles(ctx, t, p.UserID, bot, session, node) })
+	a.cleanupDirectories(ctx, p.UserID, node)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2)", p.UserID, node)
+	rec = loadResource(ctx, a.db, p, key)
+	if rec.Card.Rev != 2 || rec.Card.Status == "cleared" || len(rec.Artifacts) != 1 {
+		t.Fatal("unaffected version must remain available on the same card")
 	}
+	url := resourceAPI + key + "/versions/"
+	for index, name := range []string{"source", "target"} {
+		v := []string{"1", "2"}[index]
+		if (rec.Card.Versions[index].Status == "cleared") != (name == node) {
+			t.Fatal("wrong retirement", v)
+		}
+		if name == node {
+			callPlatform(t, a, "GET", url+v, "readArtifactVersion", "", false, 410)
+			continue
+		}
+		if r := callPlatform(t, a, "GET", url+v, "readArtifactVersion", "", false, 200); r.Body.String() != []string{"<p>version one</p>", "<p>version two</p>"}[index] {
+			t.Fatal("wrong remaining host version")
+		}
+	}
+	f.fact(`SELECT FROM (`+projectedMessages+` WHERE m.id=$2) row WHERE (coalesce(row.resource_links#>>'{0,status}','')='cleared')=$3 AND row.content='可读文字'`, p.UserID, link, node == "source")
 }

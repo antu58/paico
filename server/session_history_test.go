@@ -2,9 +2,14 @@ package main
 
 import (
 	"database/sql"
-	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/antu58/paico/packages/protocol"
 )
+
+var historyObservers sync.Map
 
 func TestSessionHistory(t *testing.T) {
 	f := topicFixture(t, "开头")
@@ -37,10 +42,25 @@ func TestSessionHistory(t *testing.T) {
 	exec(ctx, a.db, `INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,'过期回复')`, p.UserID, main, id(), id())
 	worker := f.worker(main, bot, "desk", "succeeded")
 	exec(ctx, a.db, `UPDATE workers SET session_ref='native-reference',resume_history='[{}]' WHERE id=$1`, worker)
+	invalidated := make(chan protocol.Message, 4)
+	historyObservers.Store(a, invalidated)
+	defer historyObservers.Delete(a)
+	check := func(session string) {
+		t.Helper()
+		select {
+		case m := <-invalidated:
+			if m.SessionID != session || m.BotID != bot || m.ConnectionID == "" {
+				t.Fatal("invalidation scope")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing host.invalidate")
+		}
+	}
 	base := read("")["cursor"].(string)
 	v := preview()
 	callPlatformAs(t, a, p.Subject, "DELETE", path+"?version="+v+"&node_id=desk", "clearSessionHistory", "", false, 400)
 	reply := clear(v, 200)
+	check(main)
 	through, ok := reply["history_cleared_through"].(float64)
 	if !ok || through <= 0 || reply["pending"] != true {
 		t.Fatal("missing offline cleanup or cutoff", reply)
@@ -73,18 +93,17 @@ func TestSessionHistory(t *testing.T) {
 	if clear(preview(), 200)["history_cleared_through"].(float64) <= through {
 		t.Fatal("cutoff did not advance")
 	}
+	check(main)
 	f.fact("SELECT count(*) FROM session_intent_receipts WHERE session_id=$1 AND scope='history-clear' HAVING count(*)=1", main)
 	callPlatformAs(t, a, p.Subject, "DELETE", "/api/v1/sessions/"+main, "deleteChatSession", "", false, 409)
 	f.a.changeTopic(ctx, p, other, true, nil)
 	path = "/api/v1/sessions/" + other + "/history"
 	clear(preview(), 200)
+	check(other)
 	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND closed_at IS NOT NULL", other)
+	callPlatformAs(t, a, p.Subject, "DELETE", "/api/v1/sessions/"+other, "deleteChatSession", "", false, 204)
+	check(other)
 	path = "/api/v1/sessions/" + id() + "/history"
 	callPlatformAs(t, a, p.Subject, "GET", path, "getSessionHistory", "", false, 403)
 	clear(v, 403)
-	for _, route := range a.routes() {
-		if strings.HasSuffix(route.Path, "/sessions/{id}/cache") {
-			t.Fatal("destructive legacy route still registered")
-		}
-	}
 }

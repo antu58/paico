@@ -10,13 +10,15 @@ import (
 // delayed DELETE cannot retire a later upload, turn or recreated session.
 func historyVersion(ctx context.Context, q querier, user, session string) string {
 	var key string
-	must(q.QueryRowContext(ctx, `SELECT concat_ws(':',s.created_at,s.revision,
+	err := q.QueryRowContext(ctx, `SELECT concat_ws(':',s.created_at,s.revision,
 		(SELECT string_agg(id,',' ORDER BY id) FROM session_attachments WHERE user_id=s.user_id AND session_id=s.id),
 		(SELECT string_agg(id,',' ORDER BY id) FROM chat_uploads WHERE user_id=s.user_id AND session_id=s.id AND NOT deleting),
 		(SELECT string_agg(v.message_id||':'||v.version,',' ORDER BY v.message_id,v.version) FROM artifact_versions v
 		 JOIN session_messages m ON v.message_id=m.id WHERE v.user_id=s.user_id AND m.session_id=s.id),
 		(SELECT string_agg(result_id,',' ORDER BY result_id) FROM session_intent_receipts WHERE user_id=s.user_id AND session_id=s.id AND scope='session-cache'))
-		FROM bot_sessions s WHERE user_id=$1 AND id=$2`, user, session).Scan(&key))
+		FROM bot_sessions s WHERE user_id=$1 AND id=$2`, user, session).Scan(&key)
+	require(err != sql.ErrNoRows, 403, topicDenied)
+	must(err)
 	return digest(session + ":" + key)
 }
 
@@ -71,7 +73,7 @@ func (a *app) sessionHistory(w http.ResponseWriter, r *http.Request) {
 		})
 		a.forgetSession(p, bot, session)
 	})
-	pending := exists(ctx, a.db, `SELECT FROM host_bot_cleanup WHERE user_id=$1 AND bot_id LIKE $2
-		UNION ALL SELECT FROM chat_uploads WHERE user_id=$1 AND session_id=$3 AND deleting`, p.UserID, bot+":"+session+":%", session)
+	pending := exists(ctx, a.db, `SELECT FROM host_bot_cleanup WHERE user_id=$1 AND starts_with(bot_id,$2)
+		UNION ALL SELECT FROM chat_uploads WHERE user_id=$1 AND session_id=$3 AND deleting`, p.UserID, bot+":"+session+":", session)
 	jsonOut(w, 200, map[string]any{"pending": pending, "history_cleared_through": through})
 }

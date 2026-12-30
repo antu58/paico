@@ -79,7 +79,9 @@ const standaloneDeclaration = `{"schema":1,"kind":"html","mode":"standalone","co
 // candidate. GET /canvas must still authorize the exact bytes under resourceScope.
 // Never retry a rejected declaration or expose a grant for an earlier version.
 const resourceProjection = `CASE WHEN m.queue_input#>>'{resource_card,versions,-1,status}'='cleared'
- THEN jsonb_set(m.queue_input,'{resource_card,status}','"cleared"')
+ THEN CASE WHEN EXISTS (SELECT FROM jsonb_array_elements(m.queue_input#>'{resource_card,versions}') v
+  WHERE v->>'status' IS DISTINCT FROM 'cleared') THEN m.queue_input
+  ELSE jsonb_set(m.queue_input,'{resource_card,status}','"cleared"') END
  WHEN m.queue_input#>>'{resource_card,kind}'='artifact'
  AND m.queue_input#>>'{resource_card,status}' IS DISTINCT FROM 'cleared'
  AND NOT (m.queue_input ? 'canvas_checked')

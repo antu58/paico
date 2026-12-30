@@ -205,6 +205,11 @@ func (a *app) connectHostPeer(t *testing.T, p actor, node string, managed bool) 
 				reply = hostEnvelope(protocol.PaiSetupResult, m, protocol.PaiSetupOutput{Soul: "Profile", DescriptionZH: "简介", DescriptionEN: "Description"})
 			case protocol.PaiPrepare:
 				reply = hostEnvelope(protocol.PaiPrepared, m, protocol.PaiPreparedPayload{OK: true})
+			case protocol.HostInvalidate:
+				if v, ok := historyObservers.Load(a); ok {
+					v.(chan protocol.Message) <- m
+				}
+				continue
 			case protocol.TurnStart, protocol.TurnCancel:
 				if v, ok := queuePeers.Load(a); ok {
 					v.(func(protocol.Message, func(protocol.Message) error))(m, send)
