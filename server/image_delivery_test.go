@@ -198,7 +198,9 @@ func TestPeerOriginalImage(t *testing.T) {
 	complete("已转交")
 	f.next(protocol.TurnCommitted)
 	f.fact(`SELECT FROM chat_uploads WHERE id=$1 AND NOT deleting`, file.ID)
-	f.fact(`SELECT FROM task_cards WHERE id=$1 AND attachments::text NOT LIKE '%path%'`, job.ID)
+	for _, key := range []string{job.ID, dispatched.ID} {
+		f.fact(`SELECT FROM task_cards WHERE id=$1 AND attachments::text NOT LIKE '%path%' AND attachments->0 @> '{"managed_copy":true}'`, key)
+	}
 	f.fact(`SELECT FROM session_attachments HAVING count(*)=1 AND bool_and(id=$1)`, f.source)
 	f.a.cancelCollaboration(f.ctx, f.p, nil, job.ID)
 	queueEventually(t, func() bool {

@@ -734,6 +734,10 @@ extension PreviewRepository {
         reply.id = "update"; reply.kind = "receipt"; reply.from_kind = "device"; reply.from_name = run.to_name
         reply.to_kind = "pai"; reply.to_bot_id = ella.id; reply.to_name = ella.name; reply.outcome = "done"
         reply.receipt_source = "reply"
+        reply.task_id = "past"
+        reply.task_code = "T-138"
+        history.append(WorkspaceTask(id: "past", bot_id: ella.id, title: "校对下载地址", status: "done",
+                                     created_at: now, updated_at: now, activities: [], code: "T-138"))
         reply.description = "发布资料已归档，版本和下载地址均已核对。"
         var original = Conversation(id: "outgoing", botID: ella.id, title: "发布准备")
         var received = Conversation(id: "incoming", botID: dev.id, title: title)
@@ -750,6 +754,7 @@ extension PreviewRepository {
         peerReply.description = "没有访问权限"
         original.messages = [message(run), message(send), message(reply), message(peerReply)]
         send.id = "receive"
+        send.attachments = [.init(kind: "file", ref: "alias", display_name: "draft.png", size: 128, managed_copy: true)]
         received.messages = [message(send)]
         state.conversations = [original, received]
         state.workspace.workers = [.init(id: run.id, bot_id: ella.id, task: run.title ?? "", status: run.status,

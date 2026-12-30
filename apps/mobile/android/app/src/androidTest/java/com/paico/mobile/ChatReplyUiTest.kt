@@ -317,7 +317,10 @@ class ChatReplyUiTest {
         waitFor { committed.get() }
         shot("markdown-$theme-top")
         assertEquals(15.sp, layout("请核对").layoutInput.style.fontSize)
-        assertEquals(13.5.sp, layout("本轮核对了").layoutInput.style.fontSize)
+        val body = layout("本轮核对了").layoutInput.style
+        val wide = compose.activity.resources.configuration.screenWidthDp >= 600
+        assertEquals(if (wide) 15.sp else 14.sp, body.fontSize)
+        assertEquals(1.78f, body.lineHeight.value / body.fontSize.value, .001f)
         assertFalse(layout("reports/mobile/").hasVisualOverflow)
         assertTrue(layout("reports/mobile/").lineCount > 1)
         show("报告保存在", "path")
@@ -472,13 +475,18 @@ class ChatReplyUiTest {
     }
 
     @Test fun markdownStream() {
-        val prefix = markdown.substringBefore("```bash")
-        val chunks = markdown.removePrefix(prefix).chunked(5)
+        // Short introductory text fits entirely on a tablet. Start with scrollable content on both layouts.
+        val report = markdown.replaceFirst("## 一、检查范围",
+            (1..20).joinToString("\n\n", postfix = "\n\n## 一、检查范围") { "第 $it 组的检查记录。" })
+        val prefix = report.substringBefore("```bash")
+        val chunks = report.removePrefix(prefix).chunked(5)
         openReport(false, live = true)
         fun delta(seq: Int, value: String) = model.receiveLiveStream(WorkspaceEvent(seq.toString(), "chat.stream.delta", "s-1",
             json("session_id" to "s-1", "bot_id" to "bot-1", "turn_id" to "review", "seq" to seq, "delta" to value)))
         compose.runOnIdle { delta(1, prefix) }
         tag("chat-history").performTouchInput { swipeDown() }.performScrollToIndex(0)
+        val scroll = tag("chat-history").fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("Reader has left the tail", scroll.value() < scroll.maxValue())
         val title = compose.onNodeWithText("交付检查记录")
         val anchor = title.assertIsDisplayed().fetchSemanticsNode()
         val reply = tag("message-stream-review").fetchSemanticsNode()
@@ -504,11 +512,11 @@ class ChatReplyUiTest {
         assertTrue(frames.map { it.third }.distinct().size > 10)
         assertTrue(frames.all { it.second == before })
         assertEquals(before, title.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y)
-        assertEquals(markdown, model.streamRow("s-1")?.text)
+        assertEquals(report, model.streamRow("s-1")?.text)
         compose.onAllNodesWithText("补齐离线样本后", substring = true).assertCountEquals(1)
         shot("markdown-stream-reading")
         compose.runOnIdle {
-            rows += Message("assistant", markdown, "reply", createdAt = time, turnId = "review")
+            rows += Message("assistant", report, "reply", createdAt = time, turnId = "review")
             model.receiveLiveStream(WorkspaceEvent("end", "chat.stream.end", "s-1",
                 json("session_id" to "s-1", "bot_id" to "bot-1", "turn_id" to "review", "seq" to chunks.size + 2,
                     "message_id" to "reply", "status" to "completed")))
@@ -646,7 +654,7 @@ class ChatReplyUiTest {
         for ((zh, en) in labels) {
             count++
             refresh()
-            text(if (english) en else zh).assertIsDisplayed()
+            text(if (english) en else zh).assertDoesNotExist()
             tag("stop-review").assertIsDisplayed()
         }
         if (InstrumentationRegistry.getArguments().getString("motion") == "true")
@@ -654,25 +662,16 @@ class ChatReplyUiTest {
         shot("tool-steps-$theme-running")
         done = true
         refresh()
-        val toggle = compose.onNodeWithText(summary).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
-        val first = text(if (english) labels.first().second else labels.first().first)
-        first.assertDoesNotExist()
-        shot("tool-steps-$theme-folded")
-        toggle.performClick()
-        labels.forEach { (zh, en) -> text(if (english) en else zh).assertIsDisplayed() }
-        shot("tool-steps-$theme-open")
-        toggle.performClick()
-        first.assertDoesNotExist()
-        val node = toggle.fetchSemanticsNode().id
+        text(summary).assertDoesNotExist()
+        labels.forEach { (zh, en) -> text(if (english) en else zh).assertDoesNotExist() }
         stream(3, progress.take(6))
         text(progress.take(6)).assertIsDisplayed()
         stream(4, progress)
         text(progress).assertIsDisplayed()
-        assertEquals(node, toggle.fetchSemanticsNode().id)
         stream(5, "")
         sent = true
         refresh()
-        val positions = listOf(text(summary), text(progress), tag("activity-toggle-mac"), text("T-1032"))
+        val positions = listOf(text(intro), text(progress), tag("activity-toggle-mac"), text("T-1032"))
             .map { it.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y }
         assertTrue(positions.zipWithNext().all { (a, b) -> a < b })
         tag("runtime-device").assertIsDisplayed()
@@ -730,7 +729,7 @@ class ChatReplyUiTest {
         stage("remaining")
         compose.onNodeWithText(model.t("已取消", "Canceled"), substring = true, useUnmergedTree = true).assertDoesNotExist()
         tag("activity-toggle-mac-1").performClick()
-        compose.onNodeWithText(model.t("已追加引导", "Guidance added"), substring = true, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(model.t("已追加引导", "Guidance added"), substring = true, useUnmergedTree = true).assertDoesNotExist()
         tag("activity-toggle-mac-1").performClick()
         stage("progress", text = if (dark) "I updated the original task." else "已在原任务中追加要求。")
         compose.runOnIdle {
@@ -828,7 +827,10 @@ class ChatReplyUiTest {
             if (id == "u") assertEquals(tag("message-u").fetchSemanticsNode().boundsInRoot.right, stamp.right, 1f)
             reply.performTouchInput { click() }
             tag("quote-$id").assertIsDisplayed()
-            if (id == "u") click("cancel-reply")
+            if (id == "u") {
+                click("cancel-reply")
+                androidx.test.espresso.Espresso.closeSoftKeyboard()
+            }
         }
         draft(if (dark) "OK" else "好")
         click("composer-send")

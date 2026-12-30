@@ -218,7 +218,7 @@ it("conversation order attributes pure worker cards to the current Pai, renders 
   />);
   session.next_before_cursor = "older";
   const partial = new DOMParser().parseFromString(renderHistory(), "text/html");
-  expect(partial.querySelectorAll("#message-standalone")).toHaveLength(1);
+  expect(partial.querySelector("#message-standalone")).toBeNull();
   expect(partial.querySelector("#message-old, #message-orphan")).toBeNull();
   session.next_before_cursor = "";
   session.messages.unshift(message("original", "", {task_card:{...device("old"),status:"canceled"}}));
@@ -230,10 +230,8 @@ it("conversation order attributes pure worker cards to the current Pai, renders 
   session.messages.unshift(decision("earlier"), decision("later"));
   state.workers.push({...old,worker_id:"orphan"});
   const replay = new DOMParser().parseFromString(renderHistory(), "text/html");
-  expect(replay.querySelectorAll("#message-orphan")).toHaveLength(1);
-  const canceled = replay.querySelector("#message-orphan")!;
-  expect(canceled.compareDocumentPosition(replay.querySelector('[data-message-id="later"]')!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
-  expect(canceled.compareDocumentPosition(replay.querySelector('[data-message-id="user"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(replay.querySelector("#message-orphan")).toBeNull();
+  expect(replay.querySelectorAll(".worker-decision-card")).toHaveLength(3);
   const row = (id: string) => doc.querySelector(`[data-message-id="${id}"]`)!;
   for (const id of ["pure", "whitespace"]) {
     const element = row(id);
@@ -242,16 +240,16 @@ it("conversation order attributes pure worker cards to the current Pai, renders 
     expect(element.querySelector(".message-author, :scope > .avatar")).toBeNull();
     expect(element.querySelector(".handoff-card")).not.toBeNull();
     expect(element.querySelector(".worker-card .worker-cancel")).toBeNull();
-    expect(element.querySelector(".handoff-card + .message-time > time")).not.toBeNull();
+    expect(element.querySelector("time")).toBeNull();
   }
   expect(doc.querySelector(".message-author time, .worker-only-time, .date-rule time")).toBeNull();
   for (const id of ["missing", "invalid"]) expect(row(id).querySelector("time")).toBeNull();
   expect(row("file").querySelector(".user-bubble .message-attachments")).not.toBeNull();
   expect(row("attached").querySelector(".message-attachments + .message-time > time")).not.toBeNull();
   expect(row("question").querySelector(".question-card + .message-time > time")).not.toBeNull();
-  expect(row("collaboration").querySelector(".collaboration-card + .message-time > time")).not.toBeNull();
+  expect(row("collaboration").querySelector("time")).toBeNull();
   expect(doc.querySelectorAll(".assistant-message:not([data-message-id]) > .message-content .worker-card + .message-time > time")).toHaveLength(0);
-  for (const id of ["user", "failed", "file", "attached", "question", "collaboration", "reply", "pure", "whitespace", "legacy", "thinking"]) {
+  for (const id of ["user", "failed", "file", "attached", "question", "reply", "legacy", "thinking"]) {
     const times = row(id).querySelectorAll("time");
     expect(times).toHaveLength(1);
     expect(times[0].dateTime).toBe(created_at);

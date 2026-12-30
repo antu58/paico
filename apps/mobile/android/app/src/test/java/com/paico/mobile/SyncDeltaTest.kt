@@ -329,8 +329,8 @@ class SyncDeltaTest {
         fun read(row: JsonObject) = json("items" to listOf(row)).sessionMessages("items", "s")
         for (status in listOf("running", "succeeded", "failed", "canceled")) {
             val step = read(tools(1, status)).single().toolSteps!!.single()
-            assertEquals("查看设备", step.title(false))
-            assertEquals("Checking devices", step.title(true))
+            assertEquals("查看设备", step.label)
+            assertEquals("Checking devices", step.label_en)
         }
         for (status in listOf("succeeded", "failed", "canceled"))
             assertEquals(status, read(tools(1, status)).single().wire().rows("tool_steps").single().str("status"))

@@ -42,7 +42,7 @@ it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s"
   const zh=lang==="zh";
   const current=dev;
   const request={...card,from_bot_id:ella.bot_id,to_kind:"pai",to_bot_id:dev.bot_id,
-    title:"**Release**",request_preview:"### Notes",description:"### Notes\n- **Check** [file](file:///fixture)\n\n| A | B |\n|---|---|\n| 1 | 2 |\n"+"testing ".repeat(300)};
+    title:"**Release**",description:"### Notes\n- **Check** [file](file:///fixture)\n\n| A | B |\n|---|---|\n| 1 | 2 |\n"+"testing ".repeat(300)};
   const props={lang,bots,api:{attachmentContent:vi.fn()}};
   act(()=>root.render(<>
     <Handoff {...props} current={current} card={request}/>
@@ -52,13 +52,15 @@ it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s"
   </>));
   for (const id of ["a","send"]) {
     const button=host.querySelector(`[data-card-id="${id}"] .activity-toggle`)!;
-    expect(button.textContent).toContain(id==="a" ? (zh?"← 收到 艾拉 的请求":"← Request from Ella") : (zh?"→ 向 开发派派 发起请求":"→ Request to Dev Pai"));
+    expect(button.getAttribute("aria-label")).toContain(id==="a" ? (zh?"↙ 来自 艾拉":"↙ From Ella") : (zh?"↗ 发给 开发派派":"↗ To Dev Pai"));
     expect(button.textContent).toContain("Release");
     expect(button.textContent).not.toContain("Notes");
   }
-  expect(host.textContent).toContain(zh?"→ 向 Mac 发起请求":"→ Request to Mac");
-  expect(host.textContent).toContain(zh?"← 收到 Mac 的回执":"← Reply from Mac");
-  expect(host.querySelector(".activity-summary,.activity-toggle .task-status")).toBeNull();
+  expect(host.querySelector('[data-card-id="device"] button')?.getAttribute("aria-label")).toBe(zh?"↗ 发给 Mac":"↗ To Mac");
+  expect(host.querySelector('[data-card-id="update"] button')?.getAttribute("aria-label")).toBe(zh?"↙ 来自 Mac":"↙ From Mac");
+  expect(host.querySelector(".activity-toggle .task-status")).toBeNull();
+  expect(host.querySelectorAll(".activity-peer .avatar")).toHaveLength(2);
+  expect(host.querySelectorAll(".activity-peer svg")).toHaveLength(2);
   expect(host.textContent).not.toContain("testing");
   await toggle();
   expect(host.textContent).toContain("Notes Check file A B 1 2");
@@ -70,7 +72,7 @@ it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s"
 it("shows the latest empty anchor in topics, without echoing results on a folded handoff",async()=>{
   const reply="已核对两种布局。";
   const receipt:HandoffCard={...card,kind:"receipt",receipt_source:"reply",outcome:"done",to_kind:"pai",to_name:"B",title:"横排图规范",
-    description:"",reply_preview:reply,need_callback:false};
+    description:"",need_callback:false};
   const session={...emptySession("topic","B","横排图规范"),source_bot_id:"missing",
     messages:[{role:"assistant" as const,content:"",task_card:receipt,message_id:"a",created_at:card.created_at}]};
   const taskCards=vi.fn(async()=>({cards:[{...receipt,description:reply+"规范".repeat(6000)+"全文末尾"}]}));
@@ -78,7 +80,7 @@ it("shows the latest empty anchor in topics, without echoing results on a folded
     <AllSessions sessions={[session]} select={vi.fn()} mutate={vi.fn()}/>
     <Handoff card={receipt} lang="zh" api={{attachmentContent:vi.fn(),taskCards}}/>
   </>));
-  expect(host.querySelector(".all-session-text small")?.textContent).toBe("← 收到 A 的回执 · 横排图规范");
+  expect(host.querySelector(".all-session-text small")?.textContent).toBe("↙ 来自 A · 横排图规范");
   expect(host.querySelector(".activity-toggle")?.textContent).not.toContain(reply);
   expect(taskCards).not.toHaveBeenCalled();
   await toggle();
@@ -91,7 +93,7 @@ it("never copies an unfiltered request into a folded card and simplifies cached 
   act(()=>root.render(<>
     <AllSessions sessions={[session]} select={vi.fn()} mutate={vi.fn()}/>
     <Handoff card={request} lang="zh" api={{attachmentContent:vi.fn()}}/>
-    <Handoff card={{...request,id:"b",request_preview:"请核对 token=[redacted] 完成情况。"}} lang="zh" api={{attachmentContent:vi.fn()}}/>
+    <Handoff card={{...request,id:"b",description:"请核对 token=[redacted] 完成情况。"}} lang="zh" api={{attachmentContent:vi.fn()}}/>
   </>));
   expect(host.textContent).not.toContain("QA1063CANARY");
   expect(host.textContent).not.toContain("token=");
@@ -105,7 +107,7 @@ it("keeps a direction without a title and does not replace a newer message with 
   const session={...emptySession("topic","B"),messages:[anchor]};
   const next={...session,session_id:"next",last_message_preview:"后续回复",messages:[anchor,{...anchor,message_id:"b",task_card:undefined,content:"后续回复"}]};
   act(()=>root.render(<AllSessions sessions={[session,next]} select={vi.fn()} mutate={vi.fn()}/>));
-  expect([...host.querySelectorAll(".all-session-text small")].map(el=>el.textContent)).toEqual(["→ 向 Mac 发起请求","后续回复"]);
+  expect([...host.querySelectorAll(".all-session-text small")].map(el=>el.textContent)).toEqual(["↗ 发给 Mac","后续回复"]);
 });
 
 it("discloses the dispatched model and native effort only on expansion",async()=>{
@@ -196,7 +198,7 @@ const raw="### Report\n| input | result |\n[file](file:///fixture)\n"+"details "
 it.each([{outcome:"done"},{outcome:"failed",phase:"succeeded"}])("keeps the handoff neutral when preparing a reply fails: %o",async state=>{
   const receipt:HandoffCard={...card,...state,kind:"receipt",receipt_source:"reply",from_kind:"device",from_name:"dev",to_kind:"pai",status:"failed",description:"设备输出"};
   act(()=>root.render(<Handoff card={receipt} lang="zh" api={{attachmentContent:vi.fn()}}/>));
-  expect(host.textContent).toBe("← 收到 dev 的回执");
+  expect(host.querySelector("button")?.getAttribute("aria-label")).toBe("↙ 来自 dev");
   expect(host.querySelector(".task-status")).toBeNull();
   await toggle();
   expect(host.textContent).not.toMatch(/重新整理|已完成|未能完成|失败|受阻|[!✓]/);
@@ -215,8 +217,8 @@ it.each(["device","pai"])("keeps cached %s references out of the transcript",asy
 });
 it("loads only the exact activity, not the most recent page of task history",async()=>{
   const receipt:HandoffCard={...card,kind:"receipt",from_kind:"pai",to_kind:"pai",outcome:"failed",
-    description:"",reason:"No access",need_callback:false};
-  const taskCards=vi.fn(async()=>({cards:[{...receipt,description:raw}]}));
+    description:"",need_callback:false};
+  const taskCards=vi.fn(async()=>({cards:[{...receipt,description:"No access\n"+raw}]}));
   act(()=>root.render(<Handoff card={receipt} lang="en" api={{attachmentContent:vi.fn(),taskCards}}/>));
   expect(taskCards).not.toHaveBeenCalled();
   await toggle();
@@ -265,12 +267,60 @@ it("opens history on demand and uses the last creation sequence as an exclusive 
 
 it("attributes a lost connection to dispatch and ignores a cached result label",()=>{
   const receipt:HandoffCard={...card,kind:"receipt",from_kind:"device",from_name:"dev",to_kind:"pai",
-    receipt_source:"dispatch",status:"failed",title:"桌面版预览",reason:"设备离线",description:"检查执行工具状态和任务要求"};
+    receipt_source:"dispatch",status:"failed",title:"桌面版预览",description:"设备离线"};
   const session={...emptySession("topic","B"),last_message_preview:"失败 · 桌面版预览",
     messages:[{role:"assistant" as const,content:"",task_card:receipt,message_id:"a",created_at:card.created_at}]};
   act(()=>root.render(<><AllSessions sessions={[session]} select={vi.fn()} mutate={vi.fn()}/>
     <Handoff card={receipt} lang="zh" api={{attachmentContent:vi.fn()}}/></>));
-  for (const node of [".activity-toggle",".all-session-text small"]) {
-    expect(host.querySelector(node)?.textContent).toBe("← 收到调度反馈 · dev · 桌面版预览");
-  }
+  const label="↙ 来自 调度系统 · dev · 桌面版预览";
+  expect(host.querySelector(".activity-toggle")?.getAttribute("aria-label")).toBe(label);
+  expect(host.querySelector(".all-session-text small")?.textContent).toBe(label);
+});
+
+it.each(["request","receipt"] as const)("uses opposite views of one authenticated %s without a second reply", async kind=>{
+  const bots=previewSeed("zh").bots;
+  const a=bots.find(b=>b.kind==="secretary")!, b=bots[0];
+  const received=kind==="receipt";
+  const [from,to]=received?[b,a]:[a,b];
+  const handoff:HandoffCard={...card,kind,from_bot_id:from.bot_id,to_bot_id:to.bot_id,from_name:"旧名称甲",to_name:"旧名称乙",
+    to_kind:"pai",receipt_source:received?"reply":undefined,elapsed_ms:received?65_344:undefined,title:"外观复核",
+    attachments:[{kind:"file",ref:"alias",display_name:"draft.png",managed_copy:true},{kind:"file",ref:"file",display_name:"brief.pdf"}],
+    description:"",peer:{session_id:"related",message_id:"exact"},progress_note:"排队中",status:"failed",outcome:"failed"};
+  const taskCards=vi.fn(async()=>({cards:[{...handoff,description:"缺少截图，无法核对。"}]}));
+  const openPeer=vi.fn();
+  const render=(current:typeof a, data=handoff)=>act(()=>root.render(<Handoff card={data} current={current} bots={bots}
+    openPeer={openPeer} lang="zh" api={{attachmentContent:vi.fn(),taskCards}}/>));
+  render(from);
+  const toggleLabel=()=>host.querySelector(".activity-toggle")?.getAttribute("aria-label");
+  expect(toggleLabel()).toBe("↗ 发给 "+(received?"艾拉":"开发派派")+" · 外观复核");
+  expect(host.textContent).not.toMatch(/缺少|失败|未能|排队|[!✓]|正文原文/);
+  expect(taskCards).not.toHaveBeenCalled();
+  await toggle();
+  expect(taskCards).toHaveBeenCalledExactlyOnceWith("task",0,expect.any(AbortSignal),"a");
+  expect(host.textContent).toContain("缺少截图，无法核对。");
+  expect(host.textContent).toContain("draft.png");
+  const files=Array.from(host.querySelectorAll("button"),b=>b.textContent);
+  expect(files).not.toContain("draft.png");
+  expect(files).toContain("brief.pdf");
+  expect(host.querySelector(".activity-route span")?.textContent).toBe(received?"开发派派 → 艾拉":"艾拉 → 开发派派");
+  expect(host.querySelector("time")?.dateTime).toBe(card.created_at);
+  expect(host.textContent?.includes("1 分 5 秒")).toBe(received);
+  expect(host.textContent).not.toContain("排队中");
+  await click("切到"+(received?"艾拉":"开发派派"));
+  expect(openPeer).toHaveBeenCalledExactlyOnceWith(to.bot_id,"related","exact");
+  await toggle();
+  render(to);
+  expect(toggleLabel()).toBe("↙ 来自 "+(received?"开发派派":"艾拉")+" · 外观复核");
+  render(to,{...handoff,peer:undefined});
+  await toggle();
+  expect(host.textContent).not.toContain("切到");
+});
+
+it("keeps device replies inbound even when a legacy sender ID names this Pai",()=>{
+  const bots=previewSeed("zh").bots,current=bots[0];
+  const device:HandoffCard={...card,kind:"receipt",receipt_source:"reply",from_bot_id:current.bot_id,from_kind:"device",
+    from_name:"Mac",to_kind:"pai",to_bot_id:current.bot_id,to_name:current.name};
+  act(()=>root.render(<Handoff card={device} current={current} bots={bots} lang="zh" api={{attachmentContent:vi.fn()}}/>));
+  expect(host.querySelector(".activity-toggle")?.getAttribute("aria-label")).toBe("↙ 来自 Mac");
+  expect(host.querySelector(".activity-peer .avatar")).toBeNull();
 });

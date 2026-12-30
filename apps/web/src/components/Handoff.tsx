@@ -1,8 +1,9 @@
+import { memberDisplayName } from "../api/memberNames";
 import { thinkingLabel } from "../api/agentModels";
 import { useEffect, useState } from "react";
 import type { Bot, HandoffCard, SkiffApi } from "../api/models";
 import { markdownSummary } from "./markdownSummary";
-import { ActivityDisclosure, cardHeading } from "./CollaborationCard";
+import { ActivityDisclosure, durationLabel, handoffPeer } from "./CollaborationCard";
 
 type CardApi = Pick<SkiffApi,"attachmentContent"|"taskReport"|"taskCards">;
 type Props = {lang:"zh"|"en";api:CardApi};
@@ -30,7 +31,7 @@ function ReferenceDetail({card,api,lang}:Props & {card:HandoffCard}) {
       } else {
         const result=await api.taskCards?.(task,0,controller.signal,card.id);
         const activity=result?.cards.find(c=>c.id===card.id && c.task_id===task);
-        const body=activity?.kind==="request" ? activity.result_summary || activity.description : activity?.description;
+        const body=activity?.kind==="request" && card.description ? activity.result_summary : activity?.description;
         if (!body) throw Error();
         if (!controller.signal.aborted) setText(body);
       }
@@ -73,7 +74,7 @@ function CardFiles({card,lang,api}:Props & {card:HandoffCard}) {
   }
   return <>
     {card.attachments?.filter(ref=>ref.ref!==card.output_report_id).map(ref=>
-      <button key={ref.ref} disabled={busy} onClick={()=>void open(ref)}>{ref.display_name}</button>)}
+      ref.managed_copy ? <span key={ref.ref}>{ref.display_name}</span> : <button key={ref.ref} disabled={busy} onClick={()=>void open(ref)}>{ref.display_name}</button>)}
     {error && <small role="alert">{zh?"附件无法读取":"Cannot read attachment"}</small>}
     {report && <><div className="handoff-result">{report.text}</div>
       {report.next<report.total && <button disabled={busy} onClick={()=>void open(card.attachments!.find(a=>a.ref===report.id)!,report.next)}>{zh?"下一页":"Next page"}</button>}
@@ -81,12 +82,14 @@ function CardFiles({card,lang,api}:Props & {card:HandoffCard}) {
   </>;
 }
 
-export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTask}:Props & {
-  card:HandoffCard;history?:boolean;current?:Bot;bots?:Bot[];openTask?:()=>void;stop?:(id:string)=>Promise<boolean>}) {
+export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTask,openPeer}:Props & {
+  card:HandoffCard;history?:boolean;current?:Bot;bots?:Bot[];openTask?:()=>void;stop?:(id:string)=>Promise<boolean>;
+  openPeer?:(bot:string,session:string,message:string)=>void;
+}) {
   const zh = lang==="zh", receipt = card.kind==="receipt";
   const terminalRequest = card.kind==="request" && card.from_kind==="pai" && ["device","pai"].includes(card.to_kind)
     && (card.status==="canceled" || (!card.need_callback && ["done","failed"].includes(card.status)));
-  const reference = !history && (terminalRequest || (receipt && ["device","pai"].includes(card.from_kind)));
+  const reference = receipt || terminalRequest || !card.description && card.to_kind==="pai";
   const [busy,setBusy] = useState(false);
   const active = !receipt && ["pending","running"].includes(card.status);
   const pai = zh?"派派":"Pai", device = zh?"设备":"Device";
@@ -97,20 +100,23 @@ export function Handoff({card,lang,api,stop,history=false,current,bots=[],openTa
     setBusy(true);try{await stop(card.id)}finally{setBusy(false)}
   }}>{zh?"停止":"Stop"}</button>;
   if (!history && ["device","pai"].includes(card.from_kind)) {
-    const computer = card.to_kind==="device" || card.from_kind==="device";
-    const incoming = !computer && !receipt && current && (card.to_bot_id ? card.to_bot_id===current.bot_id : card.to_name===current.name);
-    const title=markdownSummary(card.title);
-    return <ActivityDisclosure id={card.id} className="handoff-card" stopButton={!incoming && stopButton}
-      heading={cardHeading(card,lang,bots,current?.bot_id)} lang={lang} openTask={openTask}>
-      {title && <strong>{title}</strong>}
-      {card.model && <span>{card.model}{card.thinking && " · "+thinkingLabel(card.thinking,lang)}</span>}
-      {!receipt && <span>{markdownSummary(card.description)}</span>}
-      {active && (!computer || title) && card.progress_note && <span>{markdownSummary(card.progress_note)}</span>}
-      {reference ? <>{card.reason && <span>{markdownSummary(card.reason)}</span>}<ReferenceDetail {...{card,api,lang}}/></> : <>
-        {card.result_summary && <span>{markdownSummary(card.result_summary)}</span>}
-        <CardFiles {...{card,api,lang}}/>
-      </>}
-      {receipt && card.reply_to_message_id && <button onClick={()=>{
+    const peer=handoffPeer(card,lang,bots,current?.bot_id);
+    const target=card.peer, other=peer.bot?.bot_id;
+    const me=current && memberDisplayName(current,lang);
+    const date=new Date(card.created_at);
+    return <ActivityDisclosure id={card.id} className="handoff-card" peer={peer}
+      openPeer={openPeer && target && other && !peer.system ? ()=>openPeer(other,target.session_id,target.message_id) : undefined}
+      stopButton={!peer.incoming && stopButton} lang={lang} openTask={openTask}>
+      <div className="activity-route">
+        <span>{peer.incoming?peer.who:me||sender} → {peer.incoming?me||recipient:peer.who}</span>
+        {Number.isFinite(date.getTime()) && <time dateTime={card.created_at}>{date.toLocaleString(zh?"zh-CN":"en-US",
+          {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false})}</time>}
+        {card.elapsed_ms!=null && <span>{zh?"用时 ":"Took "}{durationLabel(Math.max(1,Math.round(card.elapsed_ms/1000)),zh)}</span>}
+        {card.model && <span>{card.model}{card.thinking && " · "+thinkingLabel(card.thinking,lang)}</span>}
+      </div>
+      {!receipt && card.description && <span>{markdownSummary(card.description)}</span>}
+      {reference ? <ReferenceDetail {...{card,api,lang}}/> : <CardFiles {...{card,api,lang}}/>}
+      {receipt && peer.incoming && card.reply_to_message_id && <button onClick={()=>{
         const target=document.getElementById("message-"+card.reply_to_message_id);
         target?.focus({preventScroll:true});target?.scrollIntoView({block:"center"});
       }}>{zh?"回应":"Reply to"} {card.task_code}</button>}

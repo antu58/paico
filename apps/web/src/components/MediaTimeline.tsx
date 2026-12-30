@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { ArrowUpRight, ChevronDown, Pause, Play, Table2 } from "lucide-react";
 import type { MediaTimeline } from "../api/messageResources";
 import "./MediaTimeline.css";
@@ -93,6 +93,7 @@ function Chart({state,image,jump}:{state:Playback;image:ReactNode;jump:(minute:n
     const prev=points[i-1],dx=(x(m)-x(prev.minute))/3;
     return `C${x(m)-2*dx} ${y(prev.value)} ${x(m)-dx} ${y(v)} ${x(m)} ${y(v)}`;
   }).join(" ");
+  const origin=useRef({x:0,y:0});
   const scrub=(event:PointerEvent<HTMLSpanElement>)=>{
     const rect=event.currentTarget.getBoundingClientRect();
     set({playing:false,minute:Math.round(start+(end-start)*Math.min(1,Math.max(0,(event.clientX-rect.left)/rect.width)))});
@@ -112,8 +113,16 @@ function Chart({state,image,jump}:{state:Playback;image:ReactNode;jump:(minute:n
         const n=({ArrowLeft:minute-1,ArrowRight:minute+1,Home:start,End:end} as Record<string,number>)[e.key];
         if(n!==undefined){e.preventDefault();set({minute:Math.min(end,Math.max(start,n)),playing:false});}
       }}
-      onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);scrub(e);}}
-      onPointerMove={e=>{if(e.pointerType==="mouse" || e.currentTarget.hasPointerCapture(e.pointerId))scrub(e);}}>
+      onPointerDown={e=>{
+        e.currentTarget.setPointerCapture(e.pointerId);
+        origin.current={x:e.clientX,y:e.clientY};
+        if(e.pointerType==="mouse")scrub(e);
+      }}
+      onPointerMove={e=>{
+        const {x,y}=origin.current;
+        if(e.pointerType==="mouse" || (e.currentTarget.hasPointerCapture(e.pointerId) && Math.abs(e.clientX-x)>Math.abs(e.clientY-y)))scrub(e);
+      }}
+      onPointerUp={scrub}>
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
         <defs><linearGradient id={fill} x2="0" y2="1"><stop stopColor="currentColor" stopOpacity=".22"/>
           <stop offset="1" stopColor="currentColor" stopOpacity=".015"/></linearGradient></defs>

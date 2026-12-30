@@ -53,7 +53,6 @@ import {
   type Session,
   type Workspace,
   type Worker,
-  type WorkerSummary,
   type ExecutionRoute,
   type Node as DeviceNode,
 } from "../api/models";
@@ -67,14 +66,12 @@ import {
   Section,
   Thinking,
 } from "./ui";
-import { activeOutgoingCollaborations, chatMessages, isSystemNote, decisionRef, deviceRequestId, isActiveWorker, sessionWorkers } from "../api/sessions";
+import { activeOutgoingCollaborations, chatMessages, isSystemNote, decisionRef, isActiveWorker } from "../api/sessions";
 import { DialogSurface, Popover } from "./overlays";
 
-import { handoffText, CollaborationCard, ActivityDisclosure } from "./CollaborationCard";
-import { markdownSummary } from "./markdownSummary";
+import { CollaborationCard, durationLabel } from "./CollaborationCard";
 import { nodeDisplayName, nodeNameForId } from "../api/nodeNames";
 import { SystemNote } from "./MemoryUpdate";
-import { ToolSteps } from "./ToolSteps";
 import { ActivityBar, type Activity } from "./ActivityBar";
 import { SessionChannel } from "./SessionChannel";
 import { TopicPanel } from "./SessionList";
@@ -105,12 +102,6 @@ const messageClocks = {
   zh: new Intl.DateTimeFormat("zh-CN", {hour: "2-digit", minute: "2-digit"}),
   en: new Intl.DateTimeFormat("en-US", {hour: "2-digit", minute: "2-digit"}),
 };
-
-function durationLabel(seconds:number,zh:boolean) {
-  const units=zh?[" 小时"," 分"," 秒"]:["h","m","s"];
-  return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60]
-    .map((n,i)=>n?n+units[i]:"").filter(Boolean).join(" ");
-}
 
 function ThinkingDuration({ms,zh}:{ms?:number;zh:boolean}) {
   if(!ms || ms<3000 || !Number.isSafeInteger(ms))return null;
@@ -261,33 +252,6 @@ export function ExecutionQuestion({route,disabled,openNode,submit,cancel,lang="z
       <button className="primary" disabled={disabled||busy||!node} onClick={()=>void run(()=>folderHost && !api.hosts?.confirmed?.nodes.includes(folderHost) ? Promise.resolve(false) : submit(node,folderHost && path || undefined))}>{disabled?t("已处理","Handled"):route.status!=="ready"&&!selected[0]&&route.node_id?t("重新检查并提交","Recheck and submit"):t("确认提交任务","Confirm task")}</button>
     </div>
   </div>;
-}
-export function WorkerCard({
-  worker,
-  state,
-  lang = "zh",
-  openTask,
-}: {
-  worker: Worker;
-  state: Workspace;
-  lang?: "zh" | "en";
-  openTask?: () => void;
-}) {
-  const deviceLabel = nodeNameForId(state.nodes,worker.node_id,lang==="zh"?"设备":"Device",lang);
-  const detail = worker.detail === worker.status ? "" : markdownSummary(worker.detail);
-  const title = markdownSummary(worker.title);
-  return <ActivityDisclosure className="worker-card" lang={lang} openTask={openTask}
-    heading={handoffText(lang,"out",deviceLabel,title)}>
-    <strong>{title}</strong>
-    {detail && <span>{detail}</span>}
-  </ActivityDisclosure>;
-}
-export function SessionWorkerCard({worker,lang="zh",openTask}:{worker:WorkerSummary;lang?:"zh"|"en";openTask?:()=>void}) {
-  const detail = markdownSummary(worker.error || worker.summary);
-  return <ActivityDisclosure className="worker-card" lang={lang} openTask={openTask}
-    heading={handoffText(lang,"out",lang==="zh"?"设备":"Device")}>
-    {detail || (lang==="zh"?"暂无执行说明":"No execution details")}
-  </ActivityDisclosure>;
 }
 function watchNetwork(change: () => void) {
   window.addEventListener("offline", change);
@@ -475,6 +439,7 @@ export function BotView({
   attachmentError,
   openList,
   openRunning,
+  openPeer,
   messageJump,
   jumpToMessage,
   loadHistory,
@@ -531,7 +496,8 @@ export function BotView({
   removeAttachment: (draft: AttachmentDraft) => void;
   attachmentError: (message:string)=>void;
   openList: () => void;
-  openRunning?: (id:string,task?:import("../api/models").Task)=>void;
+  openRunning?: (id:string,taskId?:string)=>void;
+  openPeer?: (bot:string,session:string,message:string)=>void;
   messageJump?: {sessionId: string; messageId: string};
   jumpToMessage?: (id:string)=>void;
   loadHistory?: (history:NonNullable<import("../api/models").WorkspaceSyncOptions["history"]>)=>Promise<void>;
@@ -575,7 +541,6 @@ export function BotView({
   const scroll = useRef<HTMLDivElement>(null);
   const markdownCache = useMemo(chatMarkdownCache, [state.account?.user_id]);
   const collaborationById = new Map(state.collaborations?.map(c => [c.id, c]));
-  const linkedWorkers = session ? sessionWorkers(session, state.workers) : [];
   const activeWorkers = state.workers.filter(w=>session && w.session_id===session.session_id && w.bot_id===bot.bot_id && isActiveWorker(w.status));
   const activeCollaborations = session ? activeOutgoingCollaborations(session.session_id, state.collaborations) : [];
   const zh = lang === "zh";
@@ -583,28 +548,8 @@ export function BotView({
   const linkedTask = (id: string, taskId?: string | null) =>
     tasks.find(task => taskId ? task.id === taskId : task.activities.some(activity => activity.id === id));
   const openWorker = (id: string, taskId?: string) => {
-    const task = linkedTask(id, taskId ?? summaryById.get(id)?.task_id);
+    const task = taskId || linkedTask(id)?.id;
     return task && openRunning ? () => openRunning(id, task) : undefined;
-  };
-  const summaryById = new Map(linkedWorkers.map(worker => [worker.id, worker]));
-  // Older executions may have a decision instead of a device request.
-  // Keep their status next to the latest decision, never at the end of history.
-  const requests = useMemo(()=>new Set(session?.messages.map(deviceRequestId)),[session?.messages]);
-  const decisions = useMemo(()=>new Map(session?.messages.map(m=>[m.question_card?.worker_decision?.worker_id,m.message_id])),[session?.messages]);
-  const attached = new Map<string,WorkerSummary>();
-  const standalone: WorkerSummary[] = [];
-  if (!session?.historyFocus) for (const w of summaryById.values()) {
-    if (w.task_id || requests.has(w.id)) continue;
-    const decision = decisions.get(w.id);
-    if (decision && (isActiveWorker(w.status) || w.status==="canceled" || w.status==="cancelled")) attached.set(decision,w);
-    else if (isActiveWorker(w.status)) standalone.push(w);
-  }
-  const workerRow = (worker:WorkerSummary) => {
-    const record=state.workers.find(w=>w.worker_id===worker.id);
-    return <div key={worker.id} id={"message-"+worker.id} tabIndex={-1}>
-      {record ? <WorkerCard worker={record} state={state} lang={lang} openTask={openWorker(worker.id)}/>
-        : <SessionWorkerCard worker={worker} lang={lang} openTask={openWorker(worker.id)}/>}
-    </div>;
   };
   const running =
     stream?.session_id === session?.session_id ? stream : undefined;
@@ -624,7 +569,7 @@ export function BotView({
     // A legacy keyed head has no admission flag. Stream state cannot reclassify it.
     if (queued[0]?.awaiting_claim == null && queued[0]?.client_message_id && !queued[0].source) queued.shift();
     const waitingRows = new Set(queued);
-    const rows = history.filter(m => !waitingRows.has(m));
+    const rows = history.filter(m => !waitingRows.has(m) && !m.tool_steps?.length);
     const pending = history.filter(m=>isQuestion(m) && !m.card_status);
     const answers = new Map(rows.flatMap(m=>m.role==="user" && m.quote?.role==="assistant" && m.quote.content
       ? [[m.quote.message_id,m.message_id] as const] : []));
@@ -750,10 +695,9 @@ export function BotView({
     };
   }, [Boolean(session),session?.topic_status]);
   const jumpRow = messageJump && session?.session_id === messageJump.sessionId
-    ? session.messages.find(m => m.message_id === messageJump.messageId || attached.get(m.message_id)?.id === messageJump.messageId) : undefined;
-  const jumpMessagePresent = Boolean(jumpRow || messageJump && session?.session_id === messageJump.sessionId && standalone.some(w=>w.id===messageJump.messageId));
+    ? session.messages.find(m => m.message_id === messageJump.messageId) : undefined;
   useEffect(() => {
-    if (!messageJump || !jumpMessagePresent) return;
+    if (!messageJump || !jumpRow) return;
     const target = document.getElementById("message-" + messageJump.messageId);
     if (!target || !scroll.current?.contains(target)) return;
     pinned.current = false;
@@ -765,7 +709,7 @@ export function BotView({
       finishMessageJump?.(messageJump);
     }, 1500);
     return () => {clearTimeout(timer);target.classList.remove("search-message-highlight");};
-  }, [messageJump, jumpMessagePresent]);
+  }, [messageJump, jumpRow?.message_id]);
   const generating=Boolean(session?.active_turn_id);
   const archived=session?.topic_status==="archived";
   const readOnly=topicReadOnly(session);
@@ -800,9 +744,11 @@ export function BotView({
     const running=group.filter(w=>w.status==="running");
     const start=Math.min(...running.map(w=>Date.parse(w.started_at||"")).filter(Number.isFinite));
     const first=group[0];
+    const task=linkedTask(first.worker_id,first.task_id);
+    const linked=task || session?.messages.some(m=>m.task_card?.id===first.worker_id);
     activities.push({kind:"device",id,name:duplicate?name+" · "+id.slice(-6):name,
       status:running.length?"running":"queued", started:Number.isFinite(start)?start:undefined,
-      open:group.length===1?()=>openRunning?.(first.worker_id,linkedTask(first.worker_id,first.task_id)):undefined,
+      open:group.length===1 && linked ? ()=>openRunning?.(first.worker_id,task?.id) : undefined,
       stop:()=>cancelWorker(group.map(w=>w.stop_id||w.worker_id))});
   }
   for (const order of activeCollaborations) {
@@ -990,7 +936,11 @@ export function BotView({
         {session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
         <HostIssue id={bot.bot_id} lang={lang}/>
         <ChatTopEdge/>
-        <div className="chat-scroll" ref={scroll} onScroll={({currentTarget:view})=>{
+        <div className="chat-scroll" ref={scroll} onClickCapture={event=>{
+          // An explicit disclosure takes precedence over following a growing reply.
+          const toggle=(event.target as Element).closest(".activity-toggle");
+          if (toggle) pinned.current=toggle.ariaExpanded==="true" && nearTail(event.currentTarget);
+        }} onScroll={({currentTarget:view})=>{
           if(!loadHistory || !session?.next_before_cursor || prepend.current || view.scrollTop>48 || nearTail(view))return;
           const anchor={id:session.session_id,before:session.next_before_cursor,height:view.scrollHeight,top:view.scrollTop};
           prepend.current=anchor;
@@ -1023,11 +973,8 @@ export function BotView({
             {session&&<ChatImageApi.Provider value={attachmentApi}><ChatHistory key={session.session_id} rows={timeline}
               anchor={jumpRow?.message_id ?? positions.get(session.session_id)?.row?.slice("message-".length)}>{m=>{
               if (m === liveRow) return <Fragment key={m.message_id}>{liveBubble}</Fragment>;
-              if (m.tool_steps?.length)
-                return <ToolSteps key={m.message_id} id={m.message_id} steps={m.tool_steps} active={m.activity_turn_id===activityTurn} zh={zh}/>;
               if (isSystemNote(m))
                 return <SystemNote key={m.message_id} id={m.message_id} counts={m.memory_update} lang={lang}/>;
-              const decisionWorker = attached.get(m.message_id);
               const topic = topicCard(m,session);
               const workspace = isWorkspaceCard(m.question_card);
               const proposal = !workspace && (m.question_card?.kind==="pai-create" || m.question_card?.kind==="pai-delete");
@@ -1065,7 +1012,7 @@ export function BotView({
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");
               const target = settled && !topic && !readOnly ? replyTarget(m) : undefined;
-              const timestamp = <MessageTimestamp value={m.created_at} lang={lang} text={settled ? text : undefined}
+              const timestamp = !m.task_card && !collaboration && <MessageTimestamp value={m.created_at} lang={lang} text={settled ? text : undefined}
                 reply={target ? ()=>selectReply(m) : undefined} question={target?.kind==="question"}
                 sending={m.status === "queued" || local?.failed === false}/>;
               const rowKey=m.role==="user"&&m.client_message_id?"intent:"+m.client_message_id:m.message_id;
@@ -1098,7 +1045,7 @@ export function BotView({
                     {m.thinking?.trim() && <Thinking lang={lang} content={m.thinking} />}
                     {topic ? <TopicCard key={JSON.stringify([state.account?.user_id,session.session_id,m.message_id])}
                       message={m} session={session} lang={lang} bots={state.bots} offline={state.offline}/> : m.task_card ? <Handoff card={m.task_card} lang={lang} api={attachmentApi}
-                      current={bot} bots={state.bots} openTask={openWorker(m.task_card.id,m.task_card.task_id)}
+                      current={bot} bots={state.bots} openPeer={openPeer} openTask={openWorker(m.task_card.id,m.task_card.task_id)}
                       stop={readOnly ? undefined : m.task_card.to_kind==="device" ?
                         activeWorkers.some(w=>w.worker_id===m.task_card?.id) ?
                           id=>cancelWorker([activeWorkers.find(w=>w.worker_id===id)?.stop_id||id]) : undefined : cancelCollaboration}/>
@@ -1151,11 +1098,8 @@ export function BotView({
                     {timestamp}
                   </div>
                 </div>
-              )}{decisionWorker && workerRow(decisionWorker)}</Fragment>;
+              )}</Fragment>;
             }}</ChatHistory></ChatImageApi.Provider>}
-            {standalone.length>0 && <aside aria-label={zh?"设备执行":"Device activity"}>
-              {standalone.map(workerRow)}
-            </aside>}
           </div>
         </div>
         {session?.historyFocus && <div className="history-return">

@@ -107,6 +107,8 @@ func TestHistoricalDecisionDisplay(t *testing.T) {
 		WHERE title='Title' AND description='Detail' AND status='done' AND result_summary='declined'`, user, task, "decision", "cancel")
 }
 
+var chatCardProjection = cardFields + chatCardDetails
+
 func TestReferenceReceiptProjection(t *testing.T) {
 	for _, source := range []string{"device", "pai", "failed", "replyFailed"} {
 		t.Run(source, func(t *testing.T) {
@@ -153,8 +155,8 @@ func TestReferenceReceiptProjection(t *testing.T) {
 					} `json:"task_card"`
 				}
 				must(json.Unmarshal(one(f.ctx, f.a.db, "SELECT "+publicSessionMessageColumns+" FROM session_messages m"+messageDecision+" WHERE m.id=(SELECT origin_message_id FROM task_cards WHERE id=$2)", f.p.UserID, wake.ID), &row))
-				if row.Card.Description != "" || row.Card.Summary != nil || (source == "failed") != (row.Card.Reason == "Permission denied") {
-					t.Fatal("transcript contains reference or lost failure reason")
+				if row.Card.Description != "" || row.Card.Summary != nil || row.Card.Reason != "" {
+					t.Fatal("transcript contains reference or result")
 				}
 			}
 			read()
@@ -200,7 +202,7 @@ func TestReferenceWithoutReverseEdge(t *testing.T) {
 	f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{Text: body}, nil)
 	worker := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
 	exec(f.ctx, f.a.db, "UPDATE workers SET status='canceled',log_summary='Stopped by owner' WHERE id=$1", worker)
-	f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND result_summary IS NULL AND reason='Stopped by owner'", worker)
+	f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND result_summary IS NULL AND NOT to_jsonb(c) ? 'reason'", worker)
 	f.fact("SELECT FROM ("+chatCardProjection+") c WHERE id=$1 AND result_summary IS NULL", j.ID)
 	for key, want := range map[string]string{worker: "Stopped by owner", j.ID: body} {
 		f.fact("SELECT FROM ("+cardProjection+" WHERE c.user_id=$1 AND c.task_id=$2 AND c.id=$4) d WHERE result_summary=$3", f.p.UserID, task, want, key)

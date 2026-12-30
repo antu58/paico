@@ -861,21 +861,13 @@ final class PaiCoUITests: XCTestCase {
         let toggle = app.buttons[phone ? "共 3 步" : "3 steps"].firstMatch
         let detail = app.staticTexts[phone ? "搜索记忆" : "Searching memory"].firstMatch
         let card = app.buttons["activity-toggle-mac"].firstMatch
-        XCTAssertTrue(toggle.waitForExistence(timeout: 12))
-        XCTAssertGreaterThanOrEqual(toggle.frame.height, 44 - 1e-6)
+        XCTAssertTrue(card.waitForExistence(timeout: 12))
+        XCTAssertFalse(toggle.exists)
         XCTAssertFalse(detail.exists)
-        XCTAssertTrue(card.isHittable)
-        XCTAssertLessThan(toggle.frame.maxY, card.frame.minY)
-        screenshot("tool-steps-\(theme)-collapsed")
-        toggle.tap()
-        XCTAssertTrue(detail.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.staticTexts[phone ? "查看设备" : "Checking devices"].exists)
         XCTAssertFalse(app.staticTexts["hidden"].exists)
         XCTAssertTrue(card.isHittable)
-        screenshot("tool-steps-\(theme)-expanded")
-        toggle.tap()
-        XCTAssertTrue(detail.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(card.isHittable)
+        XCTAssertGreaterThanOrEqual(card.frame.height, 44 - 1e-6)
+        screenshot("tool-steps-\(theme)-handoff")
     }
 
     @MainActor func testMarkdownReplyLight() throws { try checkMarkdownReply("light") }
@@ -1366,6 +1358,7 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+
     @MainActor func testFirstPersonCards() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -1386,15 +1379,22 @@ final class PaiCoUITests: XCTestCase {
             open("outgoing")
             let run = app.buttons["activity-toggle-run"]
             XCTAssertTrue(run.waitForExistence(timeout: 5))
-            XCTAssertTrue(run.label.contains("向 MacBook Pro 发起请求"))
-            XCTAssertTrue(app.buttons["activity-toggle-peer"].label.contains("向 开发派派 发起请求"))
-            XCTAssertTrue(app.buttons["activity-toggle-update"].label.contains("收到 MacBook Pro 的回执"))
-            XCTAssertTrue(app.buttons["activity-toggle-peer-update"].label.contains("收到 开发派派 的回执"))
+            XCTAssertTrue(run.label.contains("↗ 发给 MacBook Pro"))
+            XCTAssertTrue(app.buttons["activity-toggle-peer"].label.contains("↗ 发给 开发派派"))
+            XCTAssertTrue(app.buttons["activity-toggle-update"].label.contains("↙ 来自 MacBook Pro"))
+            XCTAssertTrue(app.buttons["activity-toggle-peer-update"].label.contains("↙ 来自 开发派派"))
             screenshot("cards-" + theme + "-send")
             let receipt = app.buttons["activity-toggle-update"]
             receipt.tap()
             XCTAssertTrue(app.staticTexts["发布资料已归档，版本和下载地址均已核对。"].waitForExistence(timeout: 4))
             screenshot("cards-" + theme + "-receipt")
+            let archived = app.buttons["activity-task-update"]
+            XCTAssertTrue(archived.waitForExistence(timeout: 4))
+            archived.tap()
+            XCTAssertTrue(app.staticTexts["校对下载地址"].firstMatch.waitForExistence(timeout: 6))
+            screenshot("cards-" + theme + "-past")
+            app.navigationBars.buttons["关闭"].firstMatch.tap()
+            XCTAssertTrue(archived.waitForExistence(timeout: 4))
             receipt.tap()
             run.tap()
             XCTAssertTrue(app.buttons["activity-task-run"].waitForExistence(timeout: 3))
@@ -1402,7 +1402,7 @@ final class PaiCoUITests: XCTestCase {
             open("incoming")
             let receive = app.buttons["activity-toggle-receive"]
             XCTAssertTrue(receive.waitForExistence(timeout: 5))
-            XCTAssertTrue(receive.label.contains("收到 艾拉 的请求"))
+            XCTAssertTrue(receive.label.contains("↙ 来自 艾拉"))
             XCTAssertTrue(receive.label.contains("复核发布说明"))
             XCTAssertFalse(receive.label.contains("交接要点"))
             let task = app.buttons["activity-task-receive"]
@@ -1411,6 +1411,8 @@ final class PaiCoUITests: XCTestCase {
             receive.tap()
             XCTAssertTrue(task.waitForExistence(timeout: 4))
             XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'file://'")).firstMatch.exists)
+            XCTAssertTrue(app.staticTexts["draft.png"].exists)
+            XCTAssertFalse(app.buttons["draft.png"].exists)
             screenshot("cards-" + theme + "-expanded")
             task.tap()
             let source = app.buttons["task-source-receive"]
@@ -1435,7 +1437,7 @@ final class PaiCoUITests: XCTestCase {
             app.launch()
             for scene in ["typing", "reply", "stream", "queue", "multi", "decision"] {
                 let id = scene == "decision" ? "preview-decision" : "controls-" + scene
-                if scene == "typing" {
+                if scene == "typing" && UIDevice.current.userInterfaceIdiom == .phone {
                     let bot = app.buttons["skiff-member-row-preview-bot"].firstMatch
                     XCTAssertTrue(bot.waitForExistence(timeout: 10))
                     bot.tap()
@@ -1445,6 +1447,7 @@ final class PaiCoUITests: XCTestCase {
                 let row = app.buttons["skiff-history-session-" + id].firstMatch
                 XCTAssertTrue(row.waitForExistence(timeout: 10))
                 row.tap()
+                if UIDevice.current.userInterfaceIdiom == .pad { app.buttons["skiff-chat-member-details"].tap() }
                 let send = app.buttons["skiff-send-message"]
                 let dots = app.descendants(matching: .any)["skiff-chat-thinking"]
                 let stopping = ["reply", "stream", "multi", "queue"].contains(scene)

@@ -113,7 +113,7 @@ async function flow(page, platform, lang, theme, width) {
     await inside(page, collaboration.locator(".message-source"));
     await inside(page, forward.locator(".message-source"));
     await checkPills(page);
-    assert.equal(await page.locator(".worker-card .activity-heading").filter({hasText:"Linux Server"}).count(),2);
+    assert.equal(await page.locator(".worker-card").count(),0);
     await capture("conversation-dual");
     await page.locator(".runtime-tabs [data-kind=device]").click();
     const panel = page.locator("dialog.working-devices");

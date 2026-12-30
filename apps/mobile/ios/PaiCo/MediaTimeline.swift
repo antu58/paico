@@ -312,7 +312,7 @@ private struct TimelinePlot: View {
             }
             .contentShape(Rectangle())
             .simultaneousGesture(SpatialTapGesture().onEnded { scrub($0.location.x, width: size.width, span: span) })
-            .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { drag in
+            .simultaneousGesture(DragGesture(minimumDistance: 20).onChanged { drag in
                 guard abs(drag.translation.width) > abs(drag.translation.height) else { return }
                 scrub(drag.location.x, width: size.width, span: span)
             })

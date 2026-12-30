@@ -24,11 +24,16 @@ async function verify(browser, width, height, theme) {
       localStorage.setItem("skiff.theme",theme);
     },theme);
     await page.goto(url);
-    // Exercise the standalone worker card. Link the legacy run by its task activity ID.
+    // A real dispatch message precedes the decision. Resolve its task by activity ID.
     await page.waitForFunction(()=>localStorage.getItem("skiff.preview.v2"));
     await page.evaluate(()=>{
       const key="skiff.preview.v2", seed=JSON.parse(localStorage.getItem(key));
-      delete seed.workers.find(w=>w.worker_id==="worker-stage2").task_id;
+      const run=seed.workers.find(w=>w.worker_id==="worker-stage2");
+      delete run.task_id;
+      const session=seed.sessions.find(s=>s.session_id===run.session_id), created_at=session.updated_at;
+      session.messages.splice(1,0,{message_id:run.worker_id,role:"assistant",content:"",created_at,task_card:{
+        id:run.worker_id,kind:"request",from_kind:"pai",to_kind:"device",to_name:"研发 Mac",
+        title:run.title,description:run.detail,status:run.status,created_seq:1,created_at,need_callback:true}});
       localStorage.setItem(key,JSON.stringify(seed));
     });
     await page.reload();
@@ -66,38 +71,42 @@ async function verify(browser, width, height, theme) {
     else await source.tap();
     await find(".search-message-highlight").waitFor();
     await settle();
-    const card = find(".worker-card .activity-toggle").filter({hasText:"发布前界面验收"});
+    const card = find(".handoff-card .activity-toggle").filter({hasText:"发布前界面验收"});
     await card.waitFor();
     const actions=find(".workspace-action-card .worker-decision-actions button");
     const [confirm,cancel]=await Promise.all([actions.first().boundingBox(),actions.last().boundingBox()]);
     assert.ok(confirm.height>=44 && cancel.height>=44 && confirm.x+confirm.width+10<=cancel.x);
     // UI-01. Touch both the center and arrow with the collaboration panel closed and open.
     for (const expanded of [false,true]) {
-      if (expanded) await find(".runtime-tabs [data-kind=collaboration]").tap();
+      if (expanded) {
+        await find(".runtime-tabs [data-kind=collaboration]").tap();
+        await find(".runtime-panel [data-kind=collaboration]").first().waitFor();
+        await settle();
+        // The panel takes room from the transcript. Scroll to the earlier handoff before testing its hit target.
+        await card.evaluate(el=>el.scrollIntoView({block:"nearest"}));
+      }
       await settle();
       const rect = await card.boundingBox();
       assert.ok(rect.y+rect.height <= (await find(".composer-overlay").boundingBox()).y);
       assert.ok(await card.locator(".activity-heading").evaluate(el=>el.scrollHeight<=el.clientHeight+1 && el.scrollWidth<=el.clientWidth+1));
-      if (expanded) {
-        if (width < 768) {
-          await find(".running-sheet header button").tap();
-          await find(".running-sheet").waitFor({state:"detached"});
-        }
-      }
       const arrow = card.locator("svg").last();
       await hit(expanded ? arrow : card);
-      await find(".worker-card .activity-content").waitFor();
+      await find(".handoff-card .activity-content").waitFor();
+      await find(".handoff-card .activity-task").waitFor();
       assert.equal(await find(".attention-popover").count(),0);
       await settle();
-      const detail = await find(".worker-card .activity-content").boundingBox();
+      const detail = await find(".handoff-card .activity-content").boundingBox();
       assert.ok(detail.y + detail.height <= (await find(".composer-overlay").boundingBox()).y + 1);
-      if (!expanded && width !== 320) await shot("expanded");
+      await shot(expanded?"expanded-with-panel":"expanded");
+      assert.ok(await card.evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      }),"Expanded header is reachable");
       await hit(expanded ? card : arrow);
-      await find(".worker-card .activity-content").waitFor({state:"hidden"});
+      await find(".handoff-card .activity-content").waitFor({state:"hidden"});
     }
     assert.deepEqual(await find(".runtime-tabs button").evaluateAll(tabs=>tabs.map(tab=>tab.dataset.kind)),["device","collaboration"]);
-    // The non-modal panel stays open on wide layouts.
-    if (width>=768) await find(".runtime-tabs [data-kind=collaboration]").tap();
+    await find(".runtime-tabs [data-kind=collaboration]").tap();
     // UI-04. Both edges and the selected title remain visible after changing the sidebar.
     if (width>=768) {
       assert.ok(await find(".session-tab-title").evaluateAll(els=>els.length>=5 && els.every(el=>el.clientWidth>=Math.min(48,el.scrollWidth))));
@@ -118,9 +127,9 @@ async function verify(browser, width, height, theme) {
     }
     // UI-03. Title whitespace opens details and never stops execution.
     await find(".runtime-tabs [data-kind=device]").tap();
-    const title = find(width < 768 ? ".running-sheet [data-kind=device] .running-link" : ".runtime-panel button.runtime-title");
+    const title = find(".working-devices button.runtime-title");
     await title.waitFor();
-    for (const loc of [title,find(":is(.runtime-panel,.running-sheet) [data-kind=device] .runtime-stop")]) {
+    for (const loc of [title,find(".working-devices [data-kind=device] .runtime-stop")]) {
       assert.ok(await loc.evaluate(el=>{
         const {x,y,width:w,height:h}=el.getBoundingClientRect();
         return w>=44 && h>=44 && [1,h/2,h-1].every(dy=>el.contains(document.elementFromPoint(x+w/2,y+dy)));
@@ -160,7 +169,8 @@ async function verify(browser, width, height, theme) {
       await shot("mixed");
     }
     console.log("PASS",width,height,theme);
-  } finally { await page.context().close(); }
+  } catch(error) { await shot("failed"); throw error; }
+  finally { await page.context().close(); }
 }
 
 (async()=>{

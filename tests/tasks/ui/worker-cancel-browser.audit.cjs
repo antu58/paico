@@ -63,6 +63,12 @@ async function run() {
           session.messages.push({message_id:"fixture-reply",role:"assistant",content:lang==="zh"?"我会在摘要中标出待确认事项。":"I'll flag the open questions in the summary.",created_at:new Date().toISOString()});
           state.workers.push({...worker,worker_id:"fixture-running",status:"running",node_id:"node-linux",agent_id:"agent-linux",
             started_at:new Date(Date.now()-83000).toISOString(),title:lang==="zh"?"生成摘要":"Prepare summary"});
+          for(const [index,w] of [worker,state.workers.at(-1)].entries()){
+            const created_at=new Date().toISOString();
+            session.messages.push({message_id:w.worker_id,role:"assistant",content:"",created_at,task_card:{
+              id:w.worker_id,kind:"request",from_kind:"pai",to_kind:"device",to_name:state.nodes.find(n=>n.node_id===w.node_id).name,
+              title:w.title,description:w.title,status:w.status,created_seq:index+1,created_at,need_callback:true}});
+          }
           localStorage.setItem("skiff.preview.v2",JSON.stringify(state));
         },lang);
         await page.reload();
@@ -74,13 +80,13 @@ async function run() {
           if (mobile && !(await target.isVisible())) await page.locator(".mobile-list-button:visible").click();
         }
         await target.click();
-        const cards=page.locator(".worker-card");
+        const cards=page.locator(".handoff-card");
         await cards.nth(1).waitFor();
         const pure=page.locator("#message-fixture-running");
         assert.equal(await pure.locator(".markdown").count(),0);
         assert.equal(await page.locator(".chat-heading strong").textContent(),t("开发派派","Dev Pai"));
         assert.equal(await pure.locator(":scope > .avatar,.message-author").count(),0);
-        assert.equal(await pure.locator(".worker-card").count(),1);
+        assert.equal(await pure.locator(".handoff-card").count(),1);
         assert.equal(await page.locator('[data-message-id="fixture-reply"] .markdown').count(),1);
         const queue=cards.first();
         const running=cards.nth(1);
@@ -89,7 +95,7 @@ async function run() {
         await checkBounds(queue);
         await checkBounds(running);
         await screenshot("cards");
-        await page.locator(".running-bookmark").click();
+        await page.locator(".runtime-tabs [data-kind=device]").click();
         const popover=page.locator("dialog.working-devices");
         const rows=popover.locator(".running-worker-row");
         await rows.nth(1).waitFor();
@@ -110,10 +116,11 @@ async function run() {
         await screenshot("remaining");
         await stops.click();
         await page.locator(".session-runtime").waitFor({state:"detached"});
-        assert.equal(await page.locator(".worker-card .worker-cancel").count(),0);
+        assert.equal(await page.locator(".handoff-card .worker-cancel").count(),0);
         assert.equal(await page.locator(".bot-workspace").getAttribute("data-session-id"),"session-preview-decision");
         await page.keyboard.press("Escape");
         await popover.waitFor({state:"detached"});
+        assert.equal(await cards.count(),2);
         assert.equal(await cards.filter({hasText:/已取消|已完成|失败|Canceled|Completed|Failed/}).count(),0);
         await screenshot("canceled");
         const state=await page.evaluate(()=>JSON.parse(localStorage.getItem("skiff.preview.v2")));

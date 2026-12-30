@@ -346,7 +346,7 @@ internal fun MarkdownBlock(model: AppModel, node: MarkdownNode, readingMode: Boo
             if (reply && node.level in 2..3) {
                 val next = generateSequence(node.next) { it.next }.takeWhile { it !is Heading }
                     .flatMap { it.children() }.filterIsInstance<org.commonmark.node.Image>().firstOrNull()
-                Row(Modifier.padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Row(Modifier.padding(top = if (node.previous == null) 0.dp else 5.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     if (next?.destination?.endsWith("#chart") == true)
                         Icon(painterResource(R.drawable.ic_timeline_chart), null, Modifier.size(18.dp), tint = linear.secondary)

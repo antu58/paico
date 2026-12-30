@@ -164,7 +164,7 @@ private fun TaskTimeline(model: AppModel, task: Task, member: String) {
             }
             val title = when {
                 item == null -> model.t("$member 创建了任务", "$member created the task")
-                issue != null -> "$issue · " + item.peer(model)
+                issue != null -> (if (item.activity_type == "receipt") "← " else "→ ") + issue + " · " + item.peer(model)
                 item.activity_type == "schedule" -> model.t("发起定时任务", "Scheduled request")
                 item.activity_type == "needs_you" -> if (waiting) model.t("等待你的确认", "Awaiting your decision")
                     else model.t("发起确认", "Requested a decision")
@@ -173,7 +173,7 @@ private fun TaskTimeline(model: AppModel, task: Task, member: String) {
             }
             val linked = item != null && !item.session_id.isNullOrBlank() && !item.bot_id.isNullOrBlank() &&
                 (item.activity_type != "needs_you" || item.id != task.id)
-            val source = if (linked && item != null) {
+            val source = if (linked) {
                 Modifier.testTag("task-activity-${item.activity_type}-${item.id}")
                     .clickable(role = Role.Button, onClickLabel = model.t("查看原消息", "View original message")) {
                         model.openActivity(item)

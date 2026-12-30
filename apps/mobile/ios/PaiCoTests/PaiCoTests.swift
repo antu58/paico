@@ -325,27 +325,39 @@ final class ChatCardSummaryTests: XCTestCase {
                                  reply_to_message_id: "source", description: raw, result_summary: raw, need_callback: false)
         XCTAssertTrue(device.isReference)
         device.receipt_source = "reply"
+        device.from_bot_id = "editor"
+        XCTAssertTrue(device.incoming("editor"))
         device.title = "桌面版预览"
-        XCTAssertEqual(device.flowText(name: "MacBook Pro", chinese: true), "← 收到 MacBook Pro 的回执 · 桌面版预览")
+        XCTAssertEqual(device.line(name: "MacBook Pro", chinese: true).label, "↙ 来自 MacBook Pro · 桌面版预览")
         var failed = device
         failed.status = "failed"
         failed.outcome = "failed"
         failed.reason = "! 未能完成 · 检查执行工具状态和任务要求"
-        XCTAssertEqual(failed.flowText(name: "MacBook Pro", chinese: true), device.flowText(name: "MacBook Pro", chinese: true))
+        XCTAssertEqual(failed.line(name: "MacBook Pro", chinese: true).label, device.line(name: "MacBook Pro", chinese: true).label)
         failed.receipt_source = "dispatch"
-        XCTAssertEqual(failed.flowText(name: "MacBook Pro", chinese: true), "← 收到调度反馈 · MacBook Pro · 桌面版预览")
+        XCTAssertEqual(failed.line(name: "MacBook Pro", chinese: true).label, "↙ 来自 调度系统 · MacBook Pro · 桌面版预览")
         var peer = device
         peer.from_kind = "pai"
         peer.from_name = "橙子"
         peer.outcome = "failed"
         XCTAssertTrue(peer.isReference)
-        XCTAssertEqual(peer.flowText(name: "Orange", chinese: false), "← Reply from Orange · 桌面版预览")
+        peer.from_bot_id = "artist"
+        peer.to_bot_id = "editor"
+        peer.peer = .init(session_id: "private", message_id: "row")
+        peer.elapsed_ms = 65_100
+        let decoded = try JSONDecoder().decode(HandoffCard.self, from: JSONEncoder().encode(peer))
+        XCTAssertEqual(decoded.peer?.message_id, "row")
+        XCTAssertEqual(decoded.elapsed_ms, 65_100)
+        XCTAssertEqual(decoded.line(name: "Ella", incoming: decoded.incoming("artist"), chinese: false).label, "↗ To Ella · 桌面版预览")
+        XCTAssertEqual(peer.line(name: "Orange", chinese: false).label, "↙ From Orange · 桌面版预览")
         var queued = peer
         queued.kind = "request"
         queued.status = "pending"
         queued.description = "请核对 token=QA1063CANARY 完成情况。"
-        XCTAssertEqual(queued.flowText(name: "橙子", chinese: true), "→ 向 橙子 发起请求 · 桌面版预览")
-        XCTAssertEqual(queued.flowText(name: "橙子", incoming: true, chinese: true), "← 收到 橙子 的请求 · 桌面版预览")
+        XCTAssertTrue(queued.incoming("editor"))
+        XCTAssertFalse(queued.incoming("artist"))
+        XCTAssertEqual(queued.line(name: "橙子", chinese: true).label, "↗ 发给 橙子 · 桌面版预览")
+        XCTAssertEqual(queued.line(name: "橙子", incoming: true, chinese: true).label, "↙ 来自 橙子 · 桌面版预览")
         XCTAssertEqual(NativeMarkdown.summary("排队中 · [资料](file:///fixture)"), "排队中 · 资料")
         var stopped = device
         stopped.kind = "request"
@@ -355,7 +367,7 @@ final class ChatCardSummaryTests: XCTestCase {
         stopped.need_callback = true
         stopped.outcome = nil
         XCTAssertTrue(stopped.isReference)
-        XCTAssertEqual(stopped.flowText(name: "Mac", chinese: false), "→ Request to Mac · 桌面版预览")
+        XCTAssertEqual(stopped.line(name: "Mac", chinese: false).label, "↗ To Mac · 桌面版预览")
         var owner = device
         owner.from_kind = "owner"
         XCTAssertFalse(owner.isReference)
@@ -5065,8 +5077,8 @@ final class PaiCoTests: XCTestCase {
             let mode = style == .light ? "Light" : "Dark"
             if scene.traitCollection.horizontalSizeClass == .regular {
                 try await show(Workbench(initialTabs: tabs), style: style)
-                XCTAssertNil(app.activeConversation)
-                capture("Lifecycle empty guide - " + mode)
+                XCTAssertEqual(app.activeConversation, try XCTUnwrap(app.mainSession(bot.id)).id)
+                capture("Lifecycle main conversation - " + mode)
             } else {
                 let draft = try XCTUnwrap(app.newChat(bot.id))
                 try await show(NavigationStack { BotChat(bot: bot, requestedSession: draft) }, style: style)
@@ -5383,12 +5395,6 @@ final class PaiCoTests: XCTestCase {
             let member = try XCTUnwrap(app.workspace.bots.first { !$0.protected })
             var failedMessage = ChatMessage(id: "failed", user: true, content: "Check the release notes")
             failedMessage.status = "failed"; failedMessage.error = preferences.text("模型暂不可用", "Model unavailable")
-            let workers = [
-                SessionWorker(id: "queued", status: "queued", summary: nil, error: nil, updated_at: nil),
-                SessionWorker(id: "done", status: "succeeded", summary: preferences.text("**已审核**发布说明。", "**Reviewed** release notes."), error: nil, updated_at: nil),
-                SessionWorker(id: "failed", status: "failed", summary: nil, error: preferences.text("设备已断开", "Device disconnected"), updated_at: nil),
-                SessionWorker(id: "canceled", status: "canceled", summary: nil, error: nil, updated_at: nil)
-            ]
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let suffix = "\(language.rawValue)-\(style == .dark ? "Dark" : "Light")"
                 try await snapshot("Stage2 navigation " + suffix, style: style, embedNavigation: false) { Workbench() }
@@ -5402,10 +5408,9 @@ final class PaiCoTests: XCTestCase {
                 try await snapshot("Stage2 tasks " + suffix, style: style, embedNavigation: false) { Workbench(initialArea: .tasks) }
                 try await snapshot("Stage2 member information " + suffix, style: style) { BotPanel(bot: member, selectedSession: nil, choose: { _ in }, initialInformation: true).navigationTitle(member.name) }
                 if let task = app.workspace.tasks.first { try await snapshot("Stage2 task details " + suffix, style: style) { TaskDetail(initial: task) } }
-                try await snapshot("Audit worker and retry " + suffix, style: style) {
+                try await snapshot("Audit user retry " + suffix, style: style) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
-                            ForEach(workers) { SessionWorkerCard(worker: $0) }
                             Text(failedMessage.content)
                             FailedMessageActions(sessionID: "mock", message: failedMessage)
                         }.frame(maxWidth: .infinity, alignment: .leading).padding()
@@ -8407,7 +8412,8 @@ final class PaiCoTests: XCTestCase {
         for size in [DynamicTypeSize.large, .xxxLarge] {
             let body = UIHostingController(rootView: UserMessageBody(content: text)
                 .environmentObject(app).environmentObject(app.preferences).dynamicTypeSize(size))
-            let full = UIHostingController(rootView: MarkdownText(content: text).font(.callout).dynamicTypeSize(size))
+            let full = UIHostingController(rootView: MarkdownText(content: text)
+                .environmentObject(app.preferences).font(.callout).dynamicTypeSize(size))
             let wide = CGSize(width: 580, height: 3000)
             let narrow = CGSize(width: 126, height: 3000)
             XCTAssertEqual(body.sizeThatFits(in: wide).height, full.sizeThatFits(in: wide).height, accuracy: 1)

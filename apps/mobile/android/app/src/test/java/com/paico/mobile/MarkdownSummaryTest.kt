@@ -9,6 +9,7 @@ class MarkdownSummaryTest {
         val device = HandoffCard("id", "receipt", "T-136", "task", "Mac", "Ella", "device", "pai",
             "source", raw, raw, "", 2, "done", null, "running", null, null, false)
         assertEquals(true, device.isReference)
+        assertEquals(true, device.copy(from_bot_id = "editor").incoming("editor"))
         assertEquals(null, device.executionLabel(false))
         val max = device.copy(model = "gpt-6.3-astra", thinking = "max")
         assertEquals("gpt-6.3-astra · 最大", max.executionLabel(false))
@@ -16,20 +17,26 @@ class MarkdownSummaryTest {
         val stopped = device.copy(kind = "request", from_kind = "pai", to_kind = "device", status = "canceled",
             need_callback = true, outcome = null)
         assertEquals(true, stopped.isReference)
-        assertEquals("→ Request to Mac", stopped.flow("Mac", true))
+        assertEquals("↗ To Mac", stopped.line("Mac", true).label)
         val peer = device.copy(from_kind = "pai", title = "复核说明", receipt_source = "reply")
         val queued = peer.copy(kind = "request", status = "pending", outcome = null, description = "请核对 token=QA1063CANARY 完成情况。")
-        assertEquals("→ 向 Ella 发起请求 · 复核说明", queued.flow("Ella", false))
-        assertEquals("← 收到 Ella 的请求 · 复核说明", queued.flow("Ella", false, incoming = true))
+        assertEquals("↗ 发给 Ella · 复核说明", queued.line("Ella", false).label)
+        assertEquals("↙ 来自 Ella · 复核说明", queued.line("Ella", false, incoming = true).label)
         assertEquals("排队中 · 资料", markdownSummary("排队中 · [资料](file:///fixture)"))
         assertEquals(true, peer.isReference)
-        assertEquals("← 收到 Ella 的回执 · 复核说明", peer.flow("Ella", false))
+        val mirror = peer.copy(from_bot_id = "artist", to_bot_id = "editor", elapsed_ms = 65_100L,
+            peer = HandoffPeer("private", "row"))
+        assertEquals("↗ To Ella · 复核说明", mirror.line("Ella", true, mirror.incoming("artist")).label)
+        assertEquals(true, mirror.incoming("editor"))
+        assertEquals(false, mirror.copy(kind = "request").incoming("artist"))
+        assertEquals("row", mirror.peer?.message_id)
+        assertEquals("↙ 来自 Ella · 复核说明", peer.line("Ella", false).label)
         assertEquals(false, device.copy(from_kind = "owner").isReference)
         val failed = device.copy(status = "failed", receipt_source = "reply", reason = "! 未能完成 · 检查执行工具状态和任务要求")
-        assertEquals("← 收到 Mac 的回执", failed.flow("Mac", false))
-        assertEquals("← Reply from Mac", failed.copy(outcome = "failed", phase = "succeeded").flow("Mac", true))
-        assertEquals("← 收到调度反馈 · Mac", failed.copy(receipt_source = "dispatch").flow("Mac", false))
-        assertEquals("← 收到反馈 · Mac", device.flow("Mac", false))
+        assertEquals("↙ 来自 Mac", failed.line("Mac", false).label)
+        assertEquals("↙ From Mac", failed.copy(outcome = "failed", phase = "succeeded").line("Mac", true).label)
+        assertEquals("↙ 来自 调度系统 · Mac", failed.copy(receipt_source = "dispatch").line("Mac", false).label)
+        assertEquals("↙ 收到 反馈 · Mac", device.line("Mac", false).label)
     }
 
     @Test fun cleansActivityTablesAndBareFileLinks() {

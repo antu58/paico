@@ -48,7 +48,7 @@ internal fun ResultPage(model: AppModel, session: String, result: ChatResult,
             failure?.let { Text(model.t(it.first, it.second), color = linear.danger) }
                 ?: preview?.let { page ->
                     if (page.bitmap != null) ZoomableImage(page.bitmap.asImageBitmap(), item.name, remember { ImageViewport() })
-                    else FileDocument(model, FileText(page.text, false), html = item.isHTML)
+                    else FileDocument(model, FileText(page.text, false), html = item.isHTML, staticOnly = canvasMode(item.canvas) == "standalone")
                 } ?: FileLoading()
         } else key(result) {
             val node = model.workspace.nodes.find { it.node_id == item.node_id }
@@ -182,7 +182,7 @@ internal fun FileLoading() {
 internal val ResourceItem.isHTML get() = name.endsWith(".html", true) || name.endsWith(".htm", true)
 
 @Composable
-internal fun FileDocument(model: AppModel, value: FileText, markdown: Boolean = false, html: Boolean = false) {
+internal fun FileDocument(model: AppModel, value: FileText, markdown: Boolean = false, html: Boolean = false, staticOnly: Boolean = false) {
     if (html) {
         var source by remember { mutableStateOf(false) }
         Column {
@@ -190,7 +190,10 @@ internal fun FileDocument(model: AppModel, value: FileText, markdown: Boolean = 
                 Text(if (source) model.t("预览", "Preview") else model.t("源码", "Source"))
             }
             if (source) FileDocument(model, value)
-            else StaticPage(value.text)
+            else {
+                if (staticOnly) Text(model.t("静态预览", "Static preview"), color = linear.muted)
+                StaticPage(value.text)
+            }
         }
         return
     }

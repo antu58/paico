@@ -148,7 +148,7 @@ async function audit(browser,origin,v) {
     await openChat("origin");
     for(const status of states) {
       const item=card(status);await item.scrollIntoViewIfNeeded();await bounds(item);
-      assert.equal(await item.locator(".activity-heading").innerText(),t("→ 向 设计 发起请求","→ Request to Design")+" · "+state.collaborations[states.indexOf(status)].title);
+      assert.equal(await item.locator(".activity-toggle").getAttribute("aria-label"),t("↗ 发给 设计","↗ To Design")+" · "+state.collaborations[states.indexOf(status)].title);
       assert.equal(await item.locator("[data-status],.status-dot").count(),0);
       await item.screenshot({path:join(out,prefix+"-card-"+status+".png"),animations:"disabled"});
     }
@@ -248,7 +248,8 @@ async function audit(browser,origin,v) {
     changed("collaboration.updated","order-1");
     const completed=card("running").locator(".activity-toggle");
     await completed.click();
-    await page.getByText(state.collaborations[1].result_summary,{exact:true}).waitFor();
+    await card("running").locator(".collaboration-open").waitFor();
+    assert.equal(await page.getByText(state.collaborations[1].result_summary,{exact:true}).count(),0);
     await completed.click();
     await page.getByText(state.sessions[0].messages.at(-1).content,{exact:true}).waitFor();
     assert.equal(await bookmark.innerText(),label(1));
@@ -268,12 +269,12 @@ async function audit(browser,origin,v) {
     Object.assign(state.sessions[2], {status:"running"});
     changed("collaboration.updated",oneWay.id);
     await card("running").locator(".activity-toggle[aria-expanded=false]").click();
-    await card("running").getByText(oneWay.progress_note,{exact:true}).waitFor();
+    assert.equal(await card("running").getByText(oneWay.progress_note,{exact:true}).count(),0);
     await bookmark.waitFor({state:"detached"});
     Object.assign(oneWay, {status:"waiting_user",progress_note:t("请确认这个版本。","Please approve this version.")});
     state.sessions[2].needs_you=true;
     changed("collaboration.updated",oneWay.id);
-    await card("running").getByText(oneWay.progress_note,{exact:true}).waitFor();
+    assert.equal(await card("running").getByText(oneWay.progress_note,{exact:true}).count(),0);
     await openList();
     const originRow = page.locator(".context-sidebar:visible .session-row").filter({hasText:state.sessions[0].title});
     await originRow.waitFor();

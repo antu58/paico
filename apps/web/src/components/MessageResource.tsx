@@ -385,8 +385,8 @@ function Reference({entry,card:initialCard,client,canvas,zh,localNodeId,offline,
 function WorkPreview({id,version,client,canvas,reason,playback,...surface}:Pick<Props,"client"|"canvas"|"zh">&{
   id:string;version:ResourceVersion;playback?:Playback;reason:(code:string)=>string;title:string;close:()=>void;actions:ReactNode;
 }){
-  const spec=canvas?.client&&canvasSpec(canvas.message,id);
-  const interactive=spec?.version===version.version;
+  const spec=canvas && canvasSpec(canvas.message,id);
+  const interactive=canvas?.client && spec?.version===version.version;
   const [source,setSource]=useState(false);
   const [text,setText]=useState<string>();
   const [error,fail]=useState("");
@@ -413,5 +413,5 @@ function WorkPreview({id,version,client,canvas,reason,playback,...surface}:Pick<
     </CanvasResource>;
   if(text===undefined)return <PreviewSurface {...surface}>{error?<span role="alert">{reason(error)}</span>:<span role="status">{zh?"读取中…":"Loading…"}</span>}</PreviewSurface>;
   if(version.mime_type==="text/markdown")return <PreviewSurface {...surface}><FileMarkdown text={text}/></PreviewSurface>;
-  return <TextPreview {...surface} text={text}/>;
+  return <TextPreview {...surface} text={text} staticOnly={spec?.mode==="standalone"}/>;
 }

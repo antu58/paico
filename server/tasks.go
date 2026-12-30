@@ -56,18 +56,12 @@ const referenceCard = `c.kind='receipt' AND c.from_kind IN ('device','pai')`
 const resultOnRequest = `c.kind='request' AND c.from_kind='pai' AND c.to_kind IN ('device','pai')
     AND (c.status='canceled' OR (NOT c.need_callback AND c.status IN ('done','failed')))`
 const chatResult = `((` + referenceCard + `) OR (` + resultOnRequest + `))`
-const resultLine = `split_part(CASE WHEN c.kind='receipt' THEN c.description ELSE c.result_summary END,chr(10),1)`
 
-// The chat hint and its on-demand detail are displayed together. Keep the
-// full evidence on the card and in history, not twice in the same disclosure.
-const deviceFailureReceipt = `c.from_kind='device' AND original.status='failed'`
-const hasDetail = `c.description ~ '\n[[:space:]]*[^[:space:]]'`
-const safeResultLine = resultLine + ` ~ '^[[:alnum:]\u4E00-\u9FFF][[:alnum:]\u4E00-\u9FFF ，。！？：、,.!?:;-]{0,71}$'`
-const cardReference = `CASE WHEN c.kind='receipt' AND c.from_kind='pai'
-    THEN coalesce(nullif(original.result_summary,''),c.description)
-    WHEN ` + deviceFailureReceipt + ` AND w.failure IS NOT NULL THEN w.failure->>'suggested_action'
-    WHEN ` + deviceFailureReceipt + ` AND ` + hasDetail + ` AND ` + safeResultLine + ` THEN substr(c.description,strpos(c.description,chr(10))+1)
-    ELSE c.description END`
+// Read the statement itself on disclosure. Remediation belongs to the
+// model's private failure context, not to the sender's words.
+const peerRequest = `c.kind='request' AND c.from_kind='pai' AND c.to_kind='pai'`
+const cardReference = `CASE WHEN c.from_kind='pai' THEN coalesce(nullif(original.result_summary,''),c.description)
+    ELSE coalesce(w.failure->>'reason',c.description) END`
 
 const workerReceiptSource = `CASE WHEN w.status='succeeded' THEN 'reply' ELSE coalesce(w.failure->>'source','unknown') END`
 const peerReceiptSource = `CASE coalesce(original.status,c.status)
@@ -114,24 +108,18 @@ var resultPreview = cardPreview(`CASE WHEN length(c.result_summary)=1600 AND len
 	THEN c.result_summary||'…' ELSE c.result_summary END`)
 
 var cardProjection = cardFields + `
-    CASE WHEN $4<>'' AND ` + referenceCard + ` THEN ` + cardReference + ` ELSE ` + cardPreview(`coalesce(owner.payload_json#>>'{card,description}',owner.payload_json#>>'{card,title}',c.description)`) + ` END AS description,
+    CASE WHEN $4<>'' AND ` + referenceCard + ` THEN ` + cardReference + `
+    WHEN $4<>'' AND ` + peerRequest + ` THEN c.description ELSE ` + cardPreview(`coalesce(owner.payload_json#>>'{card,description}',owner.payload_json#>>'{card,title}',c.description)`) + ` END AS description,
     ` + cardProgress + ` AS progress_note,CASE WHEN $4<>'' AND (c.from_kind='schedule' OR ` + resultOnRequest + `) THEN c.result_summary
         WHEN NOT c.need_callback AND owner.status<>'pending' THEN ` + cardPreview(`coalesce(nullif(concat_ws(' ',owner.answer_json->>'option_label',owner.answer_json->>'custom_input'),''),owner.status)`) + `
         WHEN NOT c.need_callback THEN ` + resultPreview + ` END AS result_summary` + cardTables
 
-var chatCardProjection = cardFields + `
-    CASE WHEN ` + referenceCard + ` THEN '' ELSE ` + cardPreview("c.description") + ` END AS description,
+var chatCardDetails = `
+    CASE WHEN c.kind='receipt' AND c.created_at>=original.created_at
+         THEN floor(extract(epoch FROM (c.created_at-original.created_at))*1000)::bigint END AS elapsed_ms,
+    CASE WHEN ` + referenceCard + ` OR ` + peerRequest + ` THEN '' ELSE ` + cardPreview("c.description") + ` END AS description,
     CASE WHEN NOT (` + referenceCard + `) THEN ` + cardProgress + ` END AS progress_note,
     CASE WHEN NOT c.need_callback AND NOT ` + chatResult + ` THEN ` + resultPreview + ` END AS result_summary,
-    CASE WHEN c.kind='request' AND c.from_kind='pai' AND c.to_kind='pai' THEN
-        (SELECT queue_input->>'request_preview' FROM session_messages WHERE (session_id,id)=(c.target_session_id,c.id)) END AS request_preview,
-    CASE WHEN c.from_kind='pai' AND c.to_kind='pai' AND coalesce(original.status,c.status)='done'
-        THEN split_part(ltrim(left(coalesce(original.result_summary,c.result_summary),121),E' \t\r\n'),chr(10),1) END AS reply_preview,
-    CASE WHEN ` + chatResult + ` AND w.failure IS NOT NULL THEN w.failure->>'reason'
-    WHEN ` + chatResult + ` AND coalesce(original.status,c.status) IN ('failed','canceled')
-        AND (NOT (` + deviceFailureReceipt + `) OR ` + hasDetail + `)
-        AND ` + safeResultLine + `
-        THEN ` + resultLine + ` END AS reason,
     CASE WHEN ` + chatResult + ` AND (c.from_kind='device' OR c.to_kind='device') THEN
         (SELECT report_id FROM task_reports r WHERE (r.user_id,r.task_id,r.worker_id)=(c.user_id,c.task_id,coalesce(c.reply_to_card_id,c.id))
          AND r.connection_id IS NULL) END AS output_report_id` + cardTables
@@ -151,7 +139,7 @@ const channelStatus = `CASE
         WHEN w.failure->>'code' IN ('agent_signaled','agent_start_failed','agent_exit_nonzero','execution_interrupted',
             'parse_failed','no_terminal_frame','turn_failed','empty_result','output_processing_failed','agent_network_error',
             'upstream_failed','report_failed','sandbox_failed','workspace_unavailable')
-          OR w.failure#>>'{diagnostics,signal}'<>'' OR (w.failure#>>'{diagnostics,process_exit_code}')::int<>0 THEN 'interrupted'
+          OR w.failure#>>'{diagnostics,signal}'<>'' OR w.failure#>>'{diagnostics,process_exit_code}'<>'0' THEN 'interrupted'
         WHEN w.failure->>'code'='device_blocked' OR w.failure->>'conclusion'='true' THEN 'returned' END
     WHEN c.from_kind='pai' AND c.to_kind='pai' THEN CASE ` + peerReceiptSource + `
         WHEN 'reply' THEN 'returned' WHEN 'dispatch' THEN 'interrupted' END
@@ -251,7 +239,13 @@ func (a *app) listTasks(w http.ResponseWriter, r *http.Request) {
 		}
 		cursor, err := strconv.ParseInt(firstConfigured(q.Get("before_card"), "0"), 10, 64)
 		require(err == nil && cursor >= 0, 400, "invalid card cursor")
-		jsonOut(w, 200, map[string]any{"cards": many(ctx, a.db, cardProjection+` WHERE c.user_id=$1 AND c.task_id=$2 AND ($3::bigint=0 OR c.created_seq<$3) AND ($4='' OR c.id=$4) ORDER BY c.created_seq DESC LIMIT 50`, p.UserID, key, cursor, q.Get("card_id"))})
+		var cards []input
+		must(json.Unmarshal(many(ctx, a.db, cardProjection+` WHERE c.user_id=$1 AND c.task_id=$2 AND ($3::bigint=0 OR c.created_seq<$3) AND ($4='' OR c.id=$4) ORDER BY c.created_seq DESC LIMIT 50`, p.UserID, key, cursor, q.Get("card_id")), &cards))
+		mask := a.sourceMask(ctx, a.db, p.UserID)
+		for _, card := range cards {
+			card["description"] = mustJSON(a.searchRedact(mask.text(card.raw("description"))))
+		}
+		jsonOut(w, 200, map[string]any{"cards": cards})
 		return
 	}
 	if q.Has("after") {

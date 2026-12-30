@@ -198,7 +198,7 @@ func (a *app) imageSource(ctx context.Context, p actor, g imageDelivery, im turn
 }
 
 func (im turnImage) publicRef() json.RawMessage {
-	return mustJSON(map[string]any{"kind": "file", "ref": im.ID, "size": im.Size, "display_name": im.Filename})
+	return mustJSON(map[string]any{"kind": "file", "ref": im.ID, "size": im.Size, "display_name": im.Filename, "managed_copy": !im.Stored})
 }
 
 func (g imageDelivery) copies() []turnImage {

@@ -1,5 +1,10 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
+- [自动] `TestPeerOriginalImage`、Web `Handoff`、iOS `testFirstPersonCards`、Android `deviceAndPeerReferences` 核对跨派和跨机托管图片仅在原位展开后显示文件名。临时副本不提供下载，不把副本代号交给聊天附件接口，普通附件与报告保持可点。
+- [自动] #1094d `Tasks.test.tsx` 同一次通信出错时去程和回程仍可区分。回执整理中断时设备正常执行的圆点保持绿色。`Test671FailureReceipt` 核对相同失败码有完整业务结论时标绿，含 Windows 无符号进程退出码时标记执行中断，动态列表仍可读。
+- [自动] #1094d `TestHandoffPerspectives`、`TestCollaborationTopicPreview`、`TestTopicRelay`。私聊双方沿同一次交接反向定位，有真实回包才写发送方的回执行。无回包、拒派、系统反馈、单向委托不冒充派派发言。原话仅按权展开，通知、未读、模型轮次不增加。任务详情只看通信级圆点。
+- [实拍复核] #1094d `first-person-cards.audit.cjs`、`testFirstPersonCards`、`BotCollaborationUiTest`。双方视角、窄屏、深浅主题核对发给或来自、头像或设备、单行主题、方向与原位收展，核对收发双方、时间、用时、附件、关联会话和详情。正常交付、工作中、离线、执行失败、缺文件、整理失败、派派未交付、权限确认均不刷内部状态或重复正文。
+
 - [自动] #1084 `TestDispatchTask`、`TestReferenceReceiptProjection`、`TestHostReceiptTask`、`TestWorkerRuntimeStop`。用合成的两台设备回放拒派、未送达、真实回包、并发、整理中断、同代重派和单台停止。失败保留证据，未结交回派派，过代与无可答原问题的受阻任务不计待办。选中项终止，其余继续。
 - [自动] #1084 `TestDeviceImageDispatch`、`TestTurnImages`。脱敏回放 T-246、T-248、T-251。同账号指定原图按接收与再派分别核权，跨机授权绑定原图、目标和用途。比对接收方实际像素与目标文件，拒绝猜号、跨号、陈旧引用和摘要不符，重试不重传，取消与离线可回收。
 - [自动] #1084 `Test671FailureReceipt`、`TestReferenceReceiptProjection`、`TestDispatchTask` 与 `Tasks.test.tsx`。真实返回 FAIL、device_blocked 或子派派明确回报业务未达成都标绿。断连、进程异常、超时标红。回执整理中断只标红回执，原执行仍绿。无依据的历史记录、取消和在途活动不推断结果。
@@ -76,8 +81,8 @@
 - [自动] `tests/tasks/evals/task_handoff_eval.py` 加载脱敏样本 `tests/tasks/fixtures/task-receipt-handoff-replay.json` 离线回放一次，全部通过且越权修改他派任务/覆写设备默认硬红线零触发。E01 验整包目标、附件摘要、原卡与单次派发；E02 仅依据上游回执下派，不把失败说成成功。
 - [自动] `tests/tasks/ui/verify_tasks_browser.py` 在独立完整本机栈验证任务列表、重开、协作与设备派工界面闭环。
 - [人工必核] 手机从我的进入任务、筛选并滚动，打开详情再逐级返回列表和我的。宽窄切换和重连不重建详情或重置筛选，从聊天、搜索、通知或深链打开的详情退回原来源。换号或撤权后不能看到旧任务、角标或沿用原账号的筛选。
-- [实拍复核] `tests/tasks/ui/task-layout.audit.cjs`、`tests/tasks/ui/task-lifecycle.audit.cjs`、`tests/tasks/ui/task-reopen-browser.audit.cjs`、`tests/tasks/ui/task-tabs-browser.audit.cjs`、`tests/tasks/ui/task-codes-browser.audit.cjs` 与 `tests/tasks/ui/task-return-browser.audit.cjs` 逐张核对深浅宽窄布局、永久编号、重开动态与触控返回。
-- [实拍复核] `tests/tasks/ui/running-bookmark-browser.audit.cjs`、`tests/tasks/ui/bot-collaboration-browser.audit.cjs`、`tests/tasks/ui/worker-decision-browser.audit.cjs` 与 `tests/tasks/ui/worker-cancel-browser.audit.cjs` 核对设备按会话和设备去重、弹窗与底部面板只列设备名、用时与停止操作。停止群组不影响别的设备或会话，聊天流转不带成败图标或状态。跨派协作和实时安全审批独立。
+- [实拍复核] `tests/tasks/ui/task-layout.audit.cjs`、`tests/tasks/ui/task-lifecycle.audit.cjs`、`tests/tasks/ui/task-reopen-browser.audit.cjs`、`tests/tasks/ui/task-tabs-browser.audit.cjs`、`tests/tasks/ui/task-codes-browser.audit.cjs` 与 `tests/tasks/ui/task-return-browser.audit.cjs` 逐张核对深浅宽窄布局、永久编号、重开动态与触控返回。320 × 568 收发单行展开后标题和收起箭头不被顶部遮挡，可打开关联任务，工作设备面板内单个任务可点设备名看详情，点名称及空白不误停。
+- [实拍复核] `tests/tasks/ui/running-bookmark-browser.audit.cjs`、`tests/tasks/ui/bot-collaboration-browser.audit.cjs`、`tests/tasks/ui/worker-decision-browser.audit.cjs` 与 `tests/tasks/ui/worker-cancel-browser.audit.cjs` 核对设备按会话和设备去重、弹窗与底部面板只列设备名、用时与停止操作。停止群组不影响别的设备或会话，真实发出行继续保留，聊天流转不带成败图标或状态。跨派协作和实时安全审批独立。
 - [人工必核] 在多端同步验证：单次设备执行完成不自动关闭父任务，主人手动结项后在跑设备进程保持独立不受隐式终止。
 - [自动] `TestWorkerControlOwnerTurn`、`TestWorkerControl`：主人原会话可查询、取消和追加引导；错号、错派派、错会话拒绝，`waiting_user` 主人确认卡不可越权代批；终态竞态返回权威状态及摘要，不重派。
 - [自动] `TestWorkerSteer`、`TestWorkerSteerPublicSession`、`TestDurableWorkerCommandAckAndQueuedReplay`、`TestDurableWorkerCancelBeforeStartAndRunning`：同卡同工作区同 `session_ref` 串行续跑，新结果须携带本次决定编号，迟到的无编号及旧版成功、失败、取消或提问不得改动当前状态、提前结算或吞掉报告，重复命令去重，断线交接保留原件；带设备密钥的执行不得复用可能留有凭据的会话。

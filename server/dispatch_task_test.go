@@ -69,6 +69,8 @@ func TestDispatchTask(t *testing.T) {
 				f.fact("SELECT FROM ("+chatCardProjection+") c WHERE reply_to_card_id=$1 AND receipt_source='dispatch'", worker)
 				f.fact("SELECT FROM ("+taskActivities+") c WHERE task_id=$2 AND channel_status='disconnected' GROUP BY task_id HAVING count(*)=2", user, task)
 				f.fact("SELECT FROM bot_sessions WHERE id=$1 AND last_message_preview IN ('收到调度反馈','Dispatch feedback')", f.origin)
+				f.fact(`SELECT FROM (SELECT `+sessionPreview+` FROM bot_sessions WHERE id=$1) v
+ WHERE last_message_preview LIKE '↙ 来自 调度系统 · My laptop%' OR last_message_preview LIKE '↙ From Dispatch · My laptop%'`, f.origin)
 			} else {
 				finish(worker, result)
 			}

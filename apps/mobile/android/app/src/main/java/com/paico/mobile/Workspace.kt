@@ -518,8 +518,27 @@ data class MessageSource(val kind: String, val channel: String = "", val bot_nam
 data class EngineSwitch(val from_engine: String, val to_engine: String, val to_model: String = "")
 enum class ApprovalState { Pending, Offline, Submitting, Invalid, Expired, Allowed, Denied }
 
-data class HandoffFile(val kind: String, val ref: String, val display_name: String, val size: Long, val task_id: String?)
+data class HandoffFile(val kind: String, val ref: String, val display_name: String, val size: Long, val task_id: String?, val managed_copy: Boolean = false)
 data class ReportPage(val text: String, val next_offset: Long, val report_chars: Long)
+data class HandoffPeer(val session_id: String, val message_id: String)
+
+class HandoffLine(source: String?, peer: String, title: String?, english: Boolean) {
+    val incoming = source != "out"
+    val system = source == "dispatch" || source == null || source == "unknown"
+    val verb = when {
+        system && source != "dispatch" -> if (english) "Received" else "收到"
+        incoming -> if (english) "From" else "来自"
+        else -> if (english) "To" else "发给"
+    }
+    val name = when {
+        source == "dispatch" -> if (english) "Dispatch" else "调度系统"
+        system -> if (english) "Feedback" else "反馈"
+        else -> peer
+    }
+    val subject = listOfNotNull(peer.takeIf { system }, markdownSummary(title.orEmpty()).takeIf { it.isNotEmpty() }).joinToString(" · ")
+    val label get() = (if (incoming) "↙ " else "↗ ") + "$verb $name" + if (subject.isEmpty()) "" else " · $subject"
+}
+
 data class HandoffCard(
     val id: String, val kind: String, val task_code: String?, val task_id: String?,
     val from_name: String?, val to_name: String?, val from_kind: String, val to_kind: String,
@@ -528,10 +547,15 @@ data class HandoffCard(
     val progress_note: String?, val attachments: List<HandoffFile>?, val need_callback: Boolean,
     val reason: String? = null, val output_report_id: String? = null,
     val title: String? = null, val from_bot_id: String? = null, val to_bot_id: String? = null,
-    val model: String? = null, val thinking: String? = null, val receipt_source: String? = null
+    val model: String? = null, val thinking: String? = null, val receipt_source: String? = null,
+    val peer: HandoffPeer? = null, val elapsed_ms: Long? = null
 ) {
-    fun flow(name: String, english: Boolean, incoming: Boolean = false) =
-        handoffText(if (receipt) receipt_source else if (incoming) "in" else "out", name, title, english)
+    fun incoming(current: String?, name: String? = null) =
+        if (receipt) from_kind == "device" || current == null || from_bot_id != current
+        else to_kind == "pai" && (to_bot_id?.let { it == current } ?: (name != null && name == to_name))
+
+    fun line(name: String, english: Boolean, incoming: Boolean = receipt) =
+        HandoffLine(if (!incoming) "out" else if (receipt) receipt_source else "in", name, title, english)
 
     fun executionLabel(english: Boolean): String? {
         val name = model?.takeIf { it.isNotBlank() } ?: return null

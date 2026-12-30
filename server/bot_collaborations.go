@@ -278,10 +278,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at) VALUES($1,$2,'assistant','',jsonb_build_object('activity_turn_id',$3::text),clock_timestamp())`, message, call.Session, call.Turn)
 			exec(ctx, t, `INSERT INTO task_cards(id,user_id,purpose,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,depends_on_id,root_id,parent_id,depth,title,description,origin,task_id,need_callback,target_task_id,target_worker_id,attachments,grant_ref)
 				VALUES($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),$10,nullif($11,''),$12,$13,$14,$15,nullif($16,''),coalesce($17,true),nullif($18,''),nullif($19,''),$20,nullif($21,''))`, key, user, kind, call.Bot, call.Session, message, to, target, depends, root, parent, depth, title, body, origin, task, expectReply, targetTaskID, worker, cardAttachments(ctx, t, call, i), call.IngressID)
-			// Redact the full request before taking a line or cutting through a credential.
-			safe := a.searchRedact(a.sourceMask(ctx, t, user).text(body))
-			line, _, _ := strings.Cut(strings.TrimSpace(safe), "\n")
-			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'assistant','',clock_timestamp(),jsonb_strip_nulls(jsonb_build_object('card_id',$1::text,'request_preview',$3::text,'image_delivery',$4::jsonb)))`, key, target, textPreview(line, 121), string(mustJSON(call.images)))
+			exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input) VALUES($1,$2,'assistant','',clock_timestamp(),jsonb_strip_nulls(jsonb_build_object('card_id',$1::text,'image_delivery',$3::jsonb)))`, key, target, string(mustJSON(call.images)))
 		}
 		touchTask(ctx, t, user, task, call.Session)
 		setResult(key)
@@ -328,8 +325,11 @@ func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, su
 		status = "done"
 	}
 	var task string
+	var paired bool
 	err := t.QueryRowContext(ctx, `UPDATE task_cards SET status=$3,result_summary=$4
- WHERE user_id=$1 AND id=$2 AND status='running' AND to_kind='pai' RETURNING coalesce(task_id,'')`, user, key, status, summary).Scan(&task)
+ WHERE user_id=$1 AND id=$2 AND status='running' AND to_kind='pai'
+ RETURNING coalesce(task_id,''),need_callback AND from_kind='pai' AND origin='owner_workbench' AND grant_ref IS NULL`,
+		user, key, status, summary).Scan(&task, &paired)
 	mustUnlessNoRows(err)
 	if err == nil && status == "done" {
 		returnResults(ctx, t, user, key)
@@ -338,6 +338,14 @@ func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, su
 		// source on the recipient's private request, never infer it from prose.
 		exec(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('receipt_source',$3::text)
  WHERE id=$2 AND queue_input->>'card_id'=$2 AND session_id=(SELECT target_session_id FROM task_cards WHERE user_id=$1 AND id=$2)`, user, key, source)
+	}
+	if paired && (status == "done" || source == "reply") {
+		// The return already exists. Anchor that same edge in its sender's
+		// private topic without a second delivery, model turn or notification.
+		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input)
+ SELECT c.id,c.origin_session_id,'assistant','',c.created_at,jsonb_build_object('card_id',c.id)
+ FROM task_cards c JOIN session_messages m ON m.id=c.origin_message_id
+ WHERE c.user_id=$1 AND c.reply_to_card_id=$2 AND c.origin_session_id IS NOT NULL`, user, key)
 	}
 	retireImages(ctx, t, user)
 	settleDispatch(ctx, t, user, task)

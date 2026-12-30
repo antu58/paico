@@ -2044,13 +2044,17 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             if (repository === repo) locate()
         }
     }
-    internal fun openSourceConversation(botId: String, sessionId: String) {
-        if (book.sessions.any { it.id == sessionId && it.botId == botId }) openChat(botId, sessionId)
+    internal fun openSourceConversation(botId: String, sessionId: String, messageId: String? = null) {
+        fun open() {
+            openChat(botId, sessionId)
+            messageId?.let(::locateMessage)
+        }
+        if (book.sessions.any { it.id == sessionId && it.botId == botId }) open()
         else launchAction {
             val repo = repository ?: return@launchAction
             syncWorkspace(repo, requestedSessions = setOf(sessionId))
             if (repository !== repo) return@launchAction
-            if (book.sessions.any { it.id == sessionId && it.botId == botId }) openChat(botId, sessionId)
+            if (book.sessions.any { it.id == sessionId && it.botId == botId }) open()
             else throw ApiFailure(404)
         }
     }
@@ -2740,10 +2744,19 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         return page
     }
 
-    internal suspend fun loadTasks(status: String): List<Task> {
+    internal fun openChatTask(id: String) {
+        workspace.tasks.find { it.id == id }?.let { taskDetail = it; return }
+        val origin = selection
+        launchAction {
+            val task = loadTasks("all", id).singleOrNull { it.id == id } ?: throw ApiFailure(404)
+            if (selection == origin && page == Page.Bots) taskDetail = task
+        }
+    }
+
+    internal suspend fun loadTasks(status: String, id: String? = null): List<Task> {
         val repo = repository ?: throw ApiFailure(401)
         try {
-            val tasks = repo.tasks(status = status).tasks
+            val tasks = repo.tasks(status = status, taskId = id).tasks
             if (repository !== repo) throw CancellationException("Workspace changed")
             return tasks
         } catch (e: SessionExpired) {

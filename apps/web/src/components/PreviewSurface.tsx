@@ -54,10 +54,11 @@ export function StaticPage({html,title}:{html:string;title:string}) {
   return <iframe sandbox="" referrerPolicy="no-referrer" title={title} className="artifact-page" srcDoc={policy+page.innerHTML}/>;
 }
 
-export function TextPreview({text,truncated,...props}:Omit<SurfaceProps,"children">&{text:string;truncated?:boolean}) {
+export function TextPreview({text,truncated,staticOnly,...props}:Omit<SurfaceProps,"children">&{text:string;truncated?:boolean;staticOnly?:boolean}) {
   const [source,setSource]=useState(false);
   const html=!truncated&&/\.html?$/i.test(props.title);
   return <PreviewSurface {...props} actions={<>
+    {staticOnly && !source && <small role="status">{props.zh?"静态预览":"Static preview"}</small>}
     {html && <button type="button" onClick={()=>setSource(!source)}>{source?(props.zh?"预览":"Preview"):(props.zh?"源码":"Source")}</button>}
     {props.actions}
   </>}>

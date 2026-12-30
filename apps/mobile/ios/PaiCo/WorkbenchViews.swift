@@ -729,7 +729,7 @@ private struct TaskTimeline: View {
         case .receiptError: issue = p.text("回执整理中断", "Reply processing interrupted")
         default: return HandoffCard.flow(receipt ? item.receipt_source ?? "unknown" : "out", peer, item.action_title, p.chinese)
         }
-        return issue + " · " + peer
+        return (receipt ? "← " : "→ ") + issue + " · " + peer
     }
 
     @ViewBuilder
@@ -1509,11 +1509,11 @@ struct BotAvatar: View {
 private extension Conversation {
     @MainActor func topicPreview(_ p: Preferences) -> String? {
         if let last = messages.last, last.content.isEmpty, let card = last.task_card {
-            let incoming = card.to_bot_id == bot_id
-            let name = card.receipt || incoming ? card.from_name : card.to_name
+            let incoming = card.incoming(bot_id)
+            let name = incoming ? card.from_name : card.to_name
             let device = card.from_kind == "device" || card.to_kind == "device"
             let fallback = device ? p.text("设备", "Device") : p.text("派派", "Pai")
-            return card.flowText(name: name ?? fallback, incoming: incoming, chinese: p.chinese)
+            return card.line(name: name ?? fallback, incoming: incoming, chinese: p.chinese).label
         }
         let stored = NativeMarkdown.summary(last_message_preview ?? "")
         return stored.isEmpty || stored == displayTitle(chinese: p.chinese) ? nil : stored

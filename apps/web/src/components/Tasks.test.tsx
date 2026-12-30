@@ -33,8 +33,9 @@ it("uses the server channel facts even when the business outcome differs",()=>{
   const host=document.createElement("div");
   host.innerHTML=renderToStaticMarkup(<TaskCard task={task} state={state} lang="zh" close={()=>{}} openTask={()=>{}} mutate={async()=>true}/>);
   expect(Array.from(host.querySelectorAll(".task-timeline li"),e=>e.getAttribute("data-tone"))).toEqual(["neutral","success","error","error","neutral"]);
-  expect(host.textContent).toContain("回执整理中断");
-  expect(host.textContent).toContain("连接中断");
+  const errors=Array.from(host.querySelectorAll('[data-tone="error"] .timeline-action'),line=>line.textContent);
+  expect(errors[0]).toMatch(/^← .*回执整理中断/);
+  expect(errors[1]).toMatch(/^→ .*连接中断/);
   expect(host.textContent).not.toMatch(/NO-GO|未找到|未能完成|检查执行工具/);
   expect(taskAttention([task],"zh")).toBeUndefined();
 });

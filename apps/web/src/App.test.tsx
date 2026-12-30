@@ -3001,18 +3001,14 @@ describe("device activity and directed messages", () => {
     await click(host.querySelector<HTMLButtonElement>(".structured-task-link")!);
     await click(host.querySelector<HTMLButtonElement>(".task-timeline button")!);
   }
-  it("keeps the running device card free of progress bars when expanded", async () => {
+  it("does not invent an outbound message from current worker state alone", async () => {
     const fixture = activity("zh","single");
     Object.assign(fixture.workers[0], {progress:65, progress_known:true});
     localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
     await render();
     await openSource();
-    const card = host.querySelector<HTMLElement>('.worker-card')!;
-    expect(card.querySelector(".task-status-mark")).toBeNull();
-    expect(card.querySelector("progress")).toBeNull();
-    await click(card.querySelector<HTMLButtonElement>(".activity-toggle")!);
-    expect(card.querySelector(".activity-task")?.textContent).toContain("查看任务详情");
-    expect(card.querySelector("progress")).toBeNull();
+    expect(host.querySelector(".worker-card,.activity-toggle,.chat-scroll progress")).toBeNull();
+    expect(host.querySelector('.runtime-tabs [data-kind="device"]')).toBeTruthy();
   });
   it("opens the source chat and preserves queue ownership", async () => {
     const fixture = activity("zh","dual");
@@ -3143,6 +3139,37 @@ describe("composer activity bookmark", () => {
     expect(popover()).toBeNull();
   });
 
+  it("opens a closed handoff task by ID and returns to this chat without entering search or the active list",async()=>{
+    const fixture:ReturnType<typeof previewStage2>=JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    const past=previewStage2("zh").task_history![0];
+    fixture.task_history=[past];
+    const chat=fixture.sessions.find(s=>s.session_id==="Secretary chat")!;
+    chat.messages=[{message_id:"archive",role:"assistant",content:"",created_at:chat.updated_at,
+      task_card:{kind:"request",id:"file",task_id:past.id,from_kind:"pai",to_kind:"device",status:"done",
+        created_at:chat.updated_at,created_seq:1,description:"校验插画",need_callback:true}}];
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(fixture));
+    const read=vi.spyOn(api,"listWorkspaceTasks");
+    await render();
+    await click(host.querySelector<HTMLButtonElement>(".activity-toggle")!);
+    expect(read).not.toHaveBeenCalled();
+    const link=host.querySelector<HTMLButtonElement>(".activity-task");
+    expect(link).not.toBeNull();
+    await click(link!);
+    expect(read).toHaveBeenCalledWith(expect.any(AbortSignal),past.id);
+    expect(document.querySelector(".task-detail h2")?.textContent).toBe(past.title);
+    await click(document.querySelector<HTMLButtonElement>('.task-detail [aria-label="关闭"]')!);
+    expect(selected()).toBe(chat.session_id);
+    expect(host.querySelector(".activity-content")).toBeTruthy();
+    expect(document.querySelector(".task-detail,.global-search")).toBeNull();
+    let finish!: (result:{tasks:Workspace["tasks"]})=>void;
+    read.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));
+    await click(link!);
+    await click(member("开发派派"));
+    await act(async()=>finish({tasks:[past]}));
+    expect(selected()).toBe("Dev main");
+    expect(document.querySelector(".task-detail")).toBeNull();
+  });
+
   it("counts a device request once, honors workspace ownership and jumps to the existing card", async () => {
     const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     const chat = fixture.sessions.find(s => s.session_id === "Secretary chat")!;
@@ -3162,19 +3189,17 @@ describe("composer activity bookmark", () => {
     expect(host.querySelector("#message-anchor.search-message-highlight")).toBeTruthy();
   });
 
-  it("returns unbound work to its standalone execution card and clears the highlight", async () => {
+  it("leaves unbound work stoppable without linking to an invented message", async () => {
     const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     const origin = fixture.sessions.find(s=>s.session_id==="Secretary chat")!;
     fixture.workers = [{...previewSeed().workers[0],worker_id:"standalone",bot_id:origin.bot_id,session_id:origin.session_id}];
     localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
     await render();
     await click(bookmark()!);
-    await click(popover()!.querySelector<HTMLButtonElement>(".runtime-title")!);
+    expect(popover()!.querySelector("button.runtime-title")).toBeNull();
+    expect(popover()!.querySelector("button.runtime-stop")).toBeTruthy();
     expect(selected()).toBe(origin.session_id);
-    expect(document.querySelector(".task-detail")).toBeNull();
-    expect(document.querySelector("#message-standalone.search-message-highlight")).toBeTruthy();
-    await act(async()=>vi.advanceTimersByTimeAsync(1500));
-    expect(document.querySelector(".search-message-highlight")).toBeNull();
+    expect(document.querySelector(".task-detail,#message-standalone")).toBeNull();
   });
 
   it("counts each current background item, jumps to the receiving chat and closes when switching between active chats", async () => {
@@ -3604,17 +3629,16 @@ describe("active Worker cancellation from chat and activity bookmark", () => {
     await render();
     await click(member("开发派派"));
     await click(findSession("开发派派","文档整理方案"));
-    const card = host.querySelector<HTMLElement>(".worker-card")!;
+    expect(host.querySelector(".worker-card")).toBeNull();
     await click(host.querySelector<HTMLButtonElement>('.runtime-tabs [data-kind="device"]')!);
     const cancel = document.querySelector<HTMLButtonElement>(".runtime-stop")!;
     expect(cancel.title).toMatch(/^停止 .+ 执行$/);
     expect(cancel.disabled).toBe(false);
-    expect(card.querySelector(".task-status")).toBeNull();
     expect(host.querySelectorAll(".worker-card .worker-cancel")).toHaveLength(0);
     const spy = vi.spyOn(api,"cancelWorkers");
     await click(cancel);
     expect(spy).toHaveBeenCalledExactlyOnceWith(session.session_id,[id]);
-    expect(card.textContent).not.toContain("已取消");
+    expect(host.querySelector(".worker-card")).toBeNull();
     expect(host.querySelectorAll(".worker-card .worker-cancel")).toHaveLength(0);
     expect(host.querySelector(".worker-decision-badge")?.textContent).toBe("已完成决策");
     expect(storedSessions().find(s=>s.session_id===session.session_id)).toMatchObject({status:"idle",needs_you:false});
@@ -3692,8 +3716,7 @@ describe("active Worker cancellation from chat and activity bookmark", () => {
     await click(host.querySelector<HTMLButtonElement>(".decision-option")!);
     await click(host.querySelector<HTMLButtonElement>(".worker-decision-card button.primary")!);
     expect(host.querySelector(".worker-decision-card button")).toBeNull();
-    const card=host.querySelector<HTMLElement>(".worker-card")!;
-    expect(card.querySelector(".worker-cancel")).toBeNull();
+    expect(host.querySelector(".worker-card")).toBeNull();
     await click(host.querySelector<HTMLButtonElement>('.runtime-tabs [data-kind="device"]')!);
     const cancel=document.querySelector<HTMLButtonElement>("dialog .runtime-stop")!;
     const original=api.cancelWorkers;
@@ -3882,7 +3905,7 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await f.sendEvent(undefined,4000);
     expect(elapsed()).toBe("");
   });
-  it("keeps tool steps in one row, renders details on demand and leaves old groups alone during streaming",async()=>{
+  it("keeps tool progress off the transcript, including old groups and streamed replies",async()=>{
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
     const user=userMessage();
     const one={id:"a",label:"查看设备",label_en:"Checking devices",status:"succeeded" as const};
@@ -3894,34 +3917,19 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     expect(host.querySelector(".stream-thinking")).toBeTruthy();
     f.revise({messages:[{...group,message_id:"stale",activity_turn_id:"old"},user,group]});
     await f.sendEvent(change,150);
-    const row=host.querySelector<HTMLElement>('[data-message-id="tools"]')!;
-    expect(row?.textContent).toBe("正在查看设备…");
-    expect(host.querySelector("#message-stale")?.textContent).toBe("查看设备");
-    expect(host.querySelector(".stream-thinking,.memory-update")).toBeNull();
+    expect(host.querySelector('#message-tools,#message-stale,.tool-steps,.memory-update')).toBeNull();
     const failure={...one,id:"b",label:"读取技能",label_en:"Reading skill",status:"failed" as const};
     const completed={...group,tool_steps:[one,failure,{...one,id:"c",status:"canceled" as const}]};
     f.revise({messages:[user,completed]});
     await f.sendEvent({...change,event_id:"finish"},150);
-    expect(host.querySelector('[data-message-id="tools"]')).toBe(row);
-    expect(row.querySelector("li")).toBeNull();
-    expect(row.textContent).toBe("共 2 项操作");
-    const button=row.querySelector("button")!;
-    await click(button);
-    expect(button.getAttribute("aria-expanded")).toBe("true");
-    expect(row.querySelectorAll("li")).toHaveLength(2);
-    expect(row.textContent).toContain("读取技能");
-    expect(row.textContent).not.toMatch(/失败|已取消|已完成/);
-    await click(button);
-    expect(row.querySelector("li")).toBeNull();
+    expect(host.querySelector("#message-tools,.tool-steps")).toBeNull();
+    expect(host.querySelector(".chat-scroll")?.textContent).not.toMatch(/读取技能|查看设备/);
     let reads=0;
     const old=Array.from({length:1000},(_,i)=>({...completed,message_id:"old"+i,activity_turn_id:"old"+i,
       tool_steps:[one,{...one,id:"d",get label(){reads++;return "核对文件";}}]}));
     f.revise({messages:[...old,user,completed]});
     await f.sendEvent({...change,event_id:"history"},150);
-    expect(host.querySelectorAll(".tool-steps")).toHaveLength(1001);
-    expect(host.querySelectorAll(".tool-steps *")).toHaveLength(1001);
-    expect(host.querySelectorAll(".tool-steps li")).toHaveLength(0);
-    expect(reads).toBeGreaterThan(0);
+    expect(host.querySelector(".tool-steps")).toBeNull();
     reads=0;
     await f.sendEvent(event("delta",1,{delta:"第一段"}));
     await f.sendEvent(event("delta",2,{delta:"第二段"}));

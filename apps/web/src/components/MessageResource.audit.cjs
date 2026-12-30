@@ -848,13 +848,16 @@ audit("artifact/inline",{kind:"artifact",versions:[{name:"demo.html",version:1,m
 async function record(page,dir){
   const cdp=await page.context().newCDPSession(page);
   const frames=[];
-  cdp.on("Page.screencastFrame",({sessionId,data,metadata})=>{
-    frames.push({time:metadata.timestamp,data});
-    void cdp.send("Page.screencastFrameAck",{sessionId});
-  });
+  function receive({sessionId,data,metadata}){
+    const ack=cdp.send("Page.screencastFrameAck",{sessionId});
+    frames.push({time:metadata.timestamp,data,ack});
+  }
+  cdp.on("Page.screencastFrame",receive);
   await cdp.send("Page.startScreencast",{format:"jpeg",quality:85});
   return async()=>{
     await cdp.send("Page.stopScreencast");
+    cdp.off("Page.screencastFrame",receive);
+    await Promise.all(frames.map(f=>f.ack));
     await cdp.detach();
     const {writeFileSync,unlinkSync}=require("node:fs");
     const inputs=frames.map(({time,data},i)=>{
@@ -889,6 +892,9 @@ audit("live/timeline",{kind:"artifact"},async({page,card,panel,live,shot,dir,app
   const thumbs=card.locator(".reply-pair img");
   await place(range);
   await loaded(cover);
+  assert.ok(await cover.evaluate(img=>img.width>510 ||
+    getComputedStyle(img).objectFit==="cover" && Math.abs(img.height-img.parentElement.clientHeight)<2),
+    "compact interactive cover fills its bounds");
   assert.equal(await panel.count(),0);
   assert.equal(await card.locator("iframe").count(),0);
   assert.ok(!calls.some(c=>c[1].includes("/canvas")));
@@ -935,7 +941,13 @@ audit("live/timeline",{kind:"artifact"},async({page,card,panel,live,shot,dir,app
     const cdp=await page.context().newCDPSession(page);
     for(const [type,f] of [["touchStart",.25],["touchMove",.39],["touchMove",.62],["touchEnd",0]])
       await cdp.send("Input.dispatchTouchEvent",{type,touchPoints:f?[{x:box.x+f*box.width,y:box.y+box.height/2}]:[]});
+    const cursor=await range.inputValue();
+    for(const [type,dy] of [["touchStart",0],["touchMove",-36],["touchMove",-80],["touchEnd",null]])
+      await cdp.send("Input.dispatchTouchEvent",{type,touchPoints:dy===null?[]:[{x:box.x+.35*box.width,y:box.y+box.height/2+dy}]});
+    await page.waitForFunction(top=>document.querySelector(".media-plot").getBoundingClientRect().y<top-20,box.y);
+    assert.equal(await range.inputValue(),cursor,"scrolling through a plot keeps its time");
     await cdp.detach();
+    await place(plot);
   }else await page.mouse.move(box.x+box.width*.62,box.y+65,{steps:12});
   const selected=+await range.inputValue();
   assert.ok(Math.abs(selected-first-.62*(points.at(-1).minute-first))<=5,"pointer/touch selected correct time");

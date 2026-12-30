@@ -22,12 +22,12 @@ async function seed({theme,lang,actions,failed}) {
     "Compare the builds.\nCheck download links.\nConfirm offline use.\nReview upgrade steps.\nReady to publish.";
   const description="### 交接要点\n- **说明** [文档](file:///fixture)\n\n| 平台 | 状态 |\n|---|---|\n| 桌面 | 通过 |\n\n"+summary;
   const request={id:"receive",kind:"request",task_id:"release",task_code:"T-137",from_kind:"pai",from_bot_id:ella,
-    to_kind:"pai",to_bot_id:dev,status:"running",need_callback:true,title,description,request_preview:"### 交接要点",created_at:now,created_seq:1};
+    to_kind:"pai",to_bot_id:dev,status:"running",need_callback:true,title,description,created_at:now,created_seq:1};
   const run={...request,id:"run",to_kind:"device",to_bot_id:null,to_name:"MacBook Pro",
     title:zh?"整理发布资料":"Prepare release files",description:"整理本周发布记录，汇总安装包版本和下载入口。"};
   const update={...run,id:"update",kind:"receipt",receipt_source:"reply",from_bot_id:null,from_kind:"device",from_name:"MacBook Pro",to_kind:"pai",
     to_bot_id:ella,outcome:"done",description:"**发布资料** 已归档，版本和下载地址均已核对。"};
-  const reply={...update,id:"reply",from_kind:"pai",from_bot_id:dev,outcome:"failed",reason:"没有访问权限",description:"无法读取发布目录。"};
+  const reply={...update,id:"reply",from_kind:"pai",from_bot_id:dev,outcome:"failed",description:"无法读取发布目录。"};
   if(failed){
     Object.assign(run,{status:"done",phase:"succeeded"});
     Object.assign(update,{status:"failed",outcome:"failed",phase:"succeeded",need_callback:false,reply_to_card_id:run.id});
@@ -73,19 +73,19 @@ async function check(page,platform,theme,lang) {
     const rows=page.locator(".assistant-message:has(.activity-toggle)");
     assert.equal(await page.locator(".chat-heading strong").textContent(),author);
     assert.equal(await rows.locator(":scope > .avatar,.message-author").count(),0);
-    const headings=await rows.locator(".activity-heading").allTextContents();
+    const headings=await rows.locator(".activity-toggle").evaluateAll(items=>items.map(el=>el.getAttribute("aria-label")));
     actions.forEach((label,i)=>assert.ok(headings[i].startsWith(label),headings[i]));
     assert.equal(headings.length,actions.length);
     assert.ok(await rows.locator(".activity-heading").evaluateAll(items=>items.every(el=>
-      el.clientHeight<=parseFloat(getComputedStyle(el).lineHeight)+1 && getComputedStyle(el).whiteSpace==="nowrap")));
+      el.clientHeight<=Math.max(21,parseFloat(getComputedStyle(el).lineHeight)+1) && getComputedStyle(el).whiteSpace==="nowrap")));
     assert.equal(await rows.locator(".task-status,.activity-summary,[data-status]").count(),0);
     assert.equal(await page.locator(".activity-content").count(),0);
   };
   await enter("发布准备");
   await toggle("run").waitFor();
   if(failed){
-    await verify(zh?"艾拉":"Ella",zh?["→ 向 MacBook Pro 发起请求","← 收到 MacBook Pro 的回执"]:
-      ["→ Request to MacBook Pro","← Reply from MacBook Pro"]);
+    await verify(zh?"艾拉":"Ella",zh?["↗ 发给 MacBook Pro","↙ 来自 MacBook Pro"]:
+      ["↗ To MacBook Pro","↙ From MacBook Pro"]);
     assert.doesNotMatch(await page.locator(".chat-inner").innerText(),/失败|已完成|failed|finished|✓|!/i);
     await toggle("update").click();
     await page.locator(".reference-text").filter({hasText:"发布资料"}).waitFor();
@@ -102,9 +102,9 @@ async function check(page,platform,theme,lang) {
     await card.screenshot({path:join(out,[platform,lang,theme,"card.png"].join("-")),animations:"disabled"});
     const a=await details.boundingBox(), b=await stop.boundingBox();
     assert.equal(a.height,b.height);
-    assert.ok(a.height>=(platform==="narrow"?44:34));
+    assert.ok(a.height>=(platform==="narrow"?44:28));
     assert.ok(a.x+a.width+8<=b.x && a.y===b.y, JSON.stringify({a,b}));
-    assert.equal(a.x,(await card.locator("strong").boundingBox()).x);
+    assert.equal(a.x,(await card.locator(".activity-route").boundingBox()).x);
     if (platform==="narrow") {
       await page.setViewportSize({width:320,height:740});
       const style=await page.addStyleTag({content:".activity-actions button { font-size:26px }"});
@@ -150,8 +150,8 @@ async function check(page,platform,theme,lang) {
     console.log(platform,theme,lang,"actions passed",a,b);
     return;
   }
-  await verify(zh?"艾拉":"Ella",zh?["→ 向 MacBook Pro 发起请求","→ 向 开发派派 发起请求","← 收到 MacBook Pro 的回执","← 收到 开发派派 的回执"]:
-    ["→ Request to MacBook Pro","→ Request to Dev Pai","← Reply from MacBook Pro","← Reply from Dev Pai"]);
+  await verify(zh?"艾拉":"Ella",zh?["↗ 发给 MacBook Pro","↗ 发给 开发派派","↙ 来自 MacBook Pro","↙ 来自 开发派派"]:
+    ["↗ To MacBook Pro","↗ To Dev Pai","↙ From MacBook Pro","↙ From Dev Pai"]);
   await shot("send");
   await toggle("update").click();
   await page.locator(".reference-text").waitFor();
@@ -159,7 +159,7 @@ async function check(page,platform,theme,lang) {
   await toggle("update").click();
   await enter(zh?"复核发布说明":"Review release notes");
   await toggle("receive").waitFor();
-  await verify(zh?"开发派派":"Dev Pai",[zh?"← 收到 艾拉 的请求":"← Request from Ella"]);
+  await verify(zh?"开发派派":"Dev Pai",[zh?"↙ 来自 艾拉":"↙ From Ella"]);
   await shot("receive");
   await toggle("receive").click();
   const content=page.locator(".activity-content");

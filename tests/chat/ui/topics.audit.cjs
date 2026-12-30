@@ -374,9 +374,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       workers.push(worker("active","running","row0"),worker("old","cancelled","row0"),worker("older","canceled","row0"));
       await reconnect();
       await loc(".session-runtime").filter({hasText:"1 台设备在工作"}).waitFor();
-      assert.equal(await loc(".worker-card").count(),1);
-      await loc("#message-active .worker-card").waitFor();
-      assert.equal(await loc("#message-old, #message-older").count(),0);
+      assert.equal(await loc("#message-active, #message-old, #message-older").count(),0);
       const work=loc('.pai-motion canvas[data-motion="work"]');
       assert.equal(await work.count(),0);
       topics[1].runtime_activity={running:true,active_turn:false,running_workers:0,active_collaborations:1,pending_receipts:0,queued_messages:0};

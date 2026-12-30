@@ -1,6 +1,6 @@
 import { recoverRead } from "../api/recoverRead";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { handoffText } from "./CollaborationCard";
+import { markdownSummary } from "./markdownSummary";
 import { RiverEmpty } from "./RiverEmpty";
 import { ArrowLeft, Circle, CircleAlert, SlidersHorizontal, CircleX, CircleCheck, CircleMinus, ChevronDown, ChevronRight, Ellipsis, Pencil, Check, X, RotateCcw, CircleDashed, Play, Plus, Search } from "lucide-react";
 import type { TaskActivity, Task, SkiffApi, Workspace } from "../api/models";
@@ -12,6 +12,15 @@ import { Avatar, IconButton, Modal, Field } from "./ui";
 import { DialogActions, Popover } from "./overlays";
 
 type Lang="zh"|"en";
+function handoffText(lang:Lang, direction:"out"|NonNullable<TaskActivity["receipt_source"]>, name:string, title?:string|null) {
+  const zh=lang==="zh";
+  const action = direction==="out" ? zh?`→ 向 ${name} 发起请求`:`→ Request to ${name}`
+    : direction==="reply" ? zh?`← 收到 ${name} 的回执`:`← Reply from ${name}`
+    : direction==="dispatch" ? zh?"← 收到调度反馈":"← Dispatch feedback"
+    : zh?"← 收到反馈":"← Feedback";
+  return [action, direction==="dispatch" || direction==="unknown" ? name : "", markdownSummary(title)].filter(Boolean).join(" · ");
+}
+
 type OpenTask=(bot:string,session:string,activity?:TaskActivity)=>void;
 function Doing({size,...props}:React.SVGProps<SVGSVGElement> & {size:number}) {
   return <svg {...props} width={size} height={size} viewBox="0 0 24 24">
@@ -96,11 +105,12 @@ function Timeline({task,state,lang,openTask}:{task:Task;state:Workspace;lang:Lan
           : a.channel_status==="timeout" ? zh?"调用超时":"Call timed out"
           : a.channel_status==="interrupted" ? zh?"执行通道异常":"Execution channel error"
           : a.channel_status==="receipt_error" ? zh?"回执整理中断":"Reply processing interrupted" : "";
-        const action=issue ? issue+" · "+(a.activity_type==="receipt"?sender:a.activity_type==="device_run"?device:target)
-          : a.activity_type==="receipt" ? handoffText(lang,a.receipt_source??"unknown",sender,a.action_title)
+        const receipt=a.activity_type==="receipt";
+        const peer=receipt?sender:a.activity_type==="device_run"?device:target;
+        const action=issue ? (receipt?"← ":"→ ")+issue+" · "+peer
           : a.activity_type==="schedule" ? zh?"发起定时任务":"Scheduled request"
           : a.activity_type==="needs_you" ? waiting ? zh?"等待你的确认":"Awaiting your decision" : zh?"发起确认":"Requested a decision"
-          : handoffText(lang,"out",a.activity_type==="device_run"?device:target,a.action_title);
+          : handoffText(lang,receipt?a.receipt_source??"unknown":"out",peer,a.action_title);
         const link=a.bot_id&&a.session_id&&(a.activity_type!=="needs_you"||a.id!==task.id);
         const line=<><span className="timeline-action" title={action}>{action}</span>
           <span className="timeline-end">

@@ -1584,10 +1584,31 @@ struct DeviceFileRef: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+struct HandoffLine {
+    let incoming, system: Bool
+    let verb, name, subject: String
+    var label: String { (incoming ? "↙ " : "↗ ") + verb + " " + name + (subject.isEmpty ? "" : " · " + subject) }
+
+    init(_ source: String, _ peer: String, _ title: String?, _ zh: Bool) {
+        incoming = source != "out"
+        let dispatch = source == "dispatch", unknown = source == "unknown"
+        system = dispatch || unknown
+        verb = unknown ? (zh ? "收到" : "Received") : incoming ? (zh ? "来自" : "From") : (zh ? "发给" : "To")
+        name = dispatch ? (zh ? "调度系统" : "Dispatch") : unknown ? (zh ? "反馈" : "Feedback") : peer
+        subject = [system ? peer : "", NativeMarkdown.summary(title ?? "")].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
 struct HandoffCard: Codable, Identifiable, Equatable {
+    struct Peer: Codable, Equatable {
+        var session_id, message_id: String
+    }
+    var peer: Peer?
+    var elapsed_ms: Int64?
     struct FileRef: Codable, Equatable {
         var kind: String; var ref: String; var display_name: String; var size: Int64
         var task_id: String?
+        var managed_copy: Bool?
     }
     var id: String; var kind: String; var task_code: String?; var task_id: String?
     var created_at: String; var created_seq: Int64
@@ -1615,8 +1636,14 @@ struct HandoffCard: Codable, Identifiable, Equatable {
     var receipt_source: String?
     var referenceBody: String { receipt ? description : result_summary ?? "" }
 
-    func flowText(name: String, incoming: Bool = false, chinese: Bool) -> String {
-        Self.flow(receipt ? receipt_source ?? "unknown" : incoming ? "in" : "out", name, title, chinese)
+    func incoming(_ current: String?, name: String? = nil) -> Bool {
+        if receipt { return from_kind == "device" || current == nil || from_bot_id != current }
+        return to_kind == "pai" && (to_bot_id.map { $0 == current } ?? (name != nil && name == to_name))
+    }
+
+    func line(name: String, incoming: Bool? = nil, chinese: Bool) -> HandoffLine {
+        let source = (incoming ?? receipt) ? (receipt ? receipt_source ?? "unknown" : "in") : "out"
+        return HandoffLine(source, name, title, chinese)
     }
 
     static func flow(_ source: String, _ name: String, _ title: String?, _ zh: Bool) -> String {

@@ -4,7 +4,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ToastProvider } from "./Toast";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
-import { SessionWorkerCard } from "./BotView";
 import { previewSeed } from "../api/seed";
 
 let root: Root, host: HTMLDivElement;
@@ -89,13 +88,6 @@ it.each([
   await act(async()=>root.render(<WorkerDecisionQuestion card={{...card("decision"),options:[option]}} lang="en" disabled={false} submit={async()=>true}/>));
   expect(host.querySelectorAll(".worker-decision-cancel")).toHaveLength(1);
   expect(host.querySelector("button")?.textContent).toBe("Cancel task");
-});
-
-it("keeps the waiting decision out of handoff labels", async () => {
-  await act(async () => root.render(<SessionWorkerCard worker={{id:"worker",status:"waiting_user"}} lang="en"/>));
-  expect(host.textContent).toBe("→ Request to Device");
-  await act(async () => root.render(<SessionWorkerCard worker={{id:"worker",status:"waiting_user"}} lang="zh"/>));
-  expect(host.textContent).toBe("→ 向 设备 发起请求");
 });
 
 it("submits text alone without inventing an option", async () => {

@@ -321,6 +321,13 @@ class CanvasWindowUiTest {
         assertNotEquals(afterTap, time())
         frame("thumbnail")
         shot("plot")
+        val beforeScroll = time()
+        val top = node("media-plot").fetchSemanticsNode().boundsInWindow.top
+        node("media-plot").performTouchInput { swipe(percentOffset(.65f, .86f), percentOffset(.65f, .15f), 430) }
+        compose.waitForIdle()
+        assertEquals(beforeScroll, time())
+        assertTrue(node("media-plot").fetchSemanticsNode().boundsInWindow.top < top)
+        shot("vertical")
         display("media-expand").performClick()
         display("media-expand").performClick()
         follow("table")
@@ -360,6 +367,13 @@ class CanvasWindowUiTest {
                 })
             }
             painted.get(4, java.util.concurrent.TimeUnit.SECONDS)
+            // Both test posters have a gradient. A WebView callback alone can precede the first composited frame.
+            compose.waitUntil(7_000) {
+                val screen = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+                try {
+                    screen.getPixel(screen.width / 2, screen.height / 3) != screen.getPixel(screen.width / 2, screen.height * 2 / 3)
+                } finally { screen.recycle() }
+            }
         }
         checkMinute()
         shot("page")

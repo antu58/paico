@@ -36,21 +36,24 @@ const sessionLocale = `(SELECT lower(split_part(coalesce(preferred_locale,'zh'),
                        FROM users WHERE id=bot_sessions.user_id)`
 
 // Look up only the newest message, never an older card behind a normal reply.
-// Requests have a card_id on the receiving side; senders and receipts use origin_message_id.
+// Identity determines direction on both anchors. Never quote an outcome.
 var sessionPreview = `coalesce((
- SELECT concat_ws(' · ', CASE
-   WHEN c.kind='receipt' AND ` + receiptSource + `='dispatch' THEN CASE WHEN zh THEN '← 收到调度反馈' ELSE '← Dispatch feedback' END
-   WHEN c.kind='receipt' AND ` + receiptSource + `='unknown' THEN CASE WHEN zh THEN '← 收到反馈' ELSE '← Feedback' END
-   WHEN c.kind='receipt' THEN CASE WHEN zh THEN '← 收到回执' ELSE '← Reply received' END
-   WHEN c.id=m.card_id THEN CASE WHEN zh THEN '← 收到请求' ELSE '← Request received' END
-   ELSE CASE WHEN zh THEN '→ 发起请求' ELSE '→ Request sent' END END,
+ SELECT concat_ws(' · ', CASE ` + receiptSource + `
+   WHEN 'dispatch' THEN CASE WHEN zh THEN '↙ 来自 调度系统 · ' ELSE '↙ From Dispatch · ' END
+   WHEN 'unknown' THEN CASE WHEN zh THEN '↙ 收到 反馈 · ' ELSE '↙ Received Feedback · ' END
+   ELSE CASE WHEN c.to_bot_id=bot_sessions.bot_id THEN CASE WHEN zh THEN '↙ 来自 ' ELSE '↙ From ' END
+             ELSE CASE WHEN zh THEN '↗ 发给 ' ELSE '↗ To ' END END
+   END||peer.name,
    nullif(left(` + plainPreviewSQL("c.title") + `,120),''))
  FROM (SELECT id,role,content,queue_input->>'card_id' AS card_id FROM ` + visibleMessages + `
        WHERE session_id=bot_sessions.id ORDER BY position DESC LIMIT 1) m
  JOIN task_cards c ON c.user_id=bot_sessions.user_id AND c.kind<>'decision' AND
-   ((c.id=m.card_id AND c.target_session_id=bot_sessions.id) OR c.origin_message_id=m.id)
+   (c.id=m.card_id OR c.origin_message_id=m.id)
  LEFT JOIN task_cards original ON (original.user_id,original.id)=(c.user_id,c.reply_to_card_id)
  LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.reply_to_card_id)
+ LEFT JOIN bots b ON b.user_id=c.user_id AND b.id=CASE WHEN c.to_bot_id=bot_sessions.bot_id THEN c.from_bot_id ELSE c.to_bot_id END
+ LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
+ CROSS JOIN LATERAL (SELECT coalesce(b.name,nullif(n.alias,''),n.name,'') AS name) peer
  CROSS JOIN LATERAL ` + sessionLocale + ` locale
  WHERE m.role='assistant' AND m.content='' AND c.from_kind IN ('device','pai')
  LIMIT 1),CASE WHEN collaboration_id IS NOT NULL THEN ` + plainPreviewSQL("last_message_preview") + `
@@ -72,10 +75,20 @@ const deliveryCards = eventbus.DeliveryCardsSQL
 
 var chatSessionSelect = "SELECT " + chatSessionColumns + chatSessionFrom
 
+// Only link real counterparts. Use the receipt's actual delivery topic after
+// an archive, never a guessed main conversation or a similarly named topic.
+const chatPeer = `CASE WHEN c.from_kind='pai' AND c.to_kind='pai' AND c.origin='owner_workbench' AND c.grant_ref IS NULL THEN
+    (SELECT jsonb_build_object('session_id',s.id,'message_id',p.id) FROM session_messages p
+     JOIN bot_sessions s ON s.id=p.session_id JOIN bots peer ON (peer.user_id,peer.id)=(s.user_id,s.bot_id)
+     WHERE p.id=CASE WHEN m.id=c.id THEN c.origin_message_id ELSE c.id END AND s.user_id=c.user_id
+       AND s.id=CASE WHEN m.session_id=c.origin_session_id THEN c.target_session_id ELSE c.origin_session_id END
+       AND peer.deleted_at IS NULL AND peer.deleting_at IS NULL AND ` + internalTopic + `) END AS peer,`
+
 var publicSessionMessageColumns = `m.id,m.session_id,m.position,m.role,m.content,
     CASE WHEN d.kind='task-question' AND d.payload_json#>'{card,worker_decision,options,0}' IS NOT NULL THEN NULL ELSE ` + replyKind + ` END AS reply_kind,` + publicQuote + ` AS quote,
-    (SELECT row_to_json(card) FROM (` + chatCardProjection + ` WHERE c.kind<>'decision' AND NOT (m.role='user' AND m.queue_input ? 'quoted_message_id') AND
-      (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND (c.target_session_id=m.session_id OR
+    (SELECT row_to_json(card) FROM (` + cardFields + chatPeer + chatCardDetails + ` WHERE c.kind<>'decision' AND NOT (m.role='user' AND m.queue_input ? 'quoted_message_id') AND
+      (c.origin_message_id=m.id OR (c.id=m.queue_input->>'card_id' AND
+      (m.id=c.id AND m.session_id=CASE WHEN c.kind='receipt' THEN c.origin_session_id ELSE c.target_session_id END OR
       c.to_kind='device' AND (w.session_id,w.message_id)=(m.session_id,m.id)))) LIMIT 1) card) AS task_card,
     CASE WHEN m.role='assistant' THEN (` + resourceProjection + `)->'resource_card' END AS resource_card,
     CASE WHEN m.role='assistant' AND m.queue_input ? 'resource_refs' THEN (` + resultCards + `m.queue_input->'resource_refs'` + resultSources + `) END AS resource_links,

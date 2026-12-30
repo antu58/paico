@@ -130,8 +130,14 @@ struct ResourcePage: View {
         } else if let preview = controls.preview {
             switch preview {
             case .source(let text):
-                if route.item.isHTML && !controls.source { StaticPage(html: text) }
-                else { FileSource(text: text) }
+                if route.item.isHTML && !controls.source {
+                    VStack(spacing: 0) {
+                        if route.item.canvas?.mode == "standalone" {
+                            Text(p.text("静态预览", "Static preview")).font(.caption).foregroundStyle(.secondary)
+                        }
+                        StaticPage(html: text)
+                    }
+                } else { FileSource(text: text) }
             case .image(let image): ZoomedRaster(image: image, zoom: $zoom)
             }
         } else if route.card.kind == .files && route.kind == nil {

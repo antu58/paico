@@ -912,6 +912,7 @@ test('one artifact contract returns Markdown without a second canvas dialect', {
   assert.deepEqual(Object.keys(action.properties).sort(),['content','expected_version','message_id','name']);
   assert.equal(action.additionalProperties,false);
   assert.equal(action.properties.content.maxLength,65536);
+  assert.match(botKernel(),/Markdown/);
   assert.match(action.description,/Markdown/);
   assert.match(action.description,/temporary.*host/i);
   assert.match(action.description,/paico-timeline/);

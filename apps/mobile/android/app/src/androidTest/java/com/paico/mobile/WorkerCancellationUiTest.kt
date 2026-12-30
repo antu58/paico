@@ -86,7 +86,7 @@ class WorkerCancellationUiTest {
         val memberName = model.memberName(model.workspace.bots.single { it.id == "bot-1" })
         compose.onNodeWithTag("message-m-3-worker").assertIsDisplayed()
         compose.onAllNodes(hasText(memberName) and hasAnyAncestor(hasTestTag("message-m-3-worker")), useUnmergedTree = true).assertCountEquals(0)
-        compose.onNodeWithTag("activity-toggle-w-running").assertTextContains(if (english) "→ Request to Mac Studio" else "→ 向 Mac Studio 发起请求", substring = true)
+        compose.onNodeWithTag("activity-toggle-w-running").assertTextContains(if (english) "↗ To Mac Studio" else "↗ 发给 Mac Studio", substring = true)
         compose.onNodeWithText(if (english) "I'll follow up on the document review." else "我会跟进资料检查的进展。").assertIsDisplayed()
         val queued = compose.onNodeWithTag("stop-device-demo-linux")
         val running = compose.onNodeWithTag("stop-device-demo-mac")
@@ -97,6 +97,10 @@ class WorkerCancellationUiTest {
             if (id == "worker") copy.assertDoesNotExist() else {
                 copy.assertContentDescriptionEquals(if (english) "Copy" else "复制")
                     .assertTouchTarget()
+            }
+            if (id == "worker") {
+                compose.onNodeWithTag("message-time-m-3-$id", useUnmergedTree = true).assertDoesNotExist()
+                continue
             }
             val tag = if (user) "message-m-3-$id" else "message-body-m-3-$id"
             val body = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot

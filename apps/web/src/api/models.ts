@@ -150,8 +150,9 @@ export type HandoffCard = {
   status:string; outcome?:string; phase?:string; progress_note?:string;
   model?:string; thinking?:string;
   created_seq:number; created_at:string; reply_to_message_id?:string; need_callback:boolean;
-  description:string; result_summary?:string; request_preview?:string; reply_preview?:string; reason?:string; output_report_id?:string;
-  attachments?:{kind:"report"|"file"; ref:string; display_name:string; task_id?:string}[];
+  description:string; result_summary?:string; output_report_id?:string;
+  peer?:{session_id:string;message_id:string}|null; elapsed_ms?:number|null;
+  attachments?:{kind:"report"|"file"; ref:string; display_name:string; task_id?:string; managed_copy?:boolean}[];
 };
 export type Quote = {message_id:string; answered?:boolean; role?:"user"|"assistant"; content?:string};
 export type ReplyTarget = {id:string; kind:"message"|"question"; version?:number | null};

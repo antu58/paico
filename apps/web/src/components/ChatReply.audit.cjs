@@ -695,7 +695,7 @@ async function verify(page,shot) {
     emit("chat.stream.start",{seq:0});
     const group=row("tools","system","",{activity_turn_id:"dispatch",position:mine.position+1,session_id:"chat",status:"sent",reply_kind:null,tool_steps:[]});
     const text=row("transition","assistant",t("找到了之前的约定。","I found the previous settings."),{activity_turn_id:"dispatch",position:mine.position+2});
-    const summary=msg("tools"),toggle=summary.locator("button"),view=loc(".chat-scroll");
+    const view=loc(".chat-scroll");
     const end=async()=>{
       const gap=await view.evaluate(v=>v.scrollHeight-v.clientHeight-v.scrollTop);
       assert.ok(gap<2,"gap below the current step: "+gap+"px");
@@ -705,12 +705,12 @@ async function verify(page,shot) {
       const ids=[];
       for(const page of await loc(".chat-page").all()) {
         await page.scrollIntoViewIfNeeded();
-        await page.locator(".tool-steps").first().waitFor();
-        const batch=await page.locator(".tool-steps").evaluateAll(rows=>rows.map(r=>r.dataset.messageId));
-        if(batch.includes("history30"))historyPage=page;
+        await page.locator('[data-message-id^="reply"]').first().waitFor();
+        const batch=await page.locator('[data-message-id^="reply"]').evaluateAll(rows=>rows.map(r=>r.dataset.messageId));
+        if(batch.includes("reply30"))historyPage=page;
         ids.push(...batch);
       }
-      assert.deepEqual(ids,Array.from({length:334},(_,i)=>"history"+i));
+      assert.deepEqual(ids,Array.from({length:334},(_,i)=>"reply"+i));
       await view.evaluate(v=>v.scrollTop=v.scrollHeight);
     }
     messages.push(group);
@@ -718,25 +718,15 @@ async function verify(page,shot) {
       const index=group.tool_steps.length;
       group.tool_steps.push({id:"step"+index,label,label_en,status:"running"});
       emit("message.created",{operation:index?"update":"insert"},group);
-      await summary.filter({hasText:t("正在"+label+"…",label_en+"…")}).waitFor();
       await header("work");
-      assert.equal(await summary.count(),1);
+      assert.equal(await msg("tools").count(),0);
       if(toolHistory)assert.ok(await loc(".chat-page [data-message-id]").count()<=160);
-      else assert.equal(await loc(".tool-steps").count(),1);
-      assert.equal(await loc(".stream-thinking,.tool-steps li").count(),0);
+      assert.equal(await loc(".stream-thinking,.tool-steps").count(),0);
       if(index===2){await shot("running");await end();}
       group.tool_steps[index].status="succeeded";
       emit("message.created",{operation:"update"},group);
-      await summary.filter({hasText:index?t("共 "+(index+1)+" 项操作",(index+1)+" actions"):t(label,label_en)}).waitFor();
-      assert.doesNotMatch(await summary.innerText(),/已完成|失败|Completed|Failed/i);
+      assert.equal(await msg("tools").count(),0);
       if(index===1) {
-        if(toolHistory) {
-          await toggle.click();
-          await shot("tail");
-          const bounds=await view.boundingBox(), details=await summary.locator("ol").boundingBox();
-          assert.ok(details.y+details.height<=bounds.y+bounds.height-24,"expanded steps must clear the bottom fade");
-          await toggle.click();
-        }
         messages.push(text);
         emit("message.created",{operation:"insert"},text);
         await msg(text.id).filter({hasText:text.content}).waitFor();
@@ -747,20 +737,15 @@ async function verify(page,shot) {
     await msg(text.id).filter({hasText:text.content}).waitFor();
     await shot("collapsed");
     await end();
-    if(width<768)assert.ok((await toggle.boundingBox()).height>=44);
-    await toggle.click();
-    assert.deepEqual(await summary.locator("li").allTextContents(),labels.map(([cn,en])=>t(cn,en)));
-    await shot("expanded");
-    await toggle.press("Enter");
-    await summary.locator("li").waitFor({state:"detached"});
+    assert.equal(await loc(".tool-steps").count(),0);
     if(toolHistory) {
       await historyPage.scrollIntoViewIfNeeded();
-      await msg("history30").scrollIntoViewIfNeeded();
-      const top=(await msg("history30").boundingBox()).y;
+      await msg("reply30").scrollIntoViewIfNeeded();
+      const top=(await msg("reply30").boundingBox()).y;
       text.content+=t("确认后我会告诉你结果。"," I’ll let you know the result.");
       emit("message.created",{operation:"update"},text);
       await msg(text.id).filter({hasText:text.content}).waitFor();
-      assert.equal((await msg("history30").boundingBox()).y,top);
+      assert.equal((await msg("reply30").boundingBox()).y,top);
       await view.evaluate(v=>v.scrollTop=v.scrollHeight);
     }
     await input.focus();
@@ -770,10 +755,10 @@ async function verify(page,shot) {
     workers.push({id:"device",session_id:"chat",bot_id:chat.bot_id,node_id:workspace.nodes[0].node_id,task:mine.content,status:"running",engine:"codex"});
     messages.push(card);
     emit("message.created",{operation:"insert"},card);
-    await msg("device").locator(".activity-heading").filter({hasText:t("→ 向 MacBook Pro 发起请求","→ Request to MacBook Pro")}).waitFor();
+    await msg("device").getByRole("button",{name:t("↗ 发给 MacBook Pro","↗ To MacBook Pro")}).waitFor();
     await header();
-    assert.deepEqual(await loc(".chat-inner > .chat-page > [data-message-id]").evaluateAll(rows=>rows.slice(-4).map(r=>r.dataset.messageId)),
-      ["mine","tools","transition","device"]);
+    assert.deepEqual(await loc(".chat-inner > .chat-page > [data-message-id]").evaluateAll(rows=>rows.slice(-3).map(r=>r.dataset.messageId)),
+      ["mine","transition","device"]);
     assert.ok(await input.evaluate(el=>el===document.activeElement));
     await shot("dispatch");
     return;
@@ -853,13 +838,13 @@ async function verify(page,shot) {
       messages[index+1].task_card.status=index?"done":"canceled";
       emit("worker.updated");
     }
-    const title=t("→ 向 "+name+" 发起请求","→ Request to "+name)+" · "+mine.content;
-    assert.deepEqual(await loc(".handoff-card .activity-heading").allTextContents(),[title,title]);
+    const title=t("↗ 发给 "+name,"↗ To "+name)+" · "+mine.content;
+    assert.deepEqual(await loc(".handoff-card .activity-toggle").evaluateAll(rows=>rows.map(item=>item.getAttribute("aria-label"))),[title,title]);
     const note=t("已追加引导","Guidance added");
     messages[2].task_card.progress_note=note;
     emit("worker.updated");
     await msg("two").locator(".activity-toggle").click();
-    await msg("two").locator(".activity-content").filter({hasText:note}).waitFor();
+    assert.equal(await msg("two").locator(".activity-content").filter({hasText:note}).count(),0);
     await msg("two").locator(".activity-toggle").click();
     assert.equal(await loc(".handoff-card").count(),2);
     assert.equal(await bubble.count(),0);
@@ -868,7 +853,7 @@ async function verify(page,shot) {
     await msg("one").locator(".activity-toggle").click();
     await msg("one").locator(".activity-stop").waitFor({state:"detached"});
     await msg("one").locator(".activity-toggle").click();
-    assert.equal(await msg("one").locator(".activity-heading").innerText(),title);
+    assert.equal(await msg("one").locator(".activity-toggle").getAttribute("aria-label"),title);
     await work.filter({hasText:"1"}).waitFor();
     assert.equal(await bubble.count(),0);
     await shot("remaining");
@@ -889,8 +874,10 @@ async function verify(page,shot) {
     finish(1);
     await work.waitFor({state:"detached"});
     await msg("receipt").waitFor();
-    assert.equal(await msg("receipt").locator(".activity-heading").innerText(),t("← 收到 "+name+" 的回执","← Reply from "+name));
+    assert.equal(await msg("receipt").locator(".activity-toggle").getAttribute("aria-label"),t("↙ 来自 "+name,"↙ From "+name));
     assert.equal(await bubble.count(),0);
+    assert.ok(await msg("receipt").locator(".activity-peer strong").evaluate(el=>el.scrollWidth<=el.clientWidth),
+      "a short device name must fit even without a subject");
     chat.active_turn_id="wake";
     emit("chat.stream.start",{seq:0});
     await dots.waitFor();
@@ -922,9 +909,9 @@ async function verify(page,shot) {
           need_callback:!receipt,from_kind:receipt?"device":"pai",to_kind:receipt?"pai":"device",from_name:"Mac",to_name:"Mac",
           receipt_source:receipt?"dispatch":undefined,status:receipt?"pending":"failed",outcome:"failed",reply_to_message_id:receipt?"request":null}}));
       emit("message.created");
-      const line=msg(kind).locator(".handoff-card .activity-heading");
+      const line=msg(kind).locator(".handoff-card .activity-toggle");
       await line.waitFor();
-      assert.equal(await line.innerText(),receipt?t("← 收到调度反馈 · Mac","← Dispatch feedback · Mac"):t("→ 向 Mac 发起请求","→ Request to Mac"));
+      assert.equal(await line.getAttribute("aria-label"),receipt?t("↙ 来自 调度系统 · Mac","↙ From Dispatch · Mac"):t("↗ 发给 Mac","↗ To Mac"));
     }
     emit("chat.stream.end",{seq:2,status:"completed"});
     chat.active_turn_id=null;

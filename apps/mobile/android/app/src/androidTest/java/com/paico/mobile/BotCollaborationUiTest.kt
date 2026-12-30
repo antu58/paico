@@ -103,7 +103,7 @@ class BotCollaborationUiTest {
             compose.runOnIdle { status = stage; model.refresh() }
             compose.waitUntil(10000) { !model.busy && model.workspace.collaborations.single().status == stage }
             compose.onNodeWithTag("activity-toggle-c").assertIsDisplayed()
-            compose.onNodeWithTag("activity-toggle-c").assertTextContains("→", substring = true)
+            compose.onNodeWithTag("activity-toggle-c").assertTextContains("↗", substring = true)
             capture(stage)
         }
         val attention = compose.onNodeWithTag("attention-bookmark")
