@@ -55,3 +55,5 @@
 
 - [实拍复核] 对生产包用 Chrome 查看登录页和工作台资源请求。登录页不加载工作台和管理面板，进入工作台不加载未打开的搜索、设置、定时与设备详情。首次打开后检查焦点、关闭和数据回读。用 `SKIFF_QA_CASE=1440x900-dark-model-save` 定点运行 `tests/workspace/ui/remote-surfaces.audit.js`，全组须显式选 `all`。
 - [实拍复核] `apps/desktop/scripts/package-mac.cjs` 签名包实开检查深浅窗口和两种分辨率托盘图标。Android `HostFlowUiTest#chatIdentity` 按可见的联网状态、主题、长名称截图，不按固定时间猜测页面就绪。
+- [自动] `apps/desktop/test/app-icon.test.cjs` 校验 Windows 任务栏使用当前 EXE 的图标和带引号的启动路径，升级后应用标识不变。
+- [人工必核] Windows 保留同应用标识的失效旧快捷方式，换目录启动新版，核对任务栏图标和重新启动的程序路径。
