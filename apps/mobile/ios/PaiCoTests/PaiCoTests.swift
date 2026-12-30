@@ -8450,10 +8450,11 @@ final class PaiCoTests: XCTestCase {
     }
 
     @MainActor func testMarkdownReplyCursorWidth() {
+        let preferences = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
         for size in [DynamicTypeSize.large, .xxxLarge] {
             for source in ["复核本次记录并更新报告", "末尾 `CODE_1020`"] {
-                let end = UIHostingController(rootView: MarkdownText(content: source, reply: true).dynamicTypeSize(size))
-                let live = UIHostingController(rootView: MarkdownText(content: source, reply: true, streaming: true).dynamicTypeSize(size))
+                let end = UIHostingController(rootView: MarkdownText(content: source, reply: true).environmentObject(preferences).dynamicTypeSize(size))
+                let live = UIHostingController(rootView: MarkdownText(content: source, reply: true, streaming: true).environmentObject(preferences).dynamicTypeSize(size))
                 let full = end.sizeThatFits(in: CGSize(width: 1024, height: 999))
                 for width in [full.width, 88] {
                     let limit = CGSize(width: width, height: 999)

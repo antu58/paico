@@ -33,6 +33,7 @@
         E50500000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasState.swift; sourceTree = "<group>"; };
         E50600000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreCanvas.swift; sourceTree = "<group>"; };
         E50400000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResourceViewer.swift; sourceTree = "<group>"; };
+        E5A100000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaTimeline.swift; sourceTree = "<group>"; };
         C10230000000000000000002 = { isa = PBXBuildFile; fileRef = C10230000000000000000001; };
         C88901000000000000000002 = { isa = PBXBuildFile; fileRef = C88901000000000000000001; };
         C88902000000000000000002 = { isa = PBXBuildFile; fileRef = C88902000000000000000001; };
@@ -46,6 +47,7 @@
         E50500000000000000000002 = { isa = PBXBuildFile; fileRef = E50500000000000000000001; };
         E50600000000000000000002 = { isa = PBXBuildFile; fileRef = E50600000000000000000001; };
         E50400000000000000000002 = { isa = PBXBuildFile; fileRef = E50400000000000000000001; };
+        E5A100000000000000000002 = { isa = PBXBuildFile; fileRef = E5A100000000000000000001; };
         E50100000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageResource.swift; sourceTree = "<group>"; };
         E50100000000000000000002 = { isa = PBXBuildFile; fileRef = E50100000000000000000001; };
         F10000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -356,6 +358,7 @@
                 E50500000000000000000001,
                 E50600000000000000000001,
                 E50400000000000000000001,
+                E5A100000000000000000001,
                 E50100000000000000000001,
                 "F55300000000000000000001",
                 "BB0000000000000000000005",
@@ -649,6 +652,7 @@
                 E50500000000000000000002,
                 E50600000000000000000002,
                 E50400000000000000000002,
+                E5A100000000000000000002,
                 E50100000000000000000002,
                 "F55300000000000000000002",
                 "BB0000000000000000000008",

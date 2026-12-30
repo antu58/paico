@@ -192,6 +192,16 @@ struct FilePreviewScreen: View {
     let route: ResourceRoute
     @EnvironmentObject private var p: Preferences
     let close: () -> Void
+    let show: (MessageResult) -> Void
+
+    private var index: Int? {
+        route.gallery.firstIndex { $0.card.id == preview.card.id && $0.item.key == preview.item.key }
+    }
+
+    private func step(_ delta: Int) {
+        guard let index, route.gallery.indices.contains(index + delta) else { return }
+        show(route.gallery[index + delta])
+    }
 
     var body: some View {
         NavigationStack {
@@ -203,6 +213,21 @@ struct FilePreviewScreen: View {
                     ContentUnavailableView(p.text(message.zh, message.en), systemImage: "doc.badge.ellipsis")
                 case .image(let image):
                     ZoomedRaster(image: image, zoom: $preview.zoom).accessibilityLabel(preview.item.name)
+                        .simultaneousGesture(DragGesture().onEnded { drag in
+                            let x = drag.translation.width
+                            if preview.zoom.scale == 1 && abs(x) > max(48, abs(drag.translation.height)) { step(x < 0 ? 1 : -1) }
+                        })
+                        .safeAreaInset(edge: .bottom) {
+                            if let index, route.gallery.count > 1 {
+                                HStack(spacing: 16) {
+                                    Button { step(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                                        .disabled(index == 0).accessibilityLabel(p.text("上一张", "Previous")).accessibilityIdentifier("media-prev")
+                                    Text("\(index + 1) / \(route.gallery.count)").font(.footnote.monospacedDigit())
+                                    Button { step(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                                        .disabled(index + 1 == route.gallery.count).accessibilityLabel(p.text("下一张", "Next")).accessibilityIdentifier("media-next")
+                                }
+                            }
+                        }
                 case .pdf(let document):
                     FilePage(document: document, preview: preview)
                 case .video(let video): VideoPlayerScreen(video: video)
@@ -236,7 +261,7 @@ struct FilePreviewScreen: View {
                     Text(verbatim: preview.item.name).font(.headline).lineLimit(1).truncationMode(.middle)
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    ResourceDownload(route: route)
+                    ResourceDownload(route: route.gallery.isEmpty ? route : route.showing(.init(card: preview.card, item: preview.item))).id(preview.item.key)
                     SkiffSheetButton(.close, action: close).keyboardShortcut(.cancelAction)
                 }
             }

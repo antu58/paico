@@ -2,7 +2,7 @@
 
 [模块索引与前置](../index.md) · [测试总索引](../../index.md)
 
-- [自动] #1092c `MessageResourceTests` 验证已授权消息的图片分组、图注和时间图表。只在本条消息的资源清单取图，其他链接、正文代码、撤权、重绘及切号不带来新读取权。
+- [自动] #1092c `MessageResourceTests/testReplyTimeline`、`testReplyRaster` 和 `testLoopbackTimeline` 验证已授权消息的图片分组、图注和时间图表。只在本条消息的资源清单取图，其他链接、正文代码、撤权、重绘及切号不带来新读取权。
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，重点覆盖流正文隔离、长历史键盘交互与跨日刷新。
 
 - [自动] #1029 `PaiCoTests/PaiCoTests/testUserMessageBody` 用同一段超过 400 字的原文比对宽、窄布局与 XXXL 字号，并校验含换行、表格和表情的原文写入隔离剪贴板。

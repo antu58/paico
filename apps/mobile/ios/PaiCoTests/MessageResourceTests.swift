@@ -228,6 +228,54 @@ final class MessageResourceTests: XCTestCase {
         XCTAssertTrue(bad.results.isEmpty)
     }
 
+    func testReplyTimeline() throws {
+        let points = #"{"unit":"kW","initial":360,"points":[{"minute":360,"value":2,"image":"a"},{"minute":720,"value":12,"image":"b"}]}"#
+        let page = artifact.replacingOccurrences(of: #""size_bytes":300"#, with:
+            #""size_bytes":300,"canvas":{"schema":1,"complete":true,"kind":"html","mode":"standalone","assets":[]},"timeline":"# + points)
+        let file = fileCard("picture.png", "image", 42).replacingOccurrences(of: "application/pdf", with: "image/png")
+        let image = try XCTUnwrap(message(file).resource?.items?.first)
+        let second = try JSONEncoder().encode(image)
+        let raw = try XCTUnwrap(String(data: second, encoding: .utf8))
+        let pair = ["a", "b"].map { raw.replacingOccurrences(of: #""id":"\#(image.key)""#, with: #""id":"\#($0)""#) }.joined(separator: ",")
+        func answer(_ version: String) throws -> ChatMessage {
+            try JSONDecoder().decode(ChatMessage.self, from: Data("""
+            {"id":"response","role":"assistant","status":"sent","content":"demo","resource_links":[
+              {"schema":1,"id":"files","rev":1,"kind":"files","title":"pictures","items":[\(pair)]},\(version)]}
+            """.utf8))
+        }
+        let row = try answer(page)
+        let url = "/api/v1/message-resources/c/versions/2"
+        let work = try XCTUnwrap(row.results[url])
+        let player = try XCTUnwrap(MediaPlayhead(work, images: row.resultImages))
+        XCTAssertEqual(player.time, "06:00")
+        XCTAssertEqual(player.frame.item.key, "a")
+        player.seek(450)
+        XCTAssertEqual(player.value, 3.5625, accuracy: 0.001)
+        player.seek(630)
+        XCTAssertEqual(player.time, "10:30")
+        XCTAssertEqual(player.frame.item.key, "b")
+        player.seek(-1)
+        XCTAssertEqual(player.minute, 630)
+        XCTAssertNil(MediaPlayhead(work, images: Array(row.resultImages.prefix(1))))
+        for invalid in [page.replacingOccurrences(of: "720", with: "360"), page.replacingOccurrences(of: "standalone", with: "isolated"), page.replacingOccurrences(of: points, with: "{}")] {
+            let edited = try answer(invalid)
+            XCTAssertNil(MediaPlayhead(try XCTUnwrap(edited.results[url]), images: edited.resultImages))
+        }
+        func link(_ suffix: String) -> URL? { NativeMarkdown.inline("[clock](\(url)\(suffix))", results: row.results).runs.first?.link }
+        XCTAssertEqual(link("#at=480")?.fragment, "at=480")
+        XCTAssertNil(link("#bad"))
+        XCTAssertNil(link("?file=remote"))
+        XCTAssertNil(link("#at=-2"))
+        let a = "![first](/api/v1/message-resources/files/files/a)"
+        let b = "![second](/api/v1/message-resources/files/files/b)"
+        let parts = NativeMarkdown.mediaParts(NativeMarkdown.inline(a + " " + b), links: row.results)
+        guard case .images(let duo) = parts.first, parts.count == 1 else { return XCTFail("pair missing") }
+        XCTAssertEqual(duo.map(\.alt), ["first", "second"])
+        XCTAssertEqual(NativeMarkdown.mediaParts(NativeMarkdown.inline(a + " text " + b), links: row.results).count, 3)
+        XCTAssertEqual(NativeMarkdown.blocks(a + "\n\n" + b).count, 2)
+        XCTAssertNil(NativeMarkdown.inline("`\(a)`").runs.first?.imageURL)
+    }
+
     func testMessageContract() throws {
         XCTAssertEqual(try message(files).resource?.kind, .files)
         XCTAssertEqual(try message(transfer, id: "b").resource?.actions, [.cancel])
@@ -684,6 +732,84 @@ final class MessageResourceTests: XCTestCase {
         XCTAssertEqual(reply.results.count, 3)
         XCTAssertTrue(reply.results.keys.allSatisfy { reply.content.contains("(\($0))") })
         return (state, transfers + (reply.resource_links ?? []))
+    }
+
+    // Test-only loopback gateway. Use an isolated account, real file bytes and
+    // the exact reply returned by Core instead of constructing display models.
+    func testLoopbackTimeline() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let port = env["CANVAS_PORT"].flatMap(UInt16.init), port > 1024,
+              let token = env["CANVAS_TOKEN"], let owner = env["CANVAS_OWNER"],
+              let subject = env["CANVAS_SUBJECT"], let session = env["CANVAS_SESSION"],
+              let bot = env["CANVAS_BOT"] else { throw XCTSkip("Requires isolated timeline Core") }
+        XCTAssertTrue(SkiffStorage.current.isIsolated)
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let store = storage.makeSessionStore()
+        let gateway = try Gateway("http://127.0.0.1:\(port)")
+        try store.write(.init(token: token, email: "", expiresAt: .now + 900, origin: gateway.origin))
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), gateway: gateway, store: store,
+                           transport: URLSession(configuration: .ephemeral), storage: storage)
+        await app.setSceneActive(false)
+        app.session = try await app.auth.restore()
+        app.workspace.account = .init(subject: subject, user_id: owner)
+        app.workspace.canvasAvailable = true
+        let snapshot: ItemsPage<ChatMessage> = try await app.repository.get("/api/v1/sessions/" + HTTPClient.segment(session) + "/messages")
+        var conversation = Conversation(id: session, botID: bot)
+        conversation.messages = snapshot.items
+        app.conversations = [conversation]
+        app.activeConversation = session
+        let reply = try XCTUnwrap(snapshot.items.first { $0.results.values.contains { $0.item.timeline != nil } })
+        let work = try XCTUnwrap(reply.results.values.first { $0.item.timeline != nil })
+        let photos = reply.resultImages
+        let player = try XCTUnwrap(MediaPlayhead(work, images: photos))
+        let path = work.card.path + work.item.suffix
+        var anchor = "", opened: ResourceRoute?
+        let results = ChatResults(links: reply.results, images: photos, session: session, owner: app.draftGeneration,
+                                  reply: reply.id, reveal: { anchor = $0 }, present: { opened = $0 }, players: [path: player])
+        let start = player.range.lowerBound
+        XCTAssertTrue(results.open(try XCTUnwrap(URL(string: path + "#at=\(start)"))))
+        XCTAssertEqual(player.minute, start)
+        XCTAssertEqual(anchor, reply.id + path)
+        player.toggle()
+        for _ in 0..<20 where player.minute == start { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertGreaterThan(player.minute, start)
+        XCTAssertTrue(results.open(try XCTUnwrap(URL(string: path + "#table"))))
+        XCTAssertTrue(player.table)
+        XCTAssertFalse(player.playing)
+        XCTAssertTrue(results.open(try XCTUnwrap(URL(string: path + "#gallery"))))
+        XCTAssertEqual(opened?.gallery, photos)
+        XCTAssertEqual(opened?.item, player.frame.item)
+        let controls = MessageResourceControls()
+        controls.openFile(player.frame.item, card: player.frame.card, state: app, sessionID: session, owner: app.draftGeneration)
+        await controls.filePreview?.work?.value
+        guard case .image(let image) = controls.filePreview?.content, image.width > 0 else { return XCTFail("No authorized frame") }
+        controls.stop()
+        XCTAssertTrue(results.open(try XCTUnwrap(URL(string: path))))
+        XCTAssertTrue(opened?.player === player)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { controls.stop(); window.isHidden = true; previous?.makeKeyAndVisible() }
+        window.rootViewController = UIHostingController(rootView:
+            ResourcePage(route: try XCTUnwrap(opened), controls: controls)
+                .environmentObject(app).environmentObject(app.preferences))
+        window.makeKeyAndVisible()
+        for minute in [start + 1, player.range.upperBound] {
+            player.seek(minute)
+            var visible: String?
+            for _ in 0..<100 {
+                if let web = find(WKWebView.self, in: window) {
+                    visible = try? await web.evaluateJavaScript("document.querySelector('time')?.textContent") as? String
+                    if visible == player.time { break }
+                }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertEqual(visible, player.time)
+            try await capture("timeline-page-\(minute)", window)
+        }
+        XCTAssertEqual(player.frame.item.key, player.timeline.points.last?.image)
+        app.conversations = []
+        XCTAssertFalse(app.isCurrent(work.card, session, app.draftGeneration))
     }
 
     func testLoopbackDownload() async throws {
