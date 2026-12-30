@@ -30,12 +30,20 @@ func auditHost(t *testing.T, m hostPacket, next func(string) hostPacket, script 
 	must(err)
 	exe := filepath.Join(dir, "managed")
 	must(os.WriteFile(exe, []byte("#!"+node+"\n"+`
- const {contracts,results,input}=JSON.parse(require('fs').readFileSync(0,'utf8').trim().split('\n').at(-1));
+ const line=JSON.parse(require('fs').readFileSync(0,'utf8').trim().split('\n').at(-1));
+ const {contracts,results,input}=line.message?JSON.parse(line.message.content[0].text.split('\n').at(-1)):line;
  const call=(tool,args)=>({tool,args});
  const result=(()=>{`+script+`})();
  console.log(JSON.stringify({result:result?JSON.stringify(result):"done"}));
  `), 0700))
 	run := func(ctx context.Context, d protocol.TurnStartPayload, page string, _ *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+		if len(d.Resources) > 0 {
+			var r struct{ Path string }
+			must(json.Unmarshal(d.Resources[0], &r))
+			pixels, err := os.ReadFile(r.Path)
+			must(err)
+			must(os.WriteFile(filepath.Join(dir, "image-0.png"), pixels, 0600))
+		}
 		cmd := osexec.CommandContext(ctx, node, adapter)
 		cmd.Dir = dir
 		cmd.Env = []string{"HOME=" + dir}
@@ -123,7 +131,7 @@ func TestAudit866HostHandoff(t *testing.T) {
 	t.Cleanup(func() {
 		t.Logf("handoff+%dms cleanup=complete failed=%t", time.Since(start).Milliseconds(), t.Failed())
 	})
-	f := newCollaborationFixture(t)
+	f := startImageTurn(t)
 	f.traceStart = start
 	t.Cleanup(func() { f.trace("cleanup=start inUse=%d", f.a.db.Stats().InUse) })
 	ctx, db := f.ctx, f.a.db
@@ -131,12 +139,7 @@ func TestAudit866HostHandoff(t *testing.T) {
 	task := id()
 	exec(ctx, db, "INSERT INTO items(user_id,id,title,bot_id,session_id,status) VALUES($1,$2,'target-only',$3,$4,'doing'),($1,$5,'other-marker',$3,$4,'doing')", f.p.UserID, task, f.bots[1], target, id())
 	f.trace("step=owner.create-update-delegate-replay")
-	m, next := f.startOwnerTurn("handoff")
-	attachment := id()
-	var d protocol.TurnStartPayload
-	must(json.Unmarshal(m.Payload, &d))
-	exec(ctx, db, `INSERT INTO session_attachments(id,user_id,bot_id,session_id,message_id,file_object_id,file_batch_id,file_upload_id,filename,mime_type,size_bytes,kind)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,'spec.png','image/png',10,'image')`, attachment, f.p.UserID, f.bots[0], f.origin, d.MessageID, id(), id(), id())
+	m, next, attachment := f.packet, f.next, f.source
 	auditHost(t, m, next, fmt.Sprintf(`
  const task_id=results[0]?.result?.id;
  return [call("tasks.create",{title:"parent",status:"doing"}),call("tasks.update",{task_id,summary:"updated"}),
@@ -145,7 +148,7 @@ func TestAudit866HostHandoff(t *testing.T) {
 	f.fact("SELECT FROM task_cards WHERE kind='request' HAVING count(*)=1")
 	f.trace("step=request.claim")
 	j, _ := f.claim()
-	session, image, focused, other := j.Session == target, strings.Contains(j.Prompt, attachment), strings.Contains(j.Prompt, "target-only"), strings.Contains(j.Prompt, "other-marker")
+	session, image, focused, other := j.Session == target, strings.Contains(j.Prompt, "sample.png") && !strings.Contains(j.Prompt, attachment), strings.Contains(j.Prompt, "target-only"), strings.Contains(j.Prompt, "other-marker")
 	f.trace("route session/image/focused/other want=true/true/true/false got=%t/%t/%t/%t", session, image, focused, other)
 	if !session || !image || !focused || other {
 		t.Fatal("misrouted")
@@ -263,10 +266,10 @@ func TestHostResourceDenial(t *testing.T) {
 	var logs strings.Builder
 	defer log.SetOutput(log.Writer())
 	log.SetOutput(&logs)
-	args := map[string]any{"device": "missing-device", "title": "synthetic-private", "paths": []string{"/synthetic-private/file.txt"}}
+	args := map[string]any{"device": "missing-device", "paths": []string{"/synthetic-private/file.txt"}}
 	for _, tool := range []string{"reference_files", "propose_transfer"} {
 		if tool == "propose_transfer" {
-			args["device"], args["target"], args["operation"] = "desk", "missing-target", "copy"
+			args["device"], args["target"], args["operation"], args["title"] = "desk", "missing-target", "copy", "synthetic-private"
 		}
 		must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{Tool: tool, OperationID: digest(id()), Args: mustJSON(args)})))
 		var out protocol.ToolResultPayload
