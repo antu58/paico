@@ -195,7 +195,7 @@ final class PaiCoUITests: XCTestCase {
         let image = app.buttons["chat-attachment-image"].firstMatch
         XCTAssertTrue(image.waitForExistence(timeout: 8))
         if !pad { back() }
-        tap(pad ? "skiff-rail-nodes" : "skiff-phone-tab-nodes")
+        if pad { tap("skiff-rail-nodes") } else { app.tabBars.buttons["设备"].tap() }
         tap("skiff-node-row-preview-ios")
         XCTAssertTrue(app.buttons["storage-entry"].waitForExistence(timeout: 6))
         screenshot(name + "device")
@@ -206,6 +206,8 @@ final class PaiCoUITests: XCTestCase {
         screenshot(name + "storage")
         clear.tap()
         XCTAssertFalse(clear.isEnabled)
+        let toast = app.staticTexts["skiff-operation-toast"].firstMatch
+        XCTAssertTrue(toast.waitForNonExistence(timeout: 5))
         tap("storage-pai-preview-bot")
         let main = "storage-topic-preview-main-preview-bot"
         XCTAssertTrue(app.buttons[main].waitForExistence(timeout: 6))
@@ -216,8 +218,10 @@ final class PaiCoUITests: XCTestCase {
         screenshot(name + "detail")
         back(); back(); back()
         if !pad { back() }
-        tap(pad ? "skiff-rail-bots" : "skiff-phone-tab-bots")
-        if !pad { row.tap() }
+        if pad { tap("skiff-rail-bots") } else {
+            app.tabBars.buttons["对话"].tap()
+            row.tap()
+        }
         let old = app.buttons["storage-picture-placeholder"]
         XCTAssertTrue(old.waitForExistence(timeout: 6))
         screenshot(name + "placeholder")
@@ -246,6 +250,7 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 4))
         XCTAssertFalse(app.buttons["storage-history"].isEnabled)
         screenshot(name + "cleared")
+        XCTAssertTrue(toast.waitForNonExistence(timeout: 5))
         back(); back()
         tap("话题")
         tap("skiff-topic-actions-pattern-read")
