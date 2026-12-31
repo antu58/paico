@@ -252,7 +252,7 @@ func (a *app) historyFrom(ctx context.Context, t *sql.Tx, x *hostTurn, mask sour
 	}
 	var recent []contextRow
 	used, size := 0, 0
-	keep, pinned := 0, 0
+	keep, compact, pinned := 0, 0, 0
 	open := map[string]bool{}
 	pin := true
 	a.contextRows(ctx, t, c, mask, prior.position, 0, func(r contextRow) bool {
@@ -279,14 +279,19 @@ func (a *app) historyFrom(ctx context.Context, t *sql.Tx, x *hostTurn, mask sour
 		}
 		delete(open, r.id)
 		room := used <= budget*2/5 && size <= wire*2/5 || len(recent) <= 4 && used <= budget*2/3 && size <= wire*2/3
-		if len(open) == 0 && (len(recent) <= pinned || room && (x.temporary || used <= recentHistory)) {
+		if len(open) == 0 && (len(recent) <= pinned || room) {
 			keep = len(recent)
+			// A temporary view may use the whole available frame. Only
+			// committed cuts need a short tail for future turns.
+			if used <= recentHistory || keep <= pinned {
+				compact = keep
+			}
 		}
 		return used <= budget && size <= wire
 	})
 	full := used + historyCost(summary)
 	fits := full <= budget && size+len(summary) <= wire
-	lighten := !x.temporary && keep < len(recent) && (full >= dailyHistory || recent[0].idle && full >= idleHistory)
+	lighten := !x.temporary && compact < len(recent) && (full >= dailyHistory || recent[0].idle && full >= idleHistory)
 	if fits && !lighten {
 		// Soft cuts use the local extractor; don't buy extra background calls.
 		if budget <= dailyHistory && keep < len(recent) && keep >= pinned && !x.temporary && x.maxContextBytes > 0 {
@@ -301,6 +306,7 @@ func (a *app) historyFrom(ctx context.Context, t *sql.Tx, x *hostTurn, mask sour
 	}
 	permanent := fits && lighten || full > budget && !x.temporary && (x.transientBudget == 0 || full > x.transientBudget)
 	if permanent {
+		keep = compact
 		budget = min(budget, compactHistory)
 		if plan := a.preparedContext(c.Session, prior.through); plan != nil && plan.matches(x) {
 			cut := slices.IndexFunc(recent, func(r contextRow) bool { return r.id == plan.point.through && r.position == plan.point.position })
