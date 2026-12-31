@@ -50,12 +50,27 @@ func contextPreview(mid, text string) string {
 
 // Direct context admits sent owner inputs independently of assistant completion.
 // Cross-topic retrieval and memory still require completed exchanges.
-const contextSource = ` FROM session_messages m
- JOIN session_messages origin ON origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)
- WHERE m.session_id=$1 AND ` + historyMessage + ` AND (
+const contextOrigin = `origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)`
+
+// The delivery set depends only on this user and session, not on each reply.
+const contextVisible = `(
  (m.id=$2 AND ` + ownerInput + `) OR (m.position<(SELECT position FROM session_messages WHERE session_id=$1 AND id=$2) AND
- ((` + ownerHistorySource + ` AND (m.role='user' OR m.role='assistant' AND origin.turn_id=m.turn_id)) OR m.role='assistant' AND (m.id=$3 OR m.queue_input ?| array['topic_context','topic_message'] OR EXISTS(SELECT FROM ` + deliveryCards + ` c WHERE c.user_id=$4 AND c.delivery_session_id=m.session_id
- AND c.turn_id=m.turn_id AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done')))))`
+ ((` + ownerHistorySource + ` AND (m.role='user' OR m.role='assistant' AND origin.turn_id=m.turn_id)) OR m.role='assistant' AND (m.id=$3 OR m.queue_input ?| array['topic_context','topic_message'] OR m.turn_id IN (
+ SELECT c.turn_id FROM ` + deliveryCards + ` c WHERE c.user_id=$4 AND c.delivery_session_id=$1
+ AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done')))))`
+const contextSource = ` FROM session_messages m JOIN session_messages origin ON ` + contextOrigin + `
+ WHERE m.session_id=$1 AND ` + historyMessage + ` AND ` + contextVisible
+
+// Bound the candidate set before checking each origin by key. Keep only the
+// position of a rejected row so even an invisible batch advances the cursor.
+const contextBatch = `SELECT hit.id,hit.role,hit.content,hit.original,m.position FROM (
+ SELECT m.id,m.session_id,m.role,m.content,m.position,m.turn_id,m.reply_to_message_id,m.queue_input
+ FROM session_messages m WHERE m.session_id=$1 AND m.position<=$5 AND ` + historyMessage
+const contextHits = ` ORDER BY m.position DESC LIMIT $6) m
+ LEFT JOIN LATERAL (
+ SELECT m.id,m.role,m.content,m.queue_input->'full_text' AS original
+ FROM session_messages origin WHERE ` + contextOrigin + ` AND ` + contextVisible + ` LIMIT 1
+ ) hit ON true ORDER BY m.position DESC`
 
 func (a *app) contextText(mask sourceMask, text string) string {
 	return redactContextPaths(a.searchRedact(mask.text(text)))
@@ -178,6 +193,10 @@ func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input
 		// first. A batch of raw hits may all disappear after redaction.
 		needle := historyNeedle(query)
 		base := `SELECT m.id,m.role,m.content,m.queue_input->'full_text',m.position` + source + ` AND m.position<=$5`
+		end := ` ORDER BY m.position DESC LIMIT $6`
+		if source == contextSource {
+			base, end = contextBatch, contextHits
+		}
 		batch := 64
 		for len(matches)+len(reads.pending) < 8 {
 			// Reauthorize just the saved IDs after device I/O. An OR with
@@ -193,30 +212,33 @@ func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input
 				stmt += ` AND (lower(m.content) LIKE $7 OR m.queue_input ? 'full_text')`
 				params = append(params, searchPattern(needle))
 			}
-			rows, err := t.QueryContext(ctx, stmt+` ORDER BY m.position DESC LIMIT $6`, params...)
+			rows, err := t.QueryContext(ctx, stmt+end, params...)
 			must(err)
 			n := 0
 			for len(matches)+len(reads.pending) < 8 && rows.Next() {
-				var mid, role, text string
+				var mid, role, content *string
 				var raw []byte
 				var position int64
-				must(rows.Scan(&mid, &role, &text, &raw, &position))
+				must(rows.Scan(&mid, &role, &content, &raw, &position))
 				n++
 				if reads.before == 0 || position < reads.before {
 					reads.before = position
 				}
-				pending := len(reads.pending)
-				body, src := reads.original(text, raw)
-				if len(reads.pending) > pending {
-					reads.recheck = append(reads.recheck, mid)
+				if mid == nil {
 					continue
 				}
-				text = a.contextText(mask, body)
+				pending := len(reads.pending)
+				body, src := reads.original(*content, raw)
+				if len(reads.pending) > pending {
+					reads.recheck = append(reads.recheck, *mid)
+					continue
+				}
+				text := a.contextText(mask, body)
 				lower := searchFold(text)
 				if pos := strings.Index(lower, query); pos >= 0 {
 					offset := utf8.RuneCountInString(lower[:pos])
-					matches = append(matches, map[string]any{"message_id": mid, "role": role, "offset": offset, "excerpt": textPreview(string([]rune(text)[offset:]), 160)})
-					reads.recheck = append(reads.recheck, mid)
+					matches = append(matches, map[string]any{"message_id": *mid, "role": *role, "offset": offset, "excerpt": textPreview(string([]rune(text)[offset:]), 160)})
+					reads.recheck = append(reads.recheck, *mid)
 					if len(raw) != 0 {
 						keep[src] = body
 					}
