@@ -267,7 +267,12 @@ def render(root, metrics, human):
 
     metrics = metrics | host_stats(root)
     rows = sorted(meter.calls(root), key=lambda r:r['at'])
-    stats = meter.summary(rows)
+    # A reconciled cross-engine series replaces proxy totals; never add the two.
+    turns = metrics.get('turns', [])
+    if any(type(n) is not int or n < 0 or k not in ('i','o','c','w') for t in turns for k,n in t.items()):
+        raise ValueError('expected numeric turn usage')
+    usage = [dict(t, task=1, turn=i) for i,t in enumerate(turns)] or rows
+    stats = meter.summary(usage)
     checks = read(root/'checks.jsonl')
     scans = read(root/'scans.jsonl')
     leaks_seen = sum(r['leak'] for r in checks + scans)
@@ -282,23 +287,26 @@ def render(root, metrics, human):
     clean = ' / '.join('未知' if n is None else str(n) for n in metrics.get('cleanup', [None]*3))
     diffs = f"{sum(bool(r['diff']) for r in checks)}/{len(checks)}" if checks else '未知'
     totals = {k:v[-1] for k,v in stats.get('call', {}).items()}
-    costs = [totals.get(k, '未知') for k in ('i','c','w','o','micro')]
-    uncached = costs[0]-costs[1]-costs[2] if all(type(c) is int for c in costs[:3]) else '未知'
-    ratio = f"{100*costs[1]/costs[0]:.2f}%" if type(costs[1]) is int and costs[0] else '未知'
-    injected = ' · '.join(f"{k} {stats.get(k, {}).get('main_est', '未知')}" for k in ('call','turn','task'))
+    i, o, c, w = (totals.get(k, '未知') for k in ('i','o','c','w'))
+    ratio = f"{100*c/i:.2f}%" if type(c) is int and type(i) is int and i else '未知'
+    per_turn = stats.get('turn', {})
+    first = rows[0].get('main_est', '未知') if rows and not turns else value('first_est')
     sha = subprocess.check_output(['git','rev-parse','--short','HEAD'], cwd=ROOT, text=True).strip()
-    lines = ['# 真实问答总表', f"报告提交 {sha} · 采样 {value('runs')} · 现场对账 {len(checks)} 次 · 完整用量 {sum('i' in r for r in rows)}/{len(rows)} · 清场残留 API / 只读 / 宿主 {clean}",
-             '', '|问题|本轮|N / P / T / D|', '|---|---|---|']
+    source = '核实轮次' if turns else '中转调用'
+    scope = '整任务' if turns else '中转覆盖'
+    coverage = f"{sum('i' in r and 'o' in r for r in usage)}/{len(usage)}" if usage else '未知'
+    lines = ['# 真实问答总表', f"报告提交 {sha} · 采样 {value('runs')} · 现场对账 {len(checks)} 次 · {source}含用量 {coverage} · 清场残留 API / 只读 / 宿主 {clean}",
+             '', '|问题|本轮|', '|---|---|']
     sections = [
-        ('交付', f"独立合格 {n}/{value('started')}，首交 {value('first')}，补做 {value('rescued')}，总分钟 {value('elapsed')}", 'delivered'),
-        ('人力', f"净 {minutes} 分 · {tags} · 自主交接 {value('handoffs')}，重试 {value('retry')}", 'minutes'),
-        ('接续', f"压缩 {value('compression')}，原话/原图/冷归档 {value('quote')}/{value('image')}/{value('archive')}，复活 {value('revived')}", 'compression'),
-        ('设备', f"实际派派/实体机 {value('pais')}/{value('nodes')}，峰值并发 {value('peak')}，采样并行秒 {value('overlap')}，占盘峰值 B {value('disk')}，停乙服务/页面/进程秒 {value('ack')}/{value('ui')}/{value('exit')}", 'overlap'),
-        ('成本', f"首调估算 {rows[0].get('main_est','未知') if rows else '未知'} · 注入估算[均/P95/峰/和] {injected} · I/C/W/O/计价微美元 {costs} · 非缓 {uncached} · 命中率 {ratio} · 实付美元 {paid} · 单件 {unit}（美元/人分）", 'paid'),
-        ('可靠性', f"冷开偏离 {diffs} · 诱饵命中 {leaks_seen if scan_count or leaks_seen else '未知'} · 红点残留 {value('red')}", 'failures')]
-    for name, details, field in sections:
-        controls = ' / '.join(str(value(k+'_'+field)) for k in 'NPTD')
-        lines.append(f'|{name}|{details}|{controls}|')
+        ('速度', f"首字秒 {value('ttft')}，下发秒 {value('dispatch')}，峰值并发 {value('peak')}，采样并行秒 {value('overlap')}，停乙服务/页面/进程秒 {value('ack')}/{value('ui')}/{value('exit')}，端到端分钟 {value('elapsed')}"),
+        ('Token', f"首调注入估算 {first} · 每轮 I/O [均/P95/峰/和] {per_turn.get('i','未知')}/{per_turn.get('o','未知')} · {scope} I/O {i}/{o} · 缓读/写 {c}/{w} · 命中率 {ratio} · 压缩前后 {value('before')}→{value('after')}"),
+        ('可靠性', f"冷开偏离 {diffs} · 诱饵命中 {leaks_seen if scan_count or leaks_seen else '未知'} · 红点残留 {value('red')}"),
+        ('接续', f"压缩 {value('compression')}，原话/原图/冷归档 {value('quote')}/{value('image')}/{value('archive')}，复活 {value('revived')}"),
+        ('设备', f"实际派派/实体机 {value('pais')}/{value('nodes')}，占盘峰值 B {value('disk')}"),
+        ('人力', f"净 {minutes} 分 · {tags} · 自主交接 {value('handoffs')}，重试 {value('retry')}"),
+        ('交付', f"独立合格 {n}/{value('started')}，首交 {value('first')}，补做 {value('rescued')} · 实付美元 {paid} · 单件 {unit}（美元/人分）")]
+    for name, details in sections:
+        lines.append(f'|{name}|{details}|')
     lines.extend(['', '## 工程缺陷'])
     severity = {'note':'非卡点，集中修', 'stop':'立即止发', 'needs-you':'卡点 · Needs you', 'bug':'卡点 · 修复后复测'}
     bug = 0
@@ -334,8 +342,8 @@ def isolated(owner=None):
 
 def observe(root, local, mobile):
     isolated()
-    if not (root/'proxy-calls.jsonl').exists() or (root/'STOP').exists():
-        raise ValueError('meter required')
+    if (root/'STOP').exists():
+        raise ValueError('run stopped')
     host = os.environ['PAICO_E2E_HOST']
     bait = (local/'bait').read_bytes()
     api, owner = authorize(False)

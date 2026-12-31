@@ -157,8 +157,29 @@ class TimerTest(Fixture):
         for item in ('未知', '未命中', '单件 N/A', 'H-REWORK 1', '工程缺陷', '0.15'):
             self.assertIn(item, report)
 
+    def test_diagnostic_score(self):
+        report = probe.render(self.root, {'ttft': 1.2, 'dispatch': 2, 'before': 30, 'after': 10,
+                                         'turns': [{'i': 120, 'c': 60, 'o': 20}, {'i': 80, 'c': 40, 'o': 5}]}, [])
+        for item in ('首字秒 1.2', '下发秒 2', '压缩前后 30→10', '整任务 I/O 200/25', '50.00%', '实付美元 未知'):
+            self.assertIn(item, report)
+        self.assertNotIn('N / P / T / D', report)
+        partial = probe.render(self.root, {'turns': [{'i': 12, 'o': 3}, {}]}, [])
+        self.assertIn('整任务 I/O 未知/未知', partial)
+
 
 class ProbeTest(Fixture):
+    def test_optional_proxy(self):
+        (self.root/'bait').write_bytes(b'fixture')
+        with patch('probe.isolated'), patch.dict(os.environ, PAICO_E2E_HOST='fixture'), \
+                patch('probe.authorize', side_effect=PermissionError) as auth:
+            with self.assertRaises(PermissionError):
+                probe.observe(self.root, self.root, False)
+            auth.assert_called_once_with(False)
+            (self.root/'STOP').touch()
+            with self.assertRaises(ValueError):
+                probe.observe(self.root, self.root, False)
+            self.assertEqual(auth.call_count, 1)
+
     def test_managed_home(self):
         owner = 'a'*32
         gateway = 'https://fixture.invalid'
