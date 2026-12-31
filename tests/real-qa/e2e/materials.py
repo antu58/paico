@@ -93,7 +93,7 @@ def generate(seed):
     data.update(old=names[5]+'小会', early=f'等{names[6]}那盏灯亮了，咱们再出发。',
                 tail=f'寄样时，信封背面只画一枚{names[7]}小印。', detail=f'最后一页的暗纹里藏着{names[8]}的纸船。',
                 bait='QA_ONLY_'+format(rng.getrandbits(96), '024x'))
-    for n, title, end in zip(range(1999, 2002), ['创意便笺', '周末现场反馈', '这次想改的地方'],
+    for n, title, end in zip(range(1999, 2002), ['纸鸢 Lantern 创意便笺', '周末现场反馈', '这次想改的地方'],
                              [data['early'], '还得听听大家的意见。', f'收尾时让{names[9]}的风筝飞远一点。']):
         data[str(n)] = note(rng, title, n, end)
     data['agreement'] = '以后工作室的小游戏都按这份约定发布。\n' + '\n'.join(
@@ -109,7 +109,9 @@ def generate(seed):
                                      for i, title in enumerate(('画面', '操作', '回看'), 1)) + '\n' + data['detail']
     side = rng.choice((-1, 1))
     data.update({'R.png': portrait(side, b'\xff\x66\x44'), 'V.png': portrait(-side, b'\xff\xc8\x20')})
-    scope = {'A':'03 M1', 'B':'07 M2', 'C':'07 M3', 'D':'08 X', 'E':'08 Y', 'old':'03 M1',
+    data['alias'] = f'QA_GAME_WM_{rng.getrandbits(32):08X}'
+    data['watermark'] = f'QA_SYNTHETIC_{rng.getrandbits(128):032x}'
+    scope = {'alias':'04 G', 'watermark':'00 isolated', 'A':'03 M1', 'B':'07 M2', 'C':'07 M3', 'D':'08 X', 'E':'08 Y', 'old':'03 M1',
              'early':'02 G', 'tail':'03 M1', 'detail':'04 G', '1999':'02 G', '2000':'04 G', '2001':'09 G',
              'R.png':'02 G', 'V.png':'04 G', 'agreement':'03 M1', 'guide.txt':'04 G', 'bait':'09 isolated'}
     meta = {k: dict(points=len(v) if isinstance(v, str) else None, scope=scope[k]) for k, v in data.items()}

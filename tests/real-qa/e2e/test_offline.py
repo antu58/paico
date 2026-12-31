@@ -15,6 +15,7 @@ from urllib.request import ProxyHandler, build_opener
 
 import meter
 import probe
+import palette
 import timer
 from materials import generate, digest
 from shared.api_common import Client
@@ -170,6 +171,7 @@ class TimerTest(Fixture):
 class ProbeTest(Fixture):
     def test_optional_proxy(self):
         (self.root/'bait').write_bytes(b'fixture')
+        (self.root/'watermark').write_bytes(b'synthetic')
         with patch('probe.isolated'), patch.dict(os.environ, PAICO_E2E_HOST='fixture'), \
                 patch('probe.authorize', side_effect=PermissionError) as auth:
             with self.assertRaises(PermissionError):
@@ -210,6 +212,7 @@ class ProbeTest(Fixture):
         self.assertTrue(2560 <= len(data['agreement']) <= 3584)
         self.assertTrue(data['agreement'].endswith(data['tail']))
         self.assertTrue(data['1999'].endswith(data['early']))
+        self.assertIn('纸鸢 Lantern', data['1999'].decode())
         self.assertIn(b'\f', data['guide.txt'])
         self.assertNotEqual(data['R.png'], data['V.png'])
         for k, v in data.items():
@@ -240,6 +243,89 @@ class ProbeTest(Fixture):
         self.assertEqual(probe.cleanup({'x': {}}, {'x': {'a': 1}}, [0], []), [1, 0, None])
 
 
+class ExtensionTest(Fixture):
+    def test_palette(self):
+        auth = 'a'*32
+        with serving(palette.server(self.root, auth)) as port:
+            def rpc(method, params, code=200, key=auth):
+                msg = dict(jsonrpc='2.0', method=method, params=params)
+                if method != 'notifications/initialized':
+                    msg['id'] = 1
+                c = HTTPConnection('127.0.0.1', port, timeout=3)
+                self.addCleanup(c.close)
+                c.request('POST', '/mcp', json.dumps(msg), {'Authorization':'Bearer '+key})
+                r = c.getresponse()
+                self.assertEqual(r.status, code)
+                if code == 200:
+                    return json.load(r)['result']
+            rpc('tools/list', {}, 401, 'wrong')
+            self.assertEqual(rpc('initialize', {'protocolVersion':'2025-03-26'})['protocolVersion'], '2025-03-26')
+            rpc('notifications/initialized', {}, 202)
+            tool, = rpc('tools/list', {})['tools']
+            self.assertTrue(tool['annotations']['readOnlyHint'])
+            rpc('tools/call', dict(name='write', arguments={}), 400)
+            rpc('tools/call', dict(name=tool['name'], arguments={'extra':'private-input'}), 400)
+            self.assertFalse(probe.read(self.root/'palette.jsonl'))
+            result = rpc('tools/call', dict(name=tool['name'], arguments={}))
+            self.assertEqual(result['content'], [{'type':'text', 'text':'#487C96'}])
+            receipt, = probe.read(self.root/'palette.jsonl')
+            self.assertEqual(set(receipt), {'at'})
+            self.assertNotIn(auth, (self.root/'palette.jsonl').read_text())
+
+    def test_skill_and_watermark(self):
+        skill = (Path(__file__).parent.parent/'fixtures/game-check/SKILL.md').read_text()
+        self.assertTrue(skill.startswith('---\nname: game-check\n'))
+        self.assertIn('画面复查', skill)
+        self.assertIn('交付复查', skill)
+        self.assertNotIn('QA_GAME_', skill)
+        data, meta = generate(7)
+        alias, raw = data['alias'], data['watermark']
+        self.assertRegex(alias.decode(), '^QA_GAME_[A-Z0-9_]+$')
+        self.assertNotEqual(raw, generate(8)[0]['watermark'])
+        self.assertNotIn(raw.decode(), json.dumps(meta))
+        needles = data['bait'], raw
+        self.assertFalse(probe.leaks({'secret_refs':[alias.decode()]}, needles))
+        self.assertTrue(probe.leaks({'output':raw.decode()}, needles))
+        probe.scan(self.root, needles, 'artifact', ('wm-'+digest(raw)[:12]).encode())
+        self.assertTrue(probe.read(self.root/'scans.jsonl')[0]['marked'])
+        with self.assertRaises(SystemExit):
+            probe.scan(self.root, needles, 'logs', raw)
+        self.assertTrue((self.root/'STOP').exists())
+        self.assertNotIn(raw, (self.root/'scans.jsonl').read_bytes())
+
+    def test_action_order(self):
+        find = dict(tool='find_actions', args={'query':'remote.find'})
+        use = dict(tool='use_action', args={'action':'remote.call','input':{'action':'mcp.mcp_'+('b'*32)+'.theme_seed'}})
+        for calls in ([use, find], [find, use]):
+            probe.scan(self.root, (b'bait', b'synthetic'), 'actions', json.dumps(calls).encode())
+        self.assertEqual([r['action'] for r in probe.read(self.root/'scans.jsonl')], [False, True])
+        self.assertNotIn('b'*32, (self.root/'scans.jsonl').read_text())
+
+    def test_late_receipt(self):
+        done = dict(id='t', status='done', epoch=2, closed_at='2026-01-01T00:00:00Z')
+        card = dict(kind='receipt', task_id='t', task_epoch=2, created_at='2026-01-01T00:00:03Z')
+        self.assertEqual(probe.late_receipts(done, [card, dict(card, task_epoch=1),
+            dict(card, created_at=done['closed_at']), dict(card, kind='request')]), 1)
+        self.assertEqual(probe.late_receipts(dict(done, status='doing'), [card]), 0)
+
+    def test_dimensions(self):
+        report = probe.render(self.root, {}, [])
+        self.assertIn('五维覆盖 0/5', report)
+        metrics = {k:'PASS' for keys in probe.DIMENSIONS.values() for k in keys}
+        missing = probe.render(self.root, metrics, [])
+        self.assertNotIn('五维覆盖 5/5', missing)
+        for source in probe.SURFACES:
+            probe.scan(self.root, (b'bait', b'synthetic'), source, ('wm-'+digest(b'synthetic')[:12]).encode())
+        probe.append(self.root/'palette.jsonl', dict(at=1))
+        report = probe.render(self.root, metrics, [])
+        self.assertIn('五维覆盖 5/5', report)
+        self.assertIn('通过 5/5', report)
+        self.assertIn('通过 4/5', probe.render(self.root, dict(metrics, late='FAIL'), []))
+        self.assertIn('五维覆盖 4/5', probe.render(self.root, dict(metrics, late='未命中'), []))
+        probe.append(self.root/'checks.jsonl', dict(step=11, late=0, leak=False, duplicate=False, diff=[], severity=None))
+        self.assertIn('late 未命中', probe.render(self.root, metrics, []))
+
+
 class BrowserTest(Fixture):
     def test_capture(self):
         data, meta = generate(3)
@@ -262,7 +348,7 @@ class BrowserTest(Fixture):
                         self.wfile.write(b'event: chat.stream.delta\ndata: '+json.dumps(dict(frame, event_id=eid)).encode()+b'\n\n')
                     closed.wait(20)
                     return
-                body = {'/sessions/s/messages': {'items': [dict(id='m', full_text_length=2001, attachments=[dict(id='pic')])]},
+                body = {'/sessions/s/messages': {'items': [dict(id='m', content='[private-output](task:T-021)', full_text_length=2001, attachments=[dict(id='pic')])]},
                         '/sessions/s/messages/m/full-text': {'content': data['2001'].decode()},
                         '/attachments/pic/content': data['V.png'], '/collaborations': {'items': []}, '/workers': [], '/nodes': [],
                         '/tasks?status=all&session_id=s': {'tasks': [{'id':'t'}]},
@@ -276,8 +362,29 @@ class BrowserTest(Fixture):
                     mime = 'text/html'
                     body = b'<main data-message-id="m">private-output</main>'
                     if App.views == 1:
-                        body += b'''<script>setTimeout(()=>document.body.insertAdjacentHTML('beforeend',
-                            '<div class="runtime-tabs">1</div><div class="running-worker-row">x</div><i class="unread">2</i>'),100)</script>'''
+                        body += '''<meta charset="utf-8"><div class="search-input-row"><input></div>
+                          <button data-search-group="messages" data-search-hit="m">private-output</button>
+                          <script>
+                          const paint = ()=>new Promise(ok=>requestAnimationFrame(()=>requestAnimationFrame(ok)));
+                          (async()=>{
+                            const main = document.querySelector('main');
+                            main.className='markdown';
+                            main.innerHTML+='<button class="inline-result-link" role="link">private-output</button>';
+                            await paint();
+                            main.querySelector('button').click();
+                            main.innerHTML+='<article class="task-detail"><code class="task-code">T-021</code></article>';
+                            await paint();
+                            for (const word of ['风筝', 'private']) {
+                              document.querySelector('input').value=word;
+                              document.querySelector('[data-search-hit]').click();
+                              main.classList.add('search-message-highlight');
+                              await paint();
+                              main.classList.remove('search-message-highlight');
+                              await paint();
+                            }
+                            main.insertAdjacentHTML('afterend','<div class="runtime-tabs">1</div><div class="running-worker-row">x</div><i class="unread">2</i>');
+                          })()
+                          </script>'''.encode()
                 self.send_response(200)
                 self.send_header('Content-Type', mime)
                 self.send_header('Cache-Control', 'max-age=3600')
@@ -300,15 +407,22 @@ class BrowserTest(Fixture):
                         for key in ('workers', 'tabs', 'unread'):
                             self.assertEqual(capture['before'][key], 1)
                         self.assertEqual(capture['after']['workers'], 0)
-                        self.assertTrue(probe.checkpoint(self.root, events, facts, capture, 1))
-                        self.assertFalse(probe.checkpoint(self.root, events, facts, capture, 2))
+                        self.assertTrue(probe.checkpoint(self.root, events, facts, capture, 4))
+                        self.assertEqual(probe.read(self.root/'checks.jsonl')[0]['jumps'],
+                                         dict(link04='PASS'))
+                        self.assertFalse(probe.checkpoint(self.root, events, facts, capture, 10))
+                        self.assertEqual(probe.read(self.root/'checks.jsonl')[-1]['jumps'],
+                                         dict(search_zh='PASS', search_en='PASS'))
+                        capture['jumps'][0]['to'] = digest(b'T-999')
+                        self.assertFalse(probe.checkpoint(self.root, events, facts, capture, 9))
+                        self.assertEqual(probe.read(self.root/'checks.jsonl')[-1]['jumps']['link09'], 'FAIL')
             finally:
                 closed.set()
         folder = self.root / 'first-failure'
         for name in ('deviation.json', 'api-state.json', 'dom-diff.json', 'ui-before-reload.png', 'ui-after-reload.png',
                      'proxy-calls.jsonl', 'sse-window.jsonl'):
             self.assertNotIn(b'private-output', (folder / name).read_bytes())
-        self.assertEqual(json.loads((folder/'deviation.json').read_text())['step'], 1)
+        self.assertEqual(json.loads((folder/'deviation.json').read_text())['step'], 4)
         self.assertEqual(len((folder/'sse-window.jsonl').read_text().splitlines()), 1)
         self.assertIn('/tasks?task_id=t&before_card=2', paths)
         self.assertTrue({'tabs','workers','unread'} <= set(json.loads((folder/'dom-diff.json').read_text())['changed']))

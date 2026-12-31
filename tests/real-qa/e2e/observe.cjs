@@ -10,8 +10,29 @@ function install() {
   const flags = selector => list(selector).map(x => [x.dataset.kind, x.dataset.status, x.dataset.unread, x.textContent.match(/\d+/)?.[0]]);
   let last, queued = false;
   window.qaFrames = [];
+  window.qaJumps = [];
+  let pending;
+  document.addEventListener('click', e => {
+    const link = e.target.closest('.markdown button.inline-result-link[role=link]');
+    const hit = e.target.closest('[data-search-group=messages][data-search-hit]');
+    if (link) pending = {kind:'link', from:link.closest('[data-message-id]')?.dataset.messageId};
+    if (hit) {
+      const text = document.querySelector('.search-input-row input')?.value.trim() || '';
+      const kind = /^[a-z]+$/i.test(text) ? 'search_en' : /^\p{Script=Han}+$/u.test(text) ? 'search_zh' : null;
+      pending = kind && {kind, from:hit.dataset.searchHit};
+    }
+    if ((link || hit) && pending) window.qaJumps.push(pending);
+  }, true);
   function sample() {
     queued = false;
+    if (pending) {
+      const to = pending.kind === 'link' ? document.querySelector('.task-detail .task-code')?.textContent.trim()
+        : document.querySelector('.search-message-highlight[data-message-id]')?.dataset.messageId;
+      if (to) {
+        pending.to = to;
+        pending = null;
+      }
+    }
     const state = {
       messages: list('[data-message-id]').map(x => x.dataset.messageId),
       tabs: flags('.runtime-tabs, .runtime-tabs [data-kind]'), workers: flags('.running-worker-row'),
@@ -92,6 +113,9 @@ async function run() {
       const trace = await page.evaluate(()=>window.qaFrames);
       const frames = trace.map(f=>({at:f.at,...project(f)}));
       const {at, ...before} = frames.at(-1);
+      const jumps = (await page.evaluate(()=>window.qaJumps))
+        .filter(j=>['link','search_zh','search_en'].includes(j.kind))
+        .map(({kind,from,to})=>({kind, from:from && hash(from), to:to && hash(to)}));
       const live = await shot();
       await page.reload({waitUntil:'domcontentloaded'});
       await ready();
@@ -104,7 +128,7 @@ async function run() {
       const slow = !await wait(offline ? 250 : 2000);
       const aligned = !slow || (!offline && await wait(8000));
       const after = project(await page.evaluate(()=>window.qaFrames.at(-1)));
-      send({frames, before, after, live, cold:await shot(), slow, aligned, stops:stops.splice(0)});
+      send({frames, jumps, before, after, live, cold:await shot(), slow, aligned, stops:stops.splice(0)});
     }
   } finally { await browser.close(); }
 }

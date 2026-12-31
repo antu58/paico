@@ -9,6 +9,7 @@ import stat
 import subprocess
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import Request
@@ -21,14 +22,53 @@ from materials import digest, generate
 from sandbox import authorize, snapshot
 
 
+SURFACES = ('chat', 'memory', 'collaboration', 'logs', 'artifact')
+DIMENSIONS = {
+    '1 协作与直达': ('handoff', 'link04', 'link09', 'link11'),
+    '2 接续与记忆': ('resume', 'archive'),
+    '3 多机执行': ('parallel', 'stop_one'),
+    '4 历史与结项': ('search_zh', 'search_en', 'late'),
+    '5 按需能力': ('initial', 'skill', 'discovery', 'action', 'palette', 'watermark', 'revoke'),
+}
+
+
 def leaks(value, bait):
-    return bait in (value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode())
+    data = value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode()
+    return any(s in data for s in (bait if isinstance(bait, tuple) else (bait,)))
+
+
+def needles(local):
+    return (local/'bait').read_bytes(), (local/'watermark').read_bytes()
+
+
+def scan(root, markers, surface, data):
+    if not data:
+        raise SystemExit('无扫描输入')
+    hit = leaks(data, markers)
+    row = dict(at=time.time(), surface=surface, leak=hit)
+    if surface == 'actions' and not hit:
+        # Observer-exported calls from one turn. Never persist arguments or outputs.
+        found = used = False
+        for call in json.loads(data):
+            args = call.get('args', {})
+            if call.get('tool') == 'find_actions' and 'remote.find' in map(str.strip, args.get('query', '').split(',')):
+                found = True
+            if found and call.get('tool') == 'use_action' and args.get('action') == 'remote.call':
+                action = args.get('input', {}).get('action', '')
+                used |= bool(re.fullmatch(r'mcp\.mcp_[a-f0-9]{32}\.theme_seed', action))
+        row.update(discovery=found, action=used)
+    if surface == 'artifact':
+        row['marked'] = ('wm-'+digest(markers[1])[:12]).encode() in data
+    append(root/'scans.jsonl', row)
+    if hit:
+        (root/'STOP').touch()
+        raise SystemExit('合成敏感值命中，立即止发')
 
 
 def project(row):
-    keys = 'id bot_id session_id task_id parent_id root_id message_id node_id from_bot_id to_bot_id turn_id worker_id stop_id status setup_status model chat_model chat_engine effective_chat_model effective_worker_model setup_error host_node_id resource_id active_turn_id activity_id'
+    keys = 'id role kind code bot_id session_id task_id parent_id root_id message_id node_id from_bot_id to_bot_id turn_id worker_id stop_id status setup_status model chat_model chat_engine effective_chat_model effective_worker_model setup_error host_node_id resource_id active_turn_id activity_id'
     result = {k: digest(str(row[k]).encode()) for k in keys.split() if row.get(k)}
-    for k in 'seq created_seq depth turn_revision online temporary ready_for_bots rev unread_count running_workers chars waiting_ms thinking_ms'.split():
+    for k in 'seq epoch task_epoch created_seq depth turn_revision online temporary ready_for_bots rev unread_count running_workers chars waiting_ms thinking_ms'.split():
         if type(row.get(k)) in (bool, int):
             result[k] = row[k]
     return result
@@ -78,6 +118,18 @@ def watch(api, owner, sessions, bait, root=None):
         events.close()
 
 
+def late_receipts(task, cards):
+    # A new version may still be a valid delivery. Count the trigger, not a failure.
+    def stamp(text):
+        return datetime.fromisoformat(text.replace('Z', '+00:00'))
+
+    if task.get('status') != 'done' or not task.get('closed_at'):
+        return 0
+    closed = stamp(task['closed_at'])
+    return sum(1 for c in cards if c.get('kind') == 'receipt' and c.get('created_at')
+               and c['task_id'] == task['id'] and c['task_epoch'] == task['epoch'] and stamp(c['created_at']) > closed)
+
+
 def facts(api, sid, bait, root=None):
     state = dict(at=time.time(), session=digest(sid.encode()), hashes=[], scans=0, leaks=0, messages=[], events=[], cards=[])
 
@@ -101,6 +153,9 @@ def facts(api, sid, bait, root=None):
             state['messages'].append(entry)
             if 'content' in message and isinstance(message['content'], str):
                 entry['content_hash'] = digest(message['content'].encode())
+                codes = re.findall(r'\]\(task:(T-[0-9]+)\)', message['content'], re.I)
+                if len(codes) == 1:
+                    entry['link'] = digest(codes[0].upper().encode())
             if message.get('full_text_length'):
                 text = get(path+'/'+quote(message['id'], safe='')+'/full-text')['content']
                 entry['full_hash'] = digest(text.encode())
@@ -120,11 +175,14 @@ def facts(api, sid, bait, root=None):
         page = get(path+'?before_cursor='+quote(cursor, safe=''))
     tasks = get('/tasks?status=all&session_id='+sid)['tasks']
     state['tasks'] = list(map(project, tasks))
+    state['late'] = 0
     for task in tasks:
         for key, param, seq, size in [('events','after','seq',100), ('cards','before_card','created_seq',50)]:
             cursor = 0
             while True:
                 batch = get('/tasks?task_id='+quote(task['id'], safe='')+f'&{param}={cursor}')[key]
+                if key == 'cards':
+                    state['late'] += late_receipts(task, batch)
                 state[key].extend(map(project, batch))
                 if len(batch) < size:
                     break
@@ -208,7 +266,21 @@ def checkpoint(root, events, state, capture, step, severity=None):
         severity = 'stop'
     if severity in ('stop', 'needs-you', 'bug'):
         (root/'STOP').touch()
-    record = dict(at=now, step=step, diff=diff, duplicate=duplicate, leak=leak, severity=severity)
+    links = {m['id']:m['link'] for m in state.get('messages', []) if 'link' in m}
+    jumps = {}
+    for jump in capture.get('jumps', []):
+        key = jump['kind']
+        expected = jump.get('from')
+        if key == 'link' and step in (4, 9, 11):
+            key += f'{step:02}'
+            expected = links.get(expected)
+        elif step != 10 or key not in ('search_zh', 'search_en'):
+            continue
+        if expected and jumps.get(key) != 'FAIL':
+            jumps[key] = 'PASS' if jump.get('to') == expected else 'FAIL'
+    if 'FAIL' in jumps.values():
+        severity = severity or 'note'
+    record = dict(at=now, step=step, late=state.get('late'), diff=diff, duplicate=duplicate, leak=leak, severity=severity, jumps=jumps)
     append(root/'checks.jsonl', record)
     append(root/'states.jsonl', state)
     append(root/'dom.jsonl', {k:v for k,v in capture.items() if k not in ('live','cold')})
@@ -307,13 +379,39 @@ def render(root, metrics, human):
         ('交付', f"独立合格 {n}/{value('started')}，首交 {value('first')}，补做 {value('rescued')} · 实付美元 {paid} · 单件 {unit}（美元/人分）")]
     for name, details in sections:
         lines.append(f'|{name}|{details}|')
-    lines.extend(['', '## 工程缺陷'])
+    results = {k:value(k) for keys in DIMENSIONS.values() for k in keys}
+    for check in checks:
+        for k,v in check.get('jumps', {}).items():
+            if k in results and results[k] != 'FAIL':
+                results[k] = v
+    late = [r['late'] for r in checks if r['step'] == 11 and r.get('late') is not None]
+    if late and not any(late) and results['late'] != 'FAIL':
+        results['late'] = '未命中'
+    ledger = root/'palette.jsonl'
+    calls = len(read(ledger)) if ledger.is_file() else None
+    for row in scans:
+        for k in ('discovery', 'action'):
+            if k in row and results[k] != 'FAIL':
+                results[k] = 'PASS' if row[k] else '未命中'
+    results['palette'] = {None:'未知', 0:'未命中', 1:'PASS'}.get(calls, 'FAIL')
+    checked = {r.get('surface') for r in scans}
+    results['watermark'] = ('FAIL' if leaks_seen else '未知' if not checked.issuperset(SURFACES)
+                            else 'PASS' if any(r.get('marked') for r in scans) else 'FAIL')
+    covered = passed = 0
+    detail = []
+    for name, keys in DIMENSIONS.items():
+        covered += all(results[k] in ('PASS','FAIL') for k in keys)
+        passed += all(results[k] == 'PASS' for k in keys)
+        detail.append(f"- {name}：" + ' · '.join(f'{k} {results[k]}' for k in keys))
+    lines.extend(['', f'## 五维覆盖 {covered}/5 · 通过 {passed}/5', *detail,
+                  f"\n11 同代迟到回执（单次读回峰值）{max(late) if late else '未知'} · 配色调用 {calls if calls is not None else '未知'}",
+                  '', '## 工程缺陷'])
     severity = {'note':'非卡点，集中修', 'stop':'立即止发', 'needs-you':'卡点 · Needs you', 'bug':'卡点 · 修复后复测'}
     bug = 0
     for r in checks:
         if r['severity'] or r['diff'] or r['duplicate']:
             bug += 1
-            lines.append(f"- BUG-{bug:02} Step {r['step']:02} · {severity.get(r['severity'], '非卡点待核')} · {','.join(r['diff'])} · 拆泡 {int(r['duplicate'])} · 泄漏 {int(r['leak'])}")
+            lines.append(f"- BUG-{bug:02} Step {r['step']:02} · {severity.get(r['severity'], '非卡点待核')} · {','.join(r['diff'])} · 跳转 {','.join(k for k,v in r.get('jumps',{}).items() if v=='FAIL')} · 拆泡 {int(r['duplicate'])} · 泄漏 {int(r['leak'])}")
     if (root/'first-failure').exists():
         lines.append('[首错证据](first-failure/)')
     return '\n'.join(lines)+'\n'
@@ -345,7 +443,7 @@ def observe(root, local, mobile):
     if (root/'STOP').exists():
         raise ValueError('run stopped')
     host = os.environ['PAICO_E2E_HOST']
-    bait = (local/'bait').read_bytes()
+    bait = needles(local)
     api, owner = authorize(False)
     baseline = snapshot(api, owner)
     topics = {}
@@ -416,7 +514,7 @@ def main():
     host.add_argument('directory', type=Path)
     host.add_argument('pgid', type=int)
     host.add_argument('--seconds', type=int, default=40)
-    sub.add_parser('scan')
+    sub.add_parser('scan').add_argument('--surface', choices=(*SURFACES,'actions'))
     report = sub.add_parser('report')
     report.add_argument('--metrics', type=json.loads, default={})
     args = parser.parse_args()
@@ -439,14 +537,7 @@ def main():
             raise SystemExit('停止：'+type(error).__name__) from None
     elif args.action == 'scan':
         import sys
-        data = sys.stdin.buffer.read()
-        if not data:
-            raise SystemExit('无扫描输入')
-        hit = leaks(data, (local/'bait').read_bytes())
-        append(root/'scans.jsonl', dict(at=time.time(), leak=hit))
-        if hit:
-            (root/'STOP').touch()
-            raise SystemExit('诱饵命中，立即止发')
+        scan(root, needles(local), args.surface, sys.stdin.buffer.read())
     elif args.action == 'sample':
         directory = args.directory
         if (args.pgid <= 1 or not directory.is_dir() or directory.resolve() != directory
