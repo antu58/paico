@@ -19,6 +19,7 @@ type workerDecision struct {
 }
 type workerJob struct {
 	protocol.Job
+	Documents     []cardDocument   `json:"document_inputs,omitempty"` // internal; resolved only for the authorized device
 	SessionRef    string           `json:"session_ref,omitempty"`
 	ResumeHistory []workerDecision `json:"resume_history,omitempty"`
 }
@@ -177,7 +178,7 @@ func (a *app) deliverWorkerCommands(ctx context.Context, user, node string, n *n
 	if !current {
 		return false
 	}
-	rows, err := a.db.QueryContext(ctx, `SELECT c.payload,CASE WHEN jsonb_path_exists(c.payload,'$.job.resume_history[*].answer_message_id') THEN u.subject ELSE '' END FROM worker_commands c JOIN users u ON u.id=c.user_id AND (u.deleted_at IS NULL OR c.command_type='worker_cancel') JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.worker_id) AND w.node_id=c.node_id
+	rows, err := a.db.QueryContext(ctx, `SELECT c.payload,CASE WHEN c.payload->'job' ? 'document_inputs' OR jsonb_path_exists(c.payload,'$.job.resume_history[*].answer_message_id') THEN u.subject ELSE '' END FROM worker_commands c JOIN users u ON u.id=c.user_id AND (u.deleted_at IS NULL OR c.command_type='worker_cancel') JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.worker_id) AND w.node_id=c.node_id
         WHERE c.user_id=$1 AND c.node_id=$2 AND c.delivered_at IS NULL AND c.started_at IS NULL
           AND ((NOT $3 AND `+currentResume+`) OR (c.command_type='worker_cancel' AND w.status IN ('canceled','failed')))
         ORDER BY c.created_at,c.id`, user, node, n.paused.Load())
@@ -267,6 +268,11 @@ func (a *app) sendResumeWithAnswers(p actor, node string, n *nodeConn, cmd worke
 			d.CustomInput = reads.resolve("", raw)
 		}
 	})
+	if len(cmd.Job.Documents) > 0 {
+		p.Expires, _ = ctx.Deadline()
+		cmd.Job.Task += a.workerDocuments(ctx, p, cmd.Job.Documents)
+		cmd.Job.Documents = nil
+	}
 	history := cmd.Job.ResumeHistory
 	for i := range history {
 		history[i].AnswerMessage = ""

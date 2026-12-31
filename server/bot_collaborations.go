@@ -185,7 +185,7 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 		to = resolvePaiTarget(ctx, t, user, to)
 		if g := call.images; g != nil {
 			require(g.Recipient == to && g.Bot == call.Bot && g.Session == call.Session, 403, "image recipient mismatch")
-			g.check(ctx, t, user)
+			g.check(ctx, t, call.Actor)
 			require(exists(ctx, t, `SELECT FROM bots WHERE user_id=$1 AND id=$2 AND host_node_id=$3 AND host_epoch=$4 AND deleted_at IS NULL AND deleting_at IS NULL`, user, to, g.Target, g.Epoch), 409, "image_target_changed")
 		}
 		task := a.resolveTaskAttachment(ctx, t, user, call.Bot, i, nil)

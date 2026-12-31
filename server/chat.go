@@ -247,7 +247,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		return
 	case "send_to_bot", "list_collaborations", "reply_collaboration":
 		if tool == "send_to_bot" && i["attachments"] != nil {
-			if question := a.prepareImages(ctx, &call, i, false); question != "" {
+			if question := a.prepareAttachments(ctx, &call, i, false); question != "" {
 				jsonOut(w, 202, map[string]any{"status": "image_approval_required", "question_id": question})
 				return
 			}
@@ -302,10 +302,13 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			defer modelDispatchError(w)
 		}
 		if i["attachments"] != nil {
-			if question := a.prepareImages(ctx, &call, i, true); question != "" {
+			if question := a.prepareAttachments(ctx, &call, i, true); question != "" {
 				jsonOut(w, 202, map[string]any{"status": "image_approval_required", "question_id": question})
 				return
 			}
+		}
+		if call.images != nil {
+			ctx = context.WithValue(ctx, workspaceCallContextKey{}, call)
 		}
 		var replayed bool
 		job := a.dispatch(ctx, p, bot, i, call.Permission, dispatchOrigin{Session: call.Session, Turn: call.Turn, historyAudience: call.historyAudience, replayed: &replayed})

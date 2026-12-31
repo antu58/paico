@@ -220,6 +220,9 @@ func (a *app) readTaskReport(ctx context.Context, call callContext, i input) map
 	var total, size, start int64
 	var report, chunk string
 	require((i.str("task_id") == "") != (i.str("task_code") == ""), 400, "provide one task identifier")
+	if ref, ok := strings.CutPrefix(i.str("report_id"), "attachment-"); ok {
+		return a.readCardDocument(ctx, call, i, ref)
+	}
 	if strings.HasPrefix(i.str("report_id"), "card-") {
 		return a.readCardReport(ctx, call, i)
 	}

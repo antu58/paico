@@ -33,6 +33,7 @@ type imageDelivery struct {
 	Target, Recipient, Generation        string
 	Epoch                                int64
 	Images                               []turnImage
+	Documents                            []cardDocument `json:",omitempty"`
 }
 
 type imageApproval struct {
@@ -66,11 +67,6 @@ func (c callContext) selectedImages(ctx context.Context, q querier, i input, wor
  AND `+ownerHistorySource+` ORDER BY array_position($4::text[],a.id)`, c.Actor.UserID, c.Bot, c.Session, pq.Array(ids), c.SourceMessageID), &prior))
 		chosen = append(chosen, prior...)
 	}
-	if worker {
-		for _, key := range ids {
-			require(slices.ContainsFunc(chosen, func(image turnImage) bool { return image.ID == key }), 409, "image_unavailable")
-		}
-	}
 	var total int64
 	for _, image := range chosen {
 		total += image.Size
@@ -90,7 +86,11 @@ func (a *app) imageNode(ctx context.Context, q querier, p actor, node string) *n
 
 // Keep paths inside the source host. Recheck the source message and
 // cache generation before copying and again before committing its use.
-func (g imageDelivery) check(ctx context.Context, q querier, user string) {
+func (g imageDelivery) check(ctx context.Context, q querier, p actor) {
+	user := p.UserID
+	for _, d := range g.Documents {
+		d.check(ctx, q, p)
+	}
 	for _, im := range g.Images {
 		require(exists(ctx, q, `SELECT FROM chat_uploads u
    JOIN bot_sessions s ON (s.user_id,s.id)=(u.user_id,u.session_id)
@@ -114,27 +114,50 @@ func (g imageDelivery) check(ctx context.Context, q querier, user string) {
 	}
 }
 
-func (a *app) prepareImages(ctx context.Context, c *callContext, i input, worker bool) string {
+func (a *app) prepareAttachments(ctx context.Context, c *callContext, i input, worker bool) string {
 	chosen := c.selectedImages(ctx, a.db, i, worker)
-	if len(chosen) == 0 {
+	var ids []string
+	must(json.Unmarshal(i["attachments"], &ids))
+	if len(ids) == 0 {
 		return ""
 	}
-	g := imageDelivery{Bot: c.Bot, Session: c.Session, Message: c.SourceMessageID, Source: c.host.n.host.node, Cache: c.host.imageCache, Images: chosen}
+	g := imageDelivery{Bot: c.Bot, Session: c.Session, Message: c.SourceMessageID, Images: chosen}
 	user := c.Actor.UserID
 	var question string
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		requireWorkspaceTurn(ctx, t, *c)
-		g.check(ctx, t, user)
+		for _, ref := range ids {
+			if slices.ContainsFunc(chosen, func(im turnImage) bool { return im.ID == ref }) {
+				continue
+			}
+			if d, ok := c.selectDocument(ctx, t, ref); ok {
+				require(!slices.Contains(g.Documents, d), 400, "duplicate attachment")
+				g.Documents = append(g.Documents, d)
+			} else {
+				require(!worker, 409, "image_unavailable")
+			}
+		}
+		if len(chosen)+len(g.Documents) == 0 {
+			return
+		}
+		g.Source, g.Cache = c.host.n.host.node, c.host.imageCache
+		g.check(ctx, t, c.Actor)
 		var recipient string
 		if worker {
 			if i.str("node_id") == "" {
-				return
+				if len(g.Documents) == 0 {
+					return
+				}
+				// Let normal routing select the device, but never silently
+				// hand documents to a different host.
+				g.Target = g.Source
+			} else {
+				node, status := selectExecutionNode(a.executionNodes(ctx, t, c.Actor), i.str("node_id"), "")
+				require(status == "ready", 409, "image_target_unavailable")
+				g.Target = node.ID
 			}
-			node, status := selectExecutionNode(a.executionNodes(ctx, t, c.Actor), i.str("node_id"), "")
-			require(status == "ready", 409, "image_target_unavailable")
-			g.Target = node.ID
-			if g.Target == g.Source {
+			if g.Target == g.Source && len(g.Documents) == 0 {
 				return
 			}
 		} else {
@@ -146,7 +169,7 @@ func (a *app) prepareImages(ctx context.Context, c *callContext, i input, worker
 		}
 		requireNotDraining(ctx, t, user, g.Source, g.Target)
 		target := a.imageNode(ctx, t, c.Actor, g.Target)
-		require(!worker || target.workerImages, 409, "image_target_unsupported")
+		require(!worker || len(chosen) == 0 || target.workerImages, 409, "image_target_unsupported")
 		g.Generation = target.generation
 		for k := range g.Images {
 			g.Images[k].Copy = id()
@@ -173,11 +196,17 @@ func (a *app) prepareImages(ctx context.Context, c *callContext, i input, worker
 		for _, im := range chosen {
 			names = append(names, im.Filename)
 		}
+		for _, d := range g.Documents {
+			names = append(names, d.Name)
+		}
 		var device string
 		must(t.QueryRowContext(ctx, "SELECT coalesce(nullif(alias,''),name) FROM agent_nodes WHERE user_id=$1 AND id=$2", user, g.Target).Scan(&device))
 		dest := strings.TrimSpace(recipient + " " + device + " (" + g.Target + ")")
 		lang := userLanguage(ctx, t, user)
 		title := localized(lang, "允许发送原图吗？", "Send the original images?")
+		if len(g.Documents) > 0 {
+			title = localized(lang, "允许发送附件吗？", "Send the attachments?")
+		}
 		summary := fmt.Sprintf(localized(lang, "将 %s 发给 %s，用于%s。仅限本次任务。", "Send %s to %s for this task only? Purpose: %s"), strings.Join(names, ", "), dest, purpose)
 		question = id()
 		options := []protocol.WorkerOption{{ID: "allow", Label: localized(lang, "仅本次允许", "Allow once")}, {ID: "deny", Label: localized(lang, "不发送", "Do not send")}}
@@ -250,14 +279,14 @@ func (a *app) deliverImages(ctx context.Context, c callContext, g imageDelivery)
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		requireWorkspaceTurn(ctx, t, c)
-		g.check(ctx, t, p.UserID)
+		g.check(ctx, t, p)
 		requireNotDraining(ctx, t, p.UserID, g.Source, g.Target)
 		target = a.imageNode(ctx, t, p, g.Target)
 		require(target.generation == g.Generation, 409, "image_target_changed")
 		if g.Recipient != "" {
 			require(c.Bot == g.Recipient && c.host.frame.HostEpoch == g.Epoch && target == c.host.n, 403, "image recipient changed")
 		} else {
-			require(target.workerImages && c.Bot == g.Bot && c.Session == g.Session, 409, "image_target_unsupported")
+			require((len(g.Images) == 0 || target.workerImages) && c.Bot == g.Bot && c.Session == g.Session, 409, "image_target_unsupported")
 		}
 		for _, im := range g.Images {
 			tr := protocol.Transfer{ID: im.Copy, TargetNodeID: g.Target, ChatSessionID: c.Session, FileName: im.Filename, FileSize: im.Size, SHA256: im.Hash}

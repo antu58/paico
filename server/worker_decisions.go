@@ -374,11 +374,14 @@ func (a *app) resumeWorker(ctx context.Context, t *sql.Tx, job workerJob, decisi
 	err = rows.Err()
 	rows.Close()
 	must(err)
-	var refs, inputs []byte
+	var refs, inputs, documents []byte
 	var session string
-	must(t.QueryRowContext(ctx, `SELECT n.device_type IN ('desktop','server'),CASE WHEN c.grant_ref IS NULL THEN coalesce(c.origin_session_id,'') ELSE '' END,jsonb_path_query_array(c.attachments,'$[*] ? (@.kind == "file").ref'),(SELECT queue_input->'image_inputs' FROM session_messages WHERE id=w.message_id)
+	must(t.QueryRowContext(ctx, `SELECT n.device_type IN ('desktop','server'),CASE WHEN c.grant_ref IS NULL THEN coalesce(c.origin_session_id,'') ELSE '' END,jsonb_path_query_array(c.attachments,'$[*] ? (@.kind == "file" && !exists(@.document)).ref'),(SELECT queue_input->'image_inputs' FROM session_messages WHERE id=w.message_id),(SELECT queue_input->'document_inputs' FROM session_messages WHERE id=w.message_id)
  FROM workers w JOIN task_cards c USING(user_id,id) JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
- WHERE w.user_id=$1 AND w.id=$2`, job.UserID, job.ID).Scan(&job.NativeExecution, &session, &refs, &inputs))
+ WHERE w.user_id=$1 AND w.id=$2`, job.UserID, job.ID).Scan(&job.NativeExecution, &session, &refs, &inputs, &documents))
+	if documents != nil {
+		must(json.Unmarshal(documents, &job.Documents))
+	}
 	var images []string
 	must(json.Unmarshal(refs, &images))
 	if job.NativeExecution || len(images) > 0 {

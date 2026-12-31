@@ -944,10 +944,14 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	if !issued || pass.direct || call.images != nil || choice == (protocol.ModelSelection{}) {
 		bindings = a.managedWorkers(ctx, p, i.str("node_id"), choice)
 	}
+	var supplement string
 	if g := call.images; g != nil {
 		route := a.routeWorker(ctx, a.db, p, bot, g.Target, choice, bindings)
 		require(route.Status == "ready" && route.conn != nil && route.conn.generation == g.Generation && route.NodeID == g.Target, 409, "image_target_unavailable")
-		a.deliverImages(ctx, call, *g)
+		supplement = a.workerDocuments(ctx, p, g.Documents)
+		if len(g.Images) > 0 && g.Source != g.Target {
+			a.deliverImages(ctx, call, *g)
+		}
 	}
 	replayed, stale := false, false
 	tx(ctx, a.db, func(t *sql.Tx) {
@@ -1057,11 +1061,17 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		}
 		var images []turnImage
 		if g := call.images; g != nil {
-			require(g.Recipient == "" && g.Target == job.NodeID && node.workerImages && node.generation == g.Generation && call.SourceTaskID == job.TaskID, 409, "image_target_changed")
-			g.check(ctx, t, p.UserID)
-			images = g.copies()
-			for _, im := range images {
-				changed(ctx, t, `UPDATE session_intent_receipts SET result_id=$5 WHERE user_id=$1 AND session_id=$2 AND intent_key=$3 AND result_id=$4 AND scope='image-copy'`, p.UserID, sourceSession, im.ID, call.SourceMessageID, job.ID)
+			require(g.Recipient == "" && g.Bot == bot && g.Session == sourceSession && g.Target == job.NodeID && (len(g.Images) == 0 || node.workerImages) && node.generation == g.Generation && (pass.direct || call.SourceTaskID == job.TaskID), 409, "image_target_changed")
+			g.check(ctx, t, p)
+			images = g.Images
+			if g.Source != g.Target {
+				images = g.copies()
+				for _, im := range images {
+					changed(ctx, t, `UPDATE session_intent_receipts SET result_id=$5 WHERE user_id=$1 AND session_id=$2 AND intent_key=$3 AND result_id=$4 AND scope='image-copy'`, p.UserID, sourceSession, im.ID, call.SourceMessageID, job.ID)
+				}
+			}
+			if len(g.Documents) > 0 {
+				changed(ctx, t, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{document_inputs}',$2) WHERE id=$1`, messageID, string(mustJSON(g.Documents)))
 			}
 		} else if call.host != nil && call.host.n.host.node == job.NodeID && node.workerImages {
 			if i["attachments"] == nil && pass.direct {
@@ -1070,7 +1080,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 				images = call.selectedImages(ctx, t, i, true)
 			}
 			if len(images) > 0 {
-				imageDelivery{Bot: bot, Session: sourceSession, Message: call.SourceMessageID, Source: job.NodeID, Cache: call.host.imageCache, Images: images}.check(ctx, t, p.UserID)
+				imageDelivery{Bot: bot, Session: sourceSession, Message: call.SourceMessageID, Source: job.NodeID, Cache: call.host.imageCache, Images: images}.check(ctx, t, p)
 			}
 		} else if raw := i["attachments"]; raw != nil {
 			var selected []string
@@ -1080,14 +1090,21 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			job.SessionID = sourceSession
 			job.CacheID = sessionDirectory(ctx, t, job.UserID, job.BotID, sourceSession, job.NodeID)
 		}
+		var attachments []json.RawMessage
+		if g := call.images; g != nil {
+			for _, d := range g.Documents {
+				attachments = append(attachments, d.publicRef())
+			}
+		}
 		if len(images) > 0 {
 			job.Images = imageResources(ctx, t, job.UserID, job.BotID, job.SessionID, job.NodeID, job.CacheID, images)
-			var refs []json.RawMessage
 			for _, image := range images {
-				refs = append(refs, image.publicRef())
+				attachments = append(attachments, image.publicRef())
 			}
-			exec(ctx, t, "SELECT set_config('paico.attachments',$1,true)", string(mustJSON(refs)))
 			changed(ctx, t, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{image_inputs}',$2) WHERE id=$1`, messageID, string(mustJSON(images)))
+		}
+		if len(attachments) > 0 {
+			exec(ctx, t, "SELECT set_config('paico.attachments',$1,true)", string(mustJSON(attachments)))
 		}
 		if refs == nil {
 			refs = []string{}
@@ -1101,6 +1118,9 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 		touchTask(ctx, t, p.UserID, job.TaskID, sourceSession)
 		syncWorkerActivity(ctx, t, p.UserID, job.ID, sourceSession, "queued", job.TaskID, false)
 		job.Skills = bindWorkerSkills(ctx, t, p.UserID, bot, job.ID)
+		if supplement != "" {
+			require(len(mustJSON(job))+len(mustJSON(supplement)) < protocol.MaxHostFrameBytes-1024, 413, "TOO_LARGE: device attachment frame")
+		}
 		requireNotDraining(ctx, t, p.UserID, job.NodeID, job.NodeID)
 		require(len(refs) == 0 || node.host != nil && len(node.secretPublicKey) == 32, 409, "update the device to use secrets")
 		receipt.save(ctx, t, job.ID)
@@ -1123,7 +1143,9 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 	} else if !exists(ctx, a.db, `SELECT FROM workers w JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id) WHERE w.user_id=$1 AND w.id=$2 AND w.status='queued' AND n.online AND n.connection_id=$3`, p.UserID, job.ID, node.generation) {
 		sendErr = context.Canceled
 	} else {
-		sendErr = node.send(protocol.Message{Type: "dispatch", Job: &job})
+		wire := job
+		wire.Task += supplement
+		sendErr = node.send(protocol.Message{Type: "dispatch", Job: &wire})
 	}
 	if err := sendErr; err != nil {
 		log.Printf("event=worker_dispatch class=delivery_failed worker_id=%s elapsed_ms=%d attempt=1", job.ID, time.Since(started).Milliseconds())

@@ -31,20 +31,21 @@ func cardAttachments(ctx context.Context, t *sql.Tx, c callContext, i input) str
 	}
 	out := []json.RawMessage{}
 	for _, ref := range refs {
-		if c.images != nil && slices.ContainsFunc(c.images.Images, func(im turnImage) bool { return im.ID == ref }) {
+		if c.images != nil && (slices.ContainsFunc(c.images.Images, func(im turnImage) bool { return im.ID == ref }) || slices.ContainsFunc(c.images.Documents, func(d cardDocument) bool { return d.Ref == ref })) {
 			continue
 		}
 		var data []byte
 		err := t.QueryRowContext(ctx, `SELECT jsonb_build_object('kind','report','ref',r.report_id,'task_id',r.task_id,'epoch',r.task_epoch,'digest',r.digest,'size',r.received_bytes,'display_name',r.filename)
     FROM task_reports r JOIN items i ON (i.user_id,i.id,i.epoch)=(r.user_id,r.task_id,r.task_epoch)
-    WHERE r.user_id=$1 AND r.bot_id=$2 AND r.session_id=$3 AND r.report_id=$4 AND r.connection_id IS NULL
-    UNION ALL SELECT jsonb_build_object('kind','file','ref',id,'size',size_bytes,'display_name',filename)
-    FROM session_attachments WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND id=$4 AND message_id IS NOT NULL AND NOT deleting AND kind<>'image'`, c.Actor.UserID, c.Bot, c.Session, ref).Scan(&data)
+    WHERE r.user_id=$1 AND r.bot_id=$2 AND r.session_id=$3 AND r.report_id=$4 AND r.connection_id IS NULL`, c.Actor.UserID, c.Bot, c.Session, ref).Scan(&data)
 		require(err != sql.ErrNoRows, 403, "attachment unavailable")
 		must(err)
 		out = append(out, data)
 	}
 	if c.images != nil {
+		for _, d := range c.images.Documents {
+			out = append(out, d.publicRef())
+		}
 		for _, im := range c.images.copies() {
 			out = append(out, im.publicRef())
 		}

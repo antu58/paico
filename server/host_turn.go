@@ -480,7 +480,14 @@ func (a *app) startHost(j *foregroundJob) {
 			documents = append(documents, map[string]string{"filename": name, "message_id": "upload-" + upload, "read_action": "context.read"})
 		}
 		if g := x.incoming; g != nil {
-			g.check(ctx, t, p.UserID)
+			g.check(ctx, t, p)
+			if len(g.Documents) > 0 {
+				var actions []map[string]any
+				for _, d := range g.Documents {
+					actions = append(actions, map[string]any{"filename": d.Name, "action": "tasks.read_report", "input": map[string]string{"task_id": x.card.Task, "report_id": "attachment-" + d.Ref}})
+				}
+				payload["text_attachments"] = actions
+			}
 			x.images = g.copies()
 			require(pass.internal && x.call.RootOrigin == originOwner && x.card.From == "pai" && x.card.Kind == "request", 403, "image scope")
 			data.Resources = imageResources(ctx, t, p.UserID, j.bot, j.session, l.node, data.CacheID, x.images)
