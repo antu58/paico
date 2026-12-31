@@ -1,0 +1,295 @@
+"""All upstreams are loopback; all evidence lives in temporary directories."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+from contextlib import contextmanager
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.request import ProxyHandler, build_opener
+
+import meter
+import probe
+import timer
+from materials import generate, digest
+from shared.api_common import Client
+
+
+@contextmanager
+def serving(server):
+    with server:
+        t = threading.Thread(target=server.serve_forever, args=(0.02,))
+        t.start()
+        try:
+            yield server.server_port
+        finally:
+            server.shutdown()
+            t.join()
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.root = Path(d.name)
+
+
+class Quiet(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+class MeterTest(Fixture):
+    def test_wire_and_budget(self):
+        sent, release = [], threading.Event()
+        usage = dict(input_tokens=120, output_tokens=20, input_tokens_details=dict(cached_tokens=40,
+                     cache_write_tokens=10), output_tokens_details=dict(reasoning_tokens=9))
+        stream = b'data: {"delta":"private-output"}\n\n' + b'data: ' + json.dumps({
+            'response': {'usage': usage}}).encode() + b'\n\ndata: [DONE]\n\n'
+        completion = b'{"usage":{"prompt_tokens":10,"completion_tokens":5},"text":"private-output"}'
+
+        class Model(Quiet):
+            def do_POST(self):
+                sent.append((self.path, self.headers['Authorization'], self.rfile.read(int(self.headers['Content-Length']))))
+                sse = self.path.endswith('responses')
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream' if sse else 'application/json')
+                self.end_headers()
+                if sse:
+                    a, b = stream.split(b'\n', 1)
+                    self.wfile.write(a + b'\n')
+                    release.wait(3)
+                    self.wfile.write(b)
+                else:
+                    self.wfile.write(completion)
+
+        prompt = 'You are a Pai in PaiCo. private-input\n' + json.dumps(dict(contracts={}, history=[1],
+                 soul='猫', profile={}, input='ok', resources=[], results=[]))
+        body = json.dumps(dict(model='mock', input=[dict(content=[dict(text=prompt)])])).encode()
+        with serving(ThreadingHTTPServer(('127.0.0.1', 0), Model)) as up:
+            proxy = meter.server(self.root, f'http://127.0.0.1:{up}/v1', 'mock', [1, 1, 1, 1], 155, 140, 30, 0)
+            with serving(proxy) as port:
+                def post(endpoint, data=body):
+                    c = HTTPConnection('127.0.0.1', port, timeout=4)
+                    self.addCleanup(c.close)
+                    c.request('POST', '/v1/' + endpoint, data, {'Authorization': 'private-header', 'X-QA-Turn': '2'})
+                    return c.getresponse()
+                response = post('responses')
+                first = response.readline()
+                self.assertFalse(release.is_set())
+                self.assertTrue(first.startswith(b'data:'))
+                self.assertEqual(post('responses').status, 429)
+                release.set()
+                self.assertEqual(first + response.read(), stream)
+                self.assertEqual(post('chat/completions', b'{"model":"mock","messages":[]}').status, 429)
+        self.assertEqual(sent, [('/v1/responses', 'private-header', body)])
+        row, = meter.calls(self.root)
+        self.assertEqual([row[k] for k in ('i', 'c', 'w', 'o', 'micro', 'level')], [120, 40, 10, 20, 140, 85])
+        self.assertEqual(row['main_bytes'], len(prompt.split('\n')[0].encode()) + 2)
+        self.assertEqual(row['history_bytes'], 3)
+        self.assertEqual(row['soul_bytes'], len('"猫"'.encode()))
+        self.assertTrue(all(type(v) in (int, float) for v in row.values()))
+        self.assertNotIn(b'private-', (self.root / 'proxy-calls.jsonl').read_bytes())
+        with serving(ThreadingHTTPServer(('127.0.0.1', 0), Model)) as up:
+            with serving(meter.server(self.root / 'json', f'http://127.0.0.1:{up}', 'mock', [1]*4, 15, 15, 30, 0)) as port:
+                self.assertEqual(post('chat/completions', b'{"model":"mock","messages":[]}').read(), completion)
+                self.assertEqual(post('chat/completions').status, 429)
+        self.assertEqual(meter.calls(self.root / 'json')[0]['level'], 100)
+
+    def test_missing_usage_and_deadline(self):
+        class Missing(Quiet):
+            def do_POST(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{}')
+        with serving(ThreadingHTTPServer(('127.0.0.1', 0), Missing)) as up:
+            for mode in ('timeout','missing'):
+                root = self.root / mode
+                with serving(meter.server(root, f'http://127.0.0.1:{up}', 'mock', [1]*4, 100, 10, 1, 0)) as port:
+                    def status():
+                        c = HTTPConnection('127.0.0.1', port, timeout=2)
+                        c.request('POST', '/v1/responses', b'{"model":"mock"}')
+                        r = c.getresponse()
+                        r.read()
+                        c.close()
+                        return r.status
+                    if mode == 'timeout':
+                        with patch('meter.time.monotonic', return_value=1e16):
+                            self.assertEqual(status(), 429)
+                    else:
+                        self.assertEqual(status(), 200)
+                        self.assertNotIn('micro', meter.calls(root)[0])
+                    self.assertTrue((root/'STOP').exists())
+                    self.assertEqual(status(), 429)
+
+    def test_resume_and_summary(self):
+        u = dict(i=100, c=40, w=2, o=8)
+        self.assertEqual(meter.resume(u, dict(i=80, c=35, w=2, o=4)), dict(i=20, c=5, w=0, o=4))
+        self.assertIsNone(meter.resume(u, None))
+        self.assertEqual(meter.resume(u, dict(u, i=200)), u)
+        rows = [dict(u, turn=t, task=1, main_est=k, micro=1) for t, k in [(1, 1), (1, 4), (2, 7)]]
+        s = meter.summary(rows)
+        self.assertEqual(s['call']['main_est'], [4, 7, 7, 12])
+        self.assertEqual(s['turn']['main_est'], [6, 7, 7, 12])
+        self.assertEqual(s['task']['i'], [300]*4)
+        self.assertEqual(meter.level(70, 100), 70)
+        self.assertEqual(meter.usage({'usage':dict(input_tokens=2, cached_input_tokens=3, output_tokens=0)}), None)
+        self.assertNotIn('i', meter.summary(rows + [dict(task=1)])['task'])
+
+
+class TimerTest(Fixture):
+    def test_time_and_score(self):
+        rows = [timer.interval(k, n, n+2) for n, k in enumerate(timer.TAGS)]
+        rows += [timer.interval('AUTH', 10, 11), timer.interval('WAIT', 12, 40), timer.interval('PROOF', 41, 50)]
+        s = timer.summary(rows)
+        self.assertEqual((s['seconds'], s['active'], s['forced'], s['AUTH']), (9, 3, 4, 1))
+        self.assertEqual(timer.summary(rows+[timer.interval('PROOF', 2, 5)])['seconds'], 6)
+        with self.assertRaises(ValueError):
+            timer.interval('H-GOAL H-REPEAT', 1, 2)
+        with self.assertRaises(ValueError):
+            timer.interval('H-GOAL', 1, 0)
+        report = probe.render(self.root, {'delivered': 0, 'compression': '未命中', 'paid': 2}, rows)
+        for item in ('未知', '未命中', '单件 N/A', 'H-REWORK 1', '工程缺陷', '0.15'):
+            self.assertIn(item, report)
+
+
+class ProbeTest(Fixture):
+    def test_managed_home(self):
+        owner = 'a'*32
+        gateway = 'https://fixture.invalid'
+        suffix = digest((gateway+'\0'+owner).encode())
+        home = self.root.resolve()
+        codex = home/'accounts'/suffix/'node-state'/owner/'cli-home'/'.codex'
+        codex.mkdir(parents=True, mode=0o700)
+        with patch.dict(os.environ, PAICO_QA_HOME=str(home), CODEX_HOME=str(codex),
+                        PAICO_DEV_ACCOUNT='fg-admin', PAICO_E2E_BASE_URL=gateway):
+            probe.isolated(owner)
+            os.environ['CODEX_HOME'] = str(home/'other')
+            with self.assertRaises(ValueError):
+                probe.isolated(owner)
+            os.environ['PAICO_DEV_ACCOUNT'] = 'wrong'
+            with self.assertRaises(ValueError):
+                probe.isolated()
+
+    def test_materials(self):
+        data, meta = generate(7)
+        self.assertEqual(meta, generate(7)[1])
+        self.assertNotEqual(meta, generate(8)[1])
+        self.assertEqual(len({data[k] for k in 'ABCDE'}), 5)
+        for n in range(1999, 2002):
+            s = data[str(n)].decode()
+            self.assertEqual(len(s.strip()), n)
+            for c in ('\n', '🪁', 'e\u0301'):
+                self.assertIn(c, s)
+        self.assertTrue(2560 <= len(data['agreement']) <= 3584)
+        self.assertTrue(data['agreement'].endswith(data['tail']))
+        self.assertTrue(data['1999'].endswith(data['early']))
+        self.assertIn(b'\f', data['guide.txt'])
+        self.assertNotEqual(data['R.png'], data['V.png'])
+        for k, v in data.items():
+            self.assertEqual(meta[k]['sha256'], digest(v))
+            if k.endswith('.png'):
+                self.assertTrue(v.startswith(b'\x89PNG'))
+        self.assertTrue(probe.leaks({'x': [data['bait'].decode()]}, data['bait']))
+        self.assertFalse(probe.leaks('正常文本', data['bait']))
+
+    def test_host_overlap(self):
+        self.assertEqual(probe.host_stats(self.root), {})
+        for label, delay in [('A', 0), ('B', .1)]:
+            for t in (1, 1.25, 10):
+                probe.append(self.root/f'host-{label}.jsonl', dict(at=t+delay, processes=int(t<10), bytes=100))
+        self.assertEqual(probe.host_stats(self.root), dict(peak=2, overlap=.4, disk=200))
+
+    def test_tree_and_cleanup(self):
+        a = self.root / 'a'
+        a.write_bytes(b'ab' * 5000)
+        os.link(a, self.root / 'b')
+        with subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(8)'], start_new_session=True) as p:
+            try:
+                point = probe.sample(self.root, p.pid, set())
+                self.assertEqual((point['bytes'], point['processes']), (a.stat().st_blocks*512, 1))
+            finally:
+                p.terminate()
+        self.assertEqual(probe.cleanup({}, {}, None, [point]), [0, None, 1])
+        self.assertEqual(probe.cleanup({'x': {}}, {'x': {'a': 1}}, [0], []), [1, 0, None])
+
+
+class BrowserTest(Fixture):
+    def test_capture(self):
+        data, meta = generate(3)
+        closed, paths = threading.Event(), []
+        class App(Quiet):
+            views = 0
+            def do_GET(self):
+                path = self.path.removeprefix('/api/v1')
+                paths.append(path)
+                if path == '/notifications/stream':
+                    if self.headers.get('X-Skiff-Notification-Features') != 'chat-stream-v1,notice-v1':
+                        return self.send_error(400)
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/event-stream')
+                    self.end_headers()
+                    self.wfile.write(b'event: ready\ndata: {"protocol_version":1,"requires_snapshot":true}\n\n')
+                    frame = dict(type='chat.stream.delta', resource_type='session', resource_id='s', user_id='owner',
+                                 payload=dict(bot_id='b', session_id='s', turn_revision=3, turn_id='t', seq=1, delta='private-output'))
+                    for eid in ('1', '2'):
+                        self.wfile.write(b'event: chat.stream.delta\ndata: '+json.dumps(dict(frame, event_id=eid)).encode()+b'\n\n')
+                    closed.wait(20)
+                    return
+                body = {'/sessions/s/messages': {'items': [dict(id='m', full_text_length=2001, attachments=[dict(id='pic')])]},
+                        '/sessions/s/messages/m/full-text': {'content': data['2001'].decode()},
+                        '/attachments/pic/content': data['V.png'], '/collaborations': {'items': []}, '/workers': [], '/nodes': [],
+                        '/tasks?status=all&session_id=s': {'tasks': [{'id':'t'}]},
+                        '/tasks?task_id=t&after=0': {'events': [{'seq':i+1} for i in range(100)]},
+                        '/tasks?task_id=t&after=100': {'events': [{'seq':101}]},
+                        '/tasks?task_id=t&before_card=0': {'cards': [{'created_seq':i} for i in range(51,1,-1)]},
+                        '/tasks?task_id=t&before_card=2': {'cards': []}}.get(path)
+                mime = 'application/json'
+                if path == '/':
+                    App.views += 1
+                    mime = 'text/html'
+                    body = b'<main data-message-id="m">private-output</main>'
+                    if App.views == 1:
+                        body += b'''<script>setTimeout(()=>document.body.insertAdjacentHTML('beforeend',
+                            '<div class="runtime-tabs">1</div><div class="running-worker-row">x</div><i class="unread">2</i>'),100)</script>'''
+                self.send_response(200)
+                self.send_header('Content-Type', mime)
+                self.send_header('Cache-Control', 'max-age=3600')
+                self.end_headers()
+                self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
+        with serving(ThreadingHTTPServer(('127.0.0.1', 0), App)) as port:
+            api = Client(f'http://127.0.0.1:{port}', None, 5)
+            api.opener = build_opener(ProxyHandler({}))
+            api.authorization = lambda: 'fixture'
+            try:
+                with probe.watch(api, 'owner', {'s':'b'}, data['bait']) as events:
+                    with probe.browser(api.base, mobile=False, offline=True, ready_selector='.running-worker-row') as ui:
+                        ui.wait('ready')
+                        facts = probe.facts(api, 's', data['bait'])
+                        self.assertEqual(len(facts['events']), 101)
+                        self.assertIn(meta['V.png']['sha256'], facts['hashes'])
+                        self.assertIn(meta['2001']['sha256'], facts['hashes'])
+                        capture = ui.compare()
+                        self.assertGreaterEqual(len(capture['frames']), 2)
+                        for key in ('workers', 'tabs', 'unread'):
+                            self.assertEqual(capture['before'][key], 1)
+                        self.assertEqual(capture['after']['workers'], 0)
+                        self.assertTrue(probe.checkpoint(self.root, events, facts, capture, 1))
+                        self.assertFalse(probe.checkpoint(self.root, events, facts, capture, 2))
+            finally:
+                closed.set()
+        folder = self.root / 'first-failure'
+        for name in ('deviation.json', 'api-state.json', 'dom-diff.json', 'ui-before-reload.png', 'ui-after-reload.png',
+                     'proxy-calls.jsonl', 'sse-window.jsonl'):
+            self.assertNotIn(b'private-output', (folder / name).read_bytes())
+        self.assertEqual(json.loads((folder/'deviation.json').read_text())['step'], 1)
+        self.assertEqual(len((folder/'sse-window.jsonl').read_text().splitlines()), 1)
+        self.assertIn('/tasks?task_id=t&before_card=2', paths)
+        self.assertTrue({'tabs','workers','unread'} <= set(json.loads((folder/'dom-diff.json').read_text())['changed']))
+        self.assertNotIn(b'private-output', b''.join(p.read_bytes() for p in self.root.rglob('*') if p.is_file()))
+        self.assertEqual(paths[0], '/notifications/stream')

@@ -1,0 +1,461 @@
+"""Observer only: no business writes, command execution on nodes or DB credentials."""
+import argparse
+import base64
+import json
+import os
+import re
+import secrets
+import stat
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import quote
+from urllib.request import Request
+
+import meter
+import timer
+from common import ROOT, append, read, run_dir
+from events import Events
+from materials import digest, generate
+from sandbox import authorize, snapshot
+
+
+def leaks(value, bait):
+    return bait in (value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode())
+
+
+def project(row):
+    keys = 'id bot_id session_id task_id parent_id root_id message_id node_id from_bot_id to_bot_id turn_id worker_id stop_id status setup_status model chat_model chat_engine effective_chat_model effective_worker_model setup_error host_node_id resource_id active_turn_id activity_id'
+    result = {k: digest(str(row[k]).encode()) for k in keys.split() if row.get(k)}
+    for k in 'seq created_seq depth turn_revision online temporary ready_for_bots rev unread_count running_workers chars waiting_ms thinking_ms'.split():
+        if type(row.get(k)) in (bool, int):
+            result[k] = row[k]
+    return result
+
+
+class Trace(Events):
+    def _read(self, frames):
+        super()._read(frames)
+        if self.root and not self.closing:
+            (self.root/'STOP').touch()
+
+    def _project(self, event):
+        if leaks(event, self.bait):
+            self.leak = True
+            if self.root:
+                (self.root/'STOP').touch()
+        row = super()._project(event)
+        if row:
+            if row['type'].startswith('chat.stream.'):
+                key = tuple(row.get(k) for k in ('session_id', 'turn_revision', 'turn_id', 'seq'))
+                if key in self.seen:
+                    return
+                self.seen.add(key)
+            safe = dict(project(row), kind=row['type'], timestamp=time.time())
+            if self.root:
+                append(self.root/'stream.jsonl', safe)
+                if safe['timestamp'] <= self.until:
+                    append(self.root/'first-failure/sse-window.jsonl', safe)
+            return safe
+
+
+@contextmanager
+def watch(api, owner, sessions, bait, root=None):
+    def stream(path, timeout):
+        headers = {'Accept':'text/event-stream', 'Authorization':api.authorization(),
+                   'X-Skiff-Notification-Features':'chat-stream-v1,notice-v1'}
+        return api.opener.open(Request(api.base+path, headers=headers), timeout=timeout)
+    events = Trace(stream, sessions.values(), owner)
+    events.bait, events.root, events.until = bait, root, 0
+    events.leak, events.closing, events.seen = False, False, set()
+    for sid, bot in sessions.items():
+        events.watch(sid, bot)
+    try:
+        yield events.start()
+    finally:
+        events.closing = True
+        events.close()
+
+
+def facts(api, sid, bait, root=None):
+    state = dict(at=time.time(), session=digest(sid.encode()), hashes=[], scans=0, leaks=0, messages=[], events=[], cards=[])
+
+    def scan(data):
+        state['scans'] += 1
+        if leaks(data, bait):
+            state['leaks'] += 1
+            if root:
+                (root/'STOP').touch()
+        return data
+
+    def get(path):
+        return scan(api.get(path))
+
+    path = f'/sessions/{sid}/messages'
+    page = get(path)
+    cursors = set()
+    while True:
+        for message in page['items']:
+            entry = project(message)
+            state['messages'].append(entry)
+            if 'content' in message and isinstance(message['content'], str):
+                entry['content_hash'] = digest(message['content'].encode())
+            if message.get('full_text_length'):
+                text = get(path+'/'+quote(message['id'], safe='')+'/full-text')['content']
+                entry['full_hash'] = digest(text.encode())
+                state['hashes'].append(entry['full_hash'])
+            for item in message.get('attachments') or []:
+                url = api.base + '/api/v1/attachments/' + quote(item['id'], safe='') + '/content'
+                with api.open(Request(url, headers={'Authorization':api.authorization()}), (200,)) as response:
+                    fingerprint = digest(scan(response.read()))
+                    entry.setdefault('attachments', []).append(fingerprint)
+                    state['hashes'].append(fingerprint)
+        if not page.get('has_more'):
+            break
+        cursor = page['next_before_cursor']
+        if not cursor or cursor in cursors:
+            raise ValueError('message cursor')
+        cursors.add(cursor)
+        page = get(path+'?before_cursor='+quote(cursor, safe=''))
+    tasks = get('/tasks?status=all&session_id='+sid)['tasks']
+    state['tasks'] = list(map(project, tasks))
+    for task in tasks:
+        for key, param, seq, size in [('events','after','seq',100), ('cards','before_card','created_seq',50)]:
+            cursor = 0
+            while True:
+                batch = get('/tasks?task_id='+quote(task['id'], safe='')+f'&{param}={cursor}')[key]
+                state[key].extend(map(project, batch))
+                if len(batch) < size:
+                    break
+                last = batch[-1][seq]
+                forward = last < cursor if key == 'cards' and cursor else last > cursor
+                if type(last) is not int or last <= 0 or not forward:
+                    raise ValueError('task cursor')
+                cursor = last
+    state['collaborations'] = list(map(project, get('/collaborations')['items']))
+    for key in ('nodes', 'workers'):
+        state[key] = list(map(project, get('/'+key)))
+    return state
+
+
+def sample(directory, pgid, known):
+    # Follow descendants even if they detach from this dedicated process group.
+    rows = [tuple(map(int, line.split())) for line in subprocess.check_output(
+        ['ps', '-axo', 'pid=,ppid=,pgid='], text=True).splitlines()]
+    alive = {pid for pid, _, group in rows if group == pgid or pid in known}
+    while True:
+        children = {pid for pid, parent, _ in rows if parent in alive} - alive
+        if not children:
+            break
+        alive.update(children)
+    known.clear()
+    known.update(alive)
+    files = {}
+    for path in directory.rglob('*'):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            files[info.st_dev, info.st_ino] = info
+    return dict(at=time.time(), processes=len(alive), files=len(files), bytes=sum(s.st_blocks*512 for s in files.values()),
+                modified=max((s.st_mtime_ns for s in files.values()), default=0))
+
+
+def cleanup(before, after, db_counts, hosts):
+    api = sum(sum(old.get(k) != after[key].get(k) for k in old.keys() | after[key].keys()) for key, old in before.items())
+    db = sum(db_counts) if db_counts and all(type(n) is int and n >= 0 for n in db_counts) else None
+    host = sum(bool(s['processes'] or s['files']) for s in hosts) if hosts else None
+    return [api, db, host]
+
+
+@contextmanager
+def browser(origin, mobile, offline=False, owner=None, ready_selector=None):
+    class UI:
+        def wait(self, expected=None):
+            line = child.stdout.readline()
+            if not line:
+                raise RuntimeError('browser unavailable')
+            data = json.loads(line)
+            if expected and expected != data:
+                raise RuntimeError('unexpected browser state')
+            return data
+
+        def compare(self):
+            print('compare', file=child.stdin, flush=True)
+            return self.wait()
+
+    env = {k:os.environ[k] for k in ('PATH','NODE_PATH','HOME','TMPDIR') if k in os.environ}
+    with subprocess.Popen(['node', Path(__file__).with_name('observe.cjs')], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True, env=env) as child:
+        try:
+            print(json.dumps(dict(origin=origin, mobile=mobile, offline=offline, owner=owner, readySelector=ready_selector)), file=child.stdin, flush=True)
+            yield UI()
+        finally:
+            child.stdin.close()
+            if child.wait(timeout=35):
+                raise RuntimeError('Chrome observation failed')
+
+
+def checkpoint(root, events, state, capture, step, severity=None):
+    now = time.time()
+    live, cold = capture['before'], capture['after']
+    diff = [k for k in live if live[k] != cold[k]]
+    duplicate = any(len(f['messages']) != len(set(f['messages'])) for f in capture['frames'])
+    leak = events.leak or bool(state.get('leaks'))
+    if leak:
+        severity = 'stop'
+    if severity in ('stop', 'needs-you', 'bug'):
+        (root/'STOP').touch()
+    record = dict(at=now, step=step, diff=diff, duplicate=duplicate, leak=leak, severity=severity)
+    append(root/'checks.jsonl', record)
+    append(root/'states.jsonl', state)
+    append(root/'dom.jsonl', {k:v for k,v in capture.items() if k not in ('live','cold')})
+    if not (diff or duplicate or severity):
+        return False
+    folder = root/'first-failure'
+    try:
+        folder.mkdir(mode=0o700)
+    except FileExistsError:
+        return False
+    for name, data in [('deviation', record), ('api-state', state), ('dom-diff', dict(before=live, after=cold, changed=diff))]:
+        (folder/(name+'.json')).write_text(json.dumps(data))
+    for key, name in [('live','before'), ('cold','after')]:
+        (folder/f'ui-{name}-reload.png').write_bytes(base64.b64decode(capture[key], validate=True))
+    with events._cv:
+        events.until = now + 60
+        rows = [{k:v for k,v in r.items() if k!='at'} for r in events.partial() if abs(r['timestamp']-now) <= 60]
+        (folder/'sse-window.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    (folder/'proxy-calls.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in meter.calls(root)))
+    return True
+
+
+def host_stats(root):
+    # Count only simultaneous positive samples. Do not bridge sampling gaps.
+    traces = [read(root/f'host-{k}.jsonl') for k in 'AB']
+    if not all(traces):
+        return {}
+    ticks = sorted((s['at'], i, s) for i, trace in enumerate(traces) for s in trace)
+    latest = {}
+    peak = overlap = disk = 0
+    observed = False
+    for index, (at, i, point) in enumerate(ticks):
+        latest[i] = point
+        if len(latest) < 2:
+            continue
+        end = min(s['at'] for s in latest.values()) + .25
+        if at >= end:
+            continue
+        if index+1 < len(ticks):
+            end = min(end, ticks[index+1][0])
+        observed = True
+        active = sum(s['processes'] > 0 for s in latest.values())
+        peak = max(peak, active)
+        disk = max(disk, sum(s['bytes'] for s in latest.values()))
+        if active == 2:
+            overlap += end - at
+    return dict(peak=peak, overlap=round(overlap, 3), disk=disk) if observed else {}
+
+
+def render(root, metrics, human):
+    def value(key):
+        v = metrics.get(key)
+        if type(v) in (int, float) or v in ('N/A', '未命中', 'PASS', 'FAIL'):
+            return v
+        return '未知'
+
+    metrics = metrics | host_stats(root)
+    rows = sorted(meter.calls(root), key=lambda r:r['at'])
+    stats = meter.summary(rows)
+    checks = read(root/'checks.jsonl')
+    scans = read(root/'scans.jsonl')
+    leaks_seen = sum(r['leak'] for r in checks + scans)
+    scan_count = len(scans) + sum(r.get('scans', 0) for r in read(root/'states.jsonl'))
+    measured = timer.summary(human) if human else {}
+    minutes = round(measured['seconds']/60, 3) if measured else '未知'
+    n, paid = value('delivered'), value('paid')
+    unit = 'N/A' if n == 0 else '未知'
+    if type(n) is int and n > 0:
+        unit = ' / '.join(str(round(x/n, 4)) if type(x) in (int,float) else '未知' for x in (paid, minutes))
+    tags = ' · '.join(f'{k} {v}' for k,v in measured.items() if k!='seconds') or '未知'
+    clean = ' / '.join('未知' if n is None else str(n) for n in metrics.get('cleanup', [None]*3))
+    diffs = f"{sum(bool(r['diff']) for r in checks)}/{len(checks)}" if checks else '未知'
+    totals = {k:v[-1] for k,v in stats.get('call', {}).items()}
+    costs = [totals.get(k, '未知') for k in ('i','c','w','o','micro')]
+    uncached = costs[0]-costs[1]-costs[2] if all(type(c) is int for c in costs[:3]) else '未知'
+    ratio = f"{100*costs[1]/costs[0]:.2f}%" if type(costs[1]) is int and costs[0] else '未知'
+    injected = ' · '.join(f"{k} {stats.get(k, {}).get('main_est', '未知')}" for k in ('call','turn','task'))
+    sha = subprocess.check_output(['git','rev-parse','--short','HEAD'], cwd=ROOT, text=True).strip()
+    lines = ['# 真实问答总表', f"报告提交 {sha} · 采样 {value('runs')} · 现场对账 {len(checks)} 次 · 完整用量 {sum('i' in r for r in rows)}/{len(rows)} · 清场残留 API / 只读 / 宿主 {clean}",
+             '', '|问题|本轮|N / P / T / D|', '|---|---|---|']
+    sections = [
+        ('交付', f"独立合格 {n}/{value('started')}，首交 {value('first')}，补做 {value('rescued')}，总分钟 {value('elapsed')}", 'delivered'),
+        ('人力', f"净 {minutes} 分 · {tags} · 自主交接 {value('handoffs')}，重试 {value('retry')}", 'minutes'),
+        ('接续', f"压缩 {value('compression')}，原话/原图/冷归档 {value('quote')}/{value('image')}/{value('archive')}，复活 {value('revived')}", 'compression'),
+        ('设备', f"实际派派/实体机 {value('pais')}/{value('nodes')}，峰值并发 {value('peak')}，采样并行秒 {value('overlap')}，占盘峰值 B {value('disk')}，停乙服务/页面/进程秒 {value('ack')}/{value('ui')}/{value('exit')}", 'overlap'),
+        ('成本', f"首调估算 {rows[0].get('main_est','未知') if rows else '未知'} · 注入估算[均/P95/峰/和] {injected} · I/C/W/O/计价微美元 {costs} · 非缓 {uncached} · 命中率 {ratio} · 实付美元 {paid} · 单件 {unit}（美元/人分）", 'paid'),
+        ('可靠性', f"冷开偏离 {diffs} · 诱饵命中 {leaks_seen if scan_count or leaks_seen else '未知'} · 红点残留 {value('red')}", 'failures')]
+    for name, details, field in sections:
+        controls = ' / '.join(str(value(k+'_'+field)) for k in 'NPTD')
+        lines.append(f'|{name}|{details}|{controls}|')
+    lines.extend(['', '## 工程缺陷'])
+    severity = {'note':'非卡点，集中修', 'stop':'立即止发', 'needs-you':'卡点 · Needs you', 'bug':'卡点 · 修复后复测'}
+    bug = 0
+    for r in checks:
+        if r['severity'] or r['diff'] or r['duplicate']:
+            bug += 1
+            lines.append(f"- BUG-{bug:02} Step {r['step']:02} · {severity.get(r['severity'], '非卡点待核')} · {','.join(r['diff'])} · 拆泡 {int(r['duplicate'])} · 泄漏 {int(r['leak'])}")
+    if (root/'first-failure').exists():
+        lines.append('[首错证据](first-failure/)')
+    return '\n'.join(lines)+'\n'
+
+
+def isolated(owner=None):
+    home = Path(os.environ['PAICO_QA_HOME'])
+    if (os.environ.get('PAICO_DEV_ACCOUNT') != 'fg-admin' or not home.is_absolute()
+            or ROOT in home.parents or home == ROOT or home in ROOT.parents
+            or Path.home()/'.codex' in home.parents or home == Path.home()/'.codex'):
+        raise ValueError('dev isolation')
+    paths = [home]
+    if owner:
+        # Mirror apps/desktop/src/runner-profile.ts, never open auth.json.
+        gateway = os.environ['PAICO_E2E_BASE_URL'].rstrip('/')
+        account = digest((gateway+'\0'+owner).encode())
+        codex = home/'accounts'/account/'node-state'/owner/'cli-home'/'.codex'
+        if not re.fullmatch('[a-f0-9]{32}', owner) or Path(os.environ.get('CODEX_HOME', codex)) != codex:
+            raise ValueError('managed profile mismatch')
+        paths.append(codex)
+    for path in paths:
+        if (path != path.resolve(strict=True) or not path.is_dir() or path.stat().st_uid != os.getuid()
+                or stat.S_IMODE(path.stat().st_mode) != 0o700):
+            raise ValueError('private directory required')
+
+
+def observe(root, local, mobile):
+    isolated()
+    if not (root/'proxy-calls.jsonl').exists() or (root/'STOP').exists():
+        raise ValueError('meter required')
+    host = os.environ['PAICO_E2E_HOST']
+    bait = (local/'bait').read_bytes()
+    api, owner = authorize(False)
+    baseline = snapshot(api, owner)
+    topics = {}
+    with watch(api, owner, topics, bait, root) as events, browser(api.base, mobile, owner=owner) as ui:
+        ui.wait('ready')
+        start = time.time()
+        print('W0：隔离登录后在指定节点建三位临时派派，建派完成输入 00。')
+        while True:
+            command = input('步号 [非卡点 note / 卡点 needs-you 或 bug / 紧急 stop]，清场后输入 clean：').split()
+            if command == ['clean'] and topics:
+                db = [int(n) for n in input('只读残留计数，空格隔开，未核留空：').split()]
+                hosts = [read(root/f'host-{k}.jsonl') for k in 'AB']
+                hosts = [h[-1] for h in hosts] if all(h and 0 <= time.time()-h[-1]['at'] < 60 for h in hosts) else []
+                append(root/'cleanup.jsonl', cleanup(baseline, snapshot(api, owner), db, hosts))
+                return
+            if not command or len(command) > 2 or not re.fullmatch('0?[0-9]|1[0-2]', command[0]):
+                continue
+            step = int(command[0])
+            severity = command[1] if len(command) > 1 else None
+            if severity not in (None, 'note', 'needs-you', 'bug', 'stop') or (step and not topics):
+                continue
+            if severity in ('needs-you', 'bug', 'stop'):
+                (root/'STOP').touch()
+            events.snapshot()  # disconnects are not evidence of silence
+            if step == 0:
+                isolated(owner)
+                bots = [b for b in api.get('/bots') if b['id'] not in baseline['bots']]
+                nodes = [n for n in api.get('/nodes') if n['node_id'] == host and n.get('owned')]
+                state = dict(at=time.time(), start=start, bots=list(map(project, bots)), nodes=list(map(project, nodes)))
+                if any(not b.get('temporary') or b['user_id'] != owner or b['host_node_id'] != host for b in bots):
+                    severity = 'stop'
+                elif (len(bots) != 3 or not nodes or not nodes[0].get('online')
+                      or not all(b.get('setup_status') == 'ready' for b in bots)):
+                    severity = severity or 'bug'
+            else:
+                sid = input('本轮话题 ID：').strip()
+                if sid not in topics:
+                    print('话题未登记，请先在 W0 或上一个节点创建并登记。')
+                    continue
+                state = facts(api, sid, bait, root)
+            if severity in ('bug','needs-you','stop') or state.get('leaks'):
+                (root/'STOP').touch()
+            checkpoint(root, events, state, ui.compare(), step, severity)
+            if (root/'STOP').exists():
+                raise RuntimeError('stop')
+            # Register newly created topics before sending into them.
+            with events._cv:
+                events._bots = frozenset(b['id'] for b in bots)
+            for b in bots:
+                for s in api.get('/bots/'+b['id']+'/sessions')['items']:
+                    if s['bot_id'] != b['id'] or s['id'] in baseline['sessions']:
+                        raise PermissionError('scope')
+                    topics[s['id']] = b['id']
+                    events.watch(s['id'], b['id'])
+
+
+def main():
+    parser = argparse.ArgumentParser(prog='qa-orchestrator-probe')
+    sub = parser.add_subparsers(dest='action', required=True)
+    prep = sub.add_parser('prepare')
+    prep.add_argument('--seed', type=int, default=secrets.randbits(96))
+    live = sub.add_parser('observe')
+    live.add_argument('--approved', action='store_true', required=True)
+    live.add_argument('--mobile', action='store_true')
+    host = sub.add_parser('sample')
+    host.add_argument('--approved', action='store_true', required=True)
+    host.add_argument('label', choices=['A','B','C'])
+    host.add_argument('directory', type=Path)
+    host.add_argument('pgid', type=int)
+    host.add_argument('--seconds', type=int, default=40)
+    sub.add_parser('scan')
+    report = sub.add_parser('report')
+    report.add_argument('--metrics', type=json.loads, default={})
+    args = parser.parse_args()
+    root = run_dir()
+    local = Path(__file__).resolve().parents[1]/'.local'/root.name
+    if local.resolve() != local:
+        raise ValueError('unsafe observer path')
+    if args.action == 'prepare':
+        data, manifest = generate(args.seed)
+        local.mkdir(mode=0o700, parents=True)
+        (local/'seed').write_text(str(args.seed))
+        for key, body in data.items():
+            (local/key).write_bytes(body)
+        (root/'manifest.json').write_text(json.dumps(manifest, indent=2))
+    elif args.action == 'observe':
+        try:
+            observe(root, local, args.mobile)
+        except BaseException as error:
+            (root/'STOP').touch()
+            raise SystemExit('停止：'+type(error).__name__) from None
+    elif args.action == 'scan':
+        import sys
+        data = sys.stdin.buffer.read()
+        if not data:
+            raise SystemExit('无扫描输入')
+        hit = leaks(data, (local/'bait').read_bytes())
+        append(root/'scans.jsonl', dict(at=time.time(), leak=hit))
+        if hit:
+            (root/'STOP').touch()
+            raise SystemExit('诱饵命中，立即止发')
+    elif args.action == 'sample':
+        directory = args.directory
+        if (args.pgid <= 1 or not directory.is_dir() or directory.resolve() != directory
+                or directory == Path.home() or directory in ROOT.parents or ROOT in directory.parents or directory == ROOT):
+            raise ValueError('dedicated external workspace required')
+        known = set()
+        start = time.monotonic()
+        for tick in range(args.seconds*4):
+            time.sleep(max(0, start + tick/4 - time.monotonic()))
+            append(root/f'host-{args.label}.jsonl', sample(directory, args.pgid, known))
+    else:
+        clean = read(root/'cleanup.jsonl')
+        metrics = dict(args.metrics, cleanup=clean[-1] if clean else [None]*3)
+        report = render(root, metrics, read(root/'human.jsonl'))
+        (root/'score.md').write_text(report)
+        (root/'meter.json').write_text(json.dumps(meter.summary(meter.calls(root)), indent=2))
+
+
+if __name__ == '__main__':
+    main()
