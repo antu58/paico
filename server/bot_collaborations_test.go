@@ -426,6 +426,31 @@ func TestCollaborationAttentionEnds(t *testing.T) {
 	}
 }
 
+func TestTaskDecisionExpiry(t *testing.T) {
+	f := newCollaborationFixture(t)
+	ctx, db, user := f.ctx, f.a.db, f.p.UserID
+	task := f.doing(f.sender)
+	w := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
+	q := id()
+	tx(ctx, db, func(txn *sql.Tx) {
+		exec(ctx, txn, "UPDATE workers SET status='waiting_user',pending_question_id=$2 WHERE id=$1", w, q)
+		insertDecision(ctx, txn, user, f.origin, "", task, id(), "确认", map[string]any{"kind": "worker-decision", "expires_at": time.Now().Add(500 * time.Millisecond), "worker_decision": map[string]string{"worker_id": w, "question_id": q}}, nil, nil)
+		syncWorker(ctx, txn, user, w)
+	})
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", f.origin)
+	queueEventually(t, func() bool {
+		return exists(ctx, db, "SELECT FROM decisions WHERE target_id=$1 AND expires_at<=now()", w)
+	})
+	f.tool(f.sender, "update_task", map[string]any{"task_id": task, "status": "done"}, 200)
+	for range 2 {
+		f.fact(`SELECT FROM decisions d JOIN workers w ON w.id=d.target_id JOIN bot_sessions s ON s.id=d.session_id
+ WHERE w.id=$1 AND d.status='expired' AND w.status='failed' AND w.failure->>'code'='approval_expired'
+ AND w.pending_question_id IS NULL AND NOT s.needs_you AND NOT skiff_session_pending(s.id)
+ AND (SELECT count(*) FROM worker_commands WHERE worker_id=w.id AND command_type='worker_cancel')=1`, w)
+		f.a.expireWorkerPermissions(ctx)
+	}
+}
+
 func TestTaskDecisionCleanup(t *testing.T) {
 	f := newCollaborationFixture(t)
 	task := f.doing(f.sender)
