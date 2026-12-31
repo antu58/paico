@@ -19,7 +19,7 @@ async function run() {
       const t = (zh, en) => lang === "zh" ? zh : en;
       const key = `${theme}-${lang}`;
       const context = await browser.newContext({
-        viewport: { width: 1200, height: 840 }, colorScheme: theme,
+        viewport: { width: 320, height: 640 }, colorScheme: theme,
         locale: lang === "zh" ? "zh-CN" : "en-US", reducedMotion: "reduce",
       });
       try {
@@ -46,6 +46,29 @@ async function run() {
           results.push({ key, name, themes });
         };
         await page.goto(url);
+        await page.locator('[data-auth-state="signed-in"]').waitFor();
+        await page.locator(".mobile-nav button:last-child").click();
+        const appearance = page.locator('.profile-page [data-detail="appearance"]');
+        await appearance.scrollIntoViewIfNeeded();
+        await page.evaluate(() => document.fonts.ready);
+        const layout = await appearance.evaluate(row => {
+          const title = row.querySelector("strong");
+          const summary = row.querySelector(".profile-summary");
+          const label = title.getBoundingClientRect(), box = summary.getBoundingClientRect();
+          const fits = [row,title,summary].every(el => el.scrollWidth <= el.clientWidth+1 && el.scrollHeight <= el.clientHeight+1);
+          return {fits, text:summary.innerText, stacked:box.top >= label.bottom && Math.abs(box.left-label.left) < 1,
+            single:box.height > 0 && box.height <= parseFloat(getComputedStyle(summary).lineHeight)+1};
+        });
+        assert.ok(layout.fits && layout.single && (lang !== "en" || layout.stacked), JSON.stringify(layout));
+        const current = theme==="light" ? t("浅色","Light") : t("深色","Dark");
+        assert.equal(layout.text, current + t(" · 标准"," · Standard"));
+        await page.screenshot({path:join(out,key+"-320.png"),animations:"disabled"});
+        await appearance.click();
+        await settings.locator(".appearance-page").waitFor();
+        await page.keyboard.press("Escape");
+        await settings.waitFor({state:"hidden"});
+        await page.setViewportSize({width:1200,height:840});
+        await page.reload();
         await page.locator('[data-auth-state="signed-in"]').waitFor();
         await page.keyboard.press("Control+,");
         await settings.waitFor();

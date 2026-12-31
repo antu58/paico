@@ -47,6 +47,7 @@ async function prepare({lang,desktop,managed,countOnly}) {
   const node = device(state);
   node.name = "Studio 24";
   node.local = desktop;
+  node.accepting_work = true;
   node.default_worker_engine = null;
   Object.assign(node.node_update,{client_version:"3.4.5",recommended_version:"3.4.7"});
   Object.assign(node.agents.find(a=>a.kind==="codex"),{ready:true,runnable:true,auth_status:"authenticated"});
@@ -115,7 +116,7 @@ async function check(page, platform, theme) {
   const shot = async (step,surface)=>{
     await page.mouse.move(1,1);
     const path = join(process.env.SKIFF_QA_DIR,label,step+".png");
-    if (process.env.DEVICE_CASE==="all" || ["cards","confirm"].includes(step))
+    if (desktop || process.env.DEVICE_CASE==="all" || ["cards","confirm"].includes(step))
       await page.screenshot({path,animations:"disabled",scale:"css"});
     assert.ok(await surface.evaluate(el=>{
       const b=el.getBoundingClientRect();
@@ -167,9 +168,12 @@ async function check(page, platform, theme) {
   const detail = page.locator(".node-detail-main");
   const more = detail.locator(".agent-more[aria-label^=Codex]");
   await more.waitFor();
+  const actions = detail.locator(".node-title-actions");
+  const deviceMenu = button(actions,t("设备更多操作","More device actions"));
   if (desktop) {
     await page.locator(".workspace-titlebar").waitFor();
-    await detail.locator(".node-title-actions [role=switch]").waitFor();
+    await deviceMenu.waitFor();
+    assert.equal(await actions.getByRole("switch").count(),0);
   }
   assert.equal(await more.locator(".update-dot").count(),Number(managed));
   assert.equal(await detail.locator(".node-more .update-dot").count(),1);
@@ -178,9 +182,10 @@ async function check(page, platform, theme) {
     assert.deepEqual([r,g,b],theme==="light"?[94,106,210]:[164,170,255],"update reminder uses rail accent");
   }
   assert.doesNotMatch(await detail.innerText(),/3\.4\.5|2\.7\.4|2\.8\.0|自动更新|automatic updates|xhigh/i);
-  await detail.locator(".node-more").click();
+  await deviceMenu.click();
+  await button(menu,t("暂停使用","Pause Use")).waitFor();
   await shot("device",menu);
-  await menu.getByText(t("客户端更新","Client update"),{exact:true}).click();
+  await button(menu,t("客户端更新","Client update")).click();
   await dialog.getByText("3.4.5",{exact:false}).waitFor();
   assert.doesNotMatch(await dialog.innerText(),/3\.4\.7/);
   await shot("client",dialog);

@@ -70,8 +70,13 @@ export function SettingsDialog(props: SettingsProps & {inline?: boolean}) {
   };
   function row(key: Detail, Icon: typeof Info, summary?: string) {
     return <button className="profile-item" data-detail={key} aria-label={titles[key]} aria-description={summary}
-      onClick={()=>setPage(key)}><Icon/><strong>{titles[key]}</strong>
-      {summary && <span className="profile-summary">{summary}</span>}<ChevronRight size={16}/>
+      onClick={()=>setPage(key)}>
+      <Icon/>
+      <span className="profile-detail-label">
+        <strong>{titles[key]}</strong>
+        {summary && <span className="profile-summary">{summary}</span>}
+      </span>
+      <ChevronRight size={16}/>
     </button>;
   }
   const home = <>
