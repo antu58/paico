@@ -65,14 +65,22 @@ class TransferSettingsUiTest {
             }
             compose.notificationEntry().performClick()
             compose.onNodeWithText("1.0.2 (12)", substring = true).assertIsDisplayed()
-            if (wide) compose.onNodeWithTag("notice-update").performClick()
-            captureUxScreenshot("app-update-$lang")
-            compose.onNodeWithText(model.t("忽略", "Dismiss")).performClick()
-            compose.runOnIdle { assertNull(model.appUpdate); model.notificationOpen = false }
             if (wide) {
+                compose.onNodeWithTag("notice-update").performClick()
+                compose.onNodeWithTag("notification-dialog").assertIsDisplayed()
+                compose.onNodeWithText("Faster startup").assertIsDisplayed()
+                captureUxScreenshot("app-update-$lang")
+                androidx.test.espresso.Espresso.pressBack()
+                compose.onNodeWithTag("notification-dialog").assertDoesNotExist()
+                compose.runOnIdle { assertNotNull(model.appUpdate) }
                 compose.onNodeWithTag("tablet-user-menu-trigger").performClick()
                 compose.onNodeWithTag("tablet-user-Settings").performClick()
-            } else compose.onNodeWithTag("nav-Me").performClick()
+            } else {
+                captureUxScreenshot("app-update-$lang")
+                compose.onNodeWithText(model.t("忽略", "Dismiss")).performClick()
+                compose.runOnIdle { assertNull(model.appUpdate); model.notificationOpen = false }
+                compose.onNodeWithTag("nav-Me").performClick()
+            }
             val entry = compose.onNodeWithTag("settings-updates")
             entry.performScrollTo().assertIsDisplayed()
             captureUxScreenshot("update-entry-$lang")

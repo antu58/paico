@@ -516,13 +516,14 @@ class HostFlowUiTest : HostFlowFixture() {
         })))
         store = AccountUsageStore(model.viewModelScope)
         val account = model.hosts!!.sync.account
+        val profile = PreviewAccountEndpoint()
         val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
         check((compose.activity.resources.configuration.screenWidthDp >= 600) == wide)
         render(model) {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides if (large.value) Density(density.density, 1.5f) else density) {
                 if (mounted.value) {
-                    if (wide) AccountCenter(model, true) {} else Box(Modifier.systemBarsPadding()) { MeScreen(model) }
+                    if (wide) AccountCenter(model, true, profile::request) {} else Box(Modifier.systemBarsPadding()) { MeScreen(model) }
                 }
             }
         }
@@ -622,7 +623,8 @@ class HostFlowUiTest : HostFlowFixture() {
         )))
         val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
         if (!wide) compose.runOnIdle { model.page = Page.Me }
-        render(model) { if (wide) AccountCenter(model, true) {} else AuthStateContent(model) }
+        val profile = PreviewAccountEndpoint()
+        render(model) { if (wide) AccountCenter(model, true, profile::request) {} else AuthStateContent(model) }
         val account = compose.onNodeWithText("账号示例")
         account.assertIsDisplayed()
         compose.onNodeWithTag("usage-entry").assertDoesNotExist()

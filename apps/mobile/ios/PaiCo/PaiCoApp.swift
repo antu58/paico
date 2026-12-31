@@ -1579,7 +1579,7 @@ struct Workbench: View {
                 ProfileView(secondaryNavigation: true, section: profileSection)
                     .navigationDestination(item: profileSection) { section in
                         switch section {
-                        case .tasks: taskList
+                        case .tasks: taskList.toolbar(.hidden, for: .tabBar)
                         case .skills: WorkspaceList(area: .skills, isRoot: false)
                         case .mcp: MCPServersView().id(state.workspace.account?.user_id)
                         case .schedules: SchedulesView()
@@ -1740,6 +1740,7 @@ private struct TabletIconRail: View {
                     }
                 }
                 .skiffSheetNavigation()
+                .preferredColorScheme(p.appearance.scheme)
         default: EmptyView()
         }
     }
@@ -1850,7 +1851,7 @@ private enum TabletFocus: Hashable, Identifiable {
 private struct SettingsPresentation: PresentationSizing {
     let compact: Bool
     func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
-        compact ? ProposedViewSize(width: 480, height: 420) : ProposedViewSize(width: 560, height: 680)
+        compact ? ProposedViewSize(width: 480, height: 580) : ProposedViewSize(width: 560, height: 680)
     }
 }
 
@@ -2401,28 +2402,36 @@ private struct LanguageSettingsView: View {
     var body: some View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = Language.allCases.filter { term.isEmpty || ($0.label(p) + " " + $0.aliases).localizedCaseInsensitiveContains(term) }
-        List {
-            if matches.isEmpty { Text(p.text("未找到语言", "No languages found")).foregroundStyle(SkiffTheme.muted) }
-            ForEach([true, false], id: \.self) { system in
-                Section {
-                    ForEach(matches.filter { ($0 == .system) == system }, id: \.self) { language in
-                        Button {
-                            guard p.language != language else { return }
-                            Task { await state.changeRegion(.language(language)) }
-                        } label: {
-                            HStack {
-                                Text(language.label(p)).foregroundStyle(SkiffTheme.ink)
-                                Spacer()
-                                if p.language == language { Image(systemName: "checkmark").foregroundStyle(SkiffTheme.accentText) }
-                            }.frame(minHeight: 32).contentShape(Rectangle())
+        ScrollView {
+            VStack(spacing: 16) {
+                if matches.isEmpty { Text(p.text("未找到语言", "No languages found")).foregroundStyle(SkiffTheme.muted) }
+                ForEach([true, false], id: \.self) { system in
+                    let group = matches.filter { ($0 == .system) == system }
+                    if !group.isEmpty {
+                        ProfileGroup {
+                            ForEach(group, id: \.self) { language in
+                                if language != group.first { ProfileSeparator() }
+                                Button {
+                                    guard p.language != language else { return }
+                                    Task { await state.changeRegion(.language(language)) }
+                                } label: {
+                                    HStack {
+                                        Text(language.label(p)).foregroundStyle(SkiffTheme.ink)
+                                        Spacer()
+                                        if p.language == language { Image(systemName: "checkmark").foregroundStyle(SkiffTheme.accentText) }
+                                    }.padding(.horizontal, 15).frame(minHeight: 48).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(state.savingRegion)
+                                .accessibilityIdentifier("language-" + language.rawValue)
+                                .accessibilityAddTraits(p.language == language ? .isSelected : [])
+                            }
                         }
-                        .disabled(state.savingRegion)
-                        .accessibilityIdentifier("language-" + language.rawValue)
-                        .accessibilityAddTraits(p.language == language ? .isSelected : [])
                     }
                 }
-            }
+            }.frame(maxWidth: 540).padding(16)
         }
+        .frame(maxWidth: .infinity).background(ProfileStyle.canvas.ignoresSafeArea())
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: p.text("搜索语言", "Search languages"))
         .navigationTitle(p.text("语言", "Language"))
         .navigationBarTitleDisplayMode(.inline)

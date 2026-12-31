@@ -19,6 +19,7 @@ class DisplaySettingsUiTest {
         assertEquals(EXPECTED_UI_TEST_APP_ID, compose.activity.packageName)
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         assertEquals(AuthUiState.SignedOut, compose.detectAuthState())
+        val saved = AppStorage.current(compose.activity).settings()
         val themes = listOf(Appearance.light, Appearance.dark)
         val languages = listOf(Language.en, Language.zh)
         for (theme in themes) for (language in languages) {
@@ -36,7 +37,6 @@ class DisplaySettingsUiTest {
             compose.runOnIdle { model.changeAppearance(theme); model.changeLanguage(language) }
             val en = language == Language.en
             if (wide) {
-                compose.onNodeWithTag("brand-icon-${theme.name}", useUnmergedTree = true).assertIsDisplayed()
                 compose.onNodeWithTag("tablet-user-menu-trigger").performClick()
                 compose.onNodeWithTag("tablet-user-Settings").performClick()
                 compose.onNodeWithTag("tablet-settings-dialog").assertIsDisplayed()
@@ -60,24 +60,50 @@ class DisplaySettingsUiTest {
             slider.performScrollTo()
             for (index in listOf(0, 1, 2, 3, 1)) {
                 slider.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(index.toFloat()) }
-                compose.runOnIdle { assertEquals(listOf(90, 100, 115, 130)[index], model.messageSize) }
-                if (index == 3) captureUxScreenshot("display-${language.name}-${theme.name}-large")
+                compose.runOnIdle {
+                    assertEquals(listOf(90, 100, 115, 130)[index], model.messageSize)
+                    assertEquals(model.messageSize, saved.getInt("messageSize", -1))
+                }
+                if (index == 3) {
+                    slider.performScrollTo().assertIsDisplayed()
+                    captureUxScreenshot("display-${language.name}-${theme.name}-large")
+                }
             }
             if (en) {
                 val next = if (theme == Appearance.light) Appearance.dark else Appearance.light
                 compose.onNodeWithText(if (next == Appearance.dark) "Dark" else "Light").performClick()
-                compose.runOnIdle { assertEquals(next, model.display.appearance) }
-                if (wide) compose.onNodeWithTag("brand-icon-${next.name}", useUnmergedTree = true).assertIsDisplayed()
+                compose.runOnIdle {
+                    assertEquals(next, model.display.appearance)
+                    assertEquals(next.name, saved.getString("appearance", null))
+                }
             }
             back()
+            compose.onNodeWithTag("settings-updates").performScrollTo().performClick()
+            compose.onNodeWithTag("brand-icon-${model.display.appearance.name}", useUnmergedTree = true).assertIsDisplayed()
+            captureUxScreenshot("display-${language.name}-${theme.name}-about")
+            back()
             compose.onNodeWithText(model.t("语言", "Language")).performScrollTo().performClick()
-            compose.onNodeWithTag("language-query").performTextInput("en")
+            compose.onNodeWithText(if (en) "English" else "简体中文").assertIsSelected()
+            captureUxScreenshot("display-${language.name}-${theme.name}-choices")
+            if (!en) {
+                compose.onNodeWithText("跟随系统").performClick()
+                compose.runOnIdle { assertEquals(Language.system, model.display.language) }
+            }
+            val query = compose.onNodeWithTag("language-query")
+            query.performTextInput("zzz")
+            compose.onNodeWithText(model.t("未找到语言", "No languages found")).assertIsDisplayed()
+            query.performTextReplacement("en")
             compose.onNodeWithText("English").assertIsDisplayed()
             compose.onNodeWithText("简体中文").assertDoesNotExist()
+            compose.onNodeWithText("English").performClick().assertIsSelected()
+            compose.runOnIdle {
+                assertEquals(Language.en, model.display.language)
+                assertEquals("en", saved.getString("language", null))
+            }
             captureUxScreenshot("display-${language.name}-${theme.name}-language")
             back()
             if (wide) {
-                compose.onNodeWithContentDescription(if (en) "Close settings" else "关闭设置").performClick()
+                compose.onNodeWithContentDescription(model.t("关闭设置", "Close settings")).performClick()
             } else {
                 compose.onNodeWithTag("nav-Bots").performClick()
             }

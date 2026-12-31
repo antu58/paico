@@ -7150,6 +7150,11 @@ final class PaiCoTests: XCTestCase {
         XCTAssertEqual(p.appearance.scheme, .dark)
         let copy = Preferences(defaults: defaults)
         XCTAssertEqual(copy.language, .zh); XCTAssertEqual(copy.appearance, .dark)
+        XCTAssertEqual(copy.messageSize, 1)
+        for (index, scale) in [CGFloat(0.9), 1, 1.15, 1.3].enumerated() {
+            copy.messageSize = index
+            XCTAssertEqual(Preferences(defaults: defaults).messageScale, scale)
+        }
         copy.language = .en; copy.appearance = .light
         XCTAssertEqual(copy.text("中文", "English"), "English")
         XCTAssertEqual(copy.appearance.scheme, .light)
