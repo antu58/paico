@@ -176,24 +176,33 @@ func TestMemoryUpkeepOriginal(t *testing.T) {
 }
 
 func TestMemoryUpkeepSourceRevocation(t *testing.T) {
-	for _, change := range []string{"delete", "replace", "pause"} {
-		t.Run(change, func(t *testing.T) {
+	for _, scenario := range []string{"control", "delete", "replace", "pause", "write-control", "write-delete", "write-replace", "write-pause", "write-owner", "write-expired"} {
+		t.Run(scenario, func(t *testing.T) {
+			change, writing := strings.CutPrefix(scenario, "write-")
 			t.Setenv("MEMORY_UPKEEP_ENABLED", "true")
 			f := newCollaborationFixture(t)
 			a, p, ctx, bot := f.a, f.p, f.ctx, f.bots[0]
 			a.gatewayIP = "127.0.0.1"
 			a.connectTestHostID(t, p, "source")
+			var peer hostPacket
 			send := func(node string, epoch int64, tail string) string {
 				exec(ctx, a.db, "UPDATE bots SET host_node_id=$2,host_epoch=$3 WHERE id=$1", bot, node, epoch)
 				a.syncHosts(p)
 				queueEventually(t, func() bool { return a.hosts(ctx, a.db, p)[node].storage(bot, epoch) == "ready" })
-				m, next := f.startOwnerTurn(strings.Repeat("文", 2200) + tail)
+				long := node == "source" || !writing
+				if long {
+					tail = strings.Repeat("文", 2200) + tail
+				}
+				m, next := f.startOwnerTurn(tail)
+				peer = m
 				var d protocol.TurnStartPayload
 				must(json.Unmarshal(m.Payload, &d))
 				answer := "ok"
 				must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "succeeded", Seq: 1, Text: &answer})))
 				next(protocol.TurnCommitted)
-				f.fact("SELECT FROM session_messages WHERE id=$1 AND queue_input#>>'{full_text,node_id}'=$2 AND length(content)=500", d.MessageID, node)
+				if long {
+					f.fact("SELECT FROM session_messages WHERE id=$1 AND queue_input#>>'{full_text,node_id}'=$2 AND length(content)=500", d.MessageID, node)
+				}
 				return d.MessageID
 			}
 			first := send("source", 2, "first-tail")
@@ -201,23 +210,34 @@ func TestMemoryUpkeepSourceRevocation(t *testing.T) {
 			next := f.observeHost()
 			n := a.hosts(ctx, a.db, p)["fixture-host"].conn
 			start := mustJSON(protocol.UpkeepContextPayload{Limit: 2})
+			req := protocol.Message{Type: protocol.UpkeepContext, ConnectionID: n.generation, BotID: bot, HostEpoch: 3}
 			request := func(cursor json.RawMessage) {
-				a.hostFrame(ctx, n, protocol.Message{Type: protocol.UpkeepContext, ConnectionID: n.generation, BotID: bot, HostEpoch: 3, RequestID: id(), Payload: cursor})
+				req.RequestID, req.Payload = id(), cursor
+				must(peer.send(req))
 			}
 			receive := func() protocol.UpkeepResultPayload {
 				var page protocol.UpkeepResultPayload
-				must(json.Unmarshal(next(protocol.UpkeepResult).Payload, &page))
+				frame := next(protocol.UpkeepResult)
+				if !matchesHost(req, frame.Message) || !frame.FitsHostFrame() {
+					t.Fatal("unexpected upkeep frame")
+				}
+				must(json.Unmarshal(frame.Payload, &page))
 				return page
 			}
 			work := func(value string) {
 				deviceWorkRequest(t, a, p, "PUT", "/nodes/source/accepting-work", "setDeviceWork", `{"accepting_work":`+value+`}`, 200)
 			}
-			// Block the second RPC after the first body is cached, not the account lock.
+			// A long second message blocks its RPC; a short one lets the page
+			// reach the writer. Neither wait may retain the account lock.
 			func() {
 				n.mu.Lock()
 				defer n.mu.Unlock()
 				request(start)
 				queueEventually(t, func() bool {
+					if writing {
+						ticket, _ := n.host.upkeep.Load(bot)
+						return ticket == req.RequestID
+					}
 					n.sessionMu.Lock()
 					defer n.sessionMu.Unlock()
 					for _, v := range n.probePending {
@@ -228,23 +248,35 @@ func TestMemoryUpkeepSourceRevocation(t *testing.T) {
 					return false
 				})
 				switch change {
-				case "delete":
+				case "delete", "replace":
 					callPlatformAs(t, a, p.Subject, "DELETE", "/api/v1/nodes/source", "deleteNode", "", false, 204)
-				case "replace":
-					exec(ctx, a.db, "UPDATE agent_nodes SET created_at=created_at+interval '1 second' WHERE user_id=$1 AND id='source'", p.UserID)
+					if change == "replace" {
+						deviceWorkRequest(t, a, p, "POST", "/nodes/register-device", "registerDevice", `{"node_id":"source","name":"New","device_type":"server"}`, 200)
+						a.connectTestHostID(t, p, "source")
+					}
 				case "pause":
 					work("false")
+				case "owner":
+					exec(ctx, a.db, "UPDATE agent_nodes SET owner_subject=$2 WHERE user_id=$1 AND id='source'", p.UserID, id())
+				case "expired":
+					exec(ctx, a.db, "UPDATE agent_nodes SET connection_expires_at=now() WHERE user_id=$1 AND id='source'", p.UserID)
 				}
 			}()
 			page := receive()
 			want := 1
-			if change == "pause" {
-				if page.Enabled || len(page.Messages) != 0 || len(page.Next) > 0 && string(page.Next) != "null" {
-					t.Fatal("paused source supplied evidence or advanced the cursor")
+			if change != "delete" && change != "replace" {
+				if change != "control" {
+					if page.Enabled || len(page.Messages) != 0 || len(page.Next) > 0 && string(page.Next) != "null" {
+						t.Fatal("unavailable source supplied evidence or advanced the cursor")
+					}
+					if change == "pause" {
+						work("true")
+					} else {
+						exec(ctx, a.db, "UPDATE agent_nodes SET owner_subject=$2,connection_expires_at=now()+interval '1 hour' WHERE user_id=$1 AND id='source'", p.UserID, p.Subject)
+					}
+					request(start)
+					page = receive()
 				}
-				work("true")
-				request(start)
-				page = receive()
 				want = 2
 				if len(page.Messages) != 2 || !bytes.Contains(page.Messages[0], []byte(first)) || !bytes.Contains(page.Messages[0], []byte("first-tail")) {
 					t.Fatal("resume did not restore the original from the same cursor")
