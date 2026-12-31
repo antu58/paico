@@ -64,6 +64,63 @@ func TestMemoryUpkeepOpenFailure(t *testing.T) {
 	}
 }
 
+func TestMemoryUpkeepMetadata(t *testing.T) {
+	gen, bot := nonce(), nonce()
+	requests := 0
+	rt := Runtime{Run: func(context.Context, protocol.TurnStartPayload, string, *protocol.TokenUsage, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+		panic("unexpected inference")
+	}}
+	k, err := NewKernel(t.Context(), t.TempDir(), "local", "user", "node", gen, rt, func(m protocol.Message) error {
+		if m.Type == protocol.UpkeepContext {
+			requests++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Close()
+	cfg := protocol.HostSyncPayload{Timezone: "UTC", Bots: []protocol.HostAssignment{{ID: bot, HostEpoch: 1, SetupAttempt: nonce()}}}
+	sync := func() {
+		k.Handle(protocol.Message{Type: protocol.HostSync, RequestID: nonce(), ConnectionID: gen, Payload: marshal(cfg)})
+	}
+	sync()
+	p := k.stores[bot]
+	good, err := p.meta()
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(s string) {
+		if err := p.atomic(stateFile, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
+	cfg.UpkeepEnabled = true
+	done := good
+	done.Last = "9999-12-31"
+	save(string(marshal(done)))
+	sync()
+	if requests != 0 || logs.Len() != 0 {
+		t.Fatal("normal nightly skip was treated as failure")
+	}
+	const private = "private-invalid-state"
+	save(private)
+	sync()
+	k.night(time.Now())
+	sync()
+	if s := logs.String(); requests != 0 || strings.Count(s, "bot_id="+bot) != 1 || !strings.Contains(s, "reason=invalid") || strings.Contains(s, private) || strings.Contains(s, p.dir) {
+		t.Fatal("missing, repeated or unsafe metadata diagnostic")
+	}
+	save(string(marshal(good)))
+	k.night(time.Now())
+	if requests != 1 {
+		t.Fatal("diagnostic delayed recovery")
+	}
+}
+
 func TestMemoryInvalidate(t *testing.T) {
 	state, bot, gen := t.TempDir(), nonce(), nonce()
 	frames := make(chan protocol.Message, 8)

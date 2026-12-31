@@ -175,6 +175,92 @@ func TestMemoryUpkeepOriginal(t *testing.T) {
 	}
 }
 
+func TestMemoryUpkeepSourceRevocation(t *testing.T) {
+	for _, change := range []string{"delete", "replace", "pause"} {
+		t.Run(change, func(t *testing.T) {
+			t.Setenv("MEMORY_UPKEEP_ENABLED", "true")
+			f := newCollaborationFixture(t)
+			a, p, ctx, bot := f.a, f.p, f.ctx, f.bots[0]
+			a.gatewayIP = "127.0.0.1"
+			a.connectTestHostID(t, p, "source")
+			send := func(node string, epoch int64, tail string) string {
+				exec(ctx, a.db, "UPDATE bots SET host_node_id=$2,host_epoch=$3 WHERE id=$1", bot, node, epoch)
+				a.syncHosts(p)
+				queueEventually(t, func() bool { return a.hosts(ctx, a.db, p)[node].storage(bot, epoch) == "ready" })
+				m, next := f.startOwnerTurn(strings.Repeat("文", 2200) + tail)
+				var d protocol.TurnStartPayload
+				must(json.Unmarshal(m.Payload, &d))
+				answer := "ok"
+				must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "succeeded", Seq: 1, Text: &answer})))
+				next(protocol.TurnCommitted)
+				f.fact("SELECT FROM session_messages WHERE id=$1 AND queue_input#>>'{full_text,node_id}'=$2 AND length(content)=500", d.MessageID, node)
+				return d.MessageID
+			}
+			first := send("source", 2, "first-tail")
+			second := send("fixture-host", 3, "second-tail")
+			next := f.observeHost()
+			n := a.hosts(ctx, a.db, p)["fixture-host"].conn
+			start := mustJSON(protocol.UpkeepContextPayload{Limit: 2})
+			request := func(cursor json.RawMessage) {
+				a.hostFrame(ctx, n, protocol.Message{Type: protocol.UpkeepContext, ConnectionID: n.generation, BotID: bot, HostEpoch: 3, RequestID: id(), Payload: cursor})
+			}
+			receive := func() protocol.UpkeepResultPayload {
+				var page protocol.UpkeepResultPayload
+				must(json.Unmarshal(next(protocol.UpkeepResult).Payload, &page))
+				return page
+			}
+			work := func(value string) {
+				deviceWorkRequest(t, a, p, "PUT", "/nodes/source/accepting-work", "setDeviceWork", `{"accepting_work":`+value+`}`, 200)
+			}
+			// Block the second RPC after the first body is cached, not the account lock.
+			func() {
+				n.mu.Lock()
+				defer n.mu.Unlock()
+				request(start)
+				queueEventually(t, func() bool {
+					n.sessionMu.Lock()
+					defer n.sessionMu.Unlock()
+					for _, v := range n.probePending {
+						if v.kind == protocol.ResourceRequest {
+							return true
+						}
+					}
+					return false
+				})
+				switch change {
+				case "delete":
+					callPlatformAs(t, a, p.Subject, "DELETE", "/api/v1/nodes/source", "deleteNode", "", false, 204)
+				case "replace":
+					exec(ctx, a.db, "UPDATE agent_nodes SET created_at=created_at+interval '1 second' WHERE user_id=$1 AND id='source'", p.UserID)
+				case "pause":
+					work("false")
+				}
+			}()
+			page := receive()
+			want := 1
+			if change == "pause" {
+				if page.Enabled || len(page.Messages) != 0 || len(page.Next) > 0 && string(page.Next) != "null" {
+					t.Fatal("paused source supplied evidence or advanced the cursor")
+				}
+				work("true")
+				request(start)
+				page = receive()
+				want = 2
+				if len(page.Messages) != 2 || !bytes.Contains(page.Messages[0], []byte(first)) || !bytes.Contains(page.Messages[0], []byte("first-tail")) {
+					t.Fatal("resume did not restore the original from the same cursor")
+				}
+			}
+			if !page.Enabled || len(page.Messages) != want || !bytes.Contains(page.Messages[want-1], []byte(second)) || !bytes.Contains(page.Messages[want-1], []byte("second-tail")) || bytes.Contains(page.Messages[want-1], []byte("first-tail")) {
+				t.Fatal("removed source replayed, or surviving original blocked")
+			}
+			request(page.Next)
+			if last := receive(); !last.Enabled || len(last.Messages) != 0 {
+				t.Fatal("surviving original replayed")
+			}
+		})
+	}
+}
+
 func TestMemoryUpkeepBudget(t *testing.T) {
 	f := newCollaborationFixture(t)
 	read := upkeepReader(f)

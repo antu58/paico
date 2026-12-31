@@ -1,5 +1,6 @@
 # 派派个人记忆与整理 · 测试清单
 
+- [自动] #1105 `TestMemoryUpkeepSourceRevocation` 验证同页原件读取中删除来源后只交付有效消息，暂停时不交付、不越过游标，恢复后按原起点重读；`TestMemoryUpkeepMetadata` 验证同步与夜间预检对元数据损坏脱敏限频，正常跳过无告警。
 - [自动] #1105 `TestMemoryUpkeepLateReply`、`TestMemoryUpkeepOriginal` 核对跨话题迟答、删题与清空后续读、按原件首尾整理与敏感过滤；`TestMemoryUpkeepIndex`、`TestMemoryUpkeepOpenFailure` 核对冷热同日顺序、续行指引与存储故障脱敏定位。
 
 - [自动] #1108 `TestMemoryStagingReceipt`：长短正反序均净增两项，2,048 字节以上进冷库，重复回原 ID 与字节数、步骤显示已存在，不把暂存当落盘；8,193 字节拒绝。
