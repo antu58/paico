@@ -36,6 +36,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		jsonOut(w, status, v)
 	}
 	pass := call.pass()
+	const taskLinkHint = "引用任务：[任务标题](task:T-xxx)，用实际编号。"
 
 	if tool == "schedule_turn_valid" || tool == "collaboration_turn_valid" {
 		require(call.Scheduled && call.Collaboration == (tool == "collaboration_turn_valid"), 403, "invalid background turn")
@@ -188,7 +189,11 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 			jsonOut(w, 200, a.readTaskReport(ctx, call, i))
 			return
 		}
-		taskResult(200, a.listTasksTool(ctx, call, i))
+		result := a.listTasksTool(ctx, call, i)
+		if pass.internal {
+			result["link_hint"] = taskLinkHint
+		}
+		taskResult(200, result)
 		return
 	case "wait_once":
 		require(modelAction, 403, "use_action required")
@@ -214,6 +219,9 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		var selected input
 		must(json.Unmarshal(result, &selected))
 		selected["task_code"] = selected["code"]
+		if pass.internal {
+			selected["link_hint"] = jsonString(taskLinkHint)
+		}
 		a.callsMu.Lock()
 		if current, live := a.calls[token]; live {
 			current.TaskID = selected.str("id")

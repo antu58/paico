@@ -521,7 +521,7 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   sync?(options?: WorkspaceSyncOptions): Promise<Workspace>;
   taskCards?(id:string,before:number,signal?:AbortSignal,cardId?:string):Promise<{cards:HandoffCard[]}>;
   taskReport?(task:string,id:string,offset:number):Promise<{text:string;next_offset:number;report_chars:number}>;
-  listWorkspaceTasks(signal?:AbortSignal, taskId?:string):Promise<TaskList>;
+  listWorkspaceTasks(signal?:AbortSignal, taskId?:string, taskCode?:string):Promise<TaskList>;
   activeStreams?(signal?: AbortSignal): Promise<ActiveChatStream[]>;
   localRunnerStatus?(): RunnerStartup | undefined;
   observeLocalRunner?(notify:()=>void): ()=>void;

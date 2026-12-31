@@ -3,7 +3,7 @@ import { useCopyText } from "./useCopyText";
 import { createContext, Children, isValidElement, memo, type ComponentProps, type ReactNode, useContext, useMemo, useEffect, useRef, useState } from "react";
 import { AlignLeft, ChartSpline, ChevronDown, Copy, ImageIcon, Maximize2, PanelsTopLeft } from "lucide-react";
 import type { Root, Element } from "hast";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import { Modal } from "./overlays";
 import { AttachmentImage, ChatImageApi } from "./ChatAttachments";
 import remarkGfm from "remark-gfm";
@@ -235,9 +235,16 @@ function plainLines() {
 }
 
 export const ResourceLinks=createContext<(url:string,label:ReactNode,image:boolean)=>ReactNode>((_,label)=>label);
+export const TaskLinks=createContext<((code:string)=>void)|undefined>(undefined);
+const taskLink=/^task:(T-[0-9]+)$/i;
 function MarkdownLink({href,children}:ComponentProps<"a">) {
-  const render=useContext(ResourceLinks);
+  const render=useContext(ResourceLinks),open=useContext(TaskLinks);
+  const code=href && taskLink.exec(href)?.[1].toUpperCase();
+  if(code) return open
+    ? <button type="button" role="link" className="inline-result-link" onClick={()=>open(code)}>{children} ↗</button>
+    : <>{children}</>;
   if(href?.startsWith("/api/v1/message-resources/"))return render(href,children,false);
+  if(!href || (open && !/^https?:\/\/[^\s/?#@\\]+(?:[/?#]|$)/i.test(href))) return <>{children}</>;
   return <a href={href} target="_blank" rel="noreferrer">{children}</a>;
 }
 function MarkdownImage({src,alt,title}:ComponentProps<"img">) {
@@ -270,7 +277,8 @@ const MarkdownPart = memo(function MarkdownPart({content,reply,readOnly,preserve
       : <MarkdownTable reply={reply} lang={lang}>{children}</MarkdownTable>,
     ...(readOnly ? {input: ({checked}: {checked?: boolean}) => <span className="markdown-task-mark" role="img" aria-label={checked ? (lang==="zh"?"已完成":"Completed") : (lang==="zh"?"未完成":"Incomplete")}>{checked?"☑":"☐"}</span>} : {}),
   }),[lang,readOnly,reply,preview]);
-  return <ReactMarkdown rehypePlugins={[...(preserveLines ? [plainLines] : []), ...(reply ? [replyMarkup] : []), ...(streaming ? [streamCursor] : [])]}
+  return <ReactMarkdown urlTransform={(url,key)=>key==="href" && taskLink.test(url) ? url : defaultUrlTransform(url)}
+    rehypePlugins={[...(preserveLines ? [plainLines] : []), ...(reply ? [replyMarkup] : []), ...(streaming ? [streamCursor] : [])]}
     remarkPlugins={cache ? [remarkGfm, cache] : [remarkGfm]} components={components}>{content}</ReactMarkdown>;
 });
 

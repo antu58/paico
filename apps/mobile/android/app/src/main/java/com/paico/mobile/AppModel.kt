@@ -2795,10 +2795,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         if (task.handoffActivity(id) != null) taskTarget = task to id
     }
 
-    internal suspend fun loadTasks(status: String, id: String? = null): List<Task> {
+    internal suspend fun loadTasks(status: String, id: String? = null, code: String? = null): List<Task> {
         val repo = repository ?: throw ApiFailure(401)
         try {
-            val tasks = repo.tasks(status = status, taskId = id).tasks
+            val tasks = repo.tasks(status = status, taskId = id, taskCode = code).tasks
             if (repository !== repo) throw CancellationException("Workspace changed")
             return tasks
         } catch (e: SessionExpired) {

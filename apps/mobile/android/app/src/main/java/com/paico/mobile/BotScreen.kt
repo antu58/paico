@@ -906,7 +906,22 @@ private fun Chat(
             }
         }
         CanvasOverlay(model, conversation)
-        CompositionLocalProvider(LocalMessageDay provides messageDay(model.foreground)) {
+        val repo = model.activeRepository
+        var linkedCode by remember(repo, conversation.id) { mutableStateOf<String?>(null) }
+        LaunchedEffect(linkedCode, repo, conversation.id) {
+            val code = linkedCode ?: return@LaunchedEffect
+            val account = model.workspaceAccount?.user_id ?: return@LaunchedEffect
+            if (!model.signedIn || repo == null) return@LaunchedEffect
+            val task = model.workspace.tasks.firstOrNull { it.code == code } ?: try {
+                model.loadTasks("all", code = code).singleOrNull { it.code == code }
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+            catch (_: Exception) { null }
+            if (repo !== model.activeRepository || model.workspaceAccount?.user_id != account || linkedCode != code) return@LaunchedEffect
+            linkedCode = null
+            if (task != null) model.taskDetail = task
+            else model.showOperationToast("任务不存在或无法查看", "Task not found or unavailable", error = true)
+        }
+        CompositionLocalProvider(LocalMessageDay provides messageDay(model.foreground), LocalTaskLink provides { linkedCode = it }) {
             if (conversation.topicStatus == "archived") {
                 Box(Modifier.fillMaxWidth().weight(1f)) { history() }
                 ArchivedTopicFooter(model, conversation)
@@ -1227,7 +1242,10 @@ private fun MessageBody(model: AppModel, session: String, message: Message, cont
     }) {
         Box(Modifier.testTag("message-reader").verticalScroll(rememberScrollState()).padding(20.dp),
             contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.widthIn(max = 780.dp).fillMaxWidth()) { MarkdownDocument(model, remember(full) { messageBlocks(full) }, reply = true) }
+            val openTask = LocalTaskLink.current
+            CompositionLocalProvider(LocalTaskLink provides { code -> original = null; openTask?.invoke(code) }) {
+                Box(Modifier.widthIn(max = 780.dp).fillMaxWidth()) { MarkdownDocument(model, remember(full) { messageBlocks(full) }, reply = true) }
+            }
         }
     }
 }

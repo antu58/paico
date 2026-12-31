@@ -69,6 +69,13 @@ if (["device","thinking","steps","tool-steps","order","markdown","long-stream","
   chat.needs_you=false;
   messages.splice(1);
 }
+const linkedTask={id:"linked",code:"T-021",title:t("核对展览时间","Check exhibition hours"),status:"doing",activities:[],updated_at:now};
+if (action==="task-links") {
+  mine.content=t("展览时间确认了吗？","Are the exhibition hours confirmed?");
+  pai.content=t("请查看","See ")+`[${linkedTask.title}](TaSk:t-021)`+t("，另有一项"," and ")+t("[待核实](task:T-999)","[unverified](task:T-999)");
+  messages.splice(2);
+  chat.needs_you=false;
+}
 if (action==="reader") {
   const eight="周一\n校对说明\n整理截图\n更新清单\n\n周二\n复现问题\n核对结果";
   mine.content="请逐项复核，标明需要补充的材料。🧭\n\n"+readFileSync(resolve(__dirname,"../../../../tests/fixtures/chat/markdown/reply.md"),"utf8");
@@ -124,6 +131,10 @@ const server = createServer(async (req,res)=>{
   if (path==="/oauth2/browser-session") return json({protocol_version:1,active:true});
   const account = req.headers.authorization==="Bearer synthetic-two"?"two":"one";
   if (account==="one" && req.headers.authorization!=="Bearer synthetic-one") return json({},401);
+  if (action==="task-links" && path==="/api/v1/tasks") {
+    calls.push(req.url);
+    return json({tasks:[]});
+  }
   if (action==="media" && path==="/api/v1/attachments" && req.method==="POST") {
     const file=(await new Response(req,{headers:{"content-type":req.headers["content-type"]}}).formData()).get("file");
     const id="image-"+uploads.size, meta={id,kind:"image",filename:file.name,mime_type:file.type,size_bytes:file.size,content_url:path+"/"+id+"/content"};
@@ -187,7 +198,7 @@ const server = createServer(async (req,res)=>{
       sessions[0]={...main,messages:changed,changed_message_ids:changed.map(m=>m.id)};
     }
     return json({...workspace,cursor:"1",bots:[{...workspace.bots[0],name:action==="thinking"?(width===320?"Ella · Exhibition Research Assistant":t("艾拉","Ella")):"Mia",avatar,skill_ids:[]}],
-      tasks:[],skills:[],workers,connectors:[],schedules:[],notifications:[],sessions});
+      tasks:action==="task-links"?[linkedTask]:[],skills:[],workers,connectors:[],schedules:[],notifications:[],sessions});
   }
   if(action==="reader" && path==="/api/v1/sessions/chat/retry" && req.method==="POST"){
     calls.push(await new Response(req).json());
@@ -244,6 +255,22 @@ async function verify(page,shot) {
   const msg=id=>loc("#message-"+id);
   const header=clip=>clip ? loc('.pai-motion [data-motion="'+clip+'"]').waitFor()
     : loc(".pai-motion [data-motion]").waitFor({state:"detached"});
+  if(action==="task-links") {
+    const links=msg("pai").getByRole("link");
+    await links.first().waitFor();
+    await shot("links");
+    await links.first().click();
+    await loc(".task-detail h2").waitFor();
+    assert.equal(await loc(".task-detail h2").innerText(),linkedTask.title);
+    assert.deepEqual(calls,[]);
+    await shot("detail");
+    await loc(".task-detail").getByRole("button",{name:t("关闭","Close"),exact:true}).click();
+    await links.last().click();
+    await loc(".toast").getByText(t("任务不存在或无法查看","Task not found or unavailable")).waitFor();
+    assert.deepEqual(calls,["/api/v1/tasks?status=all&task_code=T-999"]);
+    await shot("missing");
+    return;
+  }
   if(action==="overflow") {
     await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{async writeText(value){window.copied=value;}}}));
     const count=Array.from(original).length;
@@ -1227,7 +1254,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["final-late","final-report","final-offline","final-retry","final-revoked","overflow","reader","markdown","long-stream","order","media","steps","tool-steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["task-links","final-late","final-report","final-offline","final-retry","final-revoked","overflow","reader","markdown","long-stream","order","media","steps","tool-steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{

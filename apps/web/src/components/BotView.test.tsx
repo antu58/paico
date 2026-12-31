@@ -43,6 +43,12 @@ it("scopes reply Markdown to Pai even when a user or a document reuses the same 
   }
 });
 
+it("leaves task references inert outside an authorized chat",()=>{
+  const html=renderToStaticMarkup(<Markdown content="[任务](task:T-021) [伪造](javascript:alert)"/>);
+  expect(html).toContain("任务");
+  expect(html).not.toMatch(/href=|<button/);
+});
+
 it("reuses completed reply Markdown before a list without splitting open blocks or links",async()=>{
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   const parsed:string[]=[];

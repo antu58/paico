@@ -1203,9 +1203,10 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     async taskReport(task_id,report_id,offset) {
       return request(path("/tasks?"+new URLSearchParams({task_id,report_id,offset:String(offset)})),"GET");
     },
-    async listWorkspaceTasks(signal, taskId) {
+    async listWorkspaceTasks(signal, taskId, taskCode) {
       const query = new URLSearchParams({status:"all"});
       if (taskId) query.set("task_id", taskId);
+      if (taskCode) query.set("task_code", taskCode);
       const identity = authIdentity(), generation = authGeneration();
       const result = await request<TaskList>(path("/tasks?"+query),"GET",undefined,signal);
       signal?.throwIfAborted();

@@ -5,6 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskCodesTest {
+    @Test fun markdownLink() {
+        assertEquals("T-0021", markdownTaskCode("TaSk:t-0021"))
+        assertNull(safeMarkdownUrl("task:T-021"))
+        for (url in listOf("task:T-2#x", "task://host/T-021", "task:T-2?q", "task:T-１", "tasK:T-021", "javascript:alert"))
+            assertNull(markdownTaskCode(url))
+    }
+
     @Test fun handoffActivity() {
         val first = TaskActivity("a", "device_run", "done", action_title = "same")
         val second = first.copy(id = "b", activity_type = "receipt")

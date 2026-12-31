@@ -1,5 +1,8 @@
 # 会话对话、排队打断、引用待答、附件与画布 · 共通清单
 
+- [实拍复核] #1128 `tests/chat/ui/reply.audit.cjs` 选择 `task-links`，在 Chrome 和 Electron 分别点击有效、失效链接，核对聊天任务详情和顶部提示，无外跳。
+- [自动] #1128 `App.test.tsx`、`PaiCoTests/testTaskMarkdownLink`、`TaskCodesTest#markdownLink`、`TestModelTaskStatusesAndActionBoundary`：双方正文、历史与 2,001 字全文的 `[任务](TaSk:t-021)` 只按本账号永久编号打开，命中缓存免查，未命中精确查含已结项任务。缺失、删除或无权统一提示，切号丢弃迟到结果；代码、图片、伪协议与伪造外跳不触发。仅成功任务工具回包带写法，首调不带。
+
 - [自动] #1108 `TestMessageResourceRelink`：按本话题已发布作品版本和可见图片 ID 重挂，拒绝跨账号、跨话题、未发布、已清理和撤权对象，正文仅可复用同话题已交付且来源仍有效的作品。`TestMessageResourceAutoLink`：仅规范作品路径或 Markdown 链接自动复用已发布版本；裸 ID、代码、文件名、外链、未发布版本、跨话题、清理与撤权不补链。`TestOwnerAnswerOpenTask`：排队后暂停来源或失去缓存，单发和并入前台均保留原文，剔除失效清单和自动链接；合并后同版链接不重复。`TestMessageResourceRelinkRevoked`：选入后暂停或删除来源设备，交付剔除失效版本与自动链接，保留其他作品。
 
 - [自动] `ResourceFile.test.tsx` 核对交互宿主不可用时网页仍显示无脚本的静态预览，能从「更多」菜单下载原件。用 `message-resource.audit.cjs chrome light artifact/download` 和 `files/batch` 核对选中旧版的原始字节与批量下载的部分失败提示。
