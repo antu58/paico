@@ -83,6 +83,77 @@ func TestMemoryUpkeepCursor(t *testing.T) {
 	check(old, add(4, f.origin), 1)
 }
 
+func TestMemoryUpkeepLateReply(t *testing.T) {
+	f := newCollaborationFixture(t)
+	ctx, a, bot := f.ctx, f.a, f.bots[0]
+	api := foregroundTestAPI{t, a, f.p, bot, f.origin}
+	early := api.queued("早排队晚答复", nil)
+	read := upkeepReader(f)
+	busy := a.createChatSession(ctx, a.db, f.p, f.bots[1], "占用账号队列")
+	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2,active_turn_expires_at=now()+interval '1 hour' WHERE id=$1", busy, id())
+	if a.foregroundDispatcher().claimAccount(ctx, f.p.UserID) != nil {
+		t.Fatal("unexpected queue claim")
+	}
+	finish := func(next func(string) hostPacket) {
+		t.Helper()
+		m := next(protocol.TurnStart)
+		answer := "ok"
+		must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "succeeded", Seq: 1, Text: &answer})))
+		next(protocol.TurnCommitted)
+	}
+	api.session = a.createChatSession(ctx, a.db, f.p, bot, "先答复")
+	next := f.observeHost()
+	late := api.send("晚发早答复", "queue", nil, 202)["message_id"].(string)
+	finish(next)
+	read = upkeepReader(f)
+	page := read(protocol.UpkeepContextPayload{Limit: 1})
+	if len(page.Messages) != 1 || !bytes.Contains(page.Messages[0], []byte(late)) {
+		t.Fatal("expected only the completed exchange")
+	}
+	a.deleteSession(ctx, f.p, api.session, nil)
+	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,active_turn_expires_at=NULL,status='idle' WHERE id=$1", busy)
+	job := a.foregroundDispatcher().claimAccount(ctx, f.p.UserID)
+	if job == nil || job.messageID != early {
+		t.Fatal("queued turn not claimed")
+	}
+	next = f.observeHost()
+	a.runBackgroundForeground(ctx, job)
+	finish(next)
+	read = upkeepReader(f)
+	page = read(page.Next)
+	if len(page.Messages) != 1 || !bytes.Contains(page.Messages[0], []byte(early)) {
+		t.Fatal("late successful reply skipped after deleted cursor")
+	}
+	if len(read(page.Next).Messages) != 0 {
+		t.Fatal("replayed completed exchange")
+	}
+	version := historyVersion(ctx, a.db, f.p.UserID, f.origin)
+	callPlatformAs(t, a, f.p.Subject, "DELETE", "/api/v1/sessions/"+f.origin+"/history?version="+version, "clearSessionHistory", "", false, 200)
+	if len(read(protocol.UpkeepContextPayload{Limit: 64}).Messages) != 0 {
+		t.Fatal("deleted evidence resurfaced")
+	}
+}
+
+func TestMemoryUpkeepOriginal(t *testing.T) {
+	t.Setenv("MEMORY_UPKEEP_ENABLED", "true")
+	f := newCollaborationFixture(t)
+	body := "开头约定" + strings.Repeat("中", 3600) + "尾部约定"
+	m, next := f.startOwnerTurn(body)
+	answer := "ok"
+	must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "succeeded", Seq: 1, Text: &answer})))
+	next(protocol.TurnCommitted)
+	f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='user' AND queue_input ? 'full_text' AND length(content)=500", m.TurnID)
+	// Use the same socket for the request and the artifact response.
+	req := m.Message
+	req.RequestID, req.SessionID, req.TurnID = id(), "", ""
+	must(m.send(hostEnvelope(protocol.UpkeepContext, req, protocol.UpkeepContextPayload{Limit: 1})))
+	var out protocol.UpkeepResultPayload
+	must(json.Unmarshal(next(protocol.UpkeepResult).Payload, &out))
+	if len(out.Messages) != 1 || !bytes.Contains(out.Messages[0], []byte("开头约定")) || !bytes.Contains(out.Messages[0], []byte("尾部约定")) || !bytes.Contains(out.Messages[0], []byte(`"truncated":true`)) {
+		t.Fatal("upkeep only saw the stored preview")
+	}
+}
+
 func TestMemoryUpkeepBudget(t *testing.T) {
 	f := newCollaborationFixture(t)
 	read := upkeepReader(f)

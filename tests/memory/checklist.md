@@ -1,5 +1,7 @@
 # 派派个人记忆与整理 · 测试清单
 
+- [自动] #1105 `TestMemoryUpkeepLateReply`、`TestMemoryUpkeepOriginal` 核对跨话题迟答、删题与清空后续读、按原件首尾整理与敏感过滤；`TestMemoryUpkeepIndex`、`TestMemoryUpkeepOpenFailure` 核对冷热同日顺序、续行指引与存储故障脱敏定位。
+
 - [自动] #1108 `TestMemoryStagingReceipt`：长短正反序均净增两项，2,048 字节以上进冷库，重复回原 ID 与字节数、步骤显示已存在，不把暂存当落盘；8,193 字节拒绝。
 
 - [自动] `shared.test_e2e_harness` 回放 M-10 从主会话委派到对方主会话，拒绝错投、新建话题或写入时未隔离会话。
