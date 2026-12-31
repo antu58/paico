@@ -172,8 +172,9 @@ class ProbeTest(Fixture):
     def test_optional_proxy(self):
         (self.root/'bait').write_bytes(b'fixture')
         (self.root/'watermark').write_bytes(b'synthetic')
-        with patch('probe.isolated'), patch.dict(os.environ, PAICO_E2E_HOST='fixture'), \
+        with patch('probe.isolated'), patch.dict(os.environ), \
                 patch('probe.authorize', side_effect=PermissionError) as auth:
+            os.environ.pop('PAICO_E2E_HOST', None)
             with self.assertRaises(PermissionError):
                 probe.observe(self.root, self.root, False)
             auth.assert_called_once_with(False)
@@ -192,6 +193,34 @@ class ProbeTest(Fixture):
                     os.environ['PAICO_DEV_ACCOUNT'] = account
                     probe.isolated()
 
+    def test_aliased_parent_only(self):
+        base = self.root.resolve()
+        alias = base/'tmp'
+        alias.symlink_to(base, target_is_directory=True)
+        (base/'qa').mkdir(mode=0o700)
+        (base/'link').symlink_to(base/'qa', target_is_directory=True)
+        (base/'repo').mkdir(mode=0o700)
+        (base/'.codex').mkdir(mode=0o700)
+        with patch.dict(os.environ, PAICO_DEV_ACCOUNT='fg-admin', PAICO_QA_HOME=str(alias/'qa')), \
+                patch('probe.ROOT', base/'repo'), patch('probe.Path.home', return_value=base):
+            probe.isolated()
+            for name in ('link', 'repo', '.codex'):
+                os.environ['PAICO_QA_HOME'] = str(alias/name)
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    probe.isolated()
+
+    def test_step_zero_host(self):
+        node = dict(node_id='desktop-'+'1'*24, user_id='owner', owned=True, online=True, device_type='desktop')
+        old = dict(node, node_id='desktop-'+'2'*24)
+        baseline = {old['node_id']}
+        self.assertEqual(probe.host_candidates([old, node], 'owner', baseline, 'auto'), [node])
+        self.assertEqual(probe.host_candidates([old, node], 'owner', baseline, old['node_id']), [old])
+        for invalid in (dict(user_id='other'), dict(owned=False), dict(online=False), dict(device_type='server'),
+                        dict(node_id='desktop-no'), dict(node_id=old['node_id'])):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(probe.host_candidates([node | invalid], 'owner', baseline, 'auto'))
+        self.assertFalse(probe.host_candidates([old, node], 'owner', {}, 'auto'))
+
     def test_managed_home(self):
         owner = 'a'*32
         gateway = 'https://fixture.invalid'
@@ -201,6 +230,10 @@ class ProbeTest(Fixture):
         codex.mkdir(parents=True, mode=0o700)
         with patch.dict(os.environ, PAICO_QA_HOME=str(home), CODEX_HOME=str(codex),
                         PAICO_DEV_ACCOUNT='fg-admin', PAICO_E2E_BASE_URL=gateway):
+            probe.isolated(owner)
+            alias = home/'tmp'
+            alias.symlink_to(home, target_is_directory=True)
+            os.environ['CODEX_HOME'] = str(alias/codex.relative_to(home))
             probe.isolated(owner)
             os.environ['CODEX_HOME'] = str(home/'other')
             with self.assertRaises(ValueError):

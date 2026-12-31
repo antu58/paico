@@ -417,33 +417,50 @@ def render(root, metrics, human):
     return '\n'.join(lines)+'\n'
 
 
+def private_dir(path):
+    # macOS aliases /tmp to /private/tmp. Resolve parents, never accept a linked leaf.
+    if not path.is_absolute():
+        raise ValueError('absolute directory required')
+    try:
+        info = path.lstat()
+        if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700:
+            return path.resolve(strict=True)
+    except OSError:
+        pass
+    raise ValueError('private directory required')
+
+
 def isolated(owner=None):
-    home = Path(os.environ['PAICO_QA_HOME'])
-    if (os.environ.get('PAICO_DEV_ACCOUNT') not in ('fg-admin', 'fg-admin@feitianchengzi.com')
-            or not home.is_absolute()
-            or ROOT in home.parents or home == ROOT or home in ROOT.parents
-            or Path.home()/'.codex' in home.parents or home == Path.home()/'.codex'):
+    if os.environ.get('PAICO_DEV_ACCOUNT') not in ('fg-admin', 'fg-admin@feitianchengzi.com'):
         raise ValueError('dev isolation')
-    paths = [home]
+    home = private_dir(Path(os.environ['PAICO_QA_HOME']))
+    if home.is_relative_to(ROOT) or home in ROOT.parents or home.is_relative_to((Path.home()/'.codex').resolve()):
+        raise ValueError('dev isolation')
     if owner:
         # Mirror apps/desktop/src/runner-profile.ts, never open auth.json.
         gateway = os.environ['PAICO_E2E_BASE_URL'].rstrip('/')
         account = digest((gateway+'\0'+owner).encode())
         codex = home/'accounts'/account/'node-state'/owner/'cli-home'/'.codex'
-        if not re.fullmatch('[a-f0-9]{32}', owner) or Path(os.environ.get('CODEX_HOME', codex)) != codex:
+        if (not re.fullmatch('[a-f0-9]{32}', owner) or private_dir(codex) != codex
+                or 'CODEX_HOME' in os.environ and private_dir(Path(os.environ['CODEX_HOME'])) != codex):
             raise ValueError('managed profile mismatch')
-        paths.append(codex)
-    for path in paths:
-        if (path != path.resolve(strict=True) or not path.is_dir() or path.stat().st_uid != os.getuid()
-                or stat.S_IMODE(path.stat().st_mode) != 0o700):
-            raise ValueError('private directory required')
+
+
+def host_candidates(nodes, owner, baseline, host):
+    eligible = [n for n in nodes if n.get('owned') is True and n.get('online') is True and n.get('user_id') == owner]
+    if host == 'auto':
+        eligible = [n for n in eligible if n.get('device_type') == 'desktop' and n['node_id'] not in baseline
+                    and re.fullmatch('desktop-[0-9a-f]{24}', n['node_id'])]
+    else:
+        eligible = [n for n in eligible if n['node_id'] == host]
+    return eligible if len(eligible) == 1 else []
 
 
 def observe(root, local, mobile):
     isolated()
     if (root/'STOP').exists():
         raise ValueError('run stopped')
-    host = os.environ['PAICO_E2E_HOST']
+    host = os.environ.get('PAICO_E2E_HOST') or 'auto'
     bait = needles(local)
     api, owner = authorize(False)
     baseline = snapshot(api, owner)
@@ -472,12 +489,13 @@ def observe(root, local, mobile):
             if step == 0:
                 isolated(owner)
                 bots = [b for b in api.get('/bots') if b['id'] not in baseline['bots']]
-                nodes = [n for n in api.get('/nodes') if n['node_id'] == host and n.get('owned')]
+                nodes = host_candidates(api.get('/nodes'), owner, baseline['devices'], host)
+                if nodes:
+                    host = nodes[0]['node_id']
                 state = dict(at=time.time(), start=start, bots=list(map(project, bots)), nodes=list(map(project, nodes)))
-                if any(not b.get('temporary') or b['user_id'] != owner or b['host_node_id'] != host for b in bots):
+                if not nodes or any(not b.get('temporary') or b['user_id'] != owner or b['host_node_id'] != host for b in bots):
                     severity = 'stop'
-                elif (len(bots) != 3 or not nodes or not nodes[0].get('online')
-                      or not all(b.get('setup_status') == 'ready' for b in bots)):
+                elif len(bots) != 3 or not all(b.get('setup_status') == 'ready' for b in bots):
                     severity = severity or 'bug'
             else:
                 sid = input('本轮话题 ID：').strip()

@@ -60,7 +60,7 @@
 
 ## 获准后的接线入口
 
-从仓根按[记录隔离](../shared/environment.md)分配并导出活动 `RUN_DIR`。先在安全环境配置现有 `PAICO_E2E_BASE_URL`、`PAICO_E2E_AUTH_FILE`（仓外 0600）、`PAICO_DEV_ACCOUNT`、`PAICO_E2E_HOST`、`PAICO_QA_HOME`、`NODE_PATH`。下例直接接线，真实动作仍由操作者确认。
+从仓根按[记录隔离](../shared/environment.md)分配并导出活动 `RUN_DIR`。先在安全环境配置现有 `PAICO_E2E_BASE_URL`、`PAICO_E2E_AUTH_FILE`（仓外 0600）、`PAICO_DEV_ACCOUNT`、`PAICO_QA_HOME`、`NODE_PATH`。目录允许 `/tmp` 等父路径别名，末级仍须是本人 0700 实目录。`PAICO_E2E_HOST` 留空或设为 `auto` 时，00 只绑定基线后唯一新增、当前账号拥有且在线的桌面节点；已知节点可事先指定 ID。下例直接接线，真实动作仍由操作者确认。
 
 ```sh
 qa=tests/real-qa/e2e
