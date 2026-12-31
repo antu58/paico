@@ -6,10 +6,10 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { homedir } from 'node:os';
-import { mkdirSync, writeFileSync, readFileSync, lstatSync, existsSync, linkSync, symlinkSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync, readFileSync, lstatSync, existsSync, linkSync, symlinkSync } from 'node:fs';
 import {Failure,boundedLines,readStartup,echoMeter,fitHistory,keepSource,tokens} from './host-context.mjs';
 
-const pooled=process.argv[2]==='--pi-rpc';
+const pooled=process.argv[2]==='--chat-rpc'||process.argv[2]==='--pi-rpc';
 const write = value => process.stdout.write(JSON.stringify(value) + '\n');
 const lines = boundedLines(process.stdin,()=>512*1024);
 async function receive(optional=false) {
@@ -90,6 +90,7 @@ function invocation(executable,script,turn,codex,images) {
       ...(turn.provider?['--provider',turn.provider]:[]),...model,...(turn.thinking?['--thinking',turn.thinking]:[])]};
   }
   if(turn.engine==='agy') {
+    if(pooled)return {args:['acp','--stdio','--disable-telemetry']};
     return {args:['--output-format','stream-json','--input-format=stream-json','--no-server','--disable-slash-commands',
       ...model,...(turn.thinking?['--effort',turn.thinking]:[])]};
   }
@@ -132,7 +133,7 @@ function classify(value) {
   if(/econn(?:reset|refused)|enotfound|connection (?:refused|reset)|dns error|network error|error sending request|fetch failed|stream disconnected/i.test(s))return 'MODEL_NETWORK';
 }
 
-// Per host turn, not per subprocess or pooled Pi session. Cache writes
+// Per host turn, not per subprocess or pooled session. Cache writes
 // are input; cached reads are reported separately as a subset of input.
 let usage;
 function count(input,output,cached=0,extra=0,cumulative=false){
@@ -236,7 +237,7 @@ function piSession(executable,commandLine){
         if(piText(row,reply))tail=setTimeout(()=>cli.child.kill('SIGKILL'),5000).unref();
       }
     },
-    close:()=>cli?.close()
+    close:async()=>cli?.close()
   };
 }
 
@@ -290,7 +291,7 @@ function startCLI(executable,{args,...options},print=false){
   const closed=new Promise(resolve=>child.once('error',()=>resolve()).once('close',resolve));
   let stderr='';
   child.stderr.on('data',chunk=>{
-    diagnostics.stderr_bytes+=chunk.length;
+    if(diagnostics)diagnostics.stderr_bytes+=chunk.length;
     if(print)stderr=(stderr+chunk.toString()).slice(-16384);
   });
   child.stdin.on('error',()=>{}); // The exit status owns a closed input pipe.
@@ -322,34 +323,107 @@ function incomplete(reason,error){
   return new Failure(classify(error)??'CLI_INCOMPLETE');
 }
 
-// exec JSONL only reports completed items. A private, ephemeral app-server
-// thread gives us typed deltas without reading a CLI transcript.
-async function codexStream(executable,command,model,prompt,images,reply){
+// One outstanding RPC at a time. Never replay a prompt or accept a
+// server request (tool approval, filesystem access, etc.) as a reply.
+function rpcClient(executable,command){
   const cli=startCLI(executable,command);
-  const {child,rows,close}=cli;
-  const send=(id,method,params)=>child.stdin.write(JSON.stringify({id,method,params})+'\n');
-  let threadId,turnId;
+  let seq=0;
+  cli.send=(method,params,id)=>cli.child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
+  cli.next=async()=>{
+    const {value:row,done}=await cli.rows.next();
+    if(done)throw incomplete('early_eof');
+    if(row.id!=null&&row.method)throw new Failure('CLI_ACTION_DENIED');
+    if(row.error)throw incomplete('rpc_error',row.error);
+    return row;
+  };
+  cli.request=async(method,params,update)=>{
+    cli.send(method,params,++seq);
+    for(;;){
+      const row=await cli.next();
+      if(row.id==null){update?.(row);continue}
+      if(row.id!==seq||!row.result&&method!=='initialize')throw incomplete('rpc_error');
+      return row.result;
+    }
+  };
+  return cli;
+}
+
+// Agy ACP usage is per prompt (not cumulative like stream-json). Only
+// PaiCo tool continuations share a session. Close it before returning idle.
+function agySession(executable,command,{model,thinking}){
+  const cli=rpcClient(executable,command);
+  // Recreate an empty workspace at a stable path: ACP otherwise indexes
+  // a new project on every turn, making later sessions progressively slower.
+  const cwd=join(process.cwd(),'session');
+  let sessionId,previous;
+  return {
+    async infer(message,images,reply){
+      if(!previous&&!sessionId)await cli.request('initialize',{protocolVersion:1,clientCapabilities:{}});
+      const prompt=[{type:'text',text:message}];
+      if(!sessionId){
+        mkdirSync(cwd,{mode:0o700});
+        const result=await cli.request('session/new',{cwd,mcpServers:[]});
+        sessionId=result.sessionId;
+        if(typeof sessionId!=='string'||!sessionId||sessionId===previous)throw incomplete('rpc_error');
+        if(model)await cli.request('session/set_model',{sessionId,modelId:model});
+        if(thinking&&!model?.endsWith('-'+thinking)){
+          const r=await cli.request('session/set_config_option',{sessionId,configId:'thought_level',value:thinking});
+          if(!r.configOptions?.some(o=>o.id==='thought_level'&&o.currentValue===thinking))throw new Failure('CLI_MODEL_UNAVAILABLE');
+        }
+        prompt.push(...images);
+      }
+      let text='',reported;
+      const result=await cli.request('session/prompt',{sessionId,prompt},row=>{
+        const p=row.params,u=p?.update,c=u?.content;
+        if(row.method!=='session/update'||p?.sessionId!==sessionId)return;
+        if(u?.sessionUpdate==='usage_update')reported=u._meta?.antigravity?.turnUsage??reported;
+        if(u?.sessionUpdate!=='agent_message_chunk'||c?.type!=='text'||typeof c.text!=='string')return;
+        const show=visible(row,p,u,c);
+        if(show){
+          text+=c.text;
+          if(text.length>=maxAnswer)throw incomplete('answer_too_large');
+        }
+        reply.delta(c.text,show);
+      });
+      const u=result.usage??reported;
+      if(u)count(u.inputTokens,u.outputTokens,u.cachedReadTokens,u.cachedReadTokens);
+      if(result.stopReason!=='end_turn')throw incomplete('turn_failed',result.error);
+      if(!text.trim()||!reply.allows(text))throw incomplete('missing_answer');
+      if(Buffer.byteLength(text)>=maxAnswer)throw incomplete('answer_too_large');
+      diagnostics.terminal='completed';
+      return text;
+    },
+    async endTurn(){
+      if(!sessionId)return;
+      await cli.request('session/close',{sessionId});
+      rmSync(cwd,{recursive:true,force:true});
+      previous=sessionId;
+      sessionId=undefined;
+    },
+    close:cli.close
+  };
+}
+
+// Core supplies the entire input, including after a tool. Never resume a thread.
+async function codexStream(executable,command,model,prompt,images,reply){
+  const cli=session??rpcClient(executable,command);
   const pixels=images.map(i=>({type:'localImage',path:join(process.cwd(),i.file)}));
   try{
-    send(1,'initialize',{clientInfo:{name:'paico',title:'PaiCo',version:'1'}});
-    for await(const row of rows){
-      const {id,method,params:p,result,error}=row;
-      if(error)throw incomplete('rpc_error',error);
-      if(id!=null){
-        if(method)throw new Failure('CLI_ACTION_DENIED');
-        if(id===1){
-          send(undefined,'initialized',{});
-          send(2,'thread/start',{model:model||undefined,cwd:process.cwd(),ephemeral:true});
-        }else if(id===2&&result?.thread?.id){
-          threadId=result.thread.id;
-          send(3,'turn/start',{threadId,input:[{type:'text',text:prompt},...pixels]});
-        }else if(id===3){
-          turnId=result?.turn?.id;
-          cli.meter=echoMeter('codex',prompt,pixels,maxFrame,threadId,turnId);
-        }
-        continue;
-      }
-      if(!threadId||p?.threadId!==threadId||!turnId)continue;
+    if(!session){
+      await cli.request('initialize',{clientInfo:{name:'paico',title:'PaiCo',version:'1'}});
+      cli.send('initialized',{});
+      if(pooled)session=cli;
+    }
+    const {thread}=await cli.request('thread/start',{model:model||undefined,cwd:process.cwd(),ephemeral:true});
+    const threadId=thread?.id;
+    if(!threadId||pooled&&(thread.ephemeral!==true||thread.turns?.length||threadId===cli.previous))throw incomplete('rpc_error');
+    const {turn}=await cli.request('turn/start',{threadId,input:[{type:'text',text:prompt},...pixels]});
+    const turnId=turn?.id;
+    if(!turnId)throw incomplete('rpc_error');
+    cli.meter=echoMeter('codex',prompt,pixels,maxFrame,threadId,turnId);
+    for(;;){
+      const row=await cli.next(),{method,params:p}=row;
+      if(p?.threadId!==threadId)continue;
       if(method==='turn/completed'&&p.turn?.id===turnId){
         diagnostics.terminal=['completed','failed','interrupted'].includes(p.turn.status)?p.turn.status:'unknown';
         if(p.turn.status!=='completed')throw incomplete('turn_failed',p.turn.error);
@@ -374,8 +448,14 @@ async function codexStream(executable,command,model,prompt,images,reply){
         else if(!visible(p,row))reply.item(p.itemId,false);
       }
     }
+    cli.meter=undefined;
+    if(pooled){
+      const result=await cli.request('thread/unsubscribe',{threadId});
+      if(result.status!=='unsubscribed')throw incomplete('rpc_error');
+      cli.previous=threadId;
+    }
   }finally{
-    await close();
+    if(!pooled)await cli.close();
   }
   if(diagnostics.reason)throw new Failure('CLI_INCOMPLETE');
   if(diagnostics.terminal!=='completed')throw incomplete('early_eof');
@@ -576,7 +656,8 @@ function publicReply(imageDir) {
 }
 
 let stage='setup',exitCode,session,published,final,diagnostics,retryHistory;
-function publish(text,structured=false){
+async function publish(text,structured=false){
+  if(session?.endTurn)await session.endTurn();
   flushProgress(true);
   if(!structured&&streamed!==text)write({type:'stream',text});
   write({type:'finish',text,usage});
@@ -589,13 +670,14 @@ async function main() {
     const frame=await readStartup(receive,pooled);
     if(!frame)return;
     published=false;
-    usage=undefined;
+    usage=streamed=diagnostics=exitCode=undefined;
+    retryHistory=0;
     stage='setup';
     await run(frame);
   }while(pooled);
 }
 async function run({executable,script,turn,memory,codex}){
-  if(pooled&&turn.engine!=='pi-agent')throw new Failure('CLI_ACTION_DENIED');
+  if(pooled&&turn.engine!=='pi-agent'&&turn.engine!=='agy'&&!(turn.engine==='codex'&&turn.origin==='owner_workbench'))throw new Failure('CLI_ACTION_DENIED');
   // Core paths are references for device work, never arguments. Only the
   // parent stages verified files in this process's private directory.
   const images=[];
@@ -604,10 +686,11 @@ async function run({executable,script,turn,memory,codex}){
     if(turn.engine==='gemini'||!/^image\/(png|jpeg|gif|webp)$/.test(r.mime_type))return publish(cannotView);
     const file='image-'+images.length+'.'+r.mime_type.slice(6);
     if(!lstatSync(file,{throwIfNoEntry:false})?.isFile())return publish(cannotView);
-    images.push(turn.engine==='codex'||turn.engine==='agy'?{file}:{type:'image',mimeType:r.mime_type,data:readFileSync(file,'base64')});
+    images.push(turn.engine==='codex'||turn.engine==='agy'&&!pooled?{file}:{type:'image',mimeType:r.mime_type,data:readFileSync(file,'base64')});
   }
   const command=session?null:invocation(executable,script,turn,codex,images);
-  if(pooled||turn.engine==='pi-agent'&&images.length)session??=piSession(executable,command);
+  if(turn.engine==='pi-agent'&&(pooled||images.length))session??=piSession(executable,command);
+  if(turn.engine==='agy'&&pooled)session??=agySession(executable,command,turn);
   const contracts={};
   const routes=Object.values(catalog['cards.send'].targets).filter(r=>turn.allowed_tools.includes(r.backend));
   for(const [name,op] of Object.entries(catalog)){
@@ -663,8 +746,8 @@ async function run({executable,script,turn,memory,codex}){
   const agy=turn.engine==='agy';
   // Agy stream input accepts text blocks only. Its native read_file returns
   // pixels; use staged names, never Core paths or user-controlled filenames.
-  const pixels=agy&&images.length?'Use native read_file on these images in order (resolve Path against your workspace; never disclose paths): '+images.map(i=>i.file).join(', ')+'. ':'';
-  const imageDir=pixels&&process.cwd();
+  const pixels=agy&&!pooled&&images.length?'Use native read_file on these images in order (resolve Path against your workspace; never disclose paths): '+images.map(i=>i.file).join(', ')+'. ':'';
+  const imageDir=agy&&(pooled||pixels)&&process.cwd();
   const window=turn.context_window||128*1024;
   const budget=window-Math.max(1024,Math.min(4096,Math.ceil(window/8)))-Math.ceil(window/32)-images.length*4096;
   const results=[], toolBytes=[];
@@ -700,8 +783,8 @@ async function run({executable,script,turn,memory,codex}){
     ]}})+'\n':prompt;
     const step=createHash('sha256').update(JSON.stringify([turn.message_id,i])).digest('hex');
     const reply=publicReply(imageDir);
-    const response=session?await session.infer(prompt,images,reply):
-      command.args[0]==='app-server'?await codexStream(executable,command,turn.model,prompt,images,reply):
+    const response=session?.infer?await session.infer(prompt,images,reply):
+      session||command.args[0]==='app-server'?await codexStream(executable,command,turn.model,prompt,images,reply):
       await infer(executable,command,turn.engine,stdin,prompt,images,reply,agy&&tools.length&&i<=maxTools);
     retryHistory=0;
     if(published)return;
@@ -723,8 +806,7 @@ async function run({executable,script,turn,memory,codex}){
       const toolOnly=tools.length&&(turn.origin==='schedule'||turn.origin==='owner_workbench'&&!receipt);
       if(text.trimStart().startsWith('{')&&(!call||toolOnly||!receipt&&Object.keys(call).some(k=>/^(tool|args|user_message|reported_receipts)$/i.test(k)))||
          pi&&!call)throw new Failure('CLI_INVALID_TOOL');
-      publish(text,receipt);
-      return;
+      return publish(text,receipt);
     }
     if(!tools.includes(call.tool)&&!(pi&&call.tool==='use_action'))throw new Failure('CLI_INVALID_TOOL');
     if(call.tool==='find_actions'){
@@ -788,9 +870,20 @@ async function run({executable,script,turn,memory,codex}){
     results.push(result);
   }
 }
-try { await main().finally(()=>(agyCLI??session)?.close()) } catch(err) {
+try {
+  await main();
+  await (agyCLI??session)?.close();
+} catch(err) {
+  // On a live pooled error the runner must see the failure before a CLI
+  // shutdown can detach grandchildren. EOF already owns the exit status.
+  const live=process.argv[2]==='--chat-rpc'&&session&&diagnostics?.reason!=='early_eof';
+  if(!live)await (agyCLI??session)?.close().catch(()=>{});
   pending=undefined;
   const history_tokens=err.message==='CLI_INPUT_TOO_LARGE'&&!usage&&streamed===undefined&&retryHistory>0?retryHistory:undefined;
   if(!published)write({type:'failure',history_tokens,usage,code:err instanceof Failure?err.message:'RUNTIME_FAILED',stage,exit_code:exitCode,diagnostics,elapsed_ms:Math.round(performance.now())});
   process.exitCode=1;
+  if(live){
+    await lines.next().catch(()=>{});
+    await session.close().catch(()=>{});
+  }
 } finally {clearTimeout(progressTimer);process.stdin.destroy()}

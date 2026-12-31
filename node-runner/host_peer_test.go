@@ -89,7 +89,6 @@ case "$1" in
 esac
 `)
 		} else if name == "H1" && peer.Engine == "codex" {
-			command, _ := json.Marshal(string(task))
 			writeManagedFixture(t, box, "codex", `#!/bin/sh
 case "$1" in
  --version) echo 0.180.0;;
@@ -100,20 +99,8 @@ case "$1" in
    *"--stdio"*) ;;
    *) exit 41;;
   esac
-  read -r init
-  echo '{"id":1,"result":{}}'
-  read -r ready
-  read -r start
-  case "$start" in *'"ephemeral":true'*) ;; *) exit 41;; esac
-  echo '{"id":2,"result":{"thread":{"id":"t"}}}'
-  read -r turn
-  echo '{"id":3,"result":{"turn":{"id":"r"}}}'
-  if test -f issued; then text='"accepted by Core"'; else
-    : > issued
-    text='`+string(command)+`'
-  fi
-  printf '{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"type":"agentMessage","id":"a","text":%s}}}\n' "$text"
-  echo '{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"r","status":"completed"}}}' ;;
+  answer='`+string(task)+`'
+  `+codexChatScript(node)+` ;;
  *) exit 42;;
 esac
 `)

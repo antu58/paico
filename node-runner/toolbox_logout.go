@@ -34,9 +34,6 @@ func (b *toolbox) logout(ctx context.Context, name string) error {
 	if !ok || managedCredentials[name] == nil {
 		return errPackage
 	}
-	if name == "pi-agent" {
-		b.pi.invalidate("", "")
-	}
 	for path := range b.pins {
 		if inside(filepath.Join(b.root, name), path) {
 			return errors.New("busy")
@@ -51,6 +48,7 @@ func (b *toolbox) logout(ctx context.Context, name string) error {
 			return errPackage
 		}
 	}
+	b.chat.stopEngine(name)
 	var remove []string
 	for _, rel := range managedCredentials[name] {
 		path, err := privateStatePath(root, filepath.Join(home, rel), false)

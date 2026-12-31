@@ -31,6 +31,9 @@ func (d *deviceOperations) handleResource(m protocol.Message) {
 				reply.Error = d.config.sessionStore().Artifact(m, &reply, nil)
 			case "session_cache_size", "clear_session_cache":
 				size, err := d.config.sessionStore().Cache(m)
+				if err == nil && m.Resource.Op == "clear_session_cache" && d.config.toolbox != nil {
+					d.config.toolbox.chat.invalidate(m.BotID, m.SessionID)
+				}
 				if err != nil {
 					reply.Error = "INTERRUPTED"
 				} else {

@@ -44,9 +44,9 @@ type cliOperation struct {
 }
 
 type toolbox struct {
-	pi                  piPool
-	piProbe, codexProbe chatProbe
-	root                string
+	chat                          chatPool
+	piProbe, codexProbe, agyProbe chatProbe
+	root                          string
 	publisher
 	mu         sync.Mutex
 	pins       map[string]int
@@ -330,15 +330,13 @@ func (b *toolbox) uninstall(name string) error {
 	if !b.safePath(name) {
 		return errPackage
 	}
-	if name == "pi-agent" {
-		b.pi.invalidate("", "")
-	}
 	dir := filepath.Join(b.root, name)
 	for path := range b.pins {
 		if inside(dir, path) {
 			return errors.New("busy")
 		}
 	}
+	b.chat.stopEngine(name)
 	return os.RemoveAll(dir)
 }
 
@@ -489,9 +487,7 @@ func (b *toolbox) install(ctx context.Context, name, action string, progress dow
 	if err = os.Rename(tmp, filepath.Join(dir, "current")); err != nil {
 		return err
 	}
-	if name == "pi-agent" {
-		b.pi.invalidate("", "")
-	}
+	b.chat.stopEngine(name)
 	b.latest[name], b.checked[name] = d.version, time.Now()
 	return nil
 }
@@ -602,6 +598,11 @@ func (b *toolbox) checkLatest(ctx context.Context, name string) string {
 
 func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache *agyModelsCache) protocol.AgentProbeStatus {
 	p := protocol.AgentProbeStatus{Managed: true, Engine: name, Status: "not_installed"}
+	defer func() {
+		if !localOnly && !p.SupportsChat && ctx.Err() == nil {
+			b.chat.stopEngine(name)
+		}
+	}()
 	if !supportedPlatform() {
 		p.Status, p.Reason = "unavailable", "unsupported"
 		return p
@@ -622,7 +623,7 @@ func (b *toolbox) probe(ctx context.Context, name string, localOnly bool, cache 
 	go func() { latest <- b.checkLatest(ctx, name) }()
 	var err error
 	var chat bool
-	cached := name == "pi-agent" || name == "codex"
+	cached := name == "pi-agent" || name == "codex" || name == "agy"
 	if cached {
 		p.Version, chat, err = b.probeChat(ctx, e)
 	} else {

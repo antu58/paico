@@ -67,7 +67,7 @@ if(['--version','--help'].includes(arg)) {
  });
  }
 }`, node, filepath.Join(home, "calls"), strings.Join(chatRequirements["pi-agent"].options, "\n")))
-	t.Cleanup(func() { b.pi.invalidate("", "") })
+	t.Cleanup(func() { b.chat.invalidate("", "") })
 	return c, protocol.TurnStartPayload{BotID: "pai", SessionID: "main", TurnEngine: protocol.TurnEngine{Engine: "pi-agent"}, Origin: "owner_workbench", MemoryRules: "fixed-agent", Soul: "fixed-soul", MemoryMode: "read_write", Input: []byte(`{"message":"ok"}`), AllowedTools: []string{}}
 }
 func piRun(t *testing.T, c config, d protocol.TurnStartPayload) string {
@@ -153,7 +153,7 @@ func TestPiHostPool(t *testing.T) {
 		func() { d.MemoryMode = "read_only" }, func() { d.AllowedTools = []string{"read_memory_index"} },
 		func() { d.Model = "model" }, func() { d.Thinking = "high" },
 		func() { d.EngineGeneration++ }, func() { c.UserID = "other" },
-		func() { c.toolbox.pi.invalidate(d.BotID, d.SessionID) },
+		func() { c.toolbox.chat.invalidate(d.BotID, d.SessionID) },
 	} {
 		before := piRun(t, c, d)
 		change()
@@ -190,7 +190,7 @@ func TestPiHostPool(t *testing.T) {
 			t.Fatal("failed process reused")
 		}
 	}
-	c.toolbox.pi.invalidate("", "")
+	c.toolbox.chat.invalidate("", "")
 	t.Setenv("PAICO_PI_IDLE_TTL", "100ms")
 	before := piRun(t, c, d)
 	until := time.Now().Add(3 * time.Second)
@@ -284,7 +284,7 @@ func TestPiPreferenceChange(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("missing first request")
 	}
-	c.toolbox.pi.invalidate(d.BotID, "")
+	c.toolbox.chat.invalidate(d.BotID, "")
 	close(release)
 	first := <-done
 	d.EngineGeneration++
@@ -347,7 +347,7 @@ fs.mkdirSync("profile");
 fs.writeFileSync("profile/auth.json","synthetic");
 fs.writeFileSync("page.html","page");
 fs.writeFileSync(os.tmpdir()+"/example.py","script");
-if(process.argv.includes("--pi-rpc")){console.log("ready");process.stdin.resume()}`), 0600); err != nil {
+if(process.argv.includes("--chat-rpc")){console.log("ready");process.stdin.resume()}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	var previous string

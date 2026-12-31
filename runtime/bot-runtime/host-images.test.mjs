@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -145,6 +145,58 @@ async function run(cwd,exe,args,input,extra={}){
 }
 
 const {PAICO_TEST_CODEX:codex,PAICO_TEST_PI:pi,PAICO_TEST_AGY:agy}=process.env;
+for(const [engine,exe] of [['agy',agy],['codex',codex]])if(exe)
+test('warm '+engine+': one process, fresh conversation and usage after tools',async t=>{
+  const cwd=realpathSync(fixture(t)),requests=[],executable=join(cwd,'fixture');
+  const note='云'.repeat(1998)+'🌱',tool='{"tool":"tasks.list","args":{}}';
+  writeFileSync(executable,'#!/bin/sh\necho $$ >> launches\nexec "$CLI" "$@"\n',{mode:0o700});
+  const env={CLI:exe};
+  let channel;
+  if(engine==='agy'){
+    mkdirSync(join(cwd,'.gemini','antigravity-cli'),{recursive:true});
+    writeFileSync(join(cwd,'.gemini','antigravity-cli','settings.json'),'{"modelProvider":"gemini"}');
+    const server=createServer(async(req,res)=>{
+      if(req.method!=='POST')return res.writeHead(404).end();
+      const body=JSON.parse(await text(req));
+      // ACP can request a title separately. Its usage isn't in session/prompt.
+      const title=req.url.includes('flash-lite');
+      if(!title)requests.push(body);
+      const event={candidates:[{content:{role:'model',parts:[{text:title?'fixture title':requests.length===1?tool:'ok'}]},finishReason:'STOP'}],
+        usageMetadata:{promptTokenCount:1031,cachedContentTokenCount:700,candidatesTokenCount:6,thoughtsTokenCount:3,totalTokenCount:1040}};
+      res.writeHead(200,{'Content-Type':'text/event-stream'}).end('data: '+JSON.stringify(event)+'\n\n');
+    });
+    await new Promise(r=>server.listen(0,'127.0.0.1',r));
+    t.after(()=>server.close());
+    Object.assign(env,{GEMINI_API_KEY:'fixture-only',GOOGLE_GEMINI_BASE_URL:'http://127.0.0.1:'+server.address().port});
+  }else channel={id:'fixture',base_url:await loopback(t,requests,n=>n===1?tool:'ok')};
+  const input=(message,resources)=>JSON.stringify({...JSON.parse(frame(executable,engine,{
+    origin:'owner_workbench',provider:channel?.id,model:channel?'gpt-5.4':'gemini-4-neon-low',thinking:'low',
+    input:{message},allowed_tools:['list_tasks'],resources})),codex:channel})+'\n';
+  const rows=await run(cwd,process.execPath,[adapter,'--chat-rpc'],
+    input(note,[image])+'{"ok":true,"result":"receipt-marker"}\n'+input('next-question',[]),env);
+  assert.equal(readFileSync(join(cwd,'launches'),'utf8').trim().split('\n').length,1);
+  assert.equal(requests.length,3);
+  assert.ok(JSON.stringify(requests[0]).includes(note));
+  assert.match(JSON.stringify(requests[1]),/receipt-marker/);
+  assert.match(JSON.stringify(requests[2]),/next-question/);
+  assert.doesNotMatch(JSON.stringify(requests[2]),/云云|receipt-marker|inlineData|input_image|fixture title/);
+  const answers=rows.filter(r=>r.type==='finish');
+  assert.deepEqual(answers.map(r=>r.text),['ok','ok']);
+  if(engine==='agy'){
+    assert.equal(requests[0].generationConfig.thinkingConfig.thinkingLevel,'LOW');
+    assert.ok(requests[0].contents[0].parts.some(p=>p.inlineData?.data===red));
+    assert.deepEqual(answers.map(r=>r.usage),[2,1].map(n=>({input_tokens:1031*n,cached_input_tokens:700*n,output_tokens:9*n})));
+  }
+});
+if(agy)test('warm Agy: an empty profile requires login',t=>{
+  const cwd=fixture(t);
+  const r=spawnSync(process.execPath,[adapter,'--chat-rpc'],{cwd,encoding:'utf8',timeout:8000,
+    env:{HOME:cwd,PATH:process.env.PATH,HTTPS_PROXY:'http://127.0.0.1:1'},
+    input:frame(agy,'agy',{origin:'owner_workbench',resources:[]})});
+  assert.ifError(r.error);
+  assert.equal(r.status,1);
+  assert.equal(JSON.parse(r.stdout).code,'CLI_AUTH_REQUIRED');
+});
 if(agy)test('real Agy: local Gemini reads the staged PNG and continues with a cached tool result',async t=>{
   const cwd=realpathSync(fixture(t)),requests=[],note='云'.repeat(1998)+'🌱';
   // No login, live model or ambient settings: only the loopback Gemini endpoint.
