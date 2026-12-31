@@ -6,7 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from contextlib import contextmanager
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -169,6 +169,34 @@ class TimerTest(Fixture):
 
 
 class ProbeTest(Fixture):
+    def test_account_usage(self):
+        uid = 'a'*32
+        window = ('2026-12-31T00:00:00Z', '2026-12-31T01:00:00Z')
+        with patch('probe.subprocess.run') as sql:
+            sql.return_value = subprocess.CompletedProcess([], 0, '3|100|40|9\n')
+            usage = probe.account_usage(uid, *window)
+            self.assertEqual(usage, dict(rows=3, i=100, c=40, o=9))
+            statement = sql.call_args.kwargs['input']
+            self.assertIn('READ ONLY', statement)
+            self.assertIn('owner=', statement)
+            self.assertIn('finished_at>=', statement)
+            self.assertIn('finished_at<', statement)
+            self.assertIn('input_tokens+cached_input_tokens', statement)
+            self.assertNotIn(uid, str(sql.call_args.args))
+            for output in ('0|||', '1|5|6|1', 'private'):
+                sql.return_value = subprocess.CompletedProcess([], 0, output)
+                self.assertIsNone(probe.account_usage(uid, *window))
+            sql.side_effect = FileNotFoundError()
+            self.assertIsNone(probe.account_usage(uid, *window))
+            with self.assertRaises(ValueError):
+                probe.account_usage(uid+"'", *window)
+        report = probe.render(self.root, dict(account=usage), [])
+        self.assertIn('账号窗口 I/O 100/9', report)
+        self.assertIn('40.00%', report)
+        self.assertNotIn(uid, report)
+        self.assertIn('整任务 I/O 10/2', probe.render(self.root, dict(account=usage, turns=[{'i':10,'o':2}]), []))
+        self.assertIn('账号窗口 I/O 未知/未知', probe.render(self.root, dict(account=None), []))
+
     def test_optional_proxy(self):
         (self.root/'bait').write_bytes(b'fixture')
         (self.root/'watermark').write_bytes(b'synthetic')
@@ -370,6 +398,49 @@ class ExtensionTest(Fixture):
 
 
 class BrowserTest(Fixture):
+    def test_silent_turn(self):
+        class App(Quiet):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.end_headers()
+                self.wfile.write(b"""<main class="chat-area" data-message-id="m">
+                  <button class="stop-response">stop</button>
+                  <div data-live-stream="true"><div class="stream-thinking" hidden>private</div></div>
+                  </main><script>
+                  setTimeout(()=>document.querySelector('[data-live-stream]').innerHTML='<div class="markdown">ok</div>',2500);
+                  setTimeout(()=>document.body.className='done',2700);
+                  </script>""")
+        with serving(ThreadingHTTPServer(('127.0.0.1', 0), App)) as port:
+            with probe.browser(f'http://127.0.0.1:{port}', True, offline=True, ready_selector='.done') as ui:
+                ui.wait('ready')
+                capture = ui.compare()
+                self.assertGreater(capture['blank']['ms'], 2000)
+                self.assertNotIn('private', str(capture['blank']))
+                self.assertTrue(capture['blankShot'])
+                self.assertTrue(probe.checkpoint(self.root, MagicMock(leak=False), {}, capture, 4))
+                self.assertTrue((self.root/'first-blank.png').read_bytes().startswith(b'\x89PNG'))
+                self.assertIn('first-blank.png', probe.render(self.root, {}, []))
+                self.assertNotIn('blankShot', (self.root/'dom.jsonl').read_text())
+
+    def test_silence_resets(self):
+        class App(Quiet):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.end_headers()
+                self.wfile.write(b"""<main class="chat-area" data-active-turn="true" data-message-id="m">
+                  <div data-live-stream="true"></div></main><script>
+                  const live=document.querySelector('[data-live-stream]');
+                  setTimeout(()=>live.innerHTML='<div class="stream-thinking">...</div>',400);
+                  setTimeout(()=>live.innerHTML='<div class="markdown">ok</div>',1100);
+                  setTimeout(()=>document.body.className='done',2600);
+                  </script>""")
+        with serving(ThreadingHTTPServer(('127.0.0.1', 0), App)) as port:
+            with probe.browser(f'http://127.0.0.1:{port}', True, offline=True, ready_selector='.done') as ui:
+                ui.wait('ready')
+                self.assertNotIn('blank', ui.compare())
+
     def test_capture(self):
         data, meta = generate(3)
         closed, paths = threading.Event(), []

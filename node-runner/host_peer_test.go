@@ -48,7 +48,6 @@ func TestHostPeer(t *testing.T) {
 case "$1" in
  --version) echo 0.180.0;;
  login) echo 'Logged in using ChatGPT';;
- features) echo '`+codexFeaturesFixture()+`';;
  exec)
   if test "$2" = --help; then echo '`+chatHelpFixture("codex")+`'; exit; fi
   test "$HOME" = "`+private+`" && test "$CODEX_HOME" = "$HOME/.codex" || exit 43
@@ -95,18 +94,17 @@ esac
 case "$1" in
  --version) echo 0.180.0;;
  login) echo 'Logged in using ChatGPT';;
- features) echo '`+codexFeaturesFixture()+`';;
  exec) test "$2" = --help || exit 41; echo '`+chatHelpFixture("codex")+`';;
  app-server)
   case "$*" in
-   *"--stdio --strict-config"*"--disable shell_tool"*"--disable view_image"*"--disable hooks"*"--disable plugins"*) ;;
+   *"--stdio"*) ;;
    *) exit 41;;
   esac
   read -r init
   echo '{"id":1,"result":{}}'
   read -r ready
   read -r start
-  case "$start" in *'"ephemeral":true'*'"approvalPolicy":"never"'*'"sandbox":"read-only"'*) ;; *) exit 41;; esac
+  case "$start" in *'"ephemeral":true'*) ;; *) exit 41;; esac
   echo '{"id":2,"result":{"thread":{"id":"t"}}}'
   read -r turn
   echo '{"id":3,"result":{"turn":{"id":"r"}}}'
@@ -128,9 +126,8 @@ esac
 case "$1" in */bundle/gemini.js) ;; *) exit 42;; esac
 if test "$2" = --version; then echo 0.74.1; exit; fi
 if test "$2" = --help; then echo '`+chatHelpFixture("gemini")+`'; exit; fi
-test "$2" = --skip-trust && test "$3" = --admin-policy || exit 43
-/usr/bin/grep -q 'decision = "deny"' "$4" || exit 44
-/usr/bin/grep -q '"core":\["paico_no_native_tools"\]' "$HOME/.gemini/settings.json" || exit 45
+test "$2" = --output-format && test "$3" = stream-json || exit 43
+test -f "$HOME/.gemini/settings.json" || exit 45
 /bin/cat >/dev/null
 if test -f issued; then echo '{"response":"accepted by Core"}'; else
   : > issued
@@ -159,7 +156,7 @@ case "$1" in
  --help) echo '`+chatHelpFixture("claude")+`';;
  auth) echo '{"loggedIn":true}';;
  --print) case "$*" in
-  *"--tools  --disable-slash-commands --permission-mode dontAsk --strict-mcp-config"*"--setting-sources  --no-session-persistence"*)
+  *"--no-session-persistence"*)
     /bin/cat >/dev/null
     if test -f issued; then echo '{"result":"accepted by Core"}'; else
       : > issued

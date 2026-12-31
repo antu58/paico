@@ -38,7 +38,7 @@ func TestWorkerSteer(t *testing.T) {
 prompt=$(cat)
 case "$prompt" in
  *second*)
-   case "$prompt" in *first*) ;; *) exit 5;; esac
+   case "$prompt" in *first*) ;; second) test -e captured;; *) exit 5;; esac
    if [ -e partial ]; then
      test "$PWD" = "$(head -1 partial)"
      if kill -0 "$(tail -1 partial)" 2>/dev/null; then exit 7; fi

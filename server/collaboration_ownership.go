@@ -39,6 +39,9 @@ func cardAttachments(ctx context.Context, t *sql.Tx, c callContext, i input) str
     FROM task_reports r JOIN items i ON (i.user_id,i.id,i.epoch)=(r.user_id,r.task_id,r.task_epoch)
     WHERE r.user_id=$1 AND r.bot_id=$2 AND r.session_id=$3 AND r.report_id=$4 AND r.connection_id IS NULL
     UNION ALL SELECT jsonb_build_object('kind','file','ref',a.id,'size',a.size_bytes,'display_name',a.filename) `+boundDocument+` AND $5`, c.Actor.UserID, c.Bot, c.Session, ref, c.pass().internal && c.RootOrigin == originOwner && i["summary"] != nil).Scan(&data)
+		if err == sql.ErrNoRows && c.pass().direct && exists(ctx, t, `SELECT`+resourceScope+` AND s.bot_id=$4 AND s.id=$5 AND m.queue_input#>>'{resource_card,kind}'='files'`, c.Actor.UserID, c.Actor.Subject, ref, c.Bot, c.Session) {
+			argument(false, 400, argInvalidField, "attachments: resources.files links stay on the source device. Delegate without attachments or use a resources.artifact message_id.")
+		}
 		require(err != sql.ErrNoRows, 403, "attachment unavailable")
 		must(err)
 		out = append(out, data)

@@ -66,19 +66,19 @@ func (c config) checkRuntime(ctx context.Context) bool {
 	return cmd.Run() == nil
 }
 
-// Chat floors are independent of Worker compatibility. Agy's terminal
-// sandbox does not deny native file reads, so it has no chat adapter.
+// Check the CLI wire protocol independently of worker capabilities.
 var chatRequirements = map[string]struct {
 	minimum string
 	options []string
 }{
-	"codex":    {"0.179.0", strings.Fields("--json --ignore-user-config --ignore-rules --strict-config --ephemeral --skip-git-repo-check --sandbox --config --disable --web-search --image")},
-	"gemini":   {"0.74.1", strings.Fields("--skip-trust --admin-policy --output-format --prompt")},
-	"claude":   {managedTools["claude"].minimum, strings.Fields("--print --output-format --verbose --include-partial-messages --tools --disable-slash-commands --permission-mode --strict-mcp-config --mcp-config --setting-sources --no-session-persistence --input-format")},
-	"pi-agent": {managedTools["pi-agent"].minimum, append(piFlags, "--offline", "--no-session", "--no-tools", "--mode", "--print", "--extension", "--tools")},
+	"codex":    {"0.179.0", strings.Fields("--json --ephemeral --skip-git-repo-check --config")},
+	"gemini":   {"0.74.1", strings.Fields("--output-format --prompt")},
+	"claude":   {managedTools["claude"].minimum, strings.Fields("--print --output-format --verbose --include-partial-messages --no-session-persistence --input-format")},
+	"pi-agent": {managedTools["pi-agent"].minimum, strings.Fields("--offline --no-session --mode --print")},
+	"agy":      {managedTools["agy"].minimum, strings.Fields("--input-format --output-format --model --effort --no-server")},
 }
 
-func restrictedChat(name, version string) bool {
+func chatVersion(name, version string) bool {
 	req, ok := chatRequirements[name]
 	return ok && stableVersion.MatchString(version) && !older(version, req.minimum)
 }
@@ -135,18 +135,14 @@ func (b *toolbox) probeChat(ctx context.Context, e engine) (string, bool, error)
 }
 
 func (e engine) supportsChat(ctx context.Context, version string) bool {
-	if !restrictedChat(e.managed, version) {
+	if !chatVersion(e.managed, version) {
 		return false
 	}
 	args := []string{"--help"}
-	switch e.managed {
-	case "codex":
+	if e.managed == "codex" {
 		args = []string{"exec", "--help"}
-	case "pi-agent":
-		args = append(args, piFlags...)
-		args = append(args, "--offline", "--no-session", "--no-tools")
 	}
-	// Help and feature discovery need neither credentials nor user settings.
+	// Help discovery needs neither credentials nor user settings.
 	dir, err := os.MkdirTemp("", "paico-chat-probe-")
 	if err != nil {
 		return false
@@ -157,54 +153,12 @@ func (e engine) supportsChat(ctx context.Context, version string) bool {
 	if err != nil {
 		return false
 	}
-	declared := make(map[string]string)
-	options := chatOption.FindAllStringSubmatchIndex(help, -1)
-	for i, m := range options {
-		end := len(help)
-		if i+1 < len(options) {
-			end = options[i+1][0]
-		}
-		declared[help[m[2]:m[3]]] = help[m[0]:end]
+	declared := make(map[string]bool)
+	for _, m := range chatOption.FindAllStringSubmatch(help, -1) {
+		declared[m[1]] = true
 	}
 	for _, option := range chatRequirements[e.managed].options {
-		if declared[option] == "" {
-			return false
-		}
-	}
-	switch e.managed {
-	case "codex":
-		return strings.Contains(declared["--sandbox"], "read-only") && strings.Contains(declared["--web-search"], "disabled") && probe.codexChatFeatures(ctx)
-	case "claude":
-		return strings.Contains(declared["--permission-mode"], "dontAsk")
-	}
-	return true
-}
-
-var codexChatDisabled = strings.Fields("shell_tool shell_snapshot unified_exec view_image image_generation goals hooks plugins apps memories multi_agent multi_agent_v2 js_repl code_mode code_mode_only code_mode_host")
-
-func (e engine) codexChatFeatures(ctx context.Context) bool {
-	// exec --help alone cannot tell whether --disable still recognizes each
-	// required feature. Inspect the effective set outside the user's config.
-	args := []string{"features", "list"}
-	for _, feature := range codexChatDisabled {
-		args = append(args, "--disable", feature)
-	}
-	out, err := managedCommand(ctx, e, args...)
-	if err != nil {
-		return false
-	}
-	disabled := make(map[string]bool)
-	for line := range strings.SplitSeq(out, "\n") {
-		f := strings.Fields(line)
-		if len(f) >= 3 {
-			// unified_exec selects a backend even when the shell_tool gate
-			// is shut. Require recognition and a disabled shell_tool.
-			state := f[len(f)-1]
-			disabled[f[0]] = state == "false" || f[0] == "unified_exec" && state == "true"
-		}
-	}
-	for _, feature := range codexChatDisabled {
-		if !disabled[feature] {
+		if !declared[option] {
 			return false
 		}
 	}
@@ -233,7 +187,7 @@ func (c config) modelReady(e protocol.TurnEngine, chat bool) bool {
 		if (e.Engine != "" && e.Engine != p.Engine) || !p.Runnable || !p.Available || !p.Found {
 			continue
 		}
-		if chat && (!restrictedChat(p.Engine, p.Version) || !p.Managed || !p.SupportsChat || p.Engine == "gemini" && e.Thinking != "") {
+		if chat && (!chatVersion(p.Engine, p.Version) || !p.Managed || !p.SupportsChat || p.Engine == "gemini" && e.Thinking != "") {
 			continue
 		}
 		if e.Provider == "" && e.Model == "" && e.Thinking == "" && e.Speed == "" {
@@ -284,6 +238,9 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 			return "当前引擎无法查看图片像素：附件校验失败。", nil
 		}
 		defer clean()
+	}
+	if d.Engine == "agy" {
+		d.Model, d.Thinking = agyModelArguments(d.Model, d.Thinking, c.agyModels.executionDiscovery(e.Executable))
 	}
 	enc := json.NewEncoder(proc.in)
 	frame := map[string]any{"executable": e.Executable, "script": e.script, "turn": d}

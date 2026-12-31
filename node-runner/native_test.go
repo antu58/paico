@@ -52,6 +52,7 @@ func TestNativeReadReplay(t *testing.T) {
 		t.Run(task, func(t *testing.T) {
 			home := isolatedAgentHome(t)
 			t.Setenv("PAICO_MANAGED_HOME", t.TempDir())
+			t.Setenv("PAICO_WORKSPACES_DIR", filepath.Join(home, "jobs"))
 			dir := filepath.Join(home, ".orca", "bots", "bot-5")
 			writeAgentFixture(t, dir, "MEMORY.md", "fixture", 0600)
 			if err := os.Symlink("MEMORY.md", filepath.Join(dir, "link")); err != nil {
@@ -67,16 +68,14 @@ echo '{"type":"thread.started","thread_id":"native-replay"}'
 case "$prompt" in
   *"two plus two"*) answer=4 ;;
   *"blocked reason"*) answer='{\"type\":\"device_blocked\",\"reason\":\"文件不存在 token=private\"}' ;;
-  *"missing file"*) if cat .orca/bots/bot-5/missing 2>/dev/null; then exit 1; fi; answer='{\"type\":\"device_blocked\"}' ;;
-  *"which bot"*'"custom_input":"bot-5"'*)
-    test "$4" = resume; test "$5" = native-replay
-    case "$prompt" in *"No new permissions."*) exit 1;; esac ;;
+  *"missing file"*) if cat ../../.orca/bots/bot-5/missing 2>/dev/null; then exit 1; fi; answer='{\"type\":\"device_blocked\"}' ;;
+  bot-5) test "$4" = resume; test "$5" = native-replay ;;
   *"which bot"*) answer='{\"type\":\"device_question\",\"kind\":\"decision\",\"title\":\"Which bot?\",\"summary\":\"Choose a bot\",\"allow_custom_input\":true}' ;;
   *"read bot-5"*) ;;
   *) exit 1 ;;
 esac
 if test -z "${answer:-}"; then
-  cd .orca/bots/bot-5
+  cd ../../.orca/bots/bot-5
   answer=$(cat MEMORY.md link)
 fi
 printf '{"type":"item.completed","item":{"type":"agent_message","text":"%s"}}\n' "$answer"
@@ -125,7 +124,7 @@ echo ready > ready
 exec /bin/sleep 60`)
 	home := j.Path
 	t.Setenv("HOME", home)
-	j.Path = ""
+	j.Path = "~"
 	testDir(t, filepath.Join(home, "left"))
 	testDir(t, filepath.Join(home, "right"))
 	writeFixture(t, filepath.Join(home, "left", "source"), "marker")

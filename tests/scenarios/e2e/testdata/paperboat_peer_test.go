@@ -40,7 +40,6 @@ set -eu
 case "$1" in
  --version) echo 0.180.0;;
  login) echo 'Logged in using ChatGPT';;
- features) echo '`+codexFeaturesFixture()+`';;
  exec)
   if test "$2" = --help; then echo '`+chatHelpFixture("codex")+`'; exit; fi
   test -f .paperboat

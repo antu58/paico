@@ -39,7 +39,7 @@ func cleanAgentProbe(input protocol.AgentProbeStatus) protocol.AgentProbeStatus 
 	p := protocol.AgentProbeStatus{Engine: input.Engine, Found: input.Found, Status: "not_installed"}
 	if input.Managed && protocol.ManagedCLI(input.Engine) {
 		p.Managed = true
-		p.SupportsChat = input.SupportsChat && (p.Engine == "codex" || p.Engine == "claude" || p.Engine == "gemini" || p.Engine == "pi-agent")
+		p.SupportsChat = input.SupportsChat && (p.Engine == "codex" || p.Engine == "claude" || p.Engine == "gemini" || p.Engine == "agy" || p.Engine == "pi-agent")
 		if q := input.Progress; q != nil && protocol.CLIAction(q.Action) && q.Action != "cancel" && q.Bytes >= 0 && q.Total >= 0 && q.Bytes <= 1<<30 && q.Total <= 1<<30 {
 			clean := *q
 			switch clean.Error {

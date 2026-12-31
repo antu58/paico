@@ -343,6 +343,56 @@ func TestArgumentBoundaries(t *testing.T) {
 	}
 }
 
+func TestTaskWorkspace(t *testing.T) {
+	c, j, _ := localFixture(t, "codex", "")
+	home := filepath.Dir(j.Path)
+	t.Setenv("HOME", home)
+	t.Setenv("PAICO_WORKSPACES_DIR", "")
+	j.Path = ""
+	resolve := func(want string) string {
+		t.Helper()
+		dir, _, err := resolveTaskDir(c, j)
+		if err != nil || dir != want {
+			t.Fatalf("workspace: %q want %q: %v", dir, want, err)
+		}
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+			t.Fatal("not a private directory")
+		}
+		return dir
+	}
+	resolve(filepath.Join(home, ".paico", "workspaces", j.ID))
+	root := filepath.Join(home, "custom")
+	t.Setenv("PAICO_WORKSPACES_DIR", root)
+	j.TaskID = strings.Repeat("c", 32)
+	dir := resolve(filepath.Join(root, j.TaskID))
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatal("not empty")
+	}
+	writeFixture(t, filepath.Join(dir, "output"), "first")
+	j.ID = strings.Repeat("d", 32)
+	checkFixture(t, filepath.Join(resolve(dir), "output"), "first")
+	j.TaskID = strings.Repeat("e", 32)
+	if other := resolve(filepath.Join(root, j.TaskID)); other == dir {
+		t.Fatal("shared directory")
+	}
+	j.TaskID = strings.Repeat("f", 32)
+	if err := os.Symlink(home, filepath.Join(root, j.TaskID)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{j.TaskID, "../state"} {
+		j.TaskID = id
+		if _, _, err := resolveTaskDir(c, j); err == nil {
+			t.Fatal("unsafe workspace")
+		}
+	}
+	j.TaskID = ""
+	t.Setenv("PAICO_WORKSPACES_DIR", filepath.Join(c.StateDir, "unsafe"))
+	resolve(filepath.Join(home, ".paico", "workspaces", j.ID))
+	if _, err := os.Stat(filepath.Join(c.StateDir, "unsafe")); !os.IsNotExist(err) {
+		t.Fatal("created a workspace inside state")
+	}
+}
+
 func TestTaskDirectoryBoundariesAndLegacyAllowedRepos(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -361,10 +411,6 @@ func TestTaskDirectoryBoundariesAndLegacyAllowedRepos(t *testing.T) {
 	}
 	c := config{StateDir: state}
 	t.Setenv("HOME", root)
-	id := strings.Repeat("1", 32)
-	if got, _, err := resolveTaskDir(c, protocol.Job{ID: id}); err != nil || got != root {
-		t.Fatalf("default home: %q %v", got, err)
-	}
 	for _, path := range []string{desktop, child, sibling} {
 		got, _, err := resolveTaskDir(c, protocol.Job{Path: path})
 		if err != nil || got != path {

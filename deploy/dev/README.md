@@ -24,7 +24,7 @@ export IDENTITY_BOOTSTRAP_ADMIN_IDENTIFIER="admin@example.com" # 替换为有权
 
 ## 对话宿主与设备执行
 
-首次登录只建账号和内置资源。接入本人[桌面或 Server](../../node-runner/README.md)，确认受限对话就绪后以 `POST /api/v1/bots/first` 指定名称和 `host_node_id`。Core 不需要云模型账号、推理容器或 Docker Socket。
+首次登录只建账号和内置资源。接入本人[桌面或 Server](../../node-runner/README.md)，确认本机对话就绪后以 `POST /api/v1/bots/first` 指定名称和 `host_node_id`。Core 不需要云模型账号、推理容器或 Docker Socket。
 
 新装时由渲染器生成独立的 `PAICO_SOURCE_SECRET`，只交给 Core 做来源脱敏。存量环境须受控沿用原来源标签密钥；缺失时停止切换，不能随机重置或回退到空密钥。`WORKSPACE_ROOT` 保留技能等业务文件，不是记忆盘。
 

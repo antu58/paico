@@ -2,10 +2,8 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os/exec"
-	"strings"
 
 	"github.com/antu58/paico/packages/devicesecrets"
 	"github.com/antu58/paico/packages/protocol"
@@ -23,14 +21,6 @@ func (i *secretInjection) close() {
 	}
 }
 
-func (i *secretInjection) prepare() string {
-	var instructions strings.Builder
-	i.matcher = devicesecrets.NewMatcher(i.items)
-	for _, c := range i.items {
-		fmt.Fprintf(&instructions, "\nCredential: $%s.", c.Name)
-	}
-	return instructions.String()
-}
 func (i *secretInjection) run(cmd *exec.Cmd, activity workerActivity, session *nativeSession, started func()) (error, error) {
 	if i.matcher != nil {
 		for _, c := range i.items {

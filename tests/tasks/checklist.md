@@ -13,6 +13,7 @@
 - [自动] #1084 `go test -race -count=1 ./server -run '^TestDispatchTaskReceipt$'` 按[回执样本](../fixtures/chat/dispatch-receipt.json)经真实设备连接回放。显式建单、自动建单都由创建任务的派派显式 `tasks.update(done)` 结项。否决、部分修复、统计对象错误、复合委托未完成、完整交付和复述数值均只确认通信。`part_only`、`partial_fix`、`unrelated_number`、`unfinished_fix` 与正常回包均核两枚通信绿点，重复提交和恢复后仍 `doing`，无待办、系统结项或重要提醒。显式更新后只产生一次派派结项事件。整理超时或中断保留原回包，调度提示只追加一次。`TestReferenceReceiptProjection` 核对隐藏原回包不附加公开提示，设备名称为空时只展示通用设备名。
 - [自动] `TestDispatchTask/lost-summary` 复测失联后的调度代收口，整理再中断也不冒充设备回话。`TestReferenceReceiptProjection` 核原回包与英文调度说明分开，内部错误码不外发。
 
+- [自动] `TestTemporaryPaiDelegation`：主人同宿主临时派按名称或 ID 互派，文件链接误当附件时给可执行纠正，不放开其他账号或越权文件。
 - [自动] `TestPeerOriginalImage`、Web `Handoff`、iOS `testFirstPersonCards`、Android `deviceAndPeerReferences` 核对跨派和跨机托管图片仅在原位展开后显示文件名。临时副本不提供下载，不把副本代号交给聊天附件接口，普通附件与报告保持可点。
 - [自动] #1094d `Tasks.test.tsx` 同一次通信出错时去程和回程仍可区分。回执整理中断时设备正常执行的圆点保持绿色。`Test671FailureReceipt` 核对相同失败码有完整业务结论时标绿，含 Windows 无符号进程退出码时标记执行中断，动态列表仍可读。
 - [自动] #1094d `TestHandoffPerspectives`、`TestCollaborationTopicPreview`、`TestTopicRelay`。私聊双方沿同一次交接反向定位，有真实回包才写发送方的回执行。无回包、拒派、系统反馈、单向委托不冒充派派发言。原话仅按权展开，通知、未读、模型轮次不增加。任务详情只看通信级圆点。
@@ -101,7 +102,7 @@
 - [自动] `TestWorkerControlOwnerTurn`、`TestWorkerControl`：主人原会话可查询、取消和追加引导；错号、错派派、错会话拒绝，`waiting_user` 主人确认卡不可越权代批；终态竞态返回权威状态及摘要，不重派。
 - [自动] `TestWorkerSteer`、`TestWorkerSteerPublicSession`、`TestDurableWorkerCommandAckAndQueuedReplay`、`TestDurableWorkerCancelBeforeStartAndRunning`：同卡同工作区同 `session_ref` 串行续跑，新结果须携带本次决定编号，迟到的无编号及旧版成功、失败、取消或提问不得改动当前状态、提前结算或吞掉报告，重复命令去重，断线交接保留原件；带设备密钥的执行不得复用可能留有凭据的会话。
 - [人工必核] 隔离 CLI 触发审批受阻，核设备、服务端和派派回执均分类为 `approval_required`，不暴露原始诊断或误判为普通失败；引导与取消竞态只产生一个终态，取消后运行标记消失。
-- [自动] [原生目录夹具](fixtures/native-917.md) `TestNative917`、`TestNativeHomeCancel`、`TestNativeBinding`、`TestLegacyReviewCannotWrite` #917：合成 ~/.orca/bots/bot-5 含根内绝对、相对软链，实体机原地读写且无重复授权卡或 workspace_unsafe；省略路径从真实家目录跨子目录搜索，显式 state/toolbox 和凭据根拒绝，取消不删原件；云容器绝对链接仍受控。
+- [自动] [原生目录夹具](fixtures/native-917.md) `TestNative917`、`TestNativeHomeCancel`、`TestNativeBinding`、`TestLegacyReviewCannotWrite` #917：合成 ~/.orca/bots/bot-5 含根内绝对、相对软链，实体机原地读写且无重复授权卡或 workspace_unsafe；省略路径按任务分配独立空目录，同任务复用，无任务按执行隔离，显式 state/toolbox 和凭据根拒绝，取消不删原件；云容器绝对链接仍受控。
 - [实拍复核] [界面定点选测](../shared/environment.md#界面定点选测)的 `--actions` 示例、`testTaskTabs`、`WorkerTasksUiTest`：逐张核对运行小环和动态线为芒果橙（浅色 `#FFA000`、深色 `#FFBF37`），小字不染色；执行卡并排「查看动态详情」与「停止」，窄屏不裁切。Web/Electron 进度 65% 展开、收起均无底部 2px 线，真实下载与传输进度保留。
 - [人工必核] 在四端确认有值时显示验收标准与真实失败摘要，历史目录申请无操作，正常提问仍可回答。旧 review_only 请求明确拒绝且原件不变。
 - [自动] `TestAudit866Overview`、`TestAudit866OverviewScale`：只读概览跨派派和会话去重，活跃执行（含结项未停）、有效待决 ID 可重叠，拒绝越权；200 长任务全量超过 256 KiB 时概览首帧 ≤64 KiB，总数准确，稳定游标翻页无重漏。`runtime/bot-runtime/host-pi.test.mjs` 验按授权发现卡片与任务动作。

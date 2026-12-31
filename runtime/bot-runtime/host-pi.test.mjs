@@ -128,7 +128,7 @@ end('OK');setTimeout(()=>fs.writeFileSync('tail',''),500);`);
   assert.equal(early,true);
 });
 
-test('Pi fails closed on partial calls, native tools, diagnostics and non-stop',t=>{
+test('Pi rejects partial calls, mixed terminal blocks, diagnostics and non-stop',t=>{
   for(const body of [
     `end('{"tool":"private",')`, `end('before {"tool":"private","args":{}}')`,
     `end('private',{hidden:true})`, `end('private',{redacted:true})`,
@@ -149,7 +149,7 @@ test('Pi fails closed on partial calls, native tools, diagnostics and non-stop',
 });
 
 test('Pi RPC waits for settlement on tools and rejects failed resets',t=>{
-  for(const mode of ['aborted','reset','native','pending','delayed']){
+  for(const mode of ['aborted','reset','pending','delayed']){
     const opts=fixture(t,'',['list_tasks']);
     const {executable}=JSON.parse(opts.input);
     writeFileSync(executable,`#!${process.execPath}
@@ -161,7 +161,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   const mode='${mode}';
   const text=mode==='delayed'?'OK':mode==='pending'?'{"tool":"private"':JSON.stringify({tool:'tasks.list',args:{}});
   emit({type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text}]}});
-  if(mode==='native')emit({type:'tool_execution_start'});
+  emit({type:'tool_execution_start'});
   emit({type:'agent_settled',aborted:mode==='aborted'});
 });`);
     const r=spawnSync(process.execPath,[adapter,'--pi-rpc'],{...opts,input:opts.input+(mode==='delayed'?opts.input:'{"ok":true}\n')});

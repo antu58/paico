@@ -138,7 +138,7 @@ it("keeps public steps separate without restarting thinking or ending the live t
   const chat={...session,messages:steps};
   const live=applyStreamEvent(new Map(),piece("start",0));
   const current=settleLiveChats(live,live,{...workspace,sessions:[chat]});
-  expect(conversationReply(current,chat)?.thinkingSince).toBeUndefined();
+  expect(conversationReply(current,chat)?.thinkingSince).toBe(conversationReply(live,session)?.thinkingSince);
   const final=applyStreamEvent(current,piece("delta",1,{delta:"final"}));
   expect(conversationReply(final,chat)?.reply).toBe("final");
   expect(chatMessages([...steps,{...steps[0],message_id:"done",content:"final",activity_turn_id:undefined,turn_id:"turn"}]).map(m=>m.content)).toEqual(["one","two","final"]);

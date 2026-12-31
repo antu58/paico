@@ -109,8 +109,12 @@ esac`, next, first)
 					want = append(want, "--new-project")
 				}
 				input, err := os.ReadFile(filepath.Join(dir, "input.txt"))
+				task := j.Task
+				if resume {
+					task = "retry"
+				}
 				if err != nil || !slices.Equal(args, append(want, "--input-format=stream-json")) ||
-					!strings.Contains(string(input), dir) {
+					strings.TrimSpace(string(input)) != `{"event":"user","message":{"content":"`+task+`"}}` {
 					t.Fatalf("wrong Agy launch args: %q", args)
 				}
 			}

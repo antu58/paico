@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,18 +14,7 @@ import (
 )
 
 func chatHelpFixture(name string) string {
-	switch name {
-	case "codex":
-		return "  -c, --config <key=value>\n      --disable <FEATURE>\n      --web-search <MODE> disabled\n  -s, --sandbox <MODE> read-only\n      --strict-config\n      --json\n      --ignore-user-config\n      --ignore-rules\n      --ephemeral\n      --skip-git-repo-check\n  -i, --image <FILE>..."
-	case "gemini":
-		return "  -p, --prompt\n      --skip-trust\n      --admin-policy\n  -o, --output-format"
-	default:
-		return "  -p, --print\n  --output-format\n  --verbose\n  --include-partial-messages\n  --tools <tools...>\n  --disable-slash-commands\n  --permission-mode <mode> dontAsk\n  --strict-mcp-config\n  --mcp-config\n  --setting-sources\n  --no-session-persistence\n  --input-format <format>"
-	}
-}
-
-func codexFeaturesFixture() string {
-	return strings.Join(codexChatDisabled, " stable false\n") + " stable false"
+	return "  " + strings.Join(chatRequirements[name].options, "\n  ")
 }
 
 func TestHostChatCapabilities(t *testing.T) {
@@ -40,7 +30,7 @@ func TestHostChatCapabilities(t *testing.T) {
 				t.Setenv("GEMINI_API_KEY", "synthetic")
 				writeAgentFixture(t, filepath.Dir(e.script), filepath.Base(e.script), "// fixture", 0600)
 			}
-			probe := func(help, features string, fail bool) bool {
+			probe := func(help string, fail bool) bool {
 				body := `#!/bin/sh
 case "$1" in */gemini.js) shift;; esac
 case "$*" in
@@ -48,7 +38,6 @@ case "$*" in
  'login status') echo 'API key configured - ***'; exit;;
  'auth status --json') echo '{"loggedIn":true}'; exit;;
  'exec --help'|--help) echo '` + help + `';;
- 'features list '*) echo '` + features + `';;
  *) exit 1;;
 esac
 `
@@ -62,26 +51,14 @@ esac
 				}
 				return p.SupportsChat
 			}
-			help, features := chatHelpFixture(name), codexFeaturesFixture()
-			if !probe(help, features, false) || probe(help, features, true) {
+			help := chatHelpFixture(name)
+			if !probe(help, false) || probe(help, true) {
 				t.Fatal("valid or failed capability probe misclassified")
 			}
 			for _, flag := range chatRequirements[name].options {
 				missing := strings.Replace(help, flag, flag+"-obsolete", 1) + "\nexample " + flag
-				if probe(missing, features, false) {
+				if probe(missing, false) {
 					t.Fatal("accepted missing", flag)
-				}
-			}
-			for _, choice := range []string{"dontAsk", "read-only", "disabled"} {
-				if strings.Contains(help, choice) && probe(strings.Replace(help, choice, "", 1)+"\n  --other "+choice, features, false) {
-					t.Fatal("accepted option missing choice", choice)
-				}
-			}
-			if name == "codex" {
-				for _, bad := range []string{strings.Replace(features, "view_image", "view_image_alt", 1), strings.Replace(features, "shell_tool stable false", "shell_tool stable true", 1)} {
-					if probe(help, bad, false) {
-						t.Fatal("accepted missing or enabled native feature")
-					}
 				}
 			}
 		})
@@ -111,10 +88,10 @@ func TestHostChatInstalled(t *testing.T) {
 			version := managedVersion(t.Context(), e)
 			chat := e.supportsChat(t.Context(), version)
 			t.Logf("version=%s chat=%t", version, chat)
-			if version == "" || chat != (name != "agy") {
+			if version == "" || !chat {
 				t.Fatal("unexpected chat admission")
 			}
-			if !chat {
+			if name == "agy" { // No vendor login or inference; TestAgyChat exercises the wire.
 				return
 			}
 			if name == "codex" {
@@ -136,6 +113,67 @@ func TestHostChatInstalled(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestAgyChat(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX executable fixture")
+	}
+	home := isolatedAgentHome(t)
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	module, err := filepath.Abs("../runtime/bot-runtime/host.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := newToolbox(home)
+	cache := &agyModelsCache{}
+	writeAgentFixture(t, home, ".gemini/antigravity-cli/antigravity-oauth-token", "fixture", 0600)
+	body := `#!/bin/sh
+case "$1" in
+ --version) echo 'agy 1.6.7';;
+ --help) printf '%s\n' --print --output-format --input-format --model --effort --disable-slash-commands --no-server --mode;;
+ models) printf 'gemini-4-neon-low\tNeon Low\ngemini-4-neon-high\tNeon High\n';;
+ *)
+ case "$*" in *'--model gemini-4-neon-high --effort high'*) ;; *) exit 7;; esac
+ read -r line
+ echo '{"event":"step_update","step_update":{"step_type":"CORTEX_STEP_TYPE_RUN_COMMAND","text_delta":"private"}}'
+ echo '{"event":"step_update","step_update":{"step_type":"CORTEX_STEP_TYPE_AGENT_RESPONSE","text_delta":"首"}}'
+ case "$line" in *cancel*) exec /bin/sleep 30;; esac
+ echo '{"event":"result","result":{"status":"SUCCESS","response":"首字","usage":{"inputTokens":10,"cachedInputTokens":3,"totalTokens":14}}}';;
+esac
+`
+	writeManagedFixture(t, box, "agy", body)
+	probe := func() protocol.AgentProbeStatus { return box.probe(t.Context(), "agy", false, cache) }
+	p := probe()
+	if !p.SupportsChat || len(p.Models) != 1 || !p.Models[0].SupportsChat || !p.Models[0].SupportsWorker {
+		t.Fatal("missing Agy dual capability", p.Status, p.Reason)
+	}
+	c := config{UserID: "owner", StateDir: home, HostNode: node, HostModule: module, toolbox: box, agyModels: cache, discovery: &agentDiscovery{probes: &[]protocol.AgentProbeStatus{p}}}
+	d := protocol.TurnStartPayload{BotID: "pai", SessionID: "one", TurnEngine: protocol.TurnEngine{Engine: "agy", Provider: "google", Model: "gemini-4-neon", Thinking: "high"}, Origin: "owner_workbench", Input: []byte(`{"message":"hello"}`), AllowedTools: []string{}}
+	var frames []string
+	var usage protocol.TokenUsage
+	got, err := c.runChat(t.Context(), d, "", &usage, func(s string) { frames = append(frames, s) }, nil)
+	if err != nil || got != "首字" || strings.Join(frames, "/") != "首/首字" || usage != (protocol.TokenUsage{Input: 10, Cached: 3, Output: 4}) {
+		t.Fatalf("chat: %v frames=%v usage=%v", err, frames, usage)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	d.Input = []byte(`{"message":"cancel"}`)
+	_, err = c.runChat(ctx, d, "", nil, func(s string) {
+		if s == "首" {
+			cancel()
+		}
+	}, nil)
+	if err == nil || ctx.Err() != context.Canceled {
+		t.Fatalf("cancel: %v %v", err, ctx.Err())
+	}
+	writeManagedFixture(t, box, "agy", strings.Replace(body, "--input-format ", "", 1))
+	if p = probe(); p.SupportsChat || !p.Runnable {
+		t.Fatal("missing streaming input must only disable chat")
 	}
 }
 
@@ -178,7 +216,6 @@ case "$1" in
   echo '{"id":3,"result":{"turn":{"id":"r"}}}'
   echo '{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"type":"agentMessage","id":"a","text":"done"}}}'
   echo '{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"r","status":"completed"}}}' ;;
- features) record features; echo '` + codexFeaturesFixture() + `';;
  exec)
   test "$2" = --help || exit 1
   record help; echo '` + chatHelpFixture("codex") + `';;
@@ -195,9 +232,9 @@ esac
 		}
 		return strings.Count(string(data), name+"\n")
 	}
-	staticProbes := func() int { return count("version") + count("help") + count("features") }
+	staticProbes := func() int { return count("version") + count("help") }
 	p := b.probe(ctx, "codex", false, nil)
-	if !p.SupportsChat || len(p.Permissions) == 0 || staticProbes() != 3 {
+	if !p.SupportsChat || len(p.Permissions) == 0 || staticProbes() != 2 {
 		t.Fatal("cold probe did not establish all capabilities", p.Status, p.Reason, staticProbes())
 	}
 	c := config{UserID: "owner", StateDir: home, HostNode: node, HostModule: module, toolbox: b, discovery: &agentDiscovery{probes: &[]protocol.AgentProbeStatus{p}}}
@@ -208,8 +245,8 @@ esac
 			t.Fatalf("chat failed: %v, %q", err, got)
 		}
 	}
-	t.Logf("cold static calls 3, two warm turns %d, actual runs %d", staticProbes()-3, count("chat"))
-	if staticProbes() != 3 || count("chat") != 2 {
+	t.Logf("cold static calls 2, two warm turns %d, actual runs %d", staticProbes()-2, count("chat"))
+	if staticProbes() != 2 || count("chat") != 2 {
 		t.Error("re-probed unchanged installation")
 	}
 	writeAgentFixture(t, home, "no-approval", "", 0600)
@@ -222,7 +259,7 @@ esac
 	if signedOut.Available || signedOut.SupportsChat || count("login") != 3 {
 		t.Fatal("login reused")
 	}
-	if staticProbes() != 3 {
+	if staticProbes() != 2 {
 		t.Error("periodic scan repeated static tests")
 	}
 	c.discovery.probes = &[]protocol.AgentProbeStatus{signedOut}
@@ -238,7 +275,7 @@ esac
 	exe := managedEngine("codex", filepath.Join(b.root, "codex", "v-2")).Executable
 	writeAgentFixture(t, filepath.Dir(exe), filepath.Base(exe), body, 0700)
 	writeAgentFixture(t, b.root, "codex/current", "v-2\nv-1", 0600)
-	if _, err := c.runChat(ctx, d, "", nil, func(string) {}, nil); err != nil || staticProbes() != before+3 {
+	if _, err := c.runChat(ctx, d, "", nil, func(string) {}, nil); err != nil || staticProbes() != before+2 {
 		t.Fatal("slot change did not invalidate proof", err)
 	}
 	if err := os.Chmod(exe, 0600); err != nil {

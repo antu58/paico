@@ -164,7 +164,7 @@ func (s *liveChatStream) wake() {
 	}
 }
 
-// Freeze the single turn clock on first public progress, including a tool label.
+// Use the final answer time if no public text was streamed.
 func (s *liveChatStream) markBody() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()

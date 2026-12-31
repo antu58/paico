@@ -32,13 +32,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "warning: runtime 24.1.0 in private directory")
 		fmt.Print("\x1b[32mcodex-cli v0.180.0\x1b[0m\r\n")
 	default:
-		name := "help"
-		if strings.HasPrefix(strings.Join(args, " "), "features list --disable ") {
-			name = "features"
-		} else if strings.Join(args, " ") != "exec --help" {
+		if strings.Join(args, " ") != "exec --help" {
 			os.Exit(4)
 		}
-		out, err := os.ReadFile(filepath.Join(filepath.Dir(os.Args[0]), name))
+		out, err := os.ReadFile(filepath.Join(filepath.Dir(os.Args[0]), "help"))
 		if err != nil {
 			os.Exit(5)
 		}

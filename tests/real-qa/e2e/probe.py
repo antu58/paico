@@ -278,12 +278,18 @@ def checkpoint(root, events, state, capture, step, severity=None):
             continue
         if expected and jumps.get(key) != 'FAIL':
             jumps[key] = 'PASS' if jump.get('to') == expected else 'FAIL'
-    if 'FAIL' in jumps.values():
+    blank = capture.get('blank')
+    if blank or 'FAIL' in jumps.values():
         severity = severity or 'note'
     record = dict(at=now, step=step, late=state.get('late'), diff=diff, duplicate=duplicate, leak=leak, severity=severity, jumps=jumps)
+    if blank:
+        record['blank'] = blank
+        path = root/'first-blank.png'
+        if not path.exists():
+            path.write_bytes(base64.b64decode(capture['blankShot'], validate=True))
     append(root/'checks.jsonl', record)
     append(root/'states.jsonl', state)
-    append(root/'dom.jsonl', {k:v for k,v in capture.items() if k not in ('live','cold')})
+    append(root/'dom.jsonl', {k:v for k,v in capture.items() if k not in ('live','cold','blankShot')})
     if not (diff or duplicate or severity):
         return False
     folder = root/'first-failure'
@@ -330,6 +336,31 @@ def host_stats(root):
     return dict(peak=peak, overlap=round(overlap, 3), disk=disk) if observed else {}
 
 
+def account_usage(user_id, start, end):
+    """Aggregate settled rows only. No connection string, identity or stderr in evidence."""
+    if not re.fullmatch('[0-9a-f]{32}', user_id):
+        raise ValueError('expected isolated user_id')
+    lo, hi = (datetime.fromisoformat(v.replace('Z', '+00:00')) for v in (start, end))
+    if not lo.tzinfo or not hi.tzinfo or lo >= hi:
+        raise ValueError('expected increasing timezone-aware window')
+    query = f"""BEGIN READ ONLY;
+    SELECT count(*), sum(input_tokens+cached_input_tokens), sum(cached_input_tokens), sum(output_tokens)
+    FROM pc.usage WHERE owner='{user_id}' AND finished_at>='{lo.isoformat()}' AND finished_at<'{hi.isoformat()}'
+    AND tokens>0 HAVING bool_and(coalesce(input_tokens>=0 AND cached_input_tokens>=0 AND output_tokens>=0
+        AND tokens=input_tokens+cached_input_tokens+output_tokens, false));
+    COMMIT;"""
+    try:
+        result = subprocess.run(['psql', '-XqAtw', '-v', 'ON_ERROR_STOP=1'], input=query, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+        if not result.returncode:
+            rows, i, c, o = map(int, result.stdout.strip().split('|'))
+            if rows > 0 and 0 <= c <= i and o >= 0 and i+o > 0:
+                return dict(rows=rows, i=i, c=c, o=o)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
 def render(root, metrics, human):
     def value(key):
         v = metrics.get(key)
@@ -359,14 +390,19 @@ def render(root, metrics, human):
     clean = ' / '.join('未知' if n is None else str(n) for n in metrics.get('cleanup', [None]*3))
     diffs = f"{sum(bool(r['diff']) for r in checks)}/{len(checks)}" if checks else '未知'
     totals = {k:v[-1] for k,v in stats.get('call', {}).items()}
+    account = metrics.get('account')
+    if 'account' in metrics and not turns:
+        totals = account or {}
     i, o, c, w = (totals.get(k, '未知') for k in ('i','o','c','w'))
     ratio = f"{100*c/i:.2f}%" if type(c) is int and type(i) is int and i else '未知'
     per_turn = stats.get('turn', {})
     first = rows[0].get('main_est', '未知') if rows and not turns else value('first_est')
     sha = subprocess.check_output(['git','rev-parse','--short','HEAD'], cwd=ROOT, text=True).strip()
     source = '核实轮次' if turns else '中转调用'
-    scope = '整任务' if turns else '中转覆盖'
+    scope = '整任务' if turns else '账号窗口' if 'account' in metrics else '中转覆盖'
     coverage = f"{sum('i' in r and 'o' in r for r in usage)}/{len(usage)}" if usage else '未知'
+    if scope == '账号窗口':
+        source, coverage = scope, str(account['rows'])+' 笔' if account else '未知'
     lines = ['# 真实问答总表', f"报告提交 {sha} · 采样 {value('runs')} · 现场对账 {len(checks)} 次 · {source}含用量 {coverage} · 清场残留 API / 只读 / 宿主 {clean}",
              '', '|问题|本轮|', '|---|---|']
     sections = [
@@ -412,6 +448,9 @@ def render(root, metrics, human):
         if r['severity'] or r['diff'] or r['duplicate']:
             bug += 1
             lines.append(f"- BUG-{bug:02} Step {r['step']:02} · {severity.get(r['severity'], '非卡点待核')} · {','.join(r['diff'])} · 跳转 {','.join(k for k,v in r.get('jumps',{}).items() if v=='FAIL')} · 拆泡 {int(r['duplicate'])} · 泄漏 {int(r['leak'])}")
+    blanks = [r['blank'] for r in checks if r.get('blank')]
+    if blanks:
+        lines.append(f"[工作中空白首帧](first-blank.png) · {len(blanks)} 次检查异常，首次持续超过 {blanks[0]['ms']} ms")
     if (root/'first-failure').exists():
         lines.append('[首错证据](first-failure/)')
     return '\n'.join(lines)+'\n'
@@ -536,6 +575,7 @@ def main():
     sub.add_parser('scan').add_argument('--surface', choices=(*SURFACES,'actions'))
     report = sub.add_parser('report')
     report.add_argument('--metrics', type=json.loads, default={})
+    report.add_argument('--account-window', nargs=2, metavar=('START','END'))
     args = parser.parse_args()
     root = run_dir()
     local = Path(__file__).resolve().parents[1]/'.local'/root.name
@@ -570,6 +610,10 @@ def main():
     else:
         clean = read(root/'cleanup.jsonl')
         metrics = dict(args.metrics, cleanup=clean[-1] if clean else [None]*3)
+        if 'account' in metrics:
+            parser.error('use --account-window for account usage')
+        if args.account_window:
+            metrics['account'] = account_usage(os.environ.get('PAICO_QA_USER_ID',''), *args.account_window)
         report = render(root, metrics, read(root/'human.jsonl'))
         (root/'score.md').write_text(report)
         (root/'meter.json').write_text(json.dumps(meter.summary(meter.calls(root)), indent=2))

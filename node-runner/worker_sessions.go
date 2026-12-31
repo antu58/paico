@@ -17,6 +17,7 @@ type workerSession struct {
 	Engine    string       `json:"engine"`
 	Ref       string       `json:"session_ref"`
 	Binding   string       `json:"binding,omitempty"`
+	Answers   int          `json:"answers,omitempty"`
 	PreLaunch bool         `json:"pre_launch,omitempty"`
 	Usage     *usageCounts `json:"usage,omitempty"`
 }
@@ -88,11 +89,11 @@ func consumePreLaunchSession(c config, id string) error {
 	}
 	return nil
 }
-func saveWorkerSession(c config, id, engine, ref string, usage *usageCounts, binding string) error {
+func saveWorkerSession(c config, id, engine, ref string, usage *usageCounts, binding string, answers int) error {
 	if !validID.MatchString(id) || !sessionIDPattern.MatchString(ref) {
 		return errors.New("invalid worker session")
 	}
-	body, _ := json.Marshal(workerSession{Engine: engine, Ref: ref, Usage: usage, Binding: binding})
+	body, _ := json.Marshal(workerSession{Engine: engine, Ref: ref, Usage: usage, Binding: binding, Answers: answers})
 	return writePrivateFile(c.StateDir, sessionRefPath(c, id), body)
 }
 func cleanupWorkerSessions(c config, id string) error {

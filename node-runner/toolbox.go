@@ -452,7 +452,7 @@ func (b *toolbox) install(ctx context.Context, name, action string, progress dow
 	}
 	e := b.engine(name, stage)
 	if e.home != "" {
-		if err = ensureRouterDirectory(e.home); err != nil {
+		if err = ensurePrivateDirectory(e.home); err != nil {
 			return err
 		}
 	}

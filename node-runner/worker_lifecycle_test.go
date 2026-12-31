@@ -227,7 +227,7 @@ func TestAgyResumeRequiresRecordedConversation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c, j, _ := localFixture(t, "agy", "touch unexpected-launch")
 			if tc.saved != "" {
-				if err := saveWorkerSession(c, j.ID, j.Engine, tc.saved, nil, ""); err != nil {
+				if err := saveWorkerSession(c, j.ID, j.Engine, tc.saved, nil, "", 0); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -513,7 +513,7 @@ func TestExternalWorkerResumeRequiresMatchingPublicRef(t *testing.T) {
 				c, j, _ := localFixture(t, kind, `printf x >> launched.txt
 printf '%s\n' '{"type":"result","result":"not a confirmation","session_id":"foreign"}'`)
 				if mode != "missing" {
-					mustSave := saveWorkerSession(c, j.ID, kind, "own", nil, (nativeProject{dir: j.Path}).binding(kind))
+					mustSave := saveWorkerSession(c, j.ID, kind, "own", nil, (nativeProject{dir: j.Path}).binding(kind), 0)
 					if mustSave != nil {
 						t.Fatal(mustSave)
 					}

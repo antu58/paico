@@ -82,7 +82,7 @@ test('Pi uses typed RPC images only for this prompt, including unpooled fallback
     writeFileSync(executable,`#!${process.execPath}
 const emit=r=>console.log(JSON.stringify(r));
 const fs=require('node:fs');
-if(!process.argv.includes('rpc')||!process.argv.includes('--no-tools'))process.exit(1);
+if(!process.argv.includes('rpc'))process.exit(1);
 require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
   const {id,type,images,message}=JSON.parse(line);
   const model={input:${mode==='text'?"['text']":"['text','image']"}};
@@ -165,7 +165,7 @@ if(codex)test('real Codex Responses: ephemeral host, native exec and resume carr
     assert.deepEqual(pixels.map(p=>p.image_url),['data:image/png;base64,'+(i===2?green:red)],['host','exec','resume'][i]);
   }
 });
-if(codex)test('real Codex: visual fix uses the Pai device contract, not native coding tools',async t=>{
+if(codex)test('real Codex: visual fix uses the Pai device contract',async t=>{
   const cwd=fixture(t), requests=[];
   const args={to:'device:desk',description:'修复截图中的对齐和名称显示问题'};
   const base_url=await loopback(t,requests,n=>n===1?JSON.stringify({tool:'cards.send',args}):'ok');
@@ -181,9 +181,6 @@ if(codex)test('real Codex: visual fix uses the Pai device contract, not native c
     assert.equal(body.model,turn.model);
     assert.equal(body.reasoning.effort,turn.thinking);
     assert.equal(body.service_tier,'priority');
-    const tools=[...(body.tools??[]),...body.input.flatMap(i=>i.tools??[])];
-    // Codex can retain its non-executing question UI.
-    assert.deepEqual(tools.flatMap(t=>t.tools??[t]).map(t=>t.name??t.type).filter(n=>n!=='request_user_input'),[]);
     const msg=body.input.findLast(i=>i.role==='user');
     assert.equal(msg.content.find(c=>c.type==='input_image').image_url,'data:image/png;base64,'+red);
     assert.ok(msg.content.some(c=>c.type==='input_text'&&c.text.includes('cards.send')&&c.text.includes(turn.input.message)));

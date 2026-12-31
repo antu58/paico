@@ -15,137 +15,37 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func TestRouterMemoryTemplateRefresh(t *testing.T) {
-	state := t.TempDir()
-	dir, err := ensureRouterBotDir(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if dir != filepath.Join(state, "router-bot") {
-		t.Fatal(dir)
-	}
-	info, err := os.Stat(dir)
-	if err != nil || info.Mode().Perm() != 0700 {
-		t.Fatalf("memory dir: %v %v", info, err)
-	}
-	topics := filepath.Join(dir, "memory")
-	info, err = os.Lstat(topics)
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
-		t.Fatalf("topics dir: %v %v", info, err)
-	}
-	const topicText = "deployment notes"
-	topic := filepath.Join(topics, "deploy.md")
-	if err = os.WriteFile(topic, []byte(topicText), 0600); err != nil {
-		t.Fatal(err)
-	}
-	memory := filepath.Join(dir, "MEMORY.md")
-	initial, err := os.ReadFile(memory)
-	if err != nil || string(initial) != routerMemory || !strings.Contains(string(initial), "YYYY-MM-DD") || !strings.Contains(string(initial), "memory/<topic>.md") {
-		t.Fatalf("initial index: %q %v", initial, err)
-	}
-	const saved = "# 已有记忆\n\n- 2026-01-01 本机项目路径映射\n"
-	if err = os.WriteFile(memory, []byte(saved), 0600); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-		if err = os.WriteFile(filepath.Join(dir, name), []byte("old"), 0600); err != nil {
-			t.Fatal(err)
+func TestWorkerTaskOnly(t *testing.T) {
+	c, j, exe := localFixture(t, "codex", `cat > "$0.input"
+echo '{"type":"thread.started","thread_id":"original"}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"{\"type\":\"device_question\",\"kind\":\"decision\",\"title\":\"选择\",\"summary\":\"请选择\",\"allow_custom_input\":true}"}}'
+echo '{"type":"turn.completed"}'`)
+	conn, frames := workerSocket(t)
+	j.Task = "仅核对报告。"
+	for _, want := range []string{j.Task, "只核第二项", "再核第三项"} {
+		if want != j.Task {
+			j.ResumeHistory = append(j.ResumeHistory, protocol.WorkerDecisionPayload{QuestionID: want, OptionID: "custom", CustomInput: want})
 		}
-	}
-	_, context, err := routerContextFor(config{StateDir: state, Name: "我的电脑"}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, rule := range []string{"Device name: \"我的电脑\"", "Device memory directory:", "system user", "starting directory only", "no approval", "symlinks", "runtime config or internal state", "persist or forward credential values", "destructive", "OS denial", "device_question", `"type":"device_blocked","reason":`, "memory/<topic>.md"} {
-		if !strings.Contains(context, rule) {
-			t.Fatalf("missing Worker rule %q", rule)
+		q := runJob(t.Context(), c, &cache{}, conn, j)
+		requireFrame(t, frames, protocol.WorkerRunning, j.ID)
+		if q == nil || q.SessionRef != "original" {
+			t.Fatal("missing session")
 		}
-	}
-	if strings.Contains(context, "worker_question") || strings.Contains(context, "不是派派") {
-		t.Fatal("internal role leaked")
-	}
-	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-		b, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil || len(b) != 0 {
-			t.Fatalf("%s: %q %v", name, b, err)
+		got, err := os.ReadFile(exe + ".input")
+		if err != nil || string(got) != want {
+			t.Fatalf("unexpected worker input: %d bytes, %v", len(got), err)
 		}
-
+		j.SessionRef = "original"
 	}
-	if b, err := os.ReadFile(memory); err != nil || string(b) != saved {
-		t.Fatalf("memory overwritten: %q %v", b, err)
-	}
-	if b, err := os.ReadFile(topic); err != nil || string(b) != topicText {
-		t.Fatalf("topic overwritten: %q %v", b, err)
-	}
-	for _, line := range strings.Split(routerRules, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "{") && questionFromText(line) == nil {
-			t.Fatal("invalid fixed question JSON")
-		}
-	}
-	for _, kind := range []string{"codex", "claude", "agy", "zcode"} {
-		j := protocol.Job{Engine: kind, Task: context + "\n测试任务"}
-		prompt := workerPrompt(j, nil)
-		if strings.Contains(prompt, "background task executor") {
-			t.Fatal("duplicate identity")
-		}
-		if strings.Contains(prompt, saved) {
-			t.Fatalf("%s injected private notes", kind)
-		}
-		if strings.Count(prompt, routerRules) != 1 || strings.Contains(prompt, "You execute background tasks on this device") {
-			t.Fatalf("%s duplicated rules", kind)
-		}
+	if _, err := os.Stat(filepath.Join(c.StateDir, "router-bot")); !os.IsNotExist(err) {
+		t.Fatal("obsolete router state created")
 	}
 }
 
 func TestNativeResume(t *testing.T) {
-	history := []protocol.WorkerDecisionPayload{{QuestionID: "first", OptionID: "custom", CustomInput: "bot-5"}}
-	resume := decisionContext(history)
-	for _, stale := range []string{"Only assigned bindings", "private paths", "permission gaps", "Authorization: kind=permission", "No new permissions."} {
-		if strings.Contains(routerRules+resume, stale) {
-			t.Errorf("stale rule: %s", stale)
-		}
-	}
-	if !strings.Contains(resume, "bot-5") || !strings.Contains(resume, "Continue") || strings.Contains(resume, "grants no permissions") || confirmedTaskDirectory(history) != "" {
-		t.Fatal("answer lost or changed cwd")
-	}
-	steer := decisionContext(append(history, protocol.WorkerDecisionPayload{Guidance: "read only"}))
-	if !strings.Contains(steer, "read only") || !strings.Contains(steer, "guidance grants no permissions") {
-		t.Fatal("unscoped guidance")
-	}
-}
-
-func TestRouterMemoryRejectsSymlink(t *testing.T) {
-	state := t.TempDir()
-	if err := os.Symlink(t.TempDir(), filepath.Join(state, "router-bot")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ensureRouterBotDir(state); err == nil {
-		t.Fatal("symlink router directory accepted")
-	}
-}
-
-func TestRouterTopicDirectoryRejectsNonDirectory(t *testing.T) {
-	for _, kind := range []string{"symlink", "file"} {
-		t.Run(kind, func(t *testing.T) {
-			state := t.TempDir()
-			router := filepath.Join(state, "router-bot")
-			if err := os.Mkdir(router, 0700); err != nil {
-				t.Fatal(err)
-			}
-			path := filepath.Join(router, "memory")
-			var err error
-			if kind == "symlink" {
-				err = os.Symlink(t.TempDir(), path)
-			} else {
-				err = os.WriteFile(path, []byte("fixture"), 0600)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err = ensureRouterBotDir(state); err == nil {
-				t.Fatalf("%s topic directory accepted", kind)
-			}
-		})
+	history := []protocol.WorkerDecisionPayload{{QuestionID: "first", OptionID: "custom", CustomInput: "bot-5"}, {Guidance: "read only"}, {OptionID: "b", OptionLabel: "第二项"}}
+	if decisionContext(history) != "bot-5\nread only\n第二项" || confirmedTaskDirectory(history) != "" {
+		t.Fatal("answers or cwd changed")
 	}
 }
 
@@ -320,6 +220,7 @@ func TestRunJobQuestionAndPermissionFailure(t *testing.T) {
 	checkFailedAccess()
 	// A node with no legacy allowed_repos runs in a private empty workspace without prompting
 	// for a directory, and still reports OS permission errors without exposing paths.
+	t.Setenv("PAICO_WORKSPACES_DIR", filepath.Join(base, "workspaces"))
 	j.Path = ""
 	j.ResumeHistory = nil
 	if err := os.WriteFile(executable, []byte("#!/bin/sh\nprintf 'ls: ~/Desktop: Operation not permitted\\n' >&2\nexit 1\n"), 0700); err != nil {
@@ -431,26 +332,5 @@ func TestPermissionDiagnosticsExcludeGuardrail(t *testing.T) {
 				t.Fatalf("blocked path: %q, want %q", got, tc.blocked)
 			}
 		})
-	}
-}
-
-func TestOversizedRouterMemoryDoesNotBlockTask(t *testing.T) {
-	state := t.TempDir()
-	dir, err := ensureRouterBotDir(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := "最新工程 /Users/alice/project\n" + strings.Repeat("旧", 40<<10)
-	file := filepath.Join(dir, "MEMORY.md")
-	if err = os.WriteFile(file, []byte(body), 0600); err != nil {
-		t.Fatal(err)
-	}
-	_, rules, err := routerContextFor(config{StateDir: state, Name: "fixture"}, false)
-	if err != nil || strings.Contains(rules, "最新工程 /Users/alice/project") || !strings.Contains(rules, "MEMORY.md") || len(rules) > 4096 || strings.Contains(rules, "�") {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(file)
-	if err != nil || string(raw) != body {
-		t.Fatal("oversized memory was modified")
 	}
 }

@@ -213,6 +213,39 @@ func TestDeviceDocumentLimits(t *testing.T) {
 	}
 }
 
+func TestTemporaryPaiDelegation(t *testing.T) {
+	f := startImageTurn(t)
+	exec(f.ctx, f.a.db, `UPDATE bots SET setup_hash='temporary:'||id,name=CASE WHEN id=$2 THEN 'L1复核派' ELSE name END WHERE user_id=$1`, f.p.UserID, f.bots[1])
+	found := f.invoke(digest(id()), "lookup_bots", map[string]any{"query": "复核"})
+	if !found.OK || !strings.Contains(string(found.Result), f.bots[1]) {
+		t.Fatal("missing temporary peer", found.Code)
+	}
+	args := map[string]any{"to": "pai:L1复核派", "description": "请独立复核"}
+	// resources.files returns a message_id, but it is not a portable document.
+	file := id()
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content,queue_input) VALUES($1,$2,'assistant',$3,'','{"resource_card":{"kind":"files"}}')`, file, f.origin, f.turn)
+	args["attachments"] = []string{file}
+	if bad := f.invoke(digest(id()), "send_to_bot", args); bad.Code != "invalid_arguments" || !strings.Contains(string(bad.Result), "resources.files") {
+		t.Fatalf("no corrective hint: %s", bad.Code)
+	}
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE from_bot_id=$1)", f.bots[0])
+	delete(args, "attachments")
+	r := f.invoke(digest(id()), "send_to_bot", args)
+	if !r.OK {
+		t.Fatal("same host handoff", r.Code)
+	}
+	args["to"] = "pai:" + f.bots[2]
+	if !f.invoke(digest(id()), "send_to_bot", args).OK {
+		t.Fatal("handoff by ID")
+	}
+	args["to"] = "pai:" + id()
+	if f.invoke(digest(id()), "send_to_bot", args).OK {
+		t.Fatal("unowned peer")
+	}
+	f.finish()
+	f.fact(`SELECT FROM task_cards WHERE from_bot_id=$1 AND to_bot_id IN ($2,$3) HAVING count(*)=2`, f.bots[0], f.bots[1], f.bots[2])
+}
+
 func TestCardDocumentScope(t *testing.T) {
 	f := startImageTurn(t)
 	ref := f.work("source.txt", "private document")

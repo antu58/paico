@@ -42,12 +42,6 @@ file=$(/usr/bin/grep -Eo '/[^"\\]*/paico-instruction-[[:alnum:]]+/instruction.tx
 				}
 				writeManagedFixture(t, c.toolbox, name, "#!/bin/sh\nif test \"$1\" = --help; then echo '--new-project --dangerously-skip-permissions --input-format'; exit; fi\n"+script)
 			}
-			dir, err := ensureRouterBotDir(c.StateDir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			const memory = "memory-marker '\"\n第二行"
-			writeAgentFixture(t, dir, "MEMORY.md", memory, 0600)
 			j.Task = "--task-marker '\"\n" + strings.Repeat("X", 42<<10) + "\nEND"
 			conn, _ := workerSocket(t)
 			runJob(t.Context(), c, &cache{}, conn, j)
@@ -78,14 +72,14 @@ file=$(/usr/bin/grep -Eo '/[^"\\]*/paico-instruction-[[:alnum:]]+/instruction.tx
 				input = []byte(m.Message.Content)
 			}
 			root, err := os.ReadFile(filepath.Join(home, "workspaces"))
-			if err != nil || string(root) != filepath.Join(home, ".paico", "workspaces") || strings.Count(string(input), "$PAICO_WORKSPACES_DIR/<repo>/<name>") != 1 || !strings.Contains(string(input), "never beside the main checkout") {
-				t.Fatal("missing default workspace root or worktree rule")
+			if err != nil || string(root) != filepath.Join(home, ".paico", "workspaces") || strings.Contains(string(input), "PAICO_WORKSPACES_DIR") {
+				t.Fatal("workspace root must stay in the environment")
 			}
 			if _, err := os.Stat(string(root)); !os.IsNotExist(err) {
 				t.Fatal("worker launch created an unused workspace")
 			}
 			task, err := os.ReadFile(filepath.Join(home, "task"))
-			if err != nil || string(task) != j.Task || strings.Contains(string(input), "--task-marker") || strings.Contains(string(input), memory) {
+			if err != nil || string(task) != j.Task || strings.Contains(string(input), "--task-marker") {
 				t.Fatalf("incomplete prompt: %d bytes", len(input))
 			}
 		})

@@ -21,6 +21,23 @@ func (f *agentProbeFixture) patchSelection(node, bot, body string, status int) {
 	assertProbeHTTP(f.t, w, status, "")
 }
 
+func TestHostAgySelection(t *testing.T) {
+	f := newAgentProbeFixture(t)
+	p := protocol.AgentProbeStatus{Engine: "agy", Found: true, Version: "1.6.7", Managed: true, Available: true, Runnable: true, SupportsChat: true, Status: "ready", Models: []protocol.AgentModelCapability{{ID: "gemini-4-neon", Name: "Neon", SupportedThinkingLevels: []string{"high"}}}}
+	p.PopulateModels()
+	ws := f.connect("desk", true, nil, nil, &[]protocol.AgentProbeStatus{p})
+	bot := id()
+	exec(t.Context(), f.a.db, `INSERT INTO bots(user_id,id,host_node_id,host_epoch,name,avatar_file_id,avatar_filename) VALUES($1,$2,'desk',1,'Pai','file','test.png')`, f.p.UserID, bot)
+	f.a.syncHosts(f.p)
+	sync := readAgentProbeFrame(t, ws)
+	must(ws.WriteJSON(hostEnvelope(protocol.HostState, sync, protocol.HostStatePayload{RuntimeReady: true, Bots: []protocol.HostBotState{{ID: bot, HostEpoch: 1, State: "ready"}}})))
+	queueEventually(t, func() bool { return f.a.hosts(t.Context(), f.a.db, f.p)["desk"].RuntimeReady })
+	const choice = `{"chat_model":{"engine":"agy","provider":"google","model":"gemini-4-neon","thinking":"high"}}`
+	f.patchSelection("desk", bot, choice, 200)
+	f.patchSelection("desk", bot, strings.Replace(choice, "high", "low", 1), 409)
+	f.patchSelection("desk", bot, strings.Replace(choice, "google", "other", 1), 409)
+}
+
 func TestHostModelChannel(t *testing.T) {
 	f := newAgentProbeFixture(t)
 	p := protocol.AgentProbeStatus{Engine: "codex", Found: true, Version: "0.180.0", Managed: true, Available: true, Runnable: true, SupportsChat: true, Status: "ready", Models: []protocol.AgentModelCapability{{ID: "same", Name: "Sol", ModelOption: protocol.ModelOption{Provider: "channel-7", ProviderLabel: "旧名", CustomProvider: true, SpeedLevels: []string{"default", "fast"}}, SupportedThinkingLevels: []string{"high"}}}}

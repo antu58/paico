@@ -537,6 +537,11 @@ func TestMessageResourceMarkdownMixedLinks(t *testing.T) {
 	}}
 	links := card.links()
 	body := links[0].markdown() + " [下载](" + links[0].url + ")\n\n" + links[1].markdown() + " ![错误格式](" + links[1].url + ")"
+	body = "فارسی\u200cمتن " + body
+	dirty := strings.ReplaceAll(body, "]("+resourceAPI, "](\u200c"+resourceAPI)
+	if linkedReply(dirty, []resourceCard{card}) != body {
+		t.Fatal("invisible destination prefix broke or duplicated a delivery")
+	}
 	if linkedReply(body, []resourceCard{card}) != body {
 		t.Fatal("a second link to the same item suppressed the first one")
 	}

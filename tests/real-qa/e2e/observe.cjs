@@ -23,7 +23,18 @@ function install() {
     }
     if ((link || hit) && pending) window.qaJumps.push(pending);
   }, true);
+  let blank = false;
   function sample() {
+    const visible = el => el.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+      el.getClientRects().length && el.getBoundingClientRect().height > 0;
+    const silent = list('.chat-area:not([hidden])').some(area => visible(area) &&
+      (area.dataset.activeTurn==='true' || Array.from(area.querySelectorAll('.stop-response')).some(visible)) &&
+      !Array.from(area.querySelectorAll('.stream-thinking,[data-live-stream] .markdown')).some(el =>
+        visible(el) && (el.matches('.stream-thinking') || el.innerText.trim() || el.querySelector('img,canvas,video'))));
+    if (silent !== blank) {
+      blank = silent;
+      window.qaSilence(blank);
+    }
     queued = false;
     if (pending) {
       const to = pending.kind === 'link' ? document.querySelector('.task-detail .task-code')?.textContent.trim()
@@ -45,6 +56,7 @@ function install() {
       last = key;
     }
   }
+  window.qaResample = () => { blank = false; sample(); };
   new MutationObserver(() => {
     if (!queued) requestAnimationFrame(sample);
     queued = true;
@@ -90,9 +102,30 @@ async function run() {
         const me = await res.json().catch(()=>null);
         verified = me?.user_id === owner;
         if (!verified) await page.close();
+        else await page.evaluate(()=>window.qaResample?.()).catch(()=>{});
       }
       if (/\/workers\/cancel$/.test(url.pathname) && res.request().method() === 'POST') {
         stops.push({at:Date.now()/1000, status:res.status(), ids:res.request().postDataJSON().activities.map(hash)});
+      }
+    });
+    const shot = async () => (await page.screenshot({style})).toString('base64');
+    let pending, first;
+    page.on('framenavigated', frame=>{
+      if (frame===page.mainFrame()) {
+        clearTimeout(pending?.timer);
+        pending=undefined;
+      }
+    });
+    await page.exposeBinding('qaSilence', ({frame}, silent) => {
+      if (!verified || frame!==page.mainFrame() || new URL(frame.url()).origin!==origin) return;
+      if (!silent) {
+        clearTimeout(pending?.timer);
+        pending=undefined;
+      } else if (!pending && !first) {
+        const at=Date.now();
+        // Capture the onset; the DOM may already have recovered at compare time.
+        const image=shot().catch(()=>null);
+        pending={timer:setTimeout(()=>{first={at:at/1000,ms:Date.now()-at,image};},2001)};
       }
     });
     await page.goto(origin, {waitUntil:'domcontentloaded'});
@@ -105,7 +138,6 @@ async function run() {
       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     }
     send('ready');
-    const shot = async () => (await page.screenshot({style})).toString('base64');
     for await (const command of lines) {
       if (command !== 'compare') break;
       await ready();
@@ -117,6 +149,12 @@ async function run() {
         .filter(j=>['link','search_zh','search_en'].includes(j.kind))
         .map(({kind,from,to})=>({kind, from:from && hash(from), to:to && hash(to)}));
       const live = await shot();
+      clearTimeout(pending?.timer);
+      pending=undefined;
+      const blank=first && {at:first.at,ms:first.ms};
+      const blankShot=await first?.image;
+      if (blank && !blankShot) throw Error();
+      first=undefined;
       await page.reload({waitUntil:'domcontentloaded'});
       await ready();
       const target = trace.at(-1);
@@ -128,7 +166,7 @@ async function run() {
       const slow = !await wait(offline ? 250 : 2000);
       const aligned = !slow || (!offline && await wait(8000));
       const after = project(await page.evaluate(()=>window.qaFrames.at(-1)));
-      send({frames, jumps, before, after, live, cold:await shot(), slow, aligned, stops:stops.splice(0)});
+      send({frames, jumps, before, after, live, blank, blankShot, cold:await shot(), slow, aligned, stops:stops.splice(0)});
     }
   } finally { await browser.close(); }
 }

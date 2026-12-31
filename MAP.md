@@ -26,7 +26,7 @@
 ## 容易混淆的跨端边界
 
 - **准入与授权**：Core 用同一套[工具策略](server/tool_policy.go)签发和复核 `allowed_tools`。协作、回执和记忆不能扩大授权。资源另验归属和代次，外发另验目标。实时批准只对原请求有效，`full_auto` 不跳过业务确认。
-- **实体与托管**：[实体机原地执行](decisions/native-execution.md)与受限对话、云端隔离。[托管宿主](server/README.md#受信托管宿主可选)的模型目录和默认值来自受信服务，不走本机探测；关闭执行或选定来源失效时拒绝新派工。
+- **实体与托管**：[实体机原地执行](decisions/native-execution.md)与本机对话、云端隔离。[托管宿主](server/README.md#受信托管宿主可选)的模型目录和默认值来自受信服务，不走本机探测；关闭执行或选定来源失效时拒绝新派工。
 - **密钥与作业**：[密钥](server/secrets/)只按 `secret_refs` 在[目标设备的执行子进程](docs/okf/services/密钥库与设备注入.md#派派与设备执行)中注入，原值不回传模型、不写入作业或记忆。IM 和 Webhook 不授予密钥操作或挂载权。
 - **同步与提醒**：SSE 触发补读，系统提醒只认 Core 写入的 `notification_intents`。[推送](server/notification/push_dispatcher.go)按 `notice_id` 去重，同轮待决卡优先于重要结果，普通进度不推送。
 

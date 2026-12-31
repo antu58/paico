@@ -55,7 +55,6 @@ func TestManagedCLIWindows(t *testing.T) {
 	e := managedEngineFor("codex", dir, "windows", "amd64")
 	help := strings.ReplaceAll(chatHelpFixture("codex"), "--json", "\x1b[1m--json\x1b[0m")
 	writeAgentFixture(t, dir, "bin/help", strings.ReplaceAll(help, "\n", "\r\n"), 0600)
-	writeAgentFixture(t, dir, "bin/features", strings.ReplaceAll(codexFeaturesFixture(), "\n", "\r\n"), 0600)
 	if !e.supportsChat(t.Context(), "0.180.0") {
 		t.Fatal("ANSI/CRLF hid a required option")
 	}
@@ -65,7 +64,6 @@ func TestManagedCLIWindows(t *testing.T) {
 		slot := filepath.Join(box.root, "codex", "v-1")
 		writeAgentFixture(t, box.root, "codex/current", "v-1", 0600)
 		writeAgentFixture(t, slot, "bin/help", strings.ReplaceAll(help, "\n", "\r\n"), 0600)
-		writeAgentFixture(t, slot, "bin/features", codexFeaturesFixture(), 0600)
 		if err := os.Link(bin, managedEngine("codex", slot).Executable); err != nil {
 			t.Fatal(err)
 		}

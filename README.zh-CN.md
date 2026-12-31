@@ -47,7 +47,7 @@ curl -fsS http://127.0.0.1:28130/__gateway/readyz
 - [管理后台](http://127.0.0.1:28130/operations/)：先用[本机管理员](./deploy/local/README.md)登录工作台，从「账号中心 → 管理后台」开通账号。访客、普通用户和禁用账号直接收到 HTTP 404，不跳转登录页。
 - [本机测试收件箱](http://127.0.0.1:28135/)：查看邮箱登录验证码。
 
-首次登录只建账号和内置资源。接入本人[桌面或 Server](./node-runner/README.md)，确认受限对话就绪后以 `POST /api/v1/bots/first` 指定名称和 `host_node_id`。Core 不需要云模型账号、推理容器或 Docker Socket。
+首次登录只建账号和内置资源。接入本人[桌面或 Server](./node-runner/README.md)，确认本机对话就绪后以 `POST /api/v1/bots/first` 指定名称和 `host_node_id`。Core 不需要云模型账号、推理容器或 Docker Socket。
 
 Core 是云端状态机，负责鉴权、消息、任务与通知。桌面和开源 Server 无头客户端共用宿主内核，每个派派在归属宿主上独享一个明文记忆目录。可按需接入[扩展槽与受信托管宿主](./server/README.md#受信托管宿主可选)，扩展不授予设备权限。
 

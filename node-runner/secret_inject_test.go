@@ -18,13 +18,9 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-func TestSealedWorkerRules(t *testing.T) {
+func TestWorkerApprovalFailure(t *testing.T) {
 	if environmentFailure("approval denied") != "approval_required" {
 		t.Fatal("engine approval classification")
-	}
-	rules := executionRules(true)
-	if !strings.Contains(rules, "$PAICO_WORKSPACES_DIR/<repo>/<name>") || !strings.Contains(rules, "cannot suspend") || strings.Contains(rules, "device_question") || !strings.Contains(rules, "device_blocked") || !strings.Contains(rules, "runtime config or internal state") || !strings.Contains(rules, "Only assigned secrets") || !strings.Contains(rules, "Never inspect, print, persist or forward credential values") {
-		t.Fatal("contradictory rules")
 	}
 }
 
@@ -32,6 +28,7 @@ func TestSecretInjectionAndBurn(t *testing.T) {
 	for _, mode := range []string{"normal", "report", "crash", "cancel", "timeout", "suspend", "question", "exit", "codex-ok", "codex-approval", "codex-permission", "codex-question"} {
 		t.Run(mode, func(t *testing.T) {
 			const preflight = `set -eu
+test "$(cat)" = fixture
 test "$M4_ENV" = 'test-env+/seven'
 test "$M4_OTHER" = 'test-file-nine'
 printf 'ok' > file-location

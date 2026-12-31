@@ -2,9 +2,8 @@
 
 电脑作为节点（Node）接入，可托管派派（Host）。接到异步派工后，节点使用本机配置的 Agent 引擎（`codex`、`claude`、`gemini`、`agy`、`zcode`、`copilot`、`cursor`、`kimi`、`pi-agent`、`opencode`、`qwen`）启动执行实例（Worker）。支持 macOS、Linux 和 Windows 基础适配。
 
-- 自动维护 `state_dir/router-bot/`（执行规则只在任务输入提供一次，清空旧的自动加载副本，持久保留两层设备记忆，切换引擎共用）；
 - [设备环境变量密钥](../docs/okf/services/密钥库与设备注入.md)按网关、账号、设备保存在 `state_dir/.secrets-<scope>/`，不在工作目录。只在 Worker 启动时解析 `secret_refs`，本机注入并脱敏；缺失则拒绝执行。备份需保护整个私有目录。
-- [实体机任务](#本机原生执行)在真实目录运行，受限对话与云端执行保持独立边界；
+- [实体机任务](#本机原生执行)在真实目录运行，本机对话与云端执行分别管理；
 - 逐个校验 Skill 版本和哈希。外部 CLI 从当轮提示读取只读缓存路径。用户工作目录中不创建技能链接。执行器在当前授权范围内完成任务并汇总结果；
 - 遇真实的操作系统权限不足（`Operation not permitted` / `EACCES` / `Permission denied` / `Read-only file system`）或需人工决策时，通过固定结构化 `worker_question` 挂起并直通原会话弹卡片，收到 `worker_resume`/`worker_cancel` 后直接续跑或取消；内置文件护栏拒绝不视为系统权限不足，不触发权限卡片；
 - 桌面端由 Electron 内置自动拉起，无头 Linux 服务器可直接单文件裸跑。
@@ -56,19 +55,19 @@ Server 是自有 Linux、macOS 或 Windows 上的常驻客户端，只需出站 
 
 本人在该机独立登录。以同一配置执行 `node-runner -config <路径> -local-cli install -agent claude`，将 install 换为 login、probe 可在本机交互登录、核验。Linux 上停服后以服务账号操作，启用用 `-local-cli enable -agent claude`，完成后重新启动服务。其他系统沿用原启动器和私有续票通道。首次就绪可在设备列表核对归属并命名首派。未配运行时只按原节点能力工作。
 
-受限聊天仅使用已就绪且通过能力探测的托管 CLI。对话最低版本为 Codex 0.179.0、Claude Code 2.1.0、Gemini CLI 0.74.1 和 Pi Agent 1.11.0。体检与启动对话时都核对实际可执行文件的版本和必需参数。探测失败或缺少参数时不声明 `supports_chat`，不影响已就绪的任务执行，也不改用 PATH 或别的引擎。
+本机工具箱中已登录、已就绪的 Codex、Claude Code、Gemini CLI、Pi Agent 和 Agy 均可用于对话和任务。PaiCo 信任用户选用的第三方 Agent，按实际版本和对话协议上报 `supports_chat`，不要求 Agent 自证禁读文件或逐项禁用工具。所选来源不可用时直接提示，不切换账号或引擎。
 
 Pi 的联网插件随宿主交付。独立 Server 用 Node 24 在 `runtime/bot-runtime` 运行 `npm ci --include=dev --ignore-scripts` 和 `node bundle-web.mjs "$STAGE/runtime/bot-runtime/web"`，连同同版宿主脚本、`actions/catalog.json` 部署到只读目录。新装、升级、回退或已有槽位下次启动均从这里挂载，无需联网安装，不写现有个人配置。低于最低版本须先升级 Pi。节点注册按实际加载结果上报 `pi_web_access`，缺包时不授予联网能力，修复同版套件后重连。离线时搜索和读取返回不可用，不影响其他工具。
 
-Pi 的版本和能力探测只缓存成功结果，换槽或文件变化后重验。受限对话按需启动 RPC，单个节点进程最多保留两个热进程，优先回收最久未用的空闲进程。默认空闲 12 分钟，可用 `PAICO_PI_IDLE_TTL` 设置正时长（如 `10m`）。按账号、派派、会话、权限、模型档位与工作区隔离；取消、失败或撤权即销毁。复用进程不复用对话记录，每个独立上下文只注入一份获准的当前记忆热页和固定规则。
+Pi 的版本和能力探测只缓存成功结果，换槽或文件变化后重验。对话按需启动 RPC，单个节点进程最多保留两个热进程，优先回收最久未用的空闲进程。默认空闲 12 分钟，可用 `PAICO_PI_IDLE_TTL` 设置正时长（如 `10m`）。按账号、派派、会话、权限、模型档位与工作区隔离；取消、失败或撤权即销毁。复用进程不复用对话记录，每个独立上下文只注入一份获准的当前记忆热页和固定规则。
 
 [设备双默认与派派选模](../server/README.md#设备与派派选模)固定引擎、供应商和模型。Pi 用隔离的 `PI_CODING_AGENT_DIR` 读取已登录模型，`--list-models` 与只读 RPC 的 `thinkingLevelMap` 共同决定思考档位；对话和任务均传 `--provider`、`--model` 及可选 `--thinking`。OpenCode 只列本机已连接供应商的 `provider/model`，有明确变体才传 `#variant`。Codex 只按模型目录中声明的档位传 `model_reasoning_effort` 和 `service_tier`，不把“标准”拼成未经支持的 CLI 参数。
 
-Codex 忽略用户配置与规则，使用只读沙箱、禁审批和禁搜索策略，并通过 `features list` 核实命令、图像、插件和子代理等开关。Claude Code 清空工具和 MCP、关闭斜线命令；Gemini CLI 使用独立配置目录、空工具集和拒绝全部调用的管理策略；Pi 对话禁用原生工具和扩展发现，通过宿主调用获准的联网工具。Agy 的计划模式和终端沙箱不能证明已禁止文件读取，仅用于任务执行。
+对话使用独立工作目录和托管账号。Codex 开临时线程，Claude Code 和 Pi 不保存会话。Agy 用 `--input-format=stream-json --output-format stream-json` 从标准输入接收本轮上下文，按探测到的模型和思考档位启动；只把公开答复和用量交给宿主。PaiCo 工具调用按本轮授权处理。
 
 本机控制通道使用 `files` 请求与 `SKIFF_FILES` 回包，只接受 `select`、`check` 和 `reveal`。选择绑定文件身份，不授权父目录。定位票据限 15 秒内使用一次。
 
-桌面与 Server 共用 `packages/host`。受限对话进程没有任意文件、命令或 MCP 权限；宿主统一维护 `AGENTS.md` 与 `CLAUDE.md`。模型仅用 `memory.remember` 和 `memory.forget` 更新记忆，`memory` 只读 `state_dir/hosts/<服务账号节点摘要>/<派派ID>/` 内的 `SOUL.md`、`MEMORY.md`、`memory/archive.md`、笔记和月度流水。
+桌面与 Server 共用 `packages/host`。宿主统一维护 `AGENTS.md` 与 `CLAUDE.md`。模型仅用 `memory.remember` 和 `memory.forget` 更新记忆，`memory` 只读 `state_dir/hosts/<服务账号节点摘要>/<派派ID>/` 内的 `SOUL.md`、`MEMORY.md`、`memory/archive.md`、笔记和月度流水。
 
 每个目录独占写锁，提交时校验修订或内容哈希，临时文件同步后原子替换。旧主本只读导出后保留 `memory.sqlite.migrated.bak`。缺盘或代次不符时停止接手，不重建空目录。恢复误写可在宿主停止后用 `.snapshots/` 中核对过的热页替换 `MEMORY.md`，保留 `.tombstones` 和 `.state.json`。
 
@@ -84,9 +83,9 @@ Codex 忽略用户配置与规则，使用只读沙箱、禁审批和禁搜索�
 
 Windows 上 Codex 直接执行官方归档的 `bin/codex.exe`，Pi Agent 执行 ZIP 根目录的 `pi.exe`。脚本型工具通过私有 Node 24 直接启动入口，不经系统 npm 或命令行脚本。安装失败时 `progress.error`、复检失败时 `reason` 仅传固定诊断码，区分无法启动、权限、缺文件、异常退出、超时和版本错误，不包含原始输出或路径。单测 `TestManagedCLIWindows` 用原生替身验证八个工具入口、含空格路径、私有 PATH、彩色输出和对话选项。
 
-离线回归：`go test -race -count=1 ./node-runner -run '^Test(ManagedCLI|HostRestrictedChat|HostChatCapabilities)'`。覆盖伪造来源、预发布、摘要篡改、旧包、同版重试、失败回退及 Pi 参数移除。实装核验用独立空 HOME 和 `state_dir`，逐项比对 `probe` 的 `version`、`latest_version` 与官方元数据，未登录应为 `needs_login`。
+离线回归：`go test -race -count=1 ./node-runner -run '^Test(ManagedCLI|HostChatVersions|HostChatCapabilities|AgyChat)'`。覆盖伪造来源、预发布、摘要篡改、旧包、同版重试、失败回退及 Pi 参数移除。实装核验用独立空 HOME 和 `state_dir`，逐项比对 `probe` 的 `version`、`latest_version` 与官方元数据，未登录应为 `needs_login`。
 
-受限对话实测：在 macOS 或 Linux 将上述四款对话 CLI 和 Agy 安装到同一个独立测试 `state_dir`，确保 PATH 中是 Node 24。运行 `PAICO_TEST_CHAT_STATE=/绝对路径/测试目录 go test -race -count=1 -v ./node-runner -run '^TestHostChatInstalled$'`。只用新建的隔离工具箱，不用日常账号。测试调用实际适配器和本地回环模型，分别验证正常文本、伪造原生工具调用、文件未被读取或写入、命令未执行，以及 Agy 不获对话资格。
+实装核验：macOS 或 Linux 下用新建的隔离工具箱安装五款对话 CLI，PATH 使用 Node 24。运行 `PAICO_TEST_CHAT_STATE=/绝对路径/测试目录 go test -race -count=1 -v ./node-runner -run '^TestHostChatInstalled$'` 检查协议兼容性。除 Agy 外另接本地回环模型验证文本。`TestAgyChat` 用隔离 CLI 替身核对真实帧格式，不调用厂商模型。
 
 ### 自定义提供商与执行边界
 
@@ -99,7 +98,7 @@ Windows 上 Codex 直接执行官方归档的 `bin/codex.exe`，Pi Agent 执行 
 | [Qwen Code](https://github.com/QwenLM/qwen-code) · `qwen` | `/auth` 选择订阅账号或 API Key；体检读取 `.qwen/settings.json` 的认证选择和本地密钥，或相应 OAuth 文件。 | `--safe-mode --approval-mode default`，macOS 显式 `--sandbox sandbox-exec`，其他系统不自动运行容器。 |
 | [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code) · `kimi` | `/login` 选择 Kimi Code OAuth 或 Moonshot API Key，`/model` 选模型。只认 `.kimi-code/`，不导入旧版 `.kimi/`。 | 2.11.0 起使用 `-p --stdin --output-format stream-json`，不额外授权目录、不传 `--auto` 或 `--yolo`。非交互模式仍有原生工具，无可核实的工作区硬沙箱。 |
 
-Pi 受限对话只载入静态提供商数据和默认模型，使用临时配置、`--no-tools` 和 `--no-session`，拒绝命令式凭据及原生工具事件。OpenCode、Qwen、Kimi 仅供任务执行。工具登录目录按账号分开，不等于同一系统用户下的强制访问隔离。MiniMax Code 的原生 SQLite 依赖要求额外安装脚本；ZCode 的公开 Release 仅含桌面应用，两者未加入托管清单。
+Pi 对话从托管目录加载静态提供商和默认模型，不执行凭据命令。OpenCode、Qwen、Kimi 仅供任务执行。工具登录目录按账号分开，不等于同一系统用户下的强制访问隔离。MiniMax Code 的原生 SQLite 依赖要求额外安装脚本；ZCode 的公开 Release 仅含桌面应用，两者未加入托管清单。
 
 需要临时 Git 工作树时，只能建在 `$PAICO_WORKSPACES_DIR/<repo>/<name>`，不得散落在主仓旁或会话缓存中。节点默认使用系统用户的 `~/.paico/workspaces`，不随托管 CLI 的 HOME 改变。可在启动节点前用 `PAICO_WORKSPACES_DIR` 指定独立的绝对路径或 `~/` 路径；相对路径或与节点状态目录重叠的覆盖回退到默认值。节点不预建工作树，清理本机文件缓存或清空聊天记录均不回收工作树。
 
@@ -111,7 +110,7 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 ## 本机原生执行
 
-实体电脑与个人服务器按设备运行账号的系统权限原地执行。`local_path` 可为绝对路径或 `~/` 路径；省略时由设备取实际用户家目录，不是托管工具的私有 HOME。解析目录自身的软链后直接启动，不扫描目录树、不复制或回写。修改立即生效，停止只中断进程并清理运行器私有状态，不回滚用户文件。
+实体电脑与个人服务器按设备运行账号的系统权限原地执行。`local_path` 可为绝对路径或 `~/` 路径；省略时在 `PAICO_WORKSPACES_DIR`（默认 `~/.paico/workspaces`）下按 `task_id` 创建独立空目录，同任务复用；无任务才按 `worker_id` 分配。解析目录自身的软链后直接启动，不扫描目录树、不复制或回写。修改立即生效，停止只中断进程并清理运行器私有状态，不回滚用户文件。
 
 起始目录不限制本机读取范围。拒绝选择本节点状态、工具箱和用户凭据根（SSH、AWS、GnuPG、钥匙串等），但这不是对同一系统用户或任意 shell 的隔离。不要在不信任的项目中运行全权限工具。设备密钥仍只按代号注入，不随普通会话续跑。
 
@@ -119,12 +118,9 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 未设置或选择完全访问时保留兼容行为。物理执行的 Pi 可调用 bash；Codex 用 `danger-full-access` 和 `approval_policy="never"`；Agy、Claude 跳过交互授权；Gemini、Qwen 用 yolo，关闭工具沙箱。Agy 只复用精确匹配的单根项目。原生会话按引擎、真实路径、目录身份及 Agy 项目绑定 `native-v1`，不匹配时不重放。旧审阅请求直接拒绝。
 
-云端仍在独立容器中扫描、隔离和发布工作区。设备选文件、成功执行后的文件引用与跨端传输独立校验来源、对象身份和大小；缺省家目录不作为文件共享根。
+云端仍在独立容器中扫描、隔离和发布工作区。设备选文件、成功执行后的文件引用与跨端传输独立校验来源、对象身份和大小；自动分配的目录不作为文件共享根。
 
-## 两层设备记忆
-
-- `router-bot/MEMORY.md` 是本机事实索引。设备任务启动时只保留笔记目录，不自动带入记忆内容。一行一事实，带 `YYYY-MM-DD` 日期，新事实在前，及时清理过时条目。
-- `router-bot/memory/<topic>.md` 是按需读写的详细笔记。runner 自动建立权限 0700 的真实目录，现有索引和主题笔记不随规则刷新覆盖。两层均只记录本机项目路径、环境依赖、排障经验，严禁保存密钥、令牌或凭据。
+本机节点执行层零预制提示词。只传业务任务和按需 Skill 引用，原会话续跑只传新增答复。未指定的引擎、模型和思考档位沿用设备默认。 任务目录权限为 0700，停止任务不清空产物。
 
 ## 外部 CLI 与 Worker 模型
 
@@ -134,13 +130,13 @@ Skill 缓存目录为 `state_dir/skill-cache/<skill_id>/<version>/SKILL.md`，�
 
 同一任务（无任务 ID 时按 Worker ID）只允许一份在途执行。连续三次启动异常后该任务熔断，节点进程内跨重连保留。成功启动重置连续计数。`state_dir/worker-active/` 内的文件供系统加锁，持锁进程退出后可重新取得锁。不要删除锁文件。仍有进程持锁、标记来自旧版本或无法确认归属时，返回 `stale_lock_conflict`，须核实旧执行是否已退出。
 
-追加引导沿用原执行和工作区。排队时原位合并；运行时只中断本步，等待进程退出后携带累计引导继续。CLI 公开会话标识首次出现即写入本任务私有记录；标识出现前的引导沿用原任务、现有进展和工作文件。须复核原生目录身份和会话绑定，不从引导读取权限或会话标识。原卡决定的续跑仍要求匹配本地记录。
+追加引导沿用原执行和工作区。排队时原位合并；运行时只中断本步，等待进程退出后传入尚未发送的引导。CLI 公开会话标识首次出现即写入本任务私有记录；标识出现前的引导与原任务合并，保留工作文件。须复核原生目录身份和会话绑定，不从引导读取权限或会话标识。原卡决定的续跑仍要求匹配本地记录。
 
 协商 `worker_runtime_v1` 后，普通执行断线暂停放行新单，从最后一次通信起最多保留 45 秒。重连先对账，再恢复仍有效的排队项。交卷按 Worker 和本次决定编号暂存，长报告重传从首段开始。收到 `worker_result_ack` 或等待满 5 分钟后释放暂存。排空时拒绝新单，排队、执行、待答和待确认交卷均计忙，断线期间也一样。
 
 排队任务纳入心跳活跃集。带命令标识的 `worker_resume` / `worker_cancel` 先原子写入 `state_dir/worker-state/`，接单与取消生效后回复 `worker_command_ack`；断线补投相同命令或决定只重发 ACK，不重复执行。已 ACK 但未开工的续跑在重连后先通过 worker_reconcile 按命令及决定 ID 与服务端对账，期间仍纳入活跃集，只有收到 proceed 才恢复执行，否则丢弃；开工时 worker_running 携带命令及决定 ID。若进程崩溃时执行已开始、无法确认是否完成，则明确报中断而不盲目重跑。取消支持排队、刚接单、运行与挂起状态；停止进程后释放技能及会话，不删除任务目录或历史工作副本。
 
-模型与思考强度由调度下发：空值沿用对应 CLI 默认，Agy 家族变体按探测目录还原。Codex 的 `off` 映射为 `none`，`max` 仅在模型目录声明支持时可选，普通执行、恢复和原生审批均原样传递。Agy 将探测到的档位变体（如 `gemini-4-neon-low` / `gemini-4-neon-high`）合并为家族 `gemini-4-neon`，清理显示名并按 `low`、`medium`、`high`、`xhigh`、`max` 顺序上报实际支持的档位，默认变体同时确定家族和强度。无档位后缀模型支持全档位；Orchestrator 模型保留原 ID 和显示名、不支持思考强度。执行按同账户最新模型缓存还原原始 `--model` ID 和匹配 `--effort`，使用 `--print=<prompt>`。带档位后缀的配置兼容原档位及已探测的同族切换；无缓存则透传模型（后缀与 effort 匹配），Orchestrator 不传 `--effort`。
+模型与思考强度由调度下发：空值沿用对应 CLI 默认，Agy 家族变体按探测目录还原。Codex 的 `off` 映射为 `none`，`max` 仅在模型目录声明支持时可选，普通执行、恢复和原生审批均原样传递。Agy 将探测到的档位变体（如 `gemini-4-neon-low` / `gemini-4-neon-high`）合并为家族 `gemini-4-neon`，清理显示名并按 `low`、`medium`、`high`、`xhigh`、`max` 顺序上报实际支持的档位，默认变体同时确定家族和强度。无档位后缀模型支持全档位；Orchestrator 模型保留原 ID 和显示名、不支持思考强度。执行按同账户最新模型缓存还原原始 `--model` ID 和匹配 `--effort`，提示词由标准输入传入。带档位后缀的配置兼容原档位及已探测的同族切换；无缓存则透传模型（后缀与 effort 匹配），Orchestrator 不传 `--effort`。
 
 ## 第三方工具
 

@@ -1,40 +1,17 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
-
-const deviceBoundary = `Run natively as the system user within the request. cwd is the starting directory only (default: device user_home). Requested local reads, including hidden paths and readable symlinks, need no approval or directory grant.
-Never inspect or disclose runtime config or internal state. Only assigned secrets may be used. Never inspect, print, persist or forward credential values. File delivery requires separate authorization.
-For terminal failure (including an unperformed required read), return only {"type":"` + protocol.DeviceBlocked + `","reason":"brief cause in the user’s language, without paths, identifiers or credentials"}.
-`
-const deviceRules = deviceBoundary + `Ask only to resolve genuine ambiguity (kind=decision, allow_custom_input=true) or for destructive or irreversible changes beyond the request or actual OS denial requiring intervention (kind=permission, options with id and label).
-One JSON line in the user's language with type=device_question, title, summary, kind.
-`
-const sealedRules = deviceBoundary + "This credential-bound run cannot suspend. If confirmation is needed, report blocked without acting.\n"
-const localRouterEnvironment = host.WorktreeRule + "State directory writes: device memory only (MEMORY.md, memory/<topic>.md); no secrets.\n"
-const routerRules = deviceRules + localRouterEnvironment
-
-func executionRules(sealed bool) string {
-	rules := deviceRules
-	if sealed {
-		rules = sealedRules
-	}
-	return rules + localRouterEnvironment
-}
 
 // Only native assistant/final records are eligible for a summary or a
 // decision. Never project raw lines, tool arguments or diagnostic payloads.
@@ -115,113 +92,14 @@ func (s *workerSummary) accountEvent(line []byte) {
 	}
 }
 
-const routerMemory = "# Device memory\n\nMEMORY.md: one YYYY-MM-DD fact per line, newest first. Details in memory/<topic>.md. No secrets.\n"
-
-var routerMemoryMu sync.Mutex
-
-// Mkdir atomically creates each private directory. An existing entry must
-// be a real directory before its mode is adjusted.
-func ensureRouterDirectory(path string) error {
-	if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
-		return err
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("invalid router memory directory")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !opened.IsDir() || !os.SameFile(info, opened) {
-		return errors.New("router memory directory changed")
-	}
-	return f.Chmod(0700)
-}
-
-func ensureRouterBotDir(state string) (string, error) {
-	// Clear legacy auto-loaded copies. The validated prompt is the single source.
-	routerMemoryMu.Lock()
-	defer routerMemoryMu.Unlock()
-	dir := filepath.Join(state, "router-bot")
-	for _, path := range []string{dir, filepath.Join(dir, "memory")} {
-		if err := ensureRouterDirectory(path); err != nil {
-			return "", err
-		}
-	}
-	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-		// Replace templates atomically without following an old symlink.
-		tmp, err := os.CreateTemp(dir, ".rules-")
-		if err != nil {
-			return "", err
-		}
-		path := tmp.Name()
-		_, writeErr := tmp.WriteString("")
-		closeErr := tmp.Close()
-		if writeErr == nil {
-			writeErr = closeErr
-		}
-		if writeErr == nil {
-			writeErr = os.Rename(path, filepath.Join(dir, name))
-		}
-		_ = os.Remove(path)
-		if writeErr != nil {
-			return "", writeErr
-		}
-	}
-	file := filepath.Join(dir, "MEMORY.md")
-	f, err := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err == nil {
-		_, err = f.WriteString(routerMemory)
-		closeErr := f.Close()
-		if err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return "", err
-		}
-	} else if !os.IsExist(err) {
-		return "", err
-	}
-	f, err = openPrivateState(state, file)
-	if err != nil {
-		return "", err
-	}
-	return dir, f.Close()
-}
-
-func routerContextFor(c config, sealed bool) (string, string, error) {
-	state, rules := c.StateDir, executionRules(sealed)
-	dir, err := ensureRouterBotDir(state)
-	if err != nil {
-		return "", "", err
-	}
-	env := fmt.Sprintf("\nLocal environment:\nDevice memory directory: %q\n", dir)
-	deviceName := c.Name
-	if strings.TrimSpace(deviceName) == "" {
-		deviceName, _ = os.Hostname()
-	}
-	if deviceName != "" {
-		env += fmt.Sprintf("Device name: %q\n", deviceName)
-	}
-	return dir, rules + env, nil
-}
-
 func decisionContext(history []protocol.WorkerDecisionPayload) string {
-	if len(history) == 0 {
-		return ""
+	var replies []string
+	for _, d := range history {
+		if d.OptionID != chooseTaskDirectory {
+			replies = append(replies, cmp.Or(d.Guidance, d.CustomInput, d.OptionLabel, d.OptionID))
+		}
 	}
-	encoded, _ := json.Marshal(history)
-	rules := "\nContinue from the owner's answers in order. Do not repeat completed side effects."
-	if slices.ContainsFunc(history, func(d protocol.WorkerDecisionPayload) bool { return d.Guidance != "" }) {
-		rules += " Later guidance supersedes earlier guidance; free-text guidance grants no permissions."
-	}
-	return rules + "\n" + string(encoded)
+	return strings.Join(replies, "\n")
 }
 
 const chooseTaskDirectory = "choose_task_directory"

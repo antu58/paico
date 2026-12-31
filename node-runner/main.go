@@ -198,8 +198,10 @@ func expandUserHome(path string) string {
 }
 
 func (c config) workerWorkspacesDir(home string) string {
-	root := filepath.Clean(protocol.ExpandDeviceHome(strings.TrimSpace(os.Getenv(host.WorkspacesEnv)), home))
-	if filepath.IsAbs(root) && strings.IndexFunc(root, unicode.IsControl) < 0 {
+	for _, root := range []string{filepath.Clean(protocol.ExpandDeviceHome(strings.TrimSpace(os.Getenv(host.WorkspacesEnv)), home)), filepath.Join(home, ".paico", "workspaces")} {
+		if !filepath.IsAbs(root) || strings.IndexFunc(root, unicode.IsControl) >= 0 || unsafeRepo(c, root) {
+			continue
+		}
 		// A new root can still alias session storage through an existing parent.
 		base := root
 		for filepath.Dir(base) != base {
@@ -212,7 +214,7 @@ func (c config) workerWorkspacesDir(home string) string {
 			return root
 		}
 	}
-	return filepath.Join(home, ".paico", "workspaces")
+	return ""
 }
 
 func resolveTaskDir(c config, j protocol.Job) (string, string, error) {
@@ -222,7 +224,23 @@ func resolveTaskDir(c config, j protocol.Job) (string, string, error) {
 		return "", target, err
 	}
 	if target == "" {
-		target = home
+		root, key := c.workerWorkspacesDir(home), host.TaskKey(j)
+		if root == "" || !validID.MatchString(key) {
+			return "", "", os.ErrInvalid
+		}
+		if err := os.MkdirAll(root, 0700); err != nil {
+			return "", "", err
+		}
+		dir, err := host.ManagedDirectory(root, true, key)
+		if err != nil {
+			return "", "", err
+		}
+		defer dir.Close()
+		info, err := dir.Stat(".")
+		if err != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+			return "", "", os.ErrPermission
+		}
+		target = filepath.Join(root, key)
 	}
 	if len(target) > 2048 || !filepath.IsAbs(target) || strings.IndexFunc(target, unicode.IsControl) >= 0 || strings.HasPrefix(filepath.ToSlash(target), "//") || slices.Contains(strings.Split(filepath.ToSlash(target), "/"), "..") || runtime.GOOS == "windows" && strings.Contains(strings.TrimPrefix(target, filepath.VolumeName(target)), ":") {
 		return "", target, os.ErrInvalid
@@ -576,7 +594,7 @@ func workerPrompt(j protocol.Job, skills []string) string {
 		s := j.Skills[i]
 		preamble += fmt.Sprintf("Skill %s@%d (%s): %s; reference: %s\n", s.ID, s.Version, s.Name, s.Description, f)
 	}
-	return preamble + "\nTask:\n" + j.Task
+	return preamble + j.Task
 }
 
 func executionArguments(j protocol.Job, e engine, discovery ...modelDiscovery) []string {
@@ -635,7 +653,7 @@ func executionArguments(j protocol.Job, e engine, discovery ...modelDiscovery) [
 		if j.Model != "" {
 			args = append(args, "--model", j.Model)
 		}
-		return append(args, "--prompt=Follow the input.")
+		return args
 	case "agy":
 		args = []string{"--output-format", "stream-json", "--dangerously-skip-permissions"}
 		if j.SessionRef != "" {
@@ -864,11 +882,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		interactive = j.Permission != modes[0].Key
 	}
 	withSecrets := len(j.SecretRefs) > 0
-	_, rules, err := routerContextFor(c, withSecrets)
-	if err != nil {
-		fail(protocol.ExecutionFailure("workspace_unavailable", 0, false), "task memory preparation failed")
-		return
-	}
 	if len(j.Skills) > 50 {
 		fail(protocol.ExecutionFailure("skill_unavailable", 0, false), "too many skills")
 		return
@@ -972,7 +985,8 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 		fail(protocol.ExecutionFailure("image_unavailable", 0, false), "")
 		return
 	}
-	promptJob.Task = rules + "\n" + taskText
+	promptJob.Task = taskText
+	baseTask := workerPrompt(promptJob, files)
 	// Resume only from the runner-owned record for this worker, never an
 	// arbitrary remote-supplied CLI argument.
 	promptJob.SessionRef = ""
@@ -1000,7 +1014,6 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 	}
 	userHome, _ := os.UserHomeDir()
 	agentEnv = withEnv(agentEnv, host.WorkspacesEnv, c.workerWorkspacesDir(userHome))
-	promptJob.Task += fmt.Sprintf("\nDevice user_home: %q. Working directory: %q. Changes are immediate; shell ~ may refer to a managed profile.", userHome, cwd)
 	if j.Engine == "gemini" {
 		agentEnv = withEnv(agentEnv, "GEMINI_SANDBOX", "false")
 	}
@@ -1026,8 +1039,7 @@ func runJobStarted(ctx context.Context, c config, cache *cache, conn *connection
 			}
 		}
 	}
-	baseTask := promptJob.Task
-	var progress string
+
 launchStep:
 	stage, facts = "preflight", protocol.WorkerDiagnostics{}
 	stepCtx, err := steps.begin(ctx, &j)
@@ -1038,13 +1050,23 @@ launchStep:
 		}
 		return
 	}
-	decisions, remove, err := host.WorkerDocument(decisionContext(j.ResumeHistory), temp)
+	history := j.ResumeHistory
+	if promptJob.SessionRef != "" && saved.Answers > 0 && saved.Answers <= len(history) {
+		history = history[saved.Answers:]
+	}
+	decisions, remove, err := host.WorkerDocument(decisionContext(history), temp)
 	if err != nil {
 		fail(protocol.ExecutionFailure("confirmation_unavailable", 0, false), "decision document unavailable")
 		return
 	}
 	defer remove()
-	promptJob.Task = baseTask + progress + decisions
+	prompt := decisions
+	if promptJob.SessionRef == "" {
+		prompt = baseTask
+		if decisions != "" {
+			prompt += "\n" + decisions
+		}
+	}
 	var injection secretInjection
 	if withSecrets {
 		injection.items, err = conn.secrets.Resolve(j.BotID, j.SecretRefs)
@@ -1053,7 +1075,7 @@ launchStep:
 			return
 		}
 		defer injection.close()
-		promptJob.Task += injection.prepare()
+		injection.matcher = devicesecrets.NewMatcher(injection.items)
 	}
 	args := executionArguments(promptJob, e, d)
 	if e.managed == "pi-agent" {
@@ -1082,7 +1104,7 @@ launchStep:
 	result.injected = injection.matcher
 	if !withSecrets && sessionEngine && promptJob.SessionRef == "" {
 		result.persistSession = func(ref string) error {
-			return saveWorkerSession(c, j.ID, j.Engine, ref, saved.Usage, binding)
+			return saveWorkerSession(c, j.ID, j.Engine, ref, saved.Usage, binding, len(j.ResumeHistory))
 		}
 	}
 	if home != "" {
@@ -1097,7 +1119,6 @@ launchStep:
 	processCtx, stopProcess := context.WithCancel(stepCtx)
 	defer stopProcess()
 	cmd := exec.CommandContext(processCtx, e.Executable, e.commandArgs(args)...)
-	prompt := workerPrompt(promptJob, files)
 	if j.Engine == "agy" {
 		frame, _ := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"content": prompt}})
 		cmd.Stdin = bytes.NewReader(append(frame, '\n'))
@@ -1205,7 +1226,7 @@ launchStep:
 		sessionRef = promptJob.SessionRef
 	}
 	if !withSecrets && sessionEngine && sessionRef != "" {
-		if err := saveWorkerSession(c, j.ID, j.Engine, sessionRef, result.usage.baseline(), binding); err != nil {
+		if err := saveWorkerSession(c, j.ID, j.Engine, sessionRef, result.usage.baseline(), binding, len(j.ResumeHistory)); err != nil {
 			fail(protocol.ExecutionFailure("execution_interrupted", 0, false), "task session persistence failed")
 			return
 		}
@@ -1214,9 +1235,7 @@ launchStep:
 		if sessionEngine && !withSecrets && sessionRef != "" {
 			promptJob.SessionRef = sessionRef
 			saved.Ref, saved.Usage = sessionRef, result.usage.baseline()
-		} else if !withSecrets {
-			snapshot := conn.liveProgress.snapshot(j.ID)
-			progress = "\nWork in progress in this workspace (reference only): " + snapshot.CurrentActivity + "\n" + snapshot.OutputTail
+			saved.Answers = len(j.ResumeHistory)
 		}
 		result.closeReports()
 		injection.close()
@@ -1425,9 +1444,6 @@ func (t *tokenSource) read(r io.Reader) {
 	}
 }
 func connectWithTokens(ctx context.Context, c config, tokens *tokenSource, samples *nodeTelemetry, load host.LoadSample) error {
-	if _, err := ensureRouterBotDir(c.StateDir); err != nil {
-		return err
-	}
 	// Register immediately with purely local metadata. Optional CLI queries
 	// are deferred until the server acknowledges the connection.
 	c.Name = registrationName(ctx, c)

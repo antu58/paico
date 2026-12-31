@@ -4016,11 +4016,17 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     f.revise({messages:[{...group,message_id:"stale",activity_turn_id:"old"},user,group]});
     await f.sendEvent(change,150);
     expect(host.querySelector('#message-tools,#message-stale,.tool-steps,.memory-update')).toBeNull();
+    const thinking=host.querySelector(".stream-thinking");
+    expect(thinking).toBeTruthy();
+    await tick(12000);
+    expect(elapsed()).toBe("已思考 12 秒");
     const failure={...one,id:"b",label:"读取技能",label_en:"Reading skill",status:"failed" as const};
     const completed={...group,tool_steps:[one,failure,{...one,id:"c",status:"canceled" as const}]};
     f.revise({messages:[user,completed]});
     await f.sendEvent({...change,event_id:"finish"},150);
     expect(host.querySelector("#message-tools,.tool-steps")).toBeNull();
+    expect(host.querySelector(".stream-thinking")).toBe(thinking);
+    expect(elapsed()).toBe("已思考 12 秒");
     expect(host.querySelector(".chat-scroll")?.textContent).not.toMatch(/读取技能|查看设备/);
     let reads=0;
     const old=Array.from({length:1000},(_,i)=>({...completed,message_id:"old"+i,activity_turn_id:"old"+i,
@@ -4140,7 +4146,7 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     const card={id:"one",kind:"request",from_kind:"pai",to_kind:"device",status:"running",description:"Inspect",created_at:at(),created_seq:1,need_callback:true} as const;
     f.revise({messages:[userMessage(),{...finalMessage(),turn_id:undefined,content:"",task_card:card,activity_turn_id:turn}]});
     await f.sendEvent(event("start",0),150);
-    expect(bubbles()).toHaveLength(0);
+    expect(host.querySelector(".stream-thinking")).toBeTruthy();
     await f.sendEvent(event("delta",1,{delta:"Checking"}));
     expect(bubbles()[0].textContent).toContain("Checking");
     await f.sendEvent(event("end",2,{status:"completed"}));
@@ -4194,7 +4200,7 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await f.sendEvent(event("delta",2,{delta:"\n\n- **More**"}));
     expect(bubble.querySelector("li strong > .stream-cursor")).toBeTruthy();
     await f.sendEvent(event("snapshot",3,{text:""}));
-    expect(host.querySelector(".stream-thinking")).toBeNull();
+    expect(host.querySelector(".stream-thinking")).toBeTruthy();
     await f.sendEvent(event("end",4,{status:"canceled"}));
     expect(host.querySelector(".stop-response,.stream-thinking")).toBeNull();
     expect(bubble.querySelector(".message-author")).toBeNull();

@@ -48,7 +48,7 @@ if(['--version','--help'].includes(arg)) {
  const {id,type,message}=JSON.parse(line);
  send({id,type:'response',command:type,success:true,data:type==='new_session'?{cancelled:false}:{disposition:'started'}});
  if(type==='new_session'){dirty=false;return}
- if(type!=='prompt'||dirty||!process.argv.includes('--no-tools')||!process.argv.includes('--no-session'))process.exit(2);
+ if(type!=='prompt'||dirty||!process.argv.includes('--no-session'))process.exit(2);
  if(message.split("fixed-agent").length!==2||message.split("fixed-soul").length!==2||message.includes("committed-page"))process.exit(3);
  if(message.includes('large-probe')){
    if(!['HEAD','MIDDLE','TAIL'].every(s=>message.includes(s)))process.exit(4);
@@ -316,7 +316,7 @@ func TestPiWeb(t *testing.T) {
 		if !strings.Contains(strings.Join(args, " "), "--extension "+filepath.Join(filepath.Dir(c.HostModule), "web", "device.mjs")) || !strings.Contains(strings.Join(env, " "), "PAICO_WEB_NODE="+c.HostNode) {
 			t.Fatal(args, env)
 		}
-		if !strings.Contains(strings.Join(args, " "), "web_search,fetch_content") {
+		if !login && !strings.Contains(strings.Join(args, " "), "web_search,fetch_content") {
 			t.Fatal(args)
 		}
 	}

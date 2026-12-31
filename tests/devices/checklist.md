@@ -32,10 +32,10 @@
 - [自动] `TestHostDispatchRoute`：多设备无偏好泛指 device 返回 select_node、仅候选 node_id 和名称，不建单或猜设备；精确 ID 和别名可派发，错名与缺原生能力分别报 permission_denied 和 device_update_required，诊断不含设备名和参数。
 - [自动] `TestHostManagedModelSelection` 与 `TestManagedCatalogEvents` 用真实连接核对托管宿主忽略遗留实体机执行模型、引擎与重选标记，平台默认预览和派发一致，托管目录变更只通知一次、无变化心跳不重写，云端来源停用后拒绝新任务、同名换源的旧卡过期、实际派工不接受客户端覆盖，派派对话覆盖和平台默认只记录本次有效值。远程重试回执必须匹配原决定编号，缺失编号不得结算。命令即使已确认送达，旧结果也不能结算，当前编号的空白成功结果必须记为失败。
 - [自动] `TestHostV1Frames`、`TestModelChannel`、`TestHostModelChannel`、`TestHostManagedModelSelection`：旧注册帧缺省字段原样往返；真实渠道名与稳定 ID 经重探测、节点与派派读回后保持一致；按引擎、渠道、模型隔离档位。拒绝伪造来源、标签越界、跨渠道档位与未经托管宿主确认的选择，不回显凭据。
-- [自动] #1015 `TestWorkerPrivateInput`、`TestSealedWorkerRules`、`TestWorkerWorkspacesDir`、`TestSessionCacheWorkerTemp`、`managed-agent.test.cjs` 和 `pi-worker.test.mjs`：桌面保留节点覆盖，Pi 模型和原生 shell 分别收到规则与根目录；实体执行按系统用户家目录或显式根注入 `PAICO_WORKSPACES_DIR`，不随托管 HOME 或会话临时目录切换。临时 Git 工作树只放在 `<根>/<repo>/<name>`，不得散落在主仓旁；清会话后工作树仍可用。
-- [自动] `TestWorkerPrivateInput`：八种本机引擎及保留适配器通过 stdin 仅收到设备记忆目录和只读说明引用，执行中能读回含引号、换行、前导短横线的超 40 KiB 原文；进程参数不含敏感片段。首跑、续跑保留沙箱和会话绑定。
+- [自动] #1015 `TestWorkerPrivateInput`、`TestWorkerTaskOnly`、`TestWorkerWorkspacesDir`、`TestSessionCacheWorkerTemp`、`managed-agent.test.cjs` 和 `pi-worker.test.mjs`：桌面保留节点覆盖，本机执行只接收任务、按需技能和续跑答复，根目录只传给执行环境；实体执行按系统用户家目录或显式根注入 `PAICO_WORKSPACES_DIR`，不随托管 HOME 或会话临时目录切换。临时 Git 工作树只放在 `<根>/<repo>/<name>`，不得散落在主仓旁；清会话后工作树仍可用。
+- [自动] `TestWorkerPrivateInput`：八种本机引擎及保留适配器通过 stdin 收到长任务的只读说明引用，执行中能读回含引号、换行、前导短横线的超 40 KiB 原文；进程参数不含敏感片段。首跑、续跑保留沙箱和会话绑定。
 - [自动] `TestWorkerUsage`、`TestWorkerSteerUsage`、`TestWorkerLifecycleHeartbeat`：仅累计 Pi 助手结束和 OpenCode 步骤结束，Qwen、Kimi 只认有效原生统计，Codex 多次追加累计量只上报差额；未启用或非当前作业不收帧。
-- [自动] `TestOversizedRouterMemoryDoesNotBlockTask`：#1032 本机长记忆只保留目录，不注入正文，不改原件，符号链接仍拒绝。
+- [自动] `TestTaskWorkspace` 验证默认与自定义根、权限、同任务跨执行复用，拒绝不合法 ID 和软链逃逸。
 
 本清单覆盖 Host v1 协议、设备密钥安全、原生执行与托管 CLI 后端契约；四端 UI 与平台能力差异见分端清单。
 
@@ -47,15 +47,16 @@
 - [自动] `tests/devices/api/test_secret_replay.py` 加载脱敏回放样本 `tests/devices/fixtures/secret-masking-replay.json` 验证无合成金丝雀原文回流、响应头含 `no-store` 及删后终态为 `failed`。
 - [自动] `tests/devices/api/verify_nodes.py` 在独立本机栈验证节点上线、能力发现与跨账号隔离。
 - [自动] `TestCodexChatProbeCache` 计数同一安装的版本、帮助、功能进程，冷启动 3 次，热态 0 次。登录与权限仍实时查询，槽切换、文件替换、失权及版本回退拒用旧证明。
+- [自动] `TestAgyChat`、`TestHostAgySelection`：托管 Agy 就绪后可同时选作对话与执行；复核变体、流式答复、工具续轮、用量和叫停，缺关键参数或档位失效不回退。
 - [自动] `TestAgyProbeNetworkFailureKeepsLocalReadiness` 区分目录读取超时、一般失败和明确要求重新登录。前两者保留本地就绪，要求登录时立即停用，均不影响其他引擎。
 - [自动] `TestRuntimeReconnect`、`TestManagedCLIWindows`、`TestHiddenCommand`（Windows）、`runtime/bot-runtime/host.test.mjs`：含空格路径、重连不重复自检、失败不假报对话能力、后台进程无控制台；无符号链接特权的隔离登录可发起对话。
 - [自动] `TestPiChatProbeCache`、`TestPiHostPool`：托管 Pi 同槽并发与连续聊天只探测一次版本及能力；换槽、替换、失去权限与不合格版本均不得借用旧就绪结果；账号切换销毁热进程。
 - [自动] `TestManagedCLIPiChatCapabilities` 与 `TestHostRunner`：托管 Pi 切换后不沿用旧槽对话授权，返回 `HOST_AGENT_UNAVAILABLE`；桌面撤销时推理进程退出，服务节点整理仅用宿主记忆工具。
 - [自动] `go test -race -count=1 ./node-runner ./packages/host -run 'TestDesktop(Drain|Control)'`：仅通过已鉴权的本机控制通道查询版本与活跃工作；排空拒接新派工和新会话，既有执行、待决、在跑轮次及传输保留至终态；失去控制连接不取消任务，显式停止和设备撤权立即清场。
 - [自动] `TestHostProtocolAdmission` 与 `TestHostDesktopReregistration` 验证旧协议以 WS 1008 拒绝、重复预登记保留节点与协议且拒绝冒充设备类型。
-- [自动] `TestNativeReadReplay`、`TestRouterMemoryTemplateRefresh`、`TestSealedWorkerRules`、`TestNativeResume`：[本机回放](../tasks/fixtures/native-917.md)省略起始目录直接读隐藏文件和软链，歧义只澄清一次，同会话答复后读取，无只读索权；引导不扩权，密钥和运行状态不外泄，未完成报失败，纯问答可成功。
-- [自动] `TestNative917`、`TestNativeHomeCancel`、`TestNativeBinding` #917：合成 ~/.orca/bots/bot-5 含根内绝对、相对软链，实体机原地读写且无重复授权卡或 workspace_unsafe；省略路径从真实家目录跨子目录搜索，显式 state/toolbox 和凭据根拒绝，取消不删原件；云容器绝对链接仍受控。
-- [自动] `TestManagedCLICodexFirstLogin` 与 `TestHostRestrictedChat` 验证独立隔离目录登录、无日常配置探测及仅受支持 CLI 允许受限对话。
+- [自动] `TestNativeReadReplay`、`TestNativeResume`：[本机回放](../tasks/fixtures/native-917.md)省略起始目录直接读隐藏文件和软链，歧义只澄清一次，同会话答复后读取，无只读索权；引导不扩权，密钥和运行状态不外泄，未完成报失败，纯问答可成功。
+- [自动] `TestNative917`、`TestNativeHomeCancel`、`TestNativeBinding` #917：合成 ~/.orca/bots/bot-5 含根内绝对、相对软链，实体机原地读写且无重复授权卡或 workspace_unsafe；省略路径按任务分配独立空目录，同任务复用，无任务按执行隔离，显式 state/toolbox 和凭据根拒绝，取消不删原件；云容器绝对链接仍受控。
+- [自动] `TestManagedCLICodexFirstLogin` 与 `TestHostChatVersions` 验证隔离登录和本机对话协议版本。
 - [自动] `TestDeviceSecrets`、`TestSecretInjectionAndBurn` 与 `TestSecretEncodedVariants` 验证设备端加密隔离、环境变量单次注入及编码变体输出脱敏。
 - [自动] `TestNodeTelemetryHeartbeatAndWorkspace` 与 `TestNodeUpdateConfirmationAndDrain` 验证本地多盘遥测去重与远程手动更新确认门禁；心跳不再传目录表。
 - [自动] `TestNodeUpdateOrdering` 验证安装与排空双向乱序、空闲回执、升级及回滚。桌面 `apps/desktop/test/app-updater.test.cjs` 覆盖同版和异版排空、非目标版本或构建、未注册、重连及健康窗口超时保留回退能力。`apps/desktop/test/skill-cache.test.cjs` 在默认并行测试中等到首帧再退出 Electron，关窗保留任务，托盘退出回收忙碌实例，异版交接保留在途会话至完成。

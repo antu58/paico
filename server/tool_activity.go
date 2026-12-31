@@ -116,9 +116,6 @@ func (a *app) toolActivity(ctx context.Context, x *hostTurn, v protocol.TurnStre
 		}
 		onTransactionCommit(t, func() {
 			x.seq, x.steps = v.Seq, steps
-			if stream := a.chatStreams.get(c.Actor.UserID, c.Session, c.Turn); stream != nil {
-				stream.markBody()
-			}
 		})
 	})
 }

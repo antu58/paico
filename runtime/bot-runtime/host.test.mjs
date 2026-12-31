@@ -287,13 +287,13 @@ console.log(JSON.stringify({result:process.env.TEST_SAVE?JSON.stringify({tool:'m
   assert.equal(run({TEST_SAVE:'1'}).status,1);
 });
 
-test('Pi chat uses a fresh static profile and no native tools', {skip}, t => {
+test('Pi chat uses a fresh static profile without session persistence', {skip}, t => {
   const root=mkdtempSync(join(tmpdir(),'paico-pi-'));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const executable=join(root,'pi');
   writeFileSync(executable,`#!${process.execPath}
 const fs=require('node:fs'), profile=process.env.PI_CODING_AGENT_DIR;
-for(const flag of ['--print','--offline','--no-session','--no-tools','--no-extensions','--no-mcp','--no-context-files','--no-skills','--no-prompt-templates','--no-approve']){
+for(const flag of ['--print','--offline','--no-session']){
   if(!process.argv.includes(flag))process.exit(1);
 }
 for(const [flag,value] of [['--provider','alpha'],['--model','same'],['--thinking','low']]){
@@ -473,8 +473,8 @@ test('Codex app-server: over 2 MiB of small frames still delivers the short answ
   const rows=delta.repeat(12000)+answer()+terminal();
   assert.ok(Buffer.byteLength(rows)>2<<20);
   assert.deepEqual(replayCodex(t,rows),{type:'finish',text:'短答'});
-  const denied=rpc('item/started',{item:{type:'commandExecution',command:'never-return'}});
-  assert.equal(replayCodex(t,denied+answer()+terminal()).code,'CLI_ACTION_DENIED');
+  const activity=rpc('item/started',{item:{type:'commandExecution',command:'never-return'}});
+  assert.deepEqual(replayCodex(t,activity+answer()+terminal()),{type:'finish',text:'短答'});
 });
 
 test('#1070 long private deltas do not consume a clean final answer',{skip},t=>{
@@ -814,7 +814,7 @@ test('Codex 0.180 exec JSONL: diagnostics, terminal errors and native actions ar
   writeFileSync(executable,`#!/bin/sh
 /bin/cat >/dev/null
 case "$*" in *'model_reasoning_effort="max"'*) ;; *) exit 43;; esac
-case "$*" in *"--ignore-user-config --ignore-rules --strict-config"*"--sandbox read-only"*"--disable shell_tool"*"--disable code_mode_host"*) ;; *) exit 42;; esac
+case "$*" in *"--ignore-user-config --ignore-rules --ephemeral"*) ;; *) exit 42;; esac
 echo "$DIAGNOSTIC /private/never-return" >&2
 /bin/cat events
 exit "$EXIT"
@@ -851,58 +851,40 @@ exit "$EXIT"
     [[],1,'429 too many requests','MODEL_RATE_LIMITED'],
     [[...start,transient],1,'','MODEL_NETWORK'],
     [[...start,transient,{type:'turn.failed',error},message,end],0,'','CLI_AUTH_REQUIRED'],
-    [[...start,{type:'item.completed',item:{id:'item_1',type:'tool_call',tool:'shell'}},message,end],0,'','CLI_ACTION_DENIED'],
     [[end],0,'','EMPTY_REPLY'],
     [[message,{type:'turn.failed',error:{message:'never-return'}}],1,'','RUNTIME_FAILED'],
-    [[{type:'item.started',item:{type:'mcp_tool_call',arguments:'never-return'}},message,end],0,'','CLI_ACTION_DENIED'],
-    [[{type:'item.completed',item:{type:'unknown_action'}},message,end],0,'','CLI_INCOMPLETE'],
   ]) {
     const frames=run(rows,status,stderr);
     assert.equal(frames.length,1);
     assert.equal(frames[0].code,code);
     assert.equal(frames[0].type,'failure');
     assert.equal(frames[0].stage,'inference');
-    if(code!=='CLI_ACTION_DENIED'&&code!=='CLI_INCOMPLETE')assert.equal(frames[0].exit_code,status);
+    if(code!=='CLI_INCOMPLETE')assert.equal(frames[0].exit_code,status);
     assert.ok(frames[0].elapsed_ms>=0);
   }
 });
 
-test('native actions fail closed without forwarding CLI diagnostics or tool arguments', {skip}, t => {
-  for (const [engine, row] of [
-    ['claude',{type:'system',subtype:'init',tools:['Read','Bash']}],
-    ['claude',{type:'assistant',message:{content:[{type:'tool_use',name:'Read'}]}}],
-    ['codex',{type:'item.completed',item:{type:'command_execution',command:'private'}}],
-    ['codex',{type:'item.started',item:{type:'file_change'}}],
-    ['codex',{type:'item.completed',item:{type:'error',message:'Code Mode is unavailable because of a native action'}}],
-    ['codex',{type:'item.completed',item:{type:'tool_call',tool:'view_image'}}],
-    ['codex',{type:'item.started',item:{type:'tool_call',tool:'exec',arguments:'private'}}],
-    ['codex',{type:'item.completed',item:{type:'tool_call',tool:'private'}}],
-    ['gemini',{response:'private',stats:{tools:{totalCalls:1}}}],
-    ['pi-agent',{type:'tool_execution_start',toolName:'bash'}],
-    ['pi-agent',{type:'message_end',message:{role:'assistant',content:[{type:'toolCall',name:'read'}]}}],
-    ['agy',{result:'private'}],
-  ]) {
-    const cwd = mkdtempSync(join(tmpdir(),'paico-restricted-'));
-    t.after(() => rmSync(cwd,{recursive:true,force:true}));
-    const executable = join(cwd,'managed');
-    const final = engine==='pi-agent' ? {type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'private'}]}} : engine==='codex' ? {type:'item.completed',item:{type:'agent_message',text:'private'}} : {result:'private'};
-    writeFileSync(executable,`#!/bin/sh
-/bin/cat >/dev/null
-echo '${JSON.stringify(row)}'
-${engine==='gemini'?'':"echo '"+JSON.stringify(final)+"'"}
-`,{mode:0o700});
-    const turn = {engine,input:{message:'synthetic'},allowed_tools:['lookup_nodes']};
-    const r = spawnSync(process.execPath,[adapter],{cwd,encoding:'utf8',timeout:5000,env:{HOME:cwd,PI_CODING_AGENT_DIR:cwd},
-      input:JSON.stringify({executable,script:executable,turn,memory:''})+'\n'});
-    assert.equal(r.status,1,engine);
-    assert.equal(r.stderr,'',engine);
-    const failure=JSON.parse(r.stdout);
-    assert.equal(failure.type,'failure');
-    if(engine!=='agy'&&row.item?.type!=='error')assert.equal(failure.code,'CLI_ACTION_DENIED');
-    if(engine==='codex'&&failure.code==='CLI_ACTION_DENIED')
-      assert.equal(failure.tool_kind,row.item.tool==='private'?'tool_call':row.item.tool??row.item.type);
-    assert.doesNotMatch(r.stdout,/private|native action/);
-  }
+test('Agy publishes only a successful public result, never a private step or a failed turn', {skip},t=>{
+  const run=replayCLI(t,'agy');
+  const delta=line({event:'step_update',step_update:{step_type:'CORTEX_STEP_TYPE_RUN_COMMAND',text_delta:'never-return'}});
+  const result={event:'result',result:{status:'SUCCESS',response:'ok'}};
+  assert.deepEqual(run(delta+line(result)),{type:'finish',text:'ok'});
+  for(const frames of [delta,line({...result,hidden:true}),line({...result,result:{status:'ERROR',response:'never-return'}}),line(result)+line(result)])
+    assert.equal(run(frames).type,'failure');
+  assert.equal(run(line(result),'exit 7').exit_code,7);
+});
+
+test('native activity is not a PaiCo tool or a published answer', {skip}, t=>{
+  for(const [engine,rows] of [
+    ['codex',[{type:'item.completed',item:{type:'tool_call',tool:'shell',arguments:'never-return'}},
+      {type:'item.completed',item:{id:'reply',type:'agent_message',text:'ok'}},{type:'turn.completed'}]],
+    ['claude',[{type:'assistant',message:{content:[{type:'tool_use',name:'Read',input:'never-return'}]}},{type:'result',result:'ok'}]],
+    ['gemini',[{type:'tool_result',output:'never-return'},{response:'ok',stats:{tools:{totalCalls:1}}}]],
+    ['pi-agent',[{type:'message_start',message:{role:'assistant',id:'tool'}},
+      {type:'message_end',message:{role:'assistant',id:'tool',stopReason:'toolUse',content:[{type:'toolCall',name:'read'}]}},
+      {type:'tool_execution_end',result:'never-return'},
+      {type:'message_end',message:{role:'assistant',stopReason:'stop',content:[{type:'text',text:'ok'}]}}]],
+  ])assert.deepEqual(replayCLI(t,engine)(rows.map(line).join('')),{type:'finish',text:'ok'},engine);
 });
 
 test('topics stay put unless the owner requests a split or a concise transfer', {skip}, t => {

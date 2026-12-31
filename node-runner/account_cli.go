@@ -12,16 +12,41 @@ import (
 	"time"
 )
 
+// Mkdir atomically creates each private directory. An existing entry must
+// be a real directory before its mode is adjusted.
+func ensurePrivateDirectory(path string) error {
+	if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return os.ErrPermission
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !opened.IsDir() || !os.SameFile(info, opened) {
+		return os.ErrPermission
+	}
+	return f.Chmod(0700)
+}
+
 func localAccountHome(c config, id, engine string) (string, error) {
 	parent, err := privateStatePath(c.StateDir, workerSessionDir(c, id), true)
 	if err != nil {
 		return "", err
 	}
-	if err = ensureRouterDirectory(parent); err != nil {
+	if err = ensurePrivateDirectory(parent); err != nil {
 		return "", err
 	}
 	home := filepath.Join(parent, "home")
-	if err = ensureRouterDirectory(home); err != nil {
+	if err = ensurePrivateDirectory(home); err != nil {
 		return "", err
 	}
 	src, err := os.UserHomeDir()

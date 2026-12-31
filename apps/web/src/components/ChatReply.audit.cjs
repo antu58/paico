@@ -829,7 +829,8 @@ async function verify(page,shot) {
       await header("work");
       assert.equal(await msg("tools").count(),0);
       if(toolHistory)assert.ok(await loc(".chat-page [data-message-id]").count()<=160);
-      assert.equal(await loc(".stream-thinking,.tool-steps").count(),0);
+      assert.equal(await loc(".tool-steps").count(),0);
+      await loc(".stream-thinking").waitFor();
       if(index===2){await shot("running");await end();}
       group.tool_steps[index].status="succeeded";
       emit("message.created",{operation:"update"},group);
@@ -881,7 +882,7 @@ async function verify(page,shot) {
       messages.push(row(id,"assistant",body,{activity_turn_id:"dispatch"}));
       emit("message.created");
       await msg(id).filter({hasText:body}).waitFor();
-      assert.equal(await dots.count(),0);
+      await dots.waitFor();
       await stop.waitFor();
       await header("work");
       await shot(id);

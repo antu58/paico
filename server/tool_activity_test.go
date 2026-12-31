@@ -94,6 +94,10 @@ func TestToolActivityReplay(t *testing.T) {
 		raw := history()
 		return strings.Contains(raw, "记忆已暂存") && strings.Contains(raw, "记忆已存在")
 	})
+	stream := f.a.chatStreams.get(f.p.UserID, f.origin, m.TurnID)
+	if snapshot, ok := stream.activeSnapshot(); !ok || snapshot.ThinkingMS != nil || *snapshot.Text != "" {
+		t.Fatal("hidden tool steps stopped the pre-answer clock")
+	}
 	before := history()
 	if strings.Contains(before, "先查一下。") || strings.Contains(before, "现在看看设备。") {
 		t.Fatal("transition persisted")

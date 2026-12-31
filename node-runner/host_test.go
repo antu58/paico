@@ -79,7 +79,7 @@ case "$1" in
  auth) echo '{"loggedIn":true}';;
  --print)
  test -z "$SKIFF_TOKEN" || exit 41
- case "$*" in *"--tools  --disable-slash-commands --permission-mode dontAsk --strict-mcp-config"*"--no-session-persistence"*) ;; *) exit 42;; esac
+ case "$*" in *"--no-session-persistence"*) ;; *) exit 42;; esac
  input=$(/bin/cat)
  case "$input" in
  *read-pasted-document*TAIL*) echo '{"result":"headless reply"}'; exit 0;;
@@ -276,7 +276,7 @@ esac
 				return
 			}
 			for i, tc := range []struct{ input, want string }{
-				{"auth", "CLI_AUTH_REQUIRED"}, {"timeout", "MODEL_TIMEOUT"}, {"native", "CLI_ACTION_DENIED"},
+				{"auth", "CLI_AUTH_REQUIRED"}, {"timeout", "MODEL_TIMEOUT"}, {"native", "EMPTY_REPLY"},
 				{"empty", "EMPTY_REPLY"}, {"exit", "CLI_EXIT"},
 			} {
 				input, want := tc.input, tc.want
@@ -305,17 +305,17 @@ esac
 	}
 }
 
-func TestHostRestrictedChat(t *testing.T) {
+func TestHostChatVersions(t *testing.T) {
 	for _, tc := range []struct {
 		name, version string
 		want          bool
 	}{
 		{"codex", "0.179.0", true}, {"gemini", "0.74.1", true}, {"claude", "2.1.9", true},
 		{"codex", "0.180.0", true}, {"codex", "0.178.9", false}, {"codex", "0.179.0-rc", false}, {"gemini", "0.75.0", true}, {"gemini", "0.74.0", false},
-		{"claude", "", false}, {"claude", "2.0.0", false}, {"agy", "1.6.2", false}, {"pi-agent", "1.11.0", true}, {"pi-agent", "1.11.1", true}, {"pi-agent", "1.10.9", false}, {"pi-agent", "1.12.0-beta", false},
+		{"claude", "", false}, {"claude", "2.0.0", false}, {"agy", "1.6.2", true}, {"pi-agent", "1.11.0", true}, {"pi-agent", "1.11.1", true}, {"pi-agent", "1.10.9", false}, {"pi-agent", "1.12.0-beta", false},
 		{"opencode", "2.6.7", false}, {"kimi", "2.10.2", false}, {"qwen", "0.31.0", false}, {"custom", "0.179.0", false},
 	} {
-		if restrictedChat(tc.name, tc.version) != tc.want {
+		if chatVersion(tc.name, tc.version) != tc.want {
 			t.Errorf("%s %s: unexpected chat eligibility", tc.name, tc.version)
 		}
 	}
