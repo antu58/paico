@@ -337,7 +337,7 @@ func (a *memoryTurn) content(name string) (string, error) {
 func (a *memoryTurn) find(id, q string) (any, error) {
 	var facts []fact
 	var m metadata
-	var hotCount int
+	var hotIDs map[string]bool
 	if d := a.draft; d != nil {
 		facts, m = d.facts, d.meta
 	} else {
@@ -345,7 +345,7 @@ func (a *memoryTurn) find(id, q string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		facts, m, hotCount = v.facts, v.meta, v.hotCount
+		facts, m, hotIDs = v.facts, v.meta, v.hotIDs
 	}
 	hits := []map[string]any{}
 	terms := strings.Fields(strings.ToLower(q))
@@ -359,8 +359,8 @@ func (a *memoryTurn) find(id, q string) (any, error) {
 		return true
 	}
 	size := 0
-	for i, f := range facts {
-		archived := i >= hotCount
+	for _, f := range facts {
+		archived := !hotIDs[f.id]
 		if a.draft != nil {
 			_, archived = f.layout(&size)
 		}

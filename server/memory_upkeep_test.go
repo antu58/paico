@@ -83,6 +83,216 @@ func TestMemoryUpkeepCursor(t *testing.T) {
 	check(old, add(4, f.origin), 1)
 }
 
+func TestMemoryUpkeepLateReply(t *testing.T) {
+	f := newCollaborationFixture(t)
+	ctx, a, bot := f.ctx, f.a, f.bots[0]
+	api := foregroundTestAPI{t, a, f.p, bot, f.origin}
+	early := api.queued("早排队晚答复", nil)
+	f.idle()
+	exec(ctx, a.db, "UPDATE bot_sessions SET is_main=true WHERE id=$1", f.origin)
+	busy := a.createChatSession(ctx, a.db, f.p, f.bots[1], "占用账号队列")
+	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2,active_turn_expires_at=now()+interval '1 hour' WHERE id=$1", busy, id())
+	if a.foregroundDispatcher().claimAccount(ctx, f.p.UserID) != nil {
+		t.Fatal("unexpected queue claim")
+	}
+	finish := func(next func(string) hostPacket) {
+		t.Helper()
+		m := next(protocol.TurnStart)
+		answer := "ok"
+		must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "succeeded", Seq: 1, Text: &answer})))
+		next(protocol.TurnCommitted)
+	}
+	api.session = a.createChatSession(ctx, a.db, f.p, bot, "先答复")
+	next := f.observeHost()
+	late := api.send("晚发早答复", "queue", nil, 202)["message_id"].(string)
+	finish(next)
+	read := upkeepReader(f)
+	page := read(protocol.UpkeepContextPayload{Limit: 1})
+	if len(page.Messages) != 1 || !bytes.Contains(page.Messages[0], []byte(late)) {
+		t.Fatal("expected only the completed exchange")
+	}
+	if len(read(protocol.UpkeepContextPayload{AfterMessage: late, Limit: 1}).Messages) != 0 {
+		t.Fatal("ID-only cursor replayed completed exchange")
+	}
+	a.deleteSession(ctx, f.p, api.session, nil)
+	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,active_turn_expires_at=NULL,status='idle' WHERE id=$1", busy)
+	job := a.foregroundDispatcher().claimAccount(ctx, f.p.UserID)
+	if job == nil || job.messageID != early {
+		t.Fatal("queued turn not claimed")
+	}
+	next = f.observeHost()
+	a.runBackgroundForeground(ctx, job)
+	finish(next)
+	read = upkeepReader(f)
+	page = read(page.Next)
+	if len(page.Messages) != 1 || !bytes.Contains(page.Messages[0], []byte(early)) {
+		t.Fatal("late successful reply skipped after deleted cursor")
+	}
+	if len(read(page.Next).Messages) != 0 {
+		t.Fatal("replayed completed exchange")
+	}
+	version := historyVersion(ctx, a.db, f.p.UserID, f.origin)
+	callPlatformAs(t, a, f.p.Subject, "DELETE", "/api/v1/sessions/"+f.origin+"/history?version="+version, "clearSessionHistory", "", false, 200)
+	if len(read(protocol.UpkeepContextPayload{Limit: 64}).Messages) != 0 {
+		t.Fatal("deleted evidence resurfaced")
+	}
+}
+
+func TestMemoryUpkeepOriginal(t *testing.T) {
+	t.Setenv("MEMORY_UPKEEP_ENABLED", "true")
+	f := newCollaborationFixture(t)
+	body := "开头约定" + strings.Repeat("中", 3600) + "尾部约定"
+	m, next := f.startOwnerTurn(body)
+	answer := "ok"
+	must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "succeeded", Seq: 1, Text: &answer})))
+	next(protocol.TurnCommitted)
+	f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='user' AND queue_input ? 'full_text' AND length(content)=500", m.TurnID)
+	// Use the same socket for the request and the artifact response.
+	req := m.Message
+	req.RequestID, req.SessionID, req.TurnID = id(), "", ""
+	must(m.send(hostEnvelope(protocol.UpkeepContext, req, protocol.UpkeepContextPayload{Limit: 1})))
+	var out protocol.UpkeepResultPayload
+	must(json.Unmarshal(next(protocol.UpkeepResult).Payload, &out))
+	if len(out.Messages) != 1 || !bytes.Contains(out.Messages[0], []byte("开头约定")) || !bytes.Contains(out.Messages[0], []byte("尾部约定")) || !bytes.Contains(out.Messages[0], []byte(`"truncated":true`)) {
+		t.Fatal("upkeep only saw the stored preview")
+	}
+	// An unavailable original is not a successful read of the preview.
+	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{full_text,sha256}',to_jsonb($2::text)) WHERE turn_id=$1 AND role='user'`, m.TurnID, digest("changed"))
+	req.RequestID = id()
+	must(m.send(hostEnvelope(protocol.UpkeepContext, req, protocol.UpkeepContextPayload{Limit: 1})))
+	var failed protocol.UpkeepResultPayload
+	must(json.Unmarshal(next(protocol.UpkeepResult).Payload, &failed))
+	if failed.Enabled || len(failed.Messages) > 0 || len(failed.Next) > 0 && string(failed.Next) != "null" {
+		t.Fatal("unverified original supplied evidence or advanced the cursor")
+	}
+	// Even a valid original cannot be borrowed by a different session.
+	other := f.a.createChatSession(f.ctx, f.a.db, f.p, m.BotID, "不同话题")
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input)
+ SELECT $1,$2,'user',content,jsonb_set(queue_input,'{full_text,sha256}',to_jsonb($3::text)) FROM session_messages WHERE turn_id=$4 AND role='user'`, id(), other, digest(body), m.TurnID)
+	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=queue_input||'{"sensitive":[]}' WHERE turn_id=$1 AND role='user'`, m.TurnID)
+	if page := upkeepReader(f)(protocol.UpkeepContextPayload{Limit: 64}); len(page.Messages) > 0 {
+		t.Fatal("cross-session or sensitive original entered upkeep")
+	}
+}
+
+func TestMemoryUpkeepSourceRevocation(t *testing.T) {
+	for _, scenario := range []string{"control", "delete", "replace", "pause", "write-control", "write-delete", "write-replace", "write-pause", "write-owner", "write-expired"} {
+		t.Run(scenario, func(t *testing.T) {
+			change, writing := strings.CutPrefix(scenario, "write-")
+			t.Setenv("MEMORY_UPKEEP_ENABLED", "true")
+			f := newCollaborationFixture(t)
+			a, p, ctx, bot := f.a, f.p, f.ctx, f.bots[0]
+			a.gatewayIP = "127.0.0.1"
+			a.connectTestHostID(t, p, "source")
+			var peer hostPacket
+			send := func(node string, epoch int64, tail string) string {
+				exec(ctx, a.db, "UPDATE bots SET host_node_id=$2,host_epoch=$3 WHERE id=$1", bot, node, epoch)
+				a.syncHosts(p)
+				queueEventually(t, func() bool { return a.hosts(ctx, a.db, p)[node].storage(bot, epoch) == "ready" })
+				long := node == "source" || !writing
+				if long {
+					tail = strings.Repeat("文", 2200) + tail
+				}
+				m, next := f.startOwnerTurn(tail)
+				peer = m
+				var d protocol.TurnStartPayload
+				must(json.Unmarshal(m.Payload, &d))
+				answer := "ok"
+				must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "succeeded", Seq: 1, Text: &answer})))
+				next(protocol.TurnCommitted)
+				if long {
+					f.fact("SELECT FROM session_messages WHERE id=$1 AND queue_input#>>'{full_text,node_id}'=$2 AND length(content)=500", d.MessageID, node)
+				}
+				return d.MessageID
+			}
+			first := send("source", 2, "first-tail")
+			second := send("fixture-host", 3, "second-tail")
+			next := f.observeHost()
+			n := a.hosts(ctx, a.db, p)["fixture-host"].conn
+			start := mustJSON(protocol.UpkeepContextPayload{Limit: 2})
+			req := protocol.Message{Type: protocol.UpkeepContext, ConnectionID: n.generation, BotID: bot, HostEpoch: 3}
+			request := func(cursor json.RawMessage) {
+				req.RequestID, req.Payload = id(), cursor
+				must(peer.send(req))
+			}
+			receive := func() protocol.UpkeepResultPayload {
+				var page protocol.UpkeepResultPayload
+				frame := next(protocol.UpkeepResult)
+				if !matchesHost(req, frame.Message) || !frame.FitsHostFrame() {
+					t.Fatal("unexpected upkeep frame")
+				}
+				must(json.Unmarshal(frame.Payload, &page))
+				return page
+			}
+			work := func(value string) {
+				deviceWorkRequest(t, a, p, "PUT", "/nodes/source/accepting-work", "setDeviceWork", `{"accepting_work":`+value+`}`, 200)
+			}
+			// A long second message blocks its RPC; a short one lets the page
+			// reach the writer. Neither wait may retain the account lock.
+			func() {
+				n.mu.Lock()
+				defer n.mu.Unlock()
+				request(start)
+				queueEventually(t, func() bool {
+					if writing {
+						ticket, _ := n.host.upkeep.Load(bot)
+						return ticket == req.RequestID
+					}
+					n.sessionMu.Lock()
+					defer n.sessionMu.Unlock()
+					for _, v := range n.probePending {
+						if v.kind == protocol.ResourceRequest {
+							return true
+						}
+					}
+					return false
+				})
+				switch change {
+				case "delete", "replace":
+					callPlatformAs(t, a, p.Subject, "DELETE", "/api/v1/nodes/source", "deleteNode", "", false, 204)
+					if change == "replace" {
+						deviceWorkRequest(t, a, p, "POST", "/nodes/register-device", "registerDevice", `{"node_id":"source","name":"New","device_type":"server"}`, 200)
+						a.connectTestHostID(t, p, "source")
+					}
+				case "pause":
+					work("false")
+				case "owner":
+					exec(ctx, a.db, "UPDATE agent_nodes SET owner_subject=$2 WHERE user_id=$1 AND id='source'", p.UserID, id())
+				case "expired":
+					exec(ctx, a.db, "UPDATE agent_nodes SET connection_expires_at=now() WHERE user_id=$1 AND id='source'", p.UserID)
+				}
+			}()
+			page := receive()
+			want := 1
+			if change != "delete" && change != "replace" {
+				if change != "control" {
+					if page.Enabled || len(page.Messages) != 0 || len(page.Next) > 0 && string(page.Next) != "null" {
+						t.Fatal("unavailable source supplied evidence or advanced the cursor")
+					}
+					if change == "pause" {
+						work("true")
+					} else {
+						exec(ctx, a.db, "UPDATE agent_nodes SET owner_subject=$2,connection_expires_at=now()+interval '1 hour' WHERE user_id=$1 AND id='source'", p.UserID, p.Subject)
+					}
+					request(start)
+					page = receive()
+				}
+				want = 2
+				if len(page.Messages) != 2 || !bytes.Contains(page.Messages[0], []byte(first)) || !bytes.Contains(page.Messages[0], []byte("first-tail")) {
+					t.Fatal("resume did not restore the original from the same cursor")
+				}
+			}
+			if !page.Enabled || len(page.Messages) != want || !bytes.Contains(page.Messages[want-1], []byte(second)) || !bytes.Contains(page.Messages[want-1], []byte("second-tail")) || bytes.Contains(page.Messages[want-1], []byte("first-tail")) {
+				t.Fatal("removed source replayed, or surviving original blocked")
+			}
+			request(page.Next)
+			if last := receive(); !last.Enabled || len(last.Messages) != 0 {
+				t.Fatal("surviving original replayed")
+			}
+		})
+	}
+}
+
 func TestMemoryUpkeepBudget(t *testing.T) {
 	f := newCollaborationFixture(t)
 	read := upkeepReader(f)

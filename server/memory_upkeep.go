@@ -69,34 +69,72 @@ func (a *app) upkeepEvidence(mask sourceMask, body string) string {
 	return strings.TrimSpace(body)
 }
 
-func (a *app) upkeepMessages(ctx context.Context, t *sql.Tx, user, bot string, req *protocol.UpkeepContextPayload, out *protocol.UpkeepResultPayload, mask sourceMask) {
+// persistReply and upkeep hold the same account lock. Only newly settled
+// inputs acquire a new key: re-dating historical replies would replay them
+// across existing creation-time cursors. The evidence date stays unchanged.
+const upkeepAt = `coalesce((origin.queue_input->>'upkeep_at')::timestamptz,origin.created_at)`
+
+const upkeepSourceReady = `src.owner_subject=(SELECT subject FROM users WHERE id=$1) AND src.accepting_work AND src.online AND src.connection_expires_at>clock_timestamp()`
+
+// Only the device instance and connection are needed at the writer, not the originals.
+type upkeepSources []json.RawMessage
+
+func (sources upkeepSources) current(ctx context.Context, q querier, user string) bool {
+	return len(sources) == 0 || !exists(ctx, q, `SELECT FROM jsonb_to_recordset($2::jsonb) expected(id text,stamp text,conn text)
+ WHERE NOT EXISTS (SELECT FROM agent_nodes src WHERE src.user_id=$1 AND src.id=expected.id
+ AND extract(epoch FROM src.created_at)::text=expected.stamp AND src.connection_id=expected.conn AND `+upkeepSourceReady+`)`, user, string(mustJSON(sources)))
+}
+
+func (a *app) upkeepMessages(ctx context.Context, t *sql.Tx, reads *textReads, user, bot string, req *protocol.UpkeepContextPayload, out *protocol.UpkeepResultPayload, mask sourceMask) (sources upkeepSources) {
 	// Upgrade a v1 ID-only cursor even when no new evidence is available.
 	if req.AfterMessage != "" && req.AfterMessageAt.IsZero() {
-		err := t.QueryRowContext(ctx, `SELECT x.created_at FROM session_messages x JOIN bot_sessions s ON s.id=x.session_id
- WHERE s.user_id=$1 AND s.bot_id=$2 AND x.id=$3`, user, bot, req.AfterMessage).Scan(&req.AfterMessageAt)
+		err := t.QueryRowContext(ctx, `SELECT `+upkeepAt+` FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id
+ WHERE s.user_id=$1 AND s.bot_id=$2 AND origin.id=$3`, user, bot, req.AfterMessage).Scan(&req.AfterMessageAt)
 		if err == sql.ErrNoRows {
 			// No timestamp can be recovered. Re-anchor once, never replay the entire bot.
 			req.AfterMessage = ""
-			mustUnlessNoRows(t.QueryRowContext(ctx, `SELECT origin.id,origin.created_at FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id
+			mustUnlessNoRows(t.QueryRowContext(ctx, `SELECT origin.id,`+upkeepAt+` FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id
  WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerHistorySource+`
- ORDER BY origin.created_at DESC,origin.id DESC LIMIT 1`, user, bot).Scan(&req.AfterMessage, &req.AfterMessageAt))
+ ORDER BY 2 DESC,origin.id DESC LIMIT 1`, user, bot).Scan(&req.AfterMessage, &req.AfterMessageAt))
 			log.Print("event=memory_upkeep_skip reason=missing_legacy_anchor")
 			return
 		}
 		must(err)
 	}
-	rows, err := t.QueryContext(ctx, `SELECT origin.id,origin.created_at,origin.content,to_char(origin.created_at AT TIME ZONE $6,'YYYY-MM-DD')
+	// Recheck each source on both sides of the RPC under the account lock.
+	// A deleted or replaced instance is gone for good; a paused/offline one
+	// must keep its place, even if its body was already read.
+	rows, err := t.QueryContext(ctx, `SELECT origin.id,`+upkeepAt+`,origin.content,origin.queue_input->'full_text',
+ coalesce((origin.queue_input#>>'{full_text,length}')::int,0),to_char(origin.created_at AT TIME ZONE $6,'YYYY-MM-DD'),
+ CASE WHEN `+upkeepSourceReady+` THEN jsonb_build_object('id',src.id,'stamp',extract(epoch FROM src.created_at)::text,'conn',src.connection_id) END
  FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id
+ LEFT JOIN agent_nodes src ON src.user_id=s.user_id AND src.id=origin.queue_input#>>'{full_text,node_id}'
+ AND extract(epoch FROM src.created_at)::text=origin.queue_input#>>'{full_text,stamp}'
  WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerHistorySource+` AND `+ownerExchangeComplete+`
- AND NOT (origin.queue_input ? 'failed_source') AND (origin.created_at,origin.id)>($3,$4)
- ORDER BY origin.created_at,origin.id LIMIT $5`, user, bot, req.AfterMessageAt, req.AfterMessage, req.Limit, out.Timezone)
+ AND (NOT (origin.queue_input ? 'full_text') OR src.id IS NOT NULL AND (origin.queue_input#>>'{full_text,bot_id}',origin.queue_input#>>'{full_text,session_id}')=(s.bot_id,s.id))
+ AND NOT (origin.queue_input ? 'failed_source') AND (`+upkeepAt+`,origin.id)>($3,$4)
+ ORDER BY 2,origin.id LIMIT $5`, user, bot, req.AfterMessageAt, req.AfterMessage, req.Limit, out.Timezone)
 	must(err)
 	defer rows.Close()
+	// Bound originals before RPC, independently of the escaped output budget.
+	runesLeft := 2 << 20
 	left, filtered, clipped := 128<<10, 0, 0
 	for rows.Next() {
 		var id, body, day string
 		var at time.Time
-		must(rows.Scan(&id, &at, &body, &day))
+		var original, source []byte
+		var length int
+		must(rows.Scan(&id, &at, &body, &original, &length, &day, &source))
+		runesLeft -= length
+		if runesLeft < 0 {
+			break
+		}
+		require(len(original) == 0 || len(source) > 0, 409, "ACCESS_REVOKED: device unavailable")
+		body = reads.resolve(body, original)
+		if len(reads.pending) != 0 {
+			// Collect one bounded batch; recheck the whole page after RPC.
+			continue
+		}
 		body = a.upkeepEvidence(mask, body)
 		if body == "" {
 			filtered++
@@ -119,12 +157,16 @@ func (a *app) upkeepMessages(ctx context.Context, t *sql.Tx, user, bot string, r
 			}
 			out.Messages = append(out.Messages, raw)
 		}
+		if len(source) > 0 {
+			sources = append(sources, source)
+		}
 		req.AfterMessage, req.AfterMessageAt = id, at.UTC()
 	}
 	must(rows.Err())
 	if filtered+clipped > 0 {
 		log.Printf("event=memory_upkeep_evidence filtered=%d clipped=%d", filtered, clipped)
 	}
+	return sources
 }
 
 // Task events supply a stable close cursor. The current item owns the text;

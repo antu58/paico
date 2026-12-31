@@ -40,15 +40,16 @@ const (
 // The lifetime flock fences other host processes. mu serializes local turns,
 // including reads during publication and withdrawal of the assignment.
 type primary struct {
-	mu     sync.Mutex
-	root   *os.Root
-	lock   *flock.Flock
-	dir    string
-	epoch  int64
-	file   os.FileInfo
-	unsafe func(string) bool
-	zone   *time.Location
-	cached *memoryView
+	mu           sync.Mutex
+	root         *os.Root
+	lock         *flock.Flock
+	dir          string
+	epoch        int64
+	file         os.FileInfo
+	unsafe       func(string) bool
+	zone         *time.Location
+	cached       *memoryView
+	metaWarnings map[string]time.Time // guarded by Kernel.mu
 }
 
 type memoryChange struct {
@@ -70,6 +71,7 @@ type metadata struct {
 
 type version struct {
 	Revision int      `json:"revision"`
+	Order    int      `json:"order,omitempty"`
 	Locked   bool     `json:"locked,omitempty"`
 	Hashes   []string `json:"hashes"`
 }
@@ -120,7 +122,7 @@ func openPrimary(root, bot string, epoch int64, prepare bool) (*primary, error) 
 		return nil, os.ErrPermission
 	}
 	if ok, e := p.lock.TryLock(); e != nil || !ok {
-		return nil, errors.New("memory primary locked")
+		return nil, errPrimaryLocked
 	}
 	if err = fs.Chmod(".", 0700); err != nil {
 		return nil, err
@@ -450,6 +452,7 @@ func (p *primary) safe(s string) bool {
 
 var normalizeLF = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
+var errPrimaryLocked = errors.New("memory primary locked")
 var errConflict = errors.New("memory changed; read again before editing")
 var errForgotten = errors.New("forgotten memory")
 

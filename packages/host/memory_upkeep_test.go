@@ -12,6 +12,115 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func TestMemoryUpkeepIndex(t *testing.T) {
+	p := memoryFixture(t, 1000)
+	op := nonce()
+	long := "长规则\n" + strings.Repeat("文", 900)
+	if _, err := p.commit(t.Context(), op, []Change{{Body: "同日短规则", Evidence: nonce()}, {Body: long, Evidence: nonce()}, {Body: "短规则\n不可忽略", Evidence: nonce()}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	a, page, err := p.beginMemory(nonce(), nonce(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts, err := parseFacts(page)
+	if err != nil || len(facts) < 3 || facts[0].id != memoryEntryID(op, 2) || facts[1].id != memoryEntryID(op, 1) || facts[2].id != memoryEntryID(op, 0) {
+		t.Error("reloaded cold fact lost its position among same-day hot facts")
+	}
+	if !strings.Contains(page, "短规则（有续行，按 ID 读全文）") || !strings.Contains(page, "长规则（有续行，按 ID 读全文）") || strings.Contains(page, "不可忽略") || len(page) > hotLimit {
+		t.Error("missing continuation cue or unbounded index")
+	}
+	r := a.tool(protocol.ToolCallPayload{Tool: "read_memory_index", Args: marshal(map[string]string{"entry_id": memoryEntryID(op, 1)})})
+	if !r.OK || !bytes.Contains(r.Result, []byte(cold)) || !bytes.Contains(r.Result, []byte(strings.Repeat("文", 900))) {
+		t.Fatal("cold original lost")
+	}
+}
+
+func TestMemoryUpkeepOpenFailure(t *testing.T) {
+	bot, gen, turn := nonce(), nonce(), nonce()
+	k, err := NewKernel(t.Context(), t.TempDir(), "local", "user", "node", gen, Runtime{}, func(protocol.Message) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Close()
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
+	cfg := protocol.HostSyncPayload{Bots: []protocol.HostAssignment{{ID: bot, HostEpoch: 1}}}
+	k.Handle(protocol.Message{Type: protocol.HostSync, ConnectionID: gen, RequestID: nonce(), Payload: marshal(cfg)})
+	if !strings.Contains(logs.String(), "bot_id="+bot) || strings.Contains(logs.String(), k.root) {
+		t.Error("missing or unsafe primary open diagnostic")
+	}
+	logs.Reset()
+	p := memoryFixture(t, 0)
+	const private = "私有损坏内容"
+	if err := p.atomic(hot, private); err != nil {
+		t.Fatal(err)
+	}
+	m := protocol.Message{BotID: bot, TurnID: turn, RequestID: nonce()}
+	k.startRuntime(&localTurn{frame: m, cancel: func() {}}, p, protocol.TurnStartPayload{MemoryMode: "read_write"})
+	if s := logs.String(); !strings.Contains(s, "bot_id="+bot) || !strings.Contains(s, "turn_id="+turn) || strings.Contains(s, private) || strings.Contains(s, p.dir) {
+		t.Error("missing or unsafe turn open diagnostic")
+	}
+}
+
+func TestMemoryUpkeepMetadata(t *testing.T) {
+	gen, bot := nonce(), nonce()
+	requests := 0
+	rt := Runtime{Run: func(context.Context, protocol.TurnStartPayload, string, *protocol.TokenUsage, func(string), func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
+		panic("unexpected inference")
+	}}
+	k, err := NewKernel(t.Context(), t.TempDir(), "local", "user", "node", gen, rt, func(m protocol.Message) error {
+		if m.Type == protocol.UpkeepContext {
+			requests++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Close()
+	cfg := protocol.HostSyncPayload{Timezone: "UTC", Bots: []protocol.HostAssignment{{ID: bot, HostEpoch: 1, SetupAttempt: nonce()}}}
+	sync := func() {
+		k.Handle(protocol.Message{Type: protocol.HostSync, RequestID: nonce(), ConnectionID: gen, Payload: marshal(cfg)})
+	}
+	sync()
+	p := k.stores[bot]
+	good, err := p.meta()
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(s string) {
+		if err := p.atomic(stateFile, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
+	cfg.UpkeepEnabled = true
+	done := good
+	done.Last = "9999-12-31"
+	save(string(marshal(done)))
+	sync()
+	if requests != 0 || logs.Len() != 0 {
+		t.Fatal("normal nightly skip was treated as failure")
+	}
+	const private = "private-invalid-state"
+	save(private)
+	sync()
+	k.night(time.Now())
+	sync()
+	if s := logs.String(); requests != 0 || strings.Count(s, "bot_id="+bot) != 1 || !strings.Contains(s, "reason=invalid") || strings.Contains(s, private) || strings.Contains(s, p.dir) {
+		t.Fatal("missing, repeated or unsafe metadata diagnostic")
+	}
+	save(string(marshal(good)))
+	k.night(time.Now())
+	if requests != 1 {
+		t.Fatal("diagnostic delayed recovery")
+	}
+}
+
 func TestMemoryInvalidate(t *testing.T) {
 	state, bot, gen := t.TempDir(), nonce(), nonce()
 	frames := make(chan protocol.Message, 8)
