@@ -156,6 +156,23 @@ func TestMemoryUpkeepOriginal(t *testing.T) {
 	if len(out.Messages) != 1 || !bytes.Contains(out.Messages[0], []byte("开头约定")) || !bytes.Contains(out.Messages[0], []byte("尾部约定")) || !bytes.Contains(out.Messages[0], []byte(`"truncated":true`)) {
 		t.Fatal("upkeep only saw the stored preview")
 	}
+	// An unavailable original is not a successful read of the preview.
+	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{full_text,sha256}',to_jsonb($2::text)) WHERE turn_id=$1 AND role='user'`, m.TurnID, digest("changed"))
+	req.RequestID = id()
+	must(m.send(hostEnvelope(protocol.UpkeepContext, req, protocol.UpkeepContextPayload{Limit: 1})))
+	var failed protocol.UpkeepResultPayload
+	must(json.Unmarshal(next(protocol.UpkeepResult).Payload, &failed))
+	if failed.Enabled || len(failed.Messages) > 0 || len(failed.Next) > 0 && string(failed.Next) != "null" {
+		t.Fatal("unverified original supplied evidence or advanced the cursor")
+	}
+	// Even a valid original cannot be borrowed by a different session.
+	other := f.a.createChatSession(f.ctx, f.a.db, f.p, m.BotID, "不同话题")
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input)
+ SELECT $1,$2,'user',content,jsonb_set(queue_input,'{full_text,sha256}',to_jsonb($3::text)) FROM session_messages WHERE turn_id=$4 AND role='user'`, id(), other, digest(body), m.TurnID)
+	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=queue_input||'{"sensitive":[]}' WHERE turn_id=$1 AND role='user'`, m.TurnID)
+	if page := upkeepReader(f)(protocol.UpkeepContextPayload{Limit: 64}); len(page.Messages) > 0 {
+		t.Fatal("cross-session or sensitive original entered upkeep")
+	}
 }
 
 func TestMemoryUpkeepBudget(t *testing.T) {

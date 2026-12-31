@@ -27,7 +27,7 @@ func TestMemoryUpkeepIndex(t *testing.T) {
 	if err != nil || len(facts) < 3 || facts[0].id != memoryEntryID(op, 2) || facts[1].id != memoryEntryID(op, 1) || facts[2].id != memoryEntryID(op, 0) {
 		t.Error("reloaded cold fact lost its position among same-day hot facts")
 	}
-	if strings.Count(page, "按 ID 读全文") < 2 || strings.Contains(page, "不可忽略") || len(page) > hotLimit {
+	if !strings.Contains(page, "短规则（有续行，按 ID 读全文）") || !strings.Contains(page, "长规则（有续行，按 ID 读全文）") || strings.Contains(page, "不可忽略") || len(page) > hotLimit {
 		t.Error("missing continuation cue or unbounded index")
 	}
 	r := a.tool(protocol.ToolCallPayload{Tool: "read_memory_index", Args: marshal(map[string]string{"entry_id": memoryEntryID(op, 1)})})

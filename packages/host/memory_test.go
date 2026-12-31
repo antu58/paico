@@ -308,7 +308,7 @@ func TestHostMemoryMultiline(t *testing.T) {
 			t.Fatal(err)
 		}
 		turn, page, err := p.beginMemory(nonce(), nonce(), nil)
-		if err != nil || strings.Count(page, "\n") != 1 || !strings.HasSuffix(page, " 项目架构\n") {
+		if err != nil || strings.Count(page, "\n") != 1 || !strings.HasSuffix(page, " 项目架构（有续行，按 ID 读全文）\n") {
 			t.Fatal("bad summary")
 		}
 		a = turn
