@@ -82,7 +82,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	}
 	attachmentIDs := parseAttachmentIDs(i)
 	localFiles := parseLocalFiles(i)
-	require((strings.TrimSpace(message) != "" || len(attachmentIDs) > 0 || len(localFiles) > 0) && len(message) <= 32<<10, 400, "invalid message")
+	require(strings.TrimSpace(message) != "" || len(attachmentIDs) > 0 || len(localFiles) > 0, 400, "invalid message")
 	require(len(attachmentIDs)+len(localFiles) == 0 || !i.yes("execute"), 400, "attachments are supported for conversation messages, not task submission")
 	require(a.botAccess(ctx, a.db, p, bot), 403, "Pai access denied")
 	j := &foregroundJob{p: p, bot: bot, session: i.str("session_id"), turn: id(), messageID: id(), message: message, options: foregroundOptions(i)}
@@ -137,12 +137,15 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 	if newSessionID != "" {
 		j.session = newSessionID
 	}
+	overflow := !i.yes("execute") && overlong(message)
 	receipt.session = j.session
 	tx(ctx, a.db, func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
 		if newSessionID == "" {
 			require(a.requireWritableChat(ctx, t, p, j.session) == bot, 404, "session not found")
+			overflow = overflow && lookupConversationBot(ctx, t, p, j.session, internalConversation) == bot
 		}
+		require(overflow || len(message) <= 32<<10, 400, "invalid message")
 		if mid := receipt.lookup(ctx, t); mid != "" {
 			require(exists(ctx, t, "SELECT FROM session_messages WHERE session_id=$1 AND id=$2 AND NOT (queue_input ? 'canceling')", j.session, mid), 409, "INTENT_CANCELED: message was removed")
 			j.messageID = mid
@@ -161,6 +164,17 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		mode = "direct"
 	}
 	preflight := a.offerHost(ctx, j, mode)
+	storedBody := message
+	if preflight.code == "" && overflow {
+		src := a.stageFullText(ctx, p, j.host, message)
+		defer func() {
+			if accepted == nil || j.replay {
+				a.retireUnclaimed(p, src)
+			}
+		}()
+		storedBody = textOpening(message)
+		j.options["full_text"] = mustJSON(src)
+	}
 	refresh := false
 	admit := func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
@@ -225,7 +239,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		j.options["host_connection_id"] = jsonString(j.host.frame.ConnectionID)
 		j.options["host_epoch"] = mustJSON(j.host.frame.HostEpoch)
 		j.options["client_message_id"] = jsonString(clientMessageID)
-		if j.options["quoted_message_id"] != nil && a.answerQuote(ctx, t, j, delivery, len(attachmentIDs)+len(localFiles)) {
+		if j.options["quoted_message_id"] != nil && a.answerQuote(ctx, t, j, delivery, len(attachmentIDs)+len(localFiles), storedBody) {
 			receipt.save(ctx, t, j.messageID)
 			accepted = a.chatAccepted(ctx, t, j)
 			return
@@ -276,7 +290,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 			status, turn = "queued", nil
 		}
 		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,status,turn_id,attachment_count,queue_input,created_at)
-			VALUES($1,$2,'user',$3,$4,$5,$6,$7,clock_timestamp())`, j.messageID, j.session, message, status, turn, len(j.attachments), string(mustJSON(j.options)))
+			VALUES($1,$2,'user',$3,$4,$5,$6,$7,clock_timestamp())`, j.messageID, j.session, storedBody, status, turn, len(j.attachments), string(mustJSON(j.options)))
 		receipt.save(ctx, t, j.messageID)
 		accepted = a.chatAccepted(ctx, t, j)
 	}

@@ -465,6 +465,7 @@ struct BotChat: View {
     @State private var resource: ResourceRoute?
     @State private var document: Attachment?
     @State private var photo: Photo?
+    @State private var streamed = VisibleReplies()
     @State private var photoZoom = PreviewZoom()
     @Environment(\.workbenchDetails) private var workbenchDetails
     @State private var detailsSheet = false
@@ -511,7 +512,7 @@ struct BotChat: View {
     var canSend: Bool {
         if let hosts = state.hosts, !hosts.canChat(bot.id, display: true) { return false }
         guard let current, Self.showsComposer(for: current), current.deleting_at == nil else { return false }
-        return !state.pastedFiles.contains { $0.selection.sessionID == selected } && !preparing && !state.sending(selected) && !state.blocksFirstSend(selected) &&
+        return !preparing && !state.sending(selected) && !state.blocksFirstSend(selected) &&
         !drafts.contains { $0.pending || $0.attachment?.deleting == true } && composerAction == .send
     }
     private var headerTitle: String {
@@ -589,18 +590,6 @@ struct BotChat: View {
                         .frame(maxWidth: 720, alignment: .leading).padding(.horizontal, 16)
                         .accessibilityIdentifier("skiff-chat-file-upload-error")
                 }
-                ForEach(state.pastedFiles.filter { $0.failed && $0.selection.sessionID == selected }) { file in
-                    HStack {
-                        Text(file.name).lineLimit(1).truncationMode(.middle)
-                        Button(p.text("重试", "Retry")) {
-                            if let i = state.pastedFiles.firstIndex(where: { $0.id == file.id }) {
-                                state.pastedFiles[i].failed = false
-                                state.uploadNextPaste()
-                            }
-                        }
-                        Button(p.text("移除", "Remove")) { state.pastedFiles.removeAll { $0.id == file.id } }
-                    }.font(.footnote).padding(.horizontal)
-                }
                 if !drafts.isEmpty { draftBar }
                 DraftContent(input: state.draftInput(for: selected) ?? AppState.DraftText()) { composer }
                     .task(id: state.draftFocusRequest?.targetDraftID == selected ? state.draftFocusRequest?.token : nil) {
@@ -626,7 +615,7 @@ struct BotChat: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .onChange(of: selected) { photo = nil; resource = nil; document = nil }
+        .onChange(of: selected) { streamed = VisibleReplies(); photo = nil; resource = nil; document = nil }
         .onChange(of: state.draftGeneration) { photo = nil; resource = nil; document = nil }
         .sheet(item: $runningTask) { task in
             // The chat already lives inside the selected tab's navigation stack.
@@ -1020,7 +1009,8 @@ struct BotChat: View {
                 let local = outbox.first { $0.message.id == message.id }
                 let topic = message.topicCard(in: session)
                 let title = message.resource.map { $0.kind != .transfer && message.content == $0.title } == true
-                let text = topic == nil && !title ? message.transcriptText : nil
+                let liveText = streamed.body(message)
+                let text = topic == nil && !title ? liveText ?? message.transcriptText : nil
                 HStack(alignment: .top, spacing: 0) {
                     if message.user { Spacer(minLength: 28) }
                     VStack(alignment: .leading, spacing: 7) {
@@ -1065,14 +1055,18 @@ struct BotChat: View {
                                 }
                             }
                         } else if message.id == live?.id, let entry {
-                            StreamText(signal: entry.signal, state: state, sessionID: session.id)
+                            StreamText(signal: entry.signal, state: state, sessionID: session.id, streamed: streamed)
                                 .id(ObjectIdentifier(entry.signal))
                         } else if let topic {
                             TopicCardView(card: topic, session: session) { target in
                                 if let openTopic { openTopic(target) } else { choose(target) }
                             }
                         } else if let text {
-                            if message.user && message.source == nil {
+                            if message.full_text_length != nil && liveText == nil {
+                                UserMessageBody(content: text, total: message.full_text_length, load: {
+                                    try await state.messageFullText(bot: bot.id, session: session.id, message: message.id)
+                                })
+                            } else if message.user && message.source == nil {
                                 UserMessageBody(content: text)
                             } else {
                                 MarkdownText(content: text, reply: message.role == "assistant")
@@ -1185,7 +1179,7 @@ struct BotChat: View {
                     }
                     .modifier(SendFailureIndicator(send: local))
                     .modifier(MessageTimestamp(message: message, today: today, sending: local?.failed == false || message.status == "queued",
-                        canCopy: text != nil && local == nil &&
+                        canCopy: message.full_text_length == nil && text != nil && local == nil &&
                         message.id != live?.id && message.id != waiting?.id && message.isSettled,
                         canReply: topic == nil && Self.showsComposer(for: session) && message.replyTarget != nil,
                         reply: { selectReply(message, in: session) }))
@@ -1345,7 +1339,6 @@ struct BotChat: View {
         }
     }
 
-    @State private var textPreview: AppState.PendingAttachment?
     private var draftBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -1377,21 +1370,7 @@ struct BotChat: View {
                         }
                     } else {
                         HStack(spacing: 8) {
-                            if slot.previewBytes != nil {
-                                Button {
-                                    textPreview = slot
-                                } label: {
-                                    HStack {
-                                        if slot.pending { ProgressView().controlSize(.small) }
-                                        else { Image(systemName: "doc.text") }
-                                        VStack(alignment: .leading) {
-                                            Text(slot.filename).lineLimit(1).truncationMode(.middle).font(.footnote)
-                                            Text(ByteCountFormatter.string(fromByteCount: slot.size, countStyle: .file))
-                                                .font(.caption2).foregroundStyle(SkiffTheme.muted)
-                                        }
-                                    }
-                                }.buttonStyle(.plain).accessibilityIdentifier("paste-preview")
-                            } else if let file = slot.deviceFile {
+                            if let file = slot.deviceFile {
                                 DeviceFileChip(file: file, embedded: true)
                             } else {
                                 if slot.attachment?.deleting == true {
@@ -1426,15 +1405,6 @@ struct BotChat: View {
         .frame(maxWidth: .infinity)
         .frame(minHeight: 52)
         .accessibilityIdentifier("skiff-chat-attachment-drafts")
-        .sheet(item: $textPreview) { slot in
-            NavigationStack {
-                ScrollView { Text(verbatim: String(decoding: slot.previewBytes ?? Data(), as: UTF8.self)).textSelection(.enabled).padding() }
-                    .navigationTitle(slot.filename).navigationBarTitleDisplayMode(.inline)
-                    .toolbar { Button(p.text("关闭", "Close")) { textPreview = nil }.accessibilityIdentifier("paste-close") }
-            }
-        }
-        .onChange(of: selected) { _, _ in textPreview = nil }
-        .onDisappear { textPreview = nil }
     }
 
     private var runningWork: ConversationBackgroundWork {
@@ -1511,11 +1481,7 @@ struct BotChat: View {
     private var composerField: some View {
         let prompt = answering ? p.text("输入回答", "Your answer") : p.text("发消息", "Message")
         return TabletComposer(text: draft, focused: $composerFocused, prompt: prompt, canQueue: replying && canSend,
-                              reference: composerRef, onPaste: { bytes in
-            guard !answering, let picked = state.captureUpload(botID: bot.id, sessionID: selected) else { return false }
-            state.pasteText(bytes, picked: picked)
-            return true
-        }, onMention: { token in
+                              reference: composerRef, onMention: { token in
             if token != mention {
                 highlighted = 0
                 mention = token
@@ -3701,15 +3667,28 @@ final class StreamingBlocks {
     }
 }
 
+private final class VisibleReplies {
+    var texts: [String: String] = [:]
+    func body(_ message: ChatMessage) -> String? {
+        guard message.role == "assistant", let length = message.full_text_length, let turn = message.turn_id,
+              let value = texts[turn], value.hasPrefix(message.content), value.unicodeScalars.count == length else { return nil }
+        return value
+    }
+}
+
 private struct StreamText: View {
     @State private var parser = StreamingBlocks()
     @ObservedObject var signal: StreamSignal
     let state: AppState
     let sessionID: String
+    let streamed: VisibleReplies
 
     var body: some View {
         if let entry = state.liveChatStreams.entries[sessionID], entry.signal === signal {
             MarkdownText(content: entry.stream.text, reply: true, streaming: !entry.ended, parser: parser)
+                .onChange(of: entry.stream.text, initial: true) { _, value in
+                    if value.utf8.count > 2000 { streamed.texts[entry.stream.turn_id] = value }
+                }
         }
     }
 }
@@ -4237,6 +4216,27 @@ struct UserMessageBody: View {
     @ScaledMetric(relativeTo: .callout) private var fontHeight: CGFloat = 20
     @State private var reading = false
     let content: String
+    var total: Int? = nil
+    var load: (() async throws -> String)? = nil
+    @State private var original: String?
+    @State private var loading = false
+
+    private func open() {
+        guard let load else { reading = true; return }
+        loading = true
+        Task {
+            defer { loading = false }
+            do {
+                original = try await load()
+                reading = true
+            } catch SkiffError.http(_, "NODE_OFFLINE") {
+                state.showLocalToast(zh: "派派所在电脑当前离线，连上后可查看完整内容", en: "This Pai’s computer is offline. Reconnect to read the full message.", resourceType: "message", resourceID: "", informational: true)
+            } catch is CancellationError {
+            } catch {
+                state.showLocalToast(zh: "暂时无法读取全文，请稍后重试。", en: "Cannot load the full message. Try again later.", resourceType: "message", resourceID: "", error: true)
+            }
+        }
+    }
 
     var body: some View {
         let parsed = NativeMarkdown.blocks(content)
@@ -4246,31 +4246,31 @@ struct UserMessageBody: View {
         let line = fontHeight * p.messageScale + 3
         MessageBodyLimit(height: 8 * line) {
             ViewThatFits(in: .vertical) {
-                document
+                if total == nil { document }
                 VStack(alignment: .leading, spacing: 0) {
                     document.frame(height: 6 * line, alignment: .top)
                         .mask(LinearGradient(stops: [.init(color: .black, location: 0.62), .init(color: .clear, location: 1)],
                                              startPoint: .top, endPoint: .bottom))
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
-                    let count = content.unicodeScalars.count
-                    Button { reading = true } label: {
-                        Text(p.text("查看全文（\(count) 字）", "Read more (\(count) characters)"))
+                    let count = total ?? content.unicodeScalars.count
+                    Button(action: open) {
+                        Text(p.text(total == nil ? "查看全文（\(count) 字）" : "查看全文（共 \(count) 字）", "Read more (\(count) characters)"))
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(SkiffTheme.accentText)
                             .frame(minHeight: 44).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).disabled(loading)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
         .font(.callout)
         .foregroundStyle(SkiffTheme.ink)
-        .fullScreenCover(isPresented: $reading) {
+        .fullScreenCover(isPresented: $reading, onDismiss: { original = nil }) {
             NavigationStack {
                 ScrollView {
-                    MarkdownText(content: content, reply: true, parsed: blocks)
+                    MarkdownText(content: original ?? content, reply: true, parsed: original == nil ? blocks : nil)
                         .frame(maxWidth: 780, alignment: .leading)
                         .padding(20)
                 }
@@ -4280,7 +4280,7 @@ struct UserMessageBody: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        Button { state.copyText(content) } label: {
+                        Button { state.copyText(original ?? content) } label: {
                             Label(p.text("复制全文", "Copy full text"), systemImage: "doc.on.doc")
                         }
                     }
@@ -5113,10 +5113,6 @@ struct ComposerMention: Equatable {
     }
 }
 
-func longPasteBytes(_ value: String) -> Data? {
-    value.unicodeScalars.dropFirst(2000).isEmpty ? nil : Data(value.utf8)
-}
-
 struct TabletComposer: UIViewRepresentable {
     final class Reference {
         weak var editor: Editor?
@@ -5126,7 +5122,6 @@ struct TabletComposer: UIViewRepresentable {
     let prompt: String
     let canQueue: Bool
     let reference: Reference
-    let onPaste: (Data) -> Bool
     let onMention: (ComposerMention?) -> Void
     let onMentionKey: ((String) -> Void)?
     let submit: (Bool) -> Void
@@ -5151,15 +5146,6 @@ struct TabletComposer: UIViewRepresentable {
         var canQueue = false
         var onMention: ((ComposerMention?) -> Void)?
         var onMentionKey: ((String) -> Void)?
-        var onPaste: ((Data) -> Bool)?
-        override func paste(_ sender: Any?) {
-            guard isEditable, markedTextRange == nil else { super.paste(sender); return }
-            let board = UIPasteboard.general
-            guard board.numberOfItems == 1, !board.hasImages,
-                  !board.contains(pasteboardTypes: [UTType.fileURL.identifier]),
-                  let text = board.string, let bytes = longPasteBytes(text), onPaste?(bytes) == true
-            else { super.paste(sender); return }
-        }
         private var dismissedAt: Int?
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
             dismissedAt = replacement.isEmpty && range.length > 0 ? range.location : nil
@@ -5252,7 +5238,6 @@ struct TabletComposer: UIViewRepresentable {
         }
         editor.canQueue = canQueue
         editor.onMentionKey = onMentionKey
-        editor.onPaste = onPaste
         editor.onMention = onMention
         editor.onSubmit = submit
         editor.onTextChange = { text = $0 }

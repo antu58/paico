@@ -36,6 +36,7 @@ async function invoke(action,input={},expected=200){
   await invoke("resources.transfer",{...ref,title:"Example",target:"cloud",operation:"copy"},404);
   const draft={name:"design.html",content:"<p>version 1</p>"};
   const artifact=await invoke("resources.artifact",draft);
+  await invoke("resources.relink",{message_id:missing,version:1},404);
   assert.equal(artifact.rev,1);
   assert.match(artifact.markdown,/^\[design\.html\]\(\/api\/v1\/message-resources\/[a-f0-9]{32}\/versions\/1\)$/);
   const update=await invoke("resources.artifact",{...draft,content:"<p>version 2</p>",message_id:artifact.message_id,expected_version:1});

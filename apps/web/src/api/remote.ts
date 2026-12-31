@@ -92,7 +92,7 @@ type WorkspaceSnapshot = {
   cursor?: string; session_ids?: string[]; resync_required?: boolean;
 };
 const mapMessage = (m: Row): Message => ({awaiting_claim:m.awaiting_claim,client_message_id:m.client_message_id??undefined,message_id:m.id,
-  position:m.position,thinking_ms:m.thinking_ms??undefined,
+  position:m.position,thinking_ms:m.thinking_ms??undefined,full_text_length:m.full_text_length??undefined,
   topic_split:m.topic_split,topic_context:m.topic_context,topic_message:m.topic_message,
   reply_kind:m.reply_kind,quote:m.quote,attachment_count:m.attachment_count,canvas_ack:m.role==="user"?m.canvas_ack:undefined,
   resource_card:m.role==="assistant"?parseResourceCard(m.resource_card,m.id):undefined,
@@ -1146,6 +1146,11 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
   const currentHosts = ()=>accountGeneration===authGeneration() && cacheIdentity===authIdentity() ? hosts.confirmed : undefined;
   return {
     mode: "remote", canvas, topics, seats,
+    async messageFullText(session,id){
+      const row=await topicRequest(session.bot_id,"/sessions/"+encodeURIComponent(session.session_id)+"/messages/"+encodeURIComponent(id)+"/full-text");
+      if(typeof row?.content!=="string")throw Error("Invalid message");
+      return row.content;
+    },
     sessionHistory:{
       async get(session){
         const row=await topicRequest(session.bot_id,"/sessions/"+encodeURIComponent(session.session_id)+"/history");

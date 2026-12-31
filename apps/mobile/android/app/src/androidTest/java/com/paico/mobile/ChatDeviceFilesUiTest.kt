@@ -35,18 +35,9 @@ class ChatDeviceFilesUiTest {
                 .setPrimaryClip(android.content.ClipData.newPlainText("test", "文".repeat(2001)))
         }
         input.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.PasteText)
-        compose.waitUntil(10_000) { !model.busy && model.drafts(model.selection.conversation).any { it.deviceFile != null } }
-        val draft = model.drafts(model.selection.conversation).single()
-        assertEquals(6003L, draft.sizeBytes)
-        val preview = compose.onNodeWithTag("paste-preview", useUnmergedTree = true)
-        captureUxScreenshot("long-card")
-        preview.performClick()
-        compose.onNodeWithText("Close").assertExists()
-        captureUxScreenshot("long-preview")
-        compose.onNodeWithText("Close").performClick()
-        compose.onNodeWithContentDescription("Remove attachment " + draft.filename).performClick()
-        preview.assertDoesNotExist()
-        captureUxScreenshot("long-remove")
+        input.assertTextEquals("文".repeat(2001))
+        compose.runOnIdle { assertTrue(model.drafts(model.selection.conversation).isEmpty()) }
+        captureUxScreenshot("long-text")
     }
 
     @Test fun englishLight() = verify(Language.en, Appearance.light)

@@ -292,10 +292,13 @@ func (s *liveChatStream) run(bus eventbus.Bus, registry *chatStreamRegistry) {
 		case <-expiry.C:
 			registry.finish(s.key.user, s.key.session, s.key.turn, "canceled", "")
 		case <-s.finished:
-			// Final state is durable already. Flush at most one buffered
-			// batch; the authoritative transcript replaces remaining text.
-			if kind, p, ok := s.next(); ok {
-				_ = s.publish(bus, kind, p)
+			// Overflow history retains only a preview. Flush the last live
+			// chunks before end so readers on this page keep the whole reply.
+			for {
+				kind, p, ok := s.next()
+				if !ok || !s.publish(bus, kind, p) {
+					break
+				}
 			}
 			s.mu.Lock()
 			p := s.payload()

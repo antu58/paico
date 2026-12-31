@@ -1797,6 +1797,7 @@ struct TranscriptRow: Decodable {
 struct ChatMessage: Codable, Identifiable, Equatable {
     var position: Int?
     var thinking_ms: Int?
+    var full_text_length: Int?
     var topic_split: TopicSplit?
     var topic_context: TopicContext?
     var topic_message: TopicMessage?

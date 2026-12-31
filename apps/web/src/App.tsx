@@ -74,7 +74,7 @@ import { mainSession, useTopicDirectory } from "./api/topicDirectory";
 import { BotView, type Mutate } from "./components/BotView";
 import { RemoteRequestError } from "./api/remote";
 import { scheduleErrorMessage } from "./api/schedules";
-import { devicePreviews, PastedText, useAttachmentDrafts, type DraftScope } from "./api/attachmentDrafts";
+import { useAttachmentDrafts, type DraftScope } from "./api/attachmentDrafts";
 import { nodeListName, WorkspaceSidebar, type Page } from "./components/WorkspaceSidebar";
 import { SessionTabs } from "./components/SessionTabs";
 import { PanelToggle, WorkspaceTitleBar } from "./components/WorkspaceTitleBar";
@@ -1447,7 +1447,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       return;
     }
     const host=state.nodes.find(n=>n.node_id===bot.host_node_id && n.owned && !n.ephemeral);
-    if(!host || !host.online && !(files[0] instanceof PastedText)) {
+    if(!host || !host.online) {
       noticeError(lang==="zh"?"派派所在电脑已离线，无法发送附件。":"This Pai’s computer is offline. Cannot send attachments.");
       return;
     }
@@ -1469,19 +1469,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       });
     }:undefined);
     if(!documents.length)return;
-    if(documents[0] instanceof PastedText){
-      await attachmentDrafts.add(documents,{...scope,target_node_id:host.node_id},prepare,undefined,{
-        available:maxLocalFiles-slot.files.length,
-        async send(file,signal){
-          const current=workspaceRef.current;
-          if(!current||epoch!==authEpoch.current||current.bots.find(b=>b.bot_id===scope.bot_id)?.host_node_id!==host.node_id)throw new DOMException("Host changed","AbortError");
-          const ref=await uploadDeviceFile(file,{state:current,lang,transfers:nodeApi,bot_id:scope.bot_id,session_id:id,signal});
-          devicePreviews.set(ref,file);
-          if(!signal.aborted&&epoch===authEpoch.current&&slot.add([ref]))throw Error(lang==="zh"?"文件数量已达上限。":"File limit reached.");
-        },
-      });
-      return;
-    }
     if(slot.files.length+documents.length>maxLocalFiles) {
       noticeError(lang==="zh"?"每条消息最多添加 10 个文件或文件夹。":"Add up to 10 files or folders per message.");
       return;

@@ -241,6 +241,7 @@ func (a *app) removeQueuedMessage(ctx context.Context, conn *sql.Conn, p actor, 
 	defer cancel()
 	tx(cleanup, conn, func(t *sql.Tx) {
 		userLock(cleanup, t, p.UserID)
+		retireFullText(cleanup, t, p.UserID, "", session, message)
 		var files []byte
 		must(t.QueryRowContext(cleanup, `DELETE FROM session_messages WHERE session_id=$1 AND id=$2 AND status='queued' RETURNING queue_input->'local_files'`, session, message).Scan(&files))
 		if len(files) > 0 {

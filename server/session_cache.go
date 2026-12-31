@@ -47,6 +47,7 @@ func retireSessionDirectories(ctx context.Context, t *sql.Tx, user, bot, session
 		JOIN agent_nodes n ON (w.user_id,w.node_id)=(n.user_id,n.id) WHERE n.device_type IN ('desktop','server')
 		ON CONFLICT DO NOTHING`, user, bot, session)
 	retireDirectories(ctx, t, user, bot, session, "")
+	retireFullText(ctx, t, user, bot, session, "")
 	// Only a history deletion retires pre-upgrade cloud copies.
 	exec(ctx, t, `UPDATE chat_uploads u SET deleting=true FROM bot_sessions s WHERE (s.user_id,s.id)=(u.user_id,u.session_id)
 		AND s.user_id=$1 AND s.bot_id=$2 AND ($3='' OR s.id=$3)`, user, bot, session)

@@ -1537,7 +1537,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         attachmentDrafts = emptyMap()
         cancelledUploads.clear(); deletingAttachments = emptySet()
         uploadEpoch++; outgoingChatTransfers.values.toList().forEach(Job::cancel)
-        uploadingSessions = emptySet(); uploadErrors = emptyMap(); pastes = emptyList()
+        uploadingSessions = emptySet(); uploadErrors = emptyMap()
         storage.attachments.deleteRecursively()
         userAvatarCache.clearAll()
         userAvatarBusy = false; userAvatarError = ""; userAvatarVersion++
@@ -2942,7 +2942,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             outgoingChatTransfers[it.localId]?.cancel()
         }
         uploadErrors = uploadErrors - sessionId
-        pastes = pastes.filterNot { it.target.selection.conversation == sessionId }
         setDrafts(sessionId, emptyList())
     }
     private fun reconcileDrafts(sessions: List<Conversation>) {
@@ -2963,7 +2962,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                 AttachmentDraft(key, attachment.filename, attachment.size_bytes, attachment, uploading = false)
             val ordered = local.mapNotNull { draft ->
                 val id = draft.attachment?.id
-                if (id == null) draft else authoritative.remove(id)?.let { slot(it, draft.localId).copy(previewBytes = draft.previewBytes) }
+                if (id == null) draft else authoritative.remove(id)?.let { slot(it, draft.localId) }
             }
             session.id to (ordered + authoritative.values.map { slot(it, it.id) })
         }).filterValues { it.isNotEmpty() }
@@ -2975,35 +2974,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         attachmentPickerTarget = captureUploadSelection() ?: return
         onReady()
     }
-    internal class Paste(val target: UploadSelection, val bytes: ByteArray) {
-        val id = UUID.randomUUID().toString()
-        val name = "Paste-$id.txt"
-        var failed by mutableStateOf(false)
-    }
-    internal var pastes by mutableStateOf<List<Paste>>(emptyList())
-        private set
-    internal fun removePaste(file: Paste) { pastes = pastes - file }
-    internal fun pasteText(text: String) {
-        val picked = captureUploadSelection() ?: return
-        val bytes = text.toByteArray()
-        if (bytes.size > MAX_ATTACHMENT_BYTES || pastes.size >= MAX_CHAT_DEVICE_FILES) {
-            uploadErrors = uploadErrors + (picked.selection.conversation to t("粘贴内容超过附件限制。", "Paste exceeds attachment limits."))
-            return
-        }
-        pastes = pastes + Paste(picked, bytes)
-    }
-    internal fun uploadPaste(file: Paste) {
-        val picked = captureUploadSelection() ?: return
-        if (busy || file !in pastes || picked.selection != file.target.selection) return
-        if (picked.nodeId != file.target.nodeId || picked.account != file.target.account) {
-            file.failed = true
-            return
-        }
-        addAttachments(emptyList(), picked, paste = file)
-    }
-
     internal fun addAttachments(uris: List<Uri>, picked: UploadSelection? = captureUploadSelection(),
-                                imageOnly: Boolean = false, paste: Paste? = null) = launchAction {
+                                imageOnly: Boolean = false) = launchAction {
         picked ?: return@launchAction
         val repo = repository ?: return@launchAction
         val target = picked.selection
@@ -3013,25 +2985,15 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             picked.epoch == uploadEpoch && selection == target &&
             (sessionDraft(target) != null || book.sessions.any { it.id == session && it.botId == target.bot && it.topicStatus != "archived" && it.closedAt.isEmpty() })
         fun fail(message: String) { if (current()) uploadErrors = uploadErrors + (session to message) }
-        val temporary = paste?.let { File(storage.attachments, it.name) }
-        var accepted = false
         try {
-            if (paste == null && uris.isEmpty() || !current() || sessionDraft(target) != null && outbox.has(target.conversation)) return@launchAction
+            if (uris.isEmpty() || !current() || sessionDraft(target) != null && outbox.has(target.conversation)) return@launchAction
             uploadingSessions = uploadingSessions + session
             uploadErrors = uploadErrors - session
             var shell: Conversation? = null
-            val sources = if (temporary != null) {
-                withContext(Dispatchers.IO) {
-                    temporary.parentFile?.mkdirs()
-                    temporary.writeBytes(paste.bytes)
-                }
-                listOf(androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".attachments", temporary))
-            } else uris
-            for (uri in sources.take(MAX_CHAT_ATTACHMENTS + MAX_CHAT_DEVICE_FILES + 1)) {
+            for (uri in uris.take(MAX_CHAT_ATTACHMENTS + MAX_CHAT_DEVICE_FILES + 1)) {
                 if (!current()) break
                 val file = try {
-                    val source = inspectAttachments(context, listOf(uri)).single()
-                    if (paste == null) source else source.copy(localId = paste.id)
+                    inspectAttachments(context, listOf(uri)).single()
                 }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) {
@@ -3129,9 +3091,8 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
                         }
                         AttachmentDraft(file.localId, ref.name, ref.size_bytes, uploading = false, deviceFile = ref)
                     }
-                    accepted = current() && file.localId !in cancelledUploads
-                    if (accepted) setDrafts(session, drafts(session).map {
-                        if (it.localId == file.localId) completed.copy(previewBytes = paste?.bytes) else it
+                    if (current() && file.localId !in cancelledUploads) setDrafts(session, drafts(session).map {
+                        if (it.localId == file.localId) completed else it
                     }.distinctBy { it.deviceFile?.key ?: it.localId })
                 } catch (e: CancellationException) { currentCoroutineContext().ensureActive() }
                 catch (e: SessionExpired) { throw e }
@@ -3151,10 +3112,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         catch (e: SessionExpired) { throw e }
         catch (_: Exception) { fail(t("无法读取所选文件，请重新选择。", "Could not read the selected files. Choose them again.")) }
         finally {
-            temporary?.delete()
-            if (paste != null) {
-                if (accepted) removePaste(paste) else paste.failed = true
-            }
             uploadingSessions = uploadingSessions - session
             // Only remove the app's temporary camera capture, not a user-selected file.
             uris.filter { it.authority == context.packageName + ".attachments" &&
@@ -3167,7 +3124,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     fun cancelAttachment(localId: String) {
         if (!canCancelAttachment(localId)) return
-        pastes.firstOrNull { it.id == localId }?.let(::removePaste)
         val (sessionId, entry) = attachmentDrafts.entries.firstNotNullOfOrNull { (session, entries) ->
             entries.firstOrNull { it.localId == localId }?.let { session to it }
         } ?: return

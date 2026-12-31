@@ -46,7 +46,8 @@ func (a *app) askTask(ctx context.Context, t *sql.Tx, user, task, session, quest
 		labels[label] = true
 		options = append(options, protocol.WorkerOption{ID: "choice-" + strconv.Itoa(n), Label: label, Recommended: n == recommended})
 	}
-	argument(question != "" && len([]rune(question)) <= 4000, 400, argInvalidLength, "description: expected 1–4000 characters")
+	argument(question != "", 400, argInvalidField, "description: expected question")
+	argument(!overlong(question), 400, argInvalidLength, protocol.ChatTextCorrection)
 	question = a.connectorText(question, "")
 	var title, turn string
 	must(t.QueryRowContext(ctx, `SELECT i.title,coalesce(s.active_turn_id,'') FROM items i JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(i.user_id,i.bot_id,i.session_id)

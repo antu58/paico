@@ -100,6 +100,7 @@ var publicSessionMessageColumns = `m.id,m.session_id,m.position,m.role,m.content
     CASE WHEN m.role='assistant' THEN (` + resourceProjection + `)->'resource_card' END AS resource_card,
     CASE WHEN m.role='assistant' AND m.queue_input ? 'resource_refs' THEN (` + resultCards + `m.queue_input->'resource_refs'` + resultSources + `) END AS resource_links,
     ` + publicTopicSplit + ` AS topic_split,m.queue_input->'topic_context' AS topic_context,m.queue_input->'topic_message' AS topic_message,
+    CASE WHEN NOT m.queue_input ? 'sensitive' THEN (m.queue_input#>>'{full_text,length}')::int END AS full_text_length,
     '' AS thinking,m.queue_input->'thinking_ms' AS thinking_ms,` + publicQuestion + ` || CASE WHEN d.kind='task-question' AND EXISTS (
         SELECT FROM task_cards receipt WHERE (receipt.user_id,receipt.id)=(d.user_id,d.result_ref)
         AND receipt.from_kind='owner' AND receipt.status='failed') THEN '{"receipt_failed":true}'::jsonb ELSE '{}'::jsonb END AS question_card,d.payload_json->'route' AS execution_route,m.created_at,
@@ -423,6 +424,16 @@ func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, r
 		if err == nil {
 			break
 		}
+		if body, ok := err.(unstagedText); ok && attempt < 3 {
+			src := a.stageFullText(context.Background(), p, host, string(body))
+			reply.original = &src
+			defer func() {
+				if committed == "" || reply.original != &src {
+					a.retireUnclaimed(p, src)
+				}
+			}()
+			continue
+		}
 		log.Printf("foreground persistence session=%s turn=%s attempt=%d error=%T", key, turn, attempt+1, err)
 		if attempt >= 3 {
 			fail(503, "回复保存暂不可用，请稍后查看会话")
@@ -586,6 +597,15 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 			}
 		}
 	}
+	var original any
+	if reply.original != nil && overlong(content) {
+		// All server-side links, redactions and pending reports must be included.
+		if reply.original.Hash != digest(content) {
+			panic(unstagedText(content))
+		}
+		original = string(mustJSON(reply.original))
+		content = textOpening(content)
+	}
 	res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET engine_handoff=NULL,status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,needs_you=skiff_session_pending(id),unread_count=unread_count+($5<>'')::int,last_message_at=CASE WHEN $5<>'' THEN now() ELSE last_message_at END,last_message_preview=coalesce(nullif($5,''),last_message_preview),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4`, p.UserID, p.Subject, key, turn, textPreview(content, 160))
 	must(err)
 	n, err := res.RowsAffected()
@@ -601,7 +621,7 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 		}
 		exec(ctx, t, `UPDATE session_messages SET status='sent',error='',history_audience=$3,queue_input=queue_input||$4::jsonb WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sent','sending')`, key, turn, reply.historyAudience, state)
 		if strings.TrimSpace(content) != "" {
-			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,reply_to_message_id,turn_id,created_at,history_audience,important,queue_input) VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),$5,clock_timestamp(),$6,$7,jsonb_strip_nulls(jsonb_build_object('thinking_ms',$8::bigint,'resource_refs',$9::jsonb)))`, replyID, key, content, thinking, turn, reply.historyAudience, important, reply.thinkingMS, string(mustJSON(reply.resources)))
+			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,reply_to_message_id,turn_id,created_at,history_audience,important,queue_input) VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),$5,clock_timestamp(),$6,$7,jsonb_strip_nulls(jsonb_build_object('thinking_ms',$8::bigint,'resource_refs',$9::jsonb,'full_text',$10::jsonb)))`, replyID, key, content, thinking, turn, reply.historyAudience, important, reply.thinkingMS, string(mustJSON(reply.resources)), original)
 		} else {
 			replyID = ""
 		}

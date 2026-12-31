@@ -215,6 +215,7 @@ func (op actionContract) actionInput(i input) (string, input) {
 		target, body := data.str("to"), data.str("description")
 		description := data["description"]
 		argument(body != "", 400, argInvalidField, "description: expected work or question")
+		argument(!overlong(data.raw("description")), 400, argInvalidLength, protocol.ChatTextCorrection)
 		delete(data, "description")
 		delete(data, "to")
 		kind, _, _ := strings.Cut(target, ":")
@@ -227,12 +228,10 @@ func (op actionContract) actionInput(i input) (string, input) {
 		op.Backend = route.Backend
 		switch kind {
 		case "owner":
-			argument(utf8.RuneCountInString(body) <= 4000, 400, argInvalidLength, "description: expected at most 4000 characters")
 			argument(scheduleBool(data, "need_callback", true), 400, argInvalidField, "need_callback: owner requires true")
 			delete(data, "need_callback")
 			data["question"] = mustJSON(body)
 		case "pai":
-			argument(utf8.RuneCountInString(body) <= 32000, 400, argInvalidLength, "description: expected at most 32000 characters")
 			data["pai"] = mustJSON(required(strings.TrimPrefix(target, "pai:")))
 			data["body"], data["kind"] = mustJSON(body), mustJSON("delegate")
 			if data["title"] == nil {

@@ -1,0 +1,147 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+
+	"github.com/antu58/paico/packages/host"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/antu58/paico/packages/protocol"
+)
+
+func TestFullTextLifecycle(t *testing.T) {
+	// One disconnected source held originals from three independent operations.
+	f := topicFixture(t, "owner")
+	a, p, ctx, bot := f.a, f.p, f.ctx, f.bots[0]
+	a.gatewayIP = "127.0.0.1"
+	files := host.SessionStore{State: t.TempDir(), Service: "test", User: p.UserID, Node: "desk"}
+	body := strings.Repeat("😀", 2001)
+	write := func(bot, session string) string {
+		src := fullText{artifactSource: artifactSource{Node: files.Node, Bot: bot, Session: session, Cache: id(), File: "history-" + id() + ".txt", Hash: digest(body)}, Length: 2001}
+		m := protocol.Message{UserID: p.UserID, NodeID: files.Node, BotID: bot, SessionID: session, Data: []byte(body), Resource: &protocol.ResourceRPC{Op: "put_artifact", Identity: src.Cache, Artifact: src.File}}
+		if code := files.Artifact(m, &protocol.Message{}, nil); code != "" {
+			t.Fatal(code)
+		}
+		dir, err := files.Directory(bot, session, src.Cache, false, "full-text")
+		must(err)
+		defer dir.Close()
+		exec(ctx, a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input) VALUES($1,$2,'user',$3,jsonb_build_object('full_text',$4::jsonb))`, id(), session, textOpening(body), string(mustJSON(src)))
+		return filepath.Join(dir.Name(), src.File)
+	}
+	main, topic := f.main(), f.create(bot, "topic")
+	other := a.createChatSession(ctx, a.db, p, f.bots[1], "other")
+	exec(ctx, a.db, "UPDATE bot_sessions SET status='idle',active_turn_id=NULL WHERE id=$1", main)
+	originals := []string{write(bot, main), write(bot, topic), write(f.bots[1], other)}
+	tx(ctx, a.db, func(t *sql.Tx) { retireLocalSessionFiles(ctx, t, p.UserID, bot, main, "desk") })
+	f.fact("SELECT WHERE NOT EXISTS (SELECT FROM host_bot_cleanup WHERE node_id='desk')")
+	callPlatformAs(t, a, p.Subject, "DELETE", "/api/v1/sessions/"+main+"/history?version="+historyVersion(ctx, a.db, p.UserID, main), "clearSessionHistory", "", false, 200)
+	a.deleteSession(ctx, p, topic, nil)
+	tx(ctx, a.db, func(t *sql.Tx) { a.deleteBotRows(ctx, t, p.UserID, f.bots[1]) })
+	f.fact("SELECT count(*) FROM host_bot_cleanup WHERE node_id='desk' HAVING count(*)=3")
+	for _, path := range originals {
+		if b, err := os.ReadFile(path); err != nil || string(b) != body {
+			t.Fatal("offline original missing")
+		}
+	}
+	replacement := write(bot, main)
+	a.connectHostWithStore(t, p, false, files)
+	queueEventually(t, func() bool { return !exists(ctx, a.db, "SELECT FROM host_bot_cleanup WHERE node_id='desk'") })
+	for _, path := range originals {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("stale history file after reconnect")
+		}
+	}
+	if b, err := os.ReadFile(replacement); err != nil || string(b) != body {
+		t.Fatal("reconnect deleted replacement")
+	}
+}
+
+func TestFullTextQueue(t *testing.T) {
+	f := topicTest{newCollaborationFixture(t)}
+	a, p, ctx := f.a, f.p, f.ctx
+	api := foregroundTestAPI{t, a, p, f.bots[0], f.origin}
+	body := strings.Repeat("甲😀", 12000) + "排队尾文"
+	mid := api.queued(body, nil)
+	f.fact("SELECT FROM session_messages WHERE id=$1 AND length(content)=500 AND status='queued'", mid)
+	next := f.observeHost()
+	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", f.origin)
+	job := a.foregroundDispatcher().claimAccount(ctx, p.UserID)
+	if job == nil {
+		t.Fatal("no claim")
+	}
+	a.runBackgroundForeground(ctx, job)
+	frame := next(protocol.TurnStart)
+	if !strings.Contains(string(frame.Payload), "排队尾文") || job.message != body {
+		t.Fatal("queue lost tail")
+	}
+	done := "ok"
+	must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &done})))
+	next(protocol.TurnCommitted)
+}
+
+func TestFullText(t *testing.T) {
+	f := topicTest{newCollaborationFixture(t)}
+	ctx, a, p := f.ctx, f.a, f.p
+	a.gatewayIP = "127.0.0.1"
+	short := strings.Repeat("😀", 2000)
+	d, finish := f.contextTurn(short)
+	f.fact("SELECT FROM session_messages WHERE id=$1 AND content=$2 AND NOT queue_input ? 'full_text'", d.MessageID, short)
+	finish()
+	prefix := strings.Repeat("字", 350) + "。"
+	body := prefix + strings.Repeat("😀", 1649) + "尾"
+	frame, next := f.startOwnerBridge(body)
+	must(json.Unmarshal(frame.Payload, &d))
+	if !strings.Contains(string(d.Input), "尾") {
+		t.Fatal("current turn lost tail")
+	}
+	f.fact("SELECT FROM session_messages WHERE id=$1 AND content=$2 AND queue_input ? 'full_text' AND queue_input::text NOT LIKE '%尾%'", d.MessageID, prefix)
+	if f.action("context.read", map[string]any{"message_id": d.MessageID}, 200)["content"] != body {
+		t.Fatal("context lost tail")
+	}
+	for _, to := range []string{"owner", "pai:" + f.bots[1], "device:desk"} {
+		f.action("cards.send", map[string]any{"to": to, "description": body}, 400)
+		f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE user_id=$1)", p.UserID)
+	}
+	reply := strings.Repeat("答", 2100) + "结尾"
+	must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &reply})))
+	next(protocol.TurnCommitted)
+	read := func(session, mid string, status int) string {
+		w := callPlatformAs(t, a, p.Subject, "GET", "/api/v1/sessions/"+session+"/messages/"+mid+"/full-text", "readMessageFullText", "", false, status)
+		var out struct{ Content string }
+		must(json.Unmarshal(w.Body.Bytes(), &out))
+		return out.Content
+	}
+	if read(f.origin, d.MessageID, 200) != body || read(f.origin, foregroundReplyID(f.origin, frame.TurnID), 200) != reply {
+		t.Fatal("originals changed")
+	}
+	stranger := id()
+	a.initUser(ctx, stranger)
+	callPlatformAs(t, a, stranger, "GET", "/api/v1/sessions/"+f.origin+"/messages/"+d.MessageID+"/full-text", "readMessageFullText", "", false, 403)
+	read(a.createChatSession(ctx, a.db, p, f.bots[0], "Other"), d.MessageID, 403)
+	tx(ctx, a.db, func(q *sql.Tx) { retireLocalSessionFiles(ctx, q, p.UserID, f.bots[0], f.origin, "fixture-host") })
+	if read(f.origin, d.MessageID, 200) != body {
+		t.Fatal("cleared original with media")
+	}
+	_, finish = f.contextTurn("more")
+	if matches := f.action("context.read", map[string]any{"query": "结尾"}, 200)["matches"].([]any); len(matches) != 1 {
+		t.Fatal("search missed reply tail")
+	}
+	if f.action("topics.read", map[string]any{"session_id": f.origin, "message_id": d.MessageID}, 200)["content"] != body {
+		t.Fatal("topic lost tail")
+	}
+	finish()
+	exec(ctx, a.db, "UPDATE agent_nodes SET online=false WHERE user_id=$1 AND id='fixture-host'", p.UserID)
+	w := callPlatformAs(t, a, p.Subject, "GET", "/api/v1/sessions/"+f.origin+"/messages/"+d.MessageID+"/full-text", "readMessageFullText", "", false, 409)
+	if !strings.Contains(w.Body.String(), "NODE_OFFLINE") {
+		t.Fatal("offline hint unavailable", w.Body.String())
+	}
+	f.fact("SELECT FROM ("+projectedMessages+") r WHERE id=$2 AND content=$3 AND full_text_length=$4", p.UserID, d.MessageID, prefix, utf8.RuneCountInString(body))
+	version := historyVersion(ctx, a.db, p.UserID, f.origin)
+	callPlatformAs(t, a, p.Subject, "DELETE", "/api/v1/sessions/"+f.origin+"/history?version="+version, "clearSessionHistory", "", false, 200)
+	read(f.origin, d.MessageID, 403)
+}

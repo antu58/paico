@@ -21,6 +21,32 @@ ${body}`,{mode:0o700});
   return {cwd,env:{PI_CODING_AGENT_DIR:cwd},timeout:4000,encoding:'utf8',input:JSON.stringify({executable,turn,memory:''})+'\n'};
 }
 
+test("Pi rejects an oversized card, then sends an artifact and a short card",t=>{
+  const opts=fixture(t,`
+const {results}=prompt;
+const ask=description=>end(JSON.stringify({tool:'cards.send',args:{to:'owner',description}}));
+if(!results.length) {
+  if(JSON.stringify(prompt).includes('文字过长'))process.exit(2);
+  ask('😀'.repeat(2001));
+} else if(results.length===1){
+  if(results[0].result.message!=="文字过长（超过 2,000 字），请精简正文，将超长内容改用作品或文件附件形式发送")process.exit(3);
+  end(JSON.stringify({tool:'use_action',args:{action:'resources.artifact',input:{name:'notes.md',content:'😀'.repeat(2001)}}}));
+} else if(results.length===2)ask('请看作品');
+else end('OK');`,['ask_task','publish_artifact']);
+  const r=spawnSync(process.execPath,[adapter],{...opts,input:opts.input+'{"ok":true}\n{"ok":true}\n'});
+  assert.equal(r.status,0);
+  const calls=r.stdout.trim().split('\n').map(JSON.parse).filter(row=>row.type==="tool");
+  assert.deepEqual(calls.map(row=>row.tool),['publish_artifact','ask_task']);
+  assert.equal(calls[1].args.description,'请看作品');
+});
+
+test('Pi streams a long final answer once without correction',t=>{
+ const opts=fixture(t,`if(fs.existsSync("called"))throw Error();fs.writeFileSync("called","");end("😀".repeat(2001))`,['publish_artifact']);
+ const r=spawnSync(process.execPath,[adapter],opts);
+ assert.equal(r.status,0);
+ assert.equal(JSON.parse(r.stdout.trim().split('\n').at(-1)).text,'😀'.repeat(2001));
+});
+
 test('Pi keeps measured usage on failure, skips invalid counters',t=>{
   for(const [usage,want] of [[{input:4,output:3,cacheRead:2},{input_tokens:6,output_tokens:3,cached_input_tokens:2}],[{input:-2,output:1,cacheRead:3},undefined],[{input:0,output:0},undefined]]){
     const r=spawnSync(process.execPath,[adapter],fixture(t,`end('private',{stopReason:'aborted',usage:${JSON.stringify(usage)}})`));

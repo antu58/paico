@@ -58,6 +58,7 @@ class HostContractTest(unittest.TestCase):
             ("PATCH", "/api/v1/sessions/{id}/topic", "updateTopic"),
             ("GET", "/api/v1/sessions/{id}/history", "getSessionHistory"),
             ("DELETE", "/api/v1/sessions/{id}/history", "clearSessionHistory"),
+            ("GET", "/api/v1/sessions/{id}/messages/{message}/full-text", "readMessageFullText"),
             ("POST", "/api/v1/sessions/{id}/topic-split", "decideTopicSplit"),
             ("GET", "/api/v1/message-resources/{id}", "getMessageResource"),
             ("GET", "/api/v1/message-resources/{id}/files/{file}", "readMessageFile"),

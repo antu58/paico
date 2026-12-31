@@ -23,7 +23,7 @@ import {
   TaskQuestion,
   QuestionOptions,
 } from "./QuestionCard";
-import { cleanClientError } from "../api/clientErrors";
+import { cleanClientError, RemoteRequestError } from "../api/clientErrors";
 import { PaiProposal } from "./PaiProposal";
 import { AgentApproval } from "./AgentApproval";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
@@ -84,9 +84,9 @@ import { TopicStatusAction } from "./TopicStatusAction";
 import { MemberSkillsDialog } from "./MemberSkillsDialog";
 import { Drawer, useMediaQuery } from "./overlays";
 import type { LocalTurn } from "../api/localChatTurns";
-import { PastedText, type AttachmentDraft } from "../api/attachmentDrafts";
+import { type AttachmentDraft } from "../api/attachmentDrafts";
 import { isChatImage } from "../api/deviceFiles";
-import { maxAttachmentBytes, attachmentErrorMessage, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
+import { attachmentErrorMessage, maxMessageAttachments, maxMessageImageBytes } from "../api/attachments";
 import { ChatImageApi, DraftAttachments, MessageAttachments } from "./ChatAttachments";
 import { MessageResource } from "./MessageResource";
 import type { ResourceCard } from "../api/messageResources";
@@ -181,15 +181,20 @@ function MessageTimestamp({value, lang, text, sending, reply, question}: {value?
   </div>;
 }
 
-function UserMessageBody({content,lang,cache}:{
+function MessageBody({content,lang,cache,total,load,assistant}:{
   content:string;lang:"zh"|"en";cache:ReturnType<typeof chatMarkdownCache>;
+  total?:number; load:()=>Promise<string>;assistant:boolean;
 }) {
   const preview=useRef<HTMLDivElement>(null);
-  const [folded,setFolded]=useState(false);
-  const [open,setOpen]=useState(false);
+  const [tall,setFolded]=useState(false);
+  const folded=!!total||tall;
+  const [reader,setReader]=useState("");
+  const [busy,setBusy]=useState(false);
+  const {show}=useToast();
   const copy=useCopyText(lang);
   const zh=lang==="zh";
   useLayoutEffect(()=>{
+    if(total)return;
     // Measure the uncapped document, so resizing a folded bubble can also un-fold it.
     const body=preview.current!.firstElementChild!;
     const measure=()=>setFolded(body.getBoundingClientRect().height>8*parseFloat(getComputedStyle(body).lineHeight)+0.5);
@@ -198,18 +203,28 @@ function UserMessageBody({content,lang,cache}:{
     const observer=new ResizeObserver(measure);
     observer.observe(body);
     return ()=>observer.disconnect();
-  },[content]);
-  const count=useMemo(()=>folded ? Array.from(content).length : 0,[content,folded]);
+  },[content,total]);
+  const count=useMemo(()=>total??(folded ? Array.from(content).length : 0),[content,folded,total]);
+  async function open(){
+    if(!total)return setReader(content);
+    setBusy(true);
+    try {setReader(await load());}
+    catch(error){
+      show(error instanceof RemoteRequestError && error.code==="NODE_OFFLINE"
+        ?zh?"派派所在电脑当前离线，连上后可查看完整内容":"This Pai’s computer is offline. Reconnect to read the full message."
+        :zh?"暂时无法读取全文，请稍后重试。":"Cannot load the full message. Try again later.");
+    } finally {setBusy(false);}
+  }
   return <>
     <div className="message-preview" ref={preview} inert={folded}>
-      <Markdown preserveLines {...{content,lang,cache}}/>
+      <Markdown preserveLines={!assistant} reply={assistant} {...{content,lang,cache}}/>
     </div>
-    {folded && <button type="button" className="read-message" aria-haspopup="dialog" onClick={()=>setOpen(true)}>
-      {zh ? `查看全文（${count} 字）` : `Read more (${count} characters)`}
+    {folded && <button type="button" className="read-message" aria-haspopup="dialog" disabled={busy} onClick={open}>
+      {zh ? `查看全文（${total?"共 ":""}${count} 字）` : `Read more (${count} characters)`}
     </button>}
-    {open && <Modal className="message-reader" title={zh?"消息全文":"Full message"} close={()=>setOpen(false)}
-      closeLabel={zh?"关闭":"Close"} back={<IconButton label={zh?"复制全文":"Copy full text"} onClick={()=>copy(content)}><Copy size={17}/></IconButton>}>
-      <Markdown preserveLines reply readOnly {...{content,lang,cache}}/>
+    {reader && <Modal className="message-reader" title={zh?"消息全文":"Full message"} close={()=>setReader("")}
+      closeLabel={zh?"关闭":"Close"} back={<IconButton label={zh?"复制全文":"Copy full text"} onClick={()=>copy(reader)}><Copy size={17}/></IconButton>}>
+      <Markdown preserveLines reply readOnly content={reader} lang={lang} cache={cache}/>
     </Modal>}
   </>;
 }
@@ -383,8 +398,9 @@ function nearTail(view:HTMLElement) {
   return view.scrollHeight - view.scrollTop - view.clientHeight < 96;
 }
 
-function StreamMarkdown({body,ended,lang}:{lang:"zh"|"en";body:ReturnType<LiveChatStore["body"]>;ended:boolean}) {
+function StreamMarkdown({body,ended,lang,visible,turn}:{visible:Map<string,string>;turn:string;lang:"zh"|"en";body:ReturnType<LiveChatStore["body"]>;ended:boolean}) {
   const content=useSyncExternalStore(body.subscribe,body.read);
+  useLayoutEffect(()=>{ if(content.length>2000)visible.set(turn,content); },[content,visible,turn]);
   return <Markdown reply lang={lang} content={content} streaming={!ended}/>;
 }
 
@@ -487,7 +503,7 @@ export function BotView({
   retryLocal: (turn:LocalTurn)=>void;
   chatOperation: (action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) => Promise<boolean>;
   openPai?: (bot:Bot)=>void;
-  attachmentApi: Pick<SkiffApi,"paiPreview"|"canvas"|"attachmentContent"|"taskReport"|"taskCards"> & Partial<Pick<SkiffApi,"listWorkspaceTasks">>;
+  attachmentApi: Pick<SkiffApi,"messageFullText"|"paiPreview"|"canvas"|"attachmentContent"|"taskReport"|"taskCards"> & Partial<Pick<SkiffApi,"listWorkspaceTasks">>;
   resources?: ResourceClient;
   updateResource?: (card: ResourceCard) => void;
   connectorApi?: MemberConnectorApi;
@@ -872,6 +888,7 @@ export function BotView({
       : await send(content, "", false, attachments, delivery);}
     finally {settleFiles?.(ok);}
   }
+  const visible=useMemo(()=>new Map<string,string>(),[state.account?.user_id,session?.session_id,session?.history_cleared_through]);
   const liveBody=useMemo(()=>activeTurn&&session ? streamStore?.body(session.session_id,activeTurn) : undefined,
     [streamStore,session?.session_id,activeTurn]);
   const author=memberDisplayName(bot,lang);
@@ -883,7 +900,7 @@ export function BotView({
             <i/><i/><i/>
             {running.thinkingSince!==undefined && notificationsReady && !disconnected && !state.offline && !paiOffline && !chatPending.has(activeTurn) &&
               <ThinkingTime key={activeTurn} since={running.thinkingSince} zh={zh}/>}
-          </div> : liveBody ? <StreamMarkdown lang={lang} key={activeTurn} body={liveBody} ended={!!running.ended}/>
+          </div> : liveBody ? <StreamMarkdown visible={visible} turn={activeTurn} lang={lang} key={activeTurn} body={liveBody} ended={!!running.ended}/>
             : <Markdown reply lang={lang} content={running.reply} streaming={!running.ended} />}
         </div>
       </div>
@@ -999,14 +1016,17 @@ export function BotView({
                   finally { setSending(false); }
                 }}>{zh ? "重试" : "Retry"}</button>}
               </div>;
-              const body = question ? replyText(m) : m.role === "user" ? m.content : executionCardContent(m,state.nodes,lang);
-              const trimmed = body.trim();
+              const streamed=m.full_text_length&&m.role==="assistant"&&m.turn_id ? visible.get(m.turn_id) : undefined;
+              const current=streamed?.startsWith(m.content)&&Array.from(streamed).length===m.full_text_length ? streamed : undefined;
+              const total=current?undefined:m.full_text_length;
+              const body = current??(question ? replyText(m) : m.role === "user" ? m.content : executionCardContent(m,state.nodes,lang));
+              const trimmed=body.trim();
               const cardOnly = m.role === "assistant" && (topic || workspace || m.task_card || proposal || approval || collaboration ||
                 !question && trimmed === m.question_card?.worker_decision?.summary);
-              const text = trimmed && !cardOnly && !failed ? body : undefined;
+              const text = (trimmed || total) && !cardOnly && !failed ? body : undefined;
               const resourceTitle = resources && updateResource && trimmed === m.resource_card?.title;
-              const markdown = text && !resourceTitle && (m.role==="user" && !m.source
-                ? <UserMessageBody content={text} lang={lang} cache={markdownCache}/>
+              const markdown = text && !resourceTitle && (total || m.role==="user" && !m.source
+                ? <MessageBody key={m.message_id} content={text} lang={lang} cache={markdownCache} total={total} assistant={m.role==="assistant"} load={()=>attachmentApi.messageFullText!(session,m.message_id)}/>
                 : <Markdown reply={m.role==="assistant"} lang={lang} content={text} cache={markdownCache}/>);
               const linked=(children:React.ReactNode)=><MessageResource
                       key={JSON.stringify([state.account?.user_id, session.session_id, archived, m.message_id, m.resource_card?.rev,m.resource_links])}
@@ -1018,7 +1038,7 @@ export function BotView({
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");
               const target = settled && !topic && !readOnly ? replyTarget(m) : undefined;
-              const timestamp = !m.task_card && !collaboration && <MessageTimestamp value={m.created_at} lang={lang} text={settled ? text : undefined}
+              const timestamp = !m.task_card && !collaboration && <MessageTimestamp value={m.created_at} lang={lang} text={settled && !total ? text : undefined}
                 reply={target ? ()=>selectReply(m) : undefined} question={target?.kind==="question"}
                 sending={m.status === "queued" || local?.failed === false}/>;
               const rowKey=m.role==="user"&&m.client_message_id?"intent:"+m.client_message_id:m.message_id;
@@ -1195,17 +1215,6 @@ export function BotView({
                   else attachFiles(files);
                   return;
                 }
-                if(!session||composerDisabled||composing.current||answering||e.currentTarget.matches(":read-only"))return;
-                const text=e.clipboardData.getData?.("text/plain");
-                if(!text || text.length<=2000 || Array.from(text.slice(0,4001)).length<=2000)return;
-                e.preventDefault();
-                const file=new PastedText(text);
-                if(file.size>maxAttachmentBytes){
-                  attachmentError(zh?"单个文件不能超过 20 MB。":"Files must be 20 MB or smaller.");
-                  return;
-                }
-                // A generated file has no native path, even in same-host Electron.
-                void runSelection(()=>uploadFiles([file]));
               }}
               onKeyDown={(e) => {
                 if (mentions.handleKey(e)) return;

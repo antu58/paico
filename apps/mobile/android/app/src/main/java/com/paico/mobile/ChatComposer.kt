@@ -26,8 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.content.TransferableContent
-import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.BasicTextField
@@ -138,8 +136,6 @@ private fun MentionPanel(model: AppModel, rows: List<Bot>, choose: (Bot) -> Unit
 
 internal enum class ComposerAction { Idle, Send, Stop }
 
-internal fun isLongPaste(text: String) = text.codePointCount(0, text.length) > 2000
-
 internal fun composerAction(replying: Boolean, text: String, hasAttachments: Boolean) = when {
     text.isNotBlank() || hasAttachments -> ComposerAction.Send
     replying -> ComposerAction.Stop
@@ -178,12 +174,7 @@ internal fun ColumnScope.ChatComposer(
     val draft = model.sessionDraft(target)
     val sending = model.outbox.sending(conversation.id)
     val submitting = draft != null && model.outbox.has(conversation.id)
-    val pasted = model.pastes.filter { it.target.selection == target }
-    val nextPaste = pasted.firstOrNull { !it.failed }
-    LaunchedEffect(nextPaste, model.busy, target) {
-        if (!model.busy && nextPaste != null) model.uploadPaste(nextPaste)
-    }
-    val preparing = pasted.isNotEmpty() || draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
+    val preparing = draft?.preparingAttachments == true || model.uploadingFiles(conversation.id)
     val turn = remember(conversation.id, conversation.messages, conversation.activeTurnId, model.streamRow(conversation.id), draft == null) {
         if (draft == null) model.liveChatStreams.foregroundTurn(conversation) else null
     }
@@ -288,13 +279,6 @@ internal fun ColumnScope.ChatComposer(
                         Text(it, Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)
                             .testTag("chat-file-upload-error"), color = linear.danger, style = MaterialTheme.typography.bodySmall)
                     }
-                    pasted.filter { it.failed }.forEach { file ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(file.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            TextButton(onClick = { file.failed = false }) { Text(model.t("重试", "Retry")) }
-                            TextButton(onClick = { model.removePaste(file) }) { Text(model.t("移除", "Remove")) }
-                        }
-                    }
                     DraftAttachmentStrip(model, conversation.id, drafts)
                     key(target) {
                         BasicTextField(
@@ -305,16 +289,6 @@ internal fun ColumnScope.ChatComposer(
                                 if (next != input) model.updateComposerText(target, next)
                             },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp)
-                                .contentReceiver { content ->
-                                    if (content.source != TransferableContent.Source.Clipboard || value.composition != null ||
-                                        reply?.question == true || submitting) return@contentReceiver content
-                                    val clip = content.clipEntry.clipData
-                                    if (clip.itemCount != 1) return@contentReceiver content
-                                    val item = clip.getItemAt(0)
-                                    val text = item.text?.toString()
-                                    if (item.uri != null || item.intent != null || text == null || !isLongPaste(text)) content
-                                    else { model.pasteText(text); null }
-                                }
                                 .onPreviewKeyEvent { event ->
                                     val key = event.nativeKeyEvent
                                     if (key.action != HardwareKey.ACTION_DOWN) return@onPreviewKeyEvent false

@@ -1460,18 +1460,9 @@ final class PaiCoUITests: XCTestCase {
             let paste = app.menuItems.matching(NSPredicate(format: "label IN %@", ["粘贴", "Paste"])).firstMatch
             XCTAssertTrue(paste.waitForExistence(timeout: 4))
             paste.tap()
-            let preview = app.buttons["paste-preview"].firstMatch
-            XCTAssertTrue(preview.waitForExistence(timeout: 7))
-            XCTAssertTrue(app.buttons["skiff-send-message"].waitForExistence(timeout: 5))
-            screenshot("long-card")
-            preview.tap()
-            let close = app.buttons["paste-close"]
-            XCTAssertTrue(close.waitForExistence(timeout: 4))
-            screenshot("long-preview")
-            close.tap()
-            app.buttons["取消附件"].firstMatch.tap()
-            XCTAssertTrue(preview.waitForNonExistence(timeout: 5))
-            screenshot("long-remove")
+            XCTAssertEqual(field.value as? String, String(repeating: "文", count: 2001))
+            XCTAssertFalse(app.otherElements["skiff-chat-attachment-drafts"].exists)
+            screenshot("long-text")
         }
     }
 

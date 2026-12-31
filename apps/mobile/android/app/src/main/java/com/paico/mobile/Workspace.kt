@@ -604,7 +604,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
                    val canvasAck: JsonArray? = null, val canvasEligible: Boolean = false, val memoryUpdate: MemoryUpdate? = null,
                    val topicCard: TopicCard? = null, val summarizedMessages: Long? = null,
                    val position: Long? = null, val thinkingMillis: Long? = null, val toolSteps: List<ToolStep>? = null,
-                   val resourceLinks: List<MessageResource> = emptyList()) {
+                   val resourceLinks: List<MessageResource> = emptyList(), val fullTextLength: Int? = null) {
     fun completes(turn: String, owner: String? = null, messageId: String? = null) =
         topicCard is TopicCard.Split && activityTurnId == turn ||
         role == "assistant" && task_card == null && !isApproval && question_card?.kind != "bot-collaboration" &&
@@ -666,7 +666,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
     fun wire() = json("id" to id, "role" to role, "content" to text, "reply_kind" to replyKind, "quote" to quote, "created_at" to createdAt, "question_card" to question_card, "task_card" to task_card, "resource_card" to resource?.wire(),
         "execution_route" to execution_route, "attachments" to attachments,
         "card_status" to card_status, "status" to status, "error" to error,
-        "attachment_count" to attachment_count, "position" to position, "thinking_ms" to thinkingMillis,
+        "attachment_count" to attachment_count, "position" to position, "thinking_ms" to thinkingMillis, "full_text_length" to fullTextLength,
         "turn_id" to turnId, "reply_to_message_id" to replyToMessageId, "activity_turn_id" to activityTurnId, "retryable" to retryable, "awaiting_claim" to awaitingClaim, "client_message_id" to clientMessageId, "interrupted" to interrupted, "source" to source, "engine_switch" to engineSwitch, "memory_update" to memoryUpdate, "local_files" to localFiles).apply {
             summarizedMessages?.let { add("context_compaction", json("summarized_messages" to it)) }
             toolSteps?.let { add("tool_steps", gson.toJsonTree(it)) }
@@ -696,6 +696,7 @@ data class Message(val role: String, val text: String, val id: String = "", val 
             (row.obj("resource_card") != null || row.has("resource_links")) && canvasRow(row), topicCard = TopicCard.from(row),
             position = row.str("position").toLongOrNull()?.takeIf { it > 0 },
             thinkingMillis = row.str("thinking_ms").toLongOrNull()?.takeIf { it >= 0 },
+            fullTextLength = row.str("full_text_length").toIntOrNull()?.takeIf { it > 0 },
             resourceLinks = if (row.str("role") == "assistant" && row.str("status") == "sent") row.get("resource_links")
                 ?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull { value ->
                     val link = value.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
@@ -1440,6 +1441,8 @@ class Repository(
         }
         request("/sessions/${enc(id)}/state", "PATCH", payload)
     }
+    internal suspend fun messageFullText(session: String, message: String) =
+        objectAt("/sessions/${enc(session)}/messages/${enc(message)}/full-text").str("content").also { require(it.isNotEmpty()) }
     internal suspend fun historyVersion(id: String) = objectAt("/sessions/${enc(id)}/history").str("version").also { require(it.isNotBlank()) }
     internal suspend fun clearSessionHistory(id: String, version: String) =
         objectAt("/sessions/${enc(id)}/history?version=${enc(version)}", "DELETE").str("history_cleared_through").toLong().also { require(it > 0) }

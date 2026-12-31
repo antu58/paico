@@ -290,6 +290,13 @@ func (a *app) startHost(j *foregroundJob) {
 	if !time.Now().Before(x.offer.Deadline) {
 		return
 	}
+	if raw := j.options["full_text"]; len(raw) != 0 {
+		var src fullText
+		must(json.Unmarshal(raw, &src))
+		if digest(j.message) != src.Hash {
+			j.message = a.loadFullText(ctx, p, src)
+		}
+	}
 	if j.options.yes("execute") {
 		// An explicit owner form is a device request, not a model prompt.
 		_, _ = a.executionTurn(ctx, p, j.bot, j.session, j.turn, j.message, j.options, x)
@@ -320,7 +327,7 @@ func (a *app) startHost(j *foregroundJob) {
 		mask = a.sourceMask(ctx, t, p.UserID)
 		message := a.searchRedact(mask.text(j.message))
 		if pass.direct {
-			x.call.sourceGuard = &sourceGuard{}
+			x.call.sourceGuard = &sourceGuard{original: j.message}
 			stamp = contextSources(ctx, t, p.UserID)
 		}
 		hints := map[string]any{}
@@ -699,31 +706,57 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 			}
 			return
 		}
-		key := foregroundReplyID(m.SessionID, m.TurnID)
-		stored, message := a.persistReply(x, p, m.SessionID, m.TurnID, key, reply, ok, chatFailureReason(err, ""))
 		l.mu.Lock()
 		delete(l.turns, m.TurnID)
 		l.mu.Unlock()
-		if ok && !stored {
-			return
-		}
-		if stored {
-			result.MessageID = message
-			if message == "" {
-				// A fast receipt superseded the text. Acknowledge the durable
-				// dispatch card, never a fictitious reply, for staged memory.
-				_ = a.db.QueryRowContext(ctx, "SELECT card.id"+dispatchCard+" ORDER BY card.created_at LIMIT 1", m.SessionID, m.TurnID).Scan(&result.MessageID)
+		commit := func() {
+			key := foregroundReplyID(m.SessionID, m.TurnID)
+			stored, message := a.persistReply(x, p, m.SessionID, m.TurnID, key, reply, ok, chatFailureReason(err, ""))
+			if ok && !stored {
+				return
 			}
-			if result.MessageID != "" && slices.Contains(x.grant, "remember_fact") {
-				// A later tool can mark the input sensitive after the host staged a copy.
-				var body string
-				err := a.db.QueryRowContext(ctx, `SELECT content FROM session_messages WHERE id=$1 AND session_id=$2 AND turn_id=$3 AND role='user' AND status='sent' AND NOT (queue_input ? 'sensitive')`, x.call.SourceMessageID, m.SessionID, m.TurnID).Scan(&body)
-				result.MemoryWrite = err == nil && a.sourceMask(ctx, a.db, p.UserID).text(body) == body
+			if stored {
+				result.MessageID = message
+				if message == "" {
+					// A fast receipt superseded the text. Acknowledge the durable
+					// dispatch card, never a fictitious reply, for staged memory.
+					_ = a.db.QueryRowContext(ctx, "SELECT card.id"+dispatchCard+" ORDER BY card.created_at LIMIT 1", m.SessionID, m.TurnID).Scan(&result.MessageID)
+				}
+				if result.MessageID != "" && slices.Contains(x.grant, "remember_fact") {
+					// A later tool can mark the input sensitive after the host staged a copy.
+					var body string
+					err := a.db.QueryRowContext(ctx, `SELECT content FROM session_messages WHERE id=$1 AND session_id=$2 AND turn_id=$3 AND role='user' AND status='sent' AND NOT (queue_input ? 'sensitive')`, x.call.SourceMessageID, m.SessionID, m.TurnID).Scan(&body)
+					if g := x.call.sourceGuard; g != nil {
+						g.mu.Lock()
+						if g.original != "" {
+							body = g.original
+						}
+						g.mu.Unlock()
+					}
+					result.MemoryWrite = err == nil && a.sourceMask(ctx, a.db, p.UserID).text(body) == body
+				}
+			}
+			n.commitTurn(m, result)
+			if ok && stored && message != "" && x.prepare != nil {
+				a.scheduleContext(x, reply.Text)
 			}
 		}
-		n.commitTurn(m, result)
-		if ok && stored && message != "" && x.prepare != nil {
-			a.scheduleContext(x, reply.Text)
+		if ok && x.call.pass().direct {
+			// Even a short reply may gain links or pending reports at settlement.
+			// Keep the socket free to receive storage receipts before TurnCommitted.
+			go func() {
+				defer func() {
+					if e := recover(); e != nil {
+						log.Printf("event=owner_reply_commit_failed turn=%s error=%T", m.TurnID, e)
+						a.finishPlainChat(p, m.SessionID, m.TurnID, "", "", false)
+						n.commitTurn(m, protocol.TurnCommittedPayload{Status: "failed"})
+					}
+				}()
+				reply.original = &fullText{}
+				commit()
+			}()
+		} else {
+			commit()
 		}
 	}
 }
@@ -742,7 +775,7 @@ func (w *toolResponse) WriteHeader(s int)   { w.status = s }
 func cardCorrection(e apiError, kind string, grant []string) apiError {
 	op := actionCatalog["cards.send"]
 	route, ok := op.Targets[kind]
-	if !ok || !slices.Contains(grant, route.Backend) {
+	if !ok || !slices.Contains(grant, route.Backend) || e.message == protocol.ChatTextCorrection {
 		return e
 	}
 	visible := func(k string) bool { return k != "secret_refs" || slices.Contains(grant, "list_secrets") }

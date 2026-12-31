@@ -5,11 +5,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ComposerKeyTest {
-    @Test fun longPasteBoundary() {
-        for (n in 1999..2001) {
-            val value = "😀".repeat(n - 4) + "中\r\n "
-            assertEquals(n > 2000, isLongPaste(value))
-        }
+    @Test fun overflowIsNotAnAttachment() {
+        val row = Message.from(json("role" to "user", "content" to "开头", "full_text_length" to 2001))
+        assertEquals(2001, Message.from(row.wire()).fullTextLength)
+        assertEquals("开头", row.text)
+        assertEquals(0, row.attachment_count)
     }
 
     @Test fun mentionsUseCursorAndIgnoreEmail() {

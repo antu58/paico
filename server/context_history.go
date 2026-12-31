@@ -184,14 +184,18 @@ type contextRow struct {
 func (a *app) contextRows(ctx context.Context, t *sql.Tx, c callContext, mask sourceMask, after, through int64, visit func(contextRow) bool) {
 	const batch = 64
 	for {
-		rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content,m.position,coalesce(m.reply_to_message_id,''),m.role='user' AND NOT `+ownerAnswered+contextSource+`
+		rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content,m.position,coalesce(m.reply_to_message_id,''),m.queue_input#>>'{full_text,length}',m.role='user' AND NOT `+ownerAnswered+contextSource+`
    AND m.id<>$2 AND m.position>$5 AND ($6::bigint=0 OR m.position<=$6) ORDER BY m.position DESC LIMIT $7`, append(contextArgs(c), after, through, batch)...)
 		must(err)
 		n := 0
 		for rows.Next() {
 			var r contextRow
-			must(rows.Scan(&r.id, &r.role, &r.text, &r.position, &r.reply, &r.unanswered))
+			var length sql.NullString
+			must(rows.Scan(&r.id, &r.role, &r.text, &r.position, &r.reply, &length, &r.unanswered))
 			r.text = a.contextText(mask, r.text)
+			if length.Valid {
+				r.text += "\n… [context.read message_id=" + r.id + ", " + length.String + " characters]"
+			}
 			n++
 			if !visit(r) {
 				must(rows.Close())

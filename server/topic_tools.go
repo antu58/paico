@@ -61,17 +61,17 @@ const topicHistory = ` FROM session_messages m JOIN session_messages origin ON o
  WHERE m.session_id=s.id AND ` + historyMessage + ` AND (` + ownerHistory + ` OR m.role='assistant' AND m.queue_input ?| array['topic_context','topic_message'])
  AND m.content<>''`
 
-const topicPage = ` FROM bot_sessions s JOIN LATERAL (SELECT m.id,m.role,m.content,m.position` + topicHistory + `
+const topicPage = ` FROM bot_sessions s JOIN LATERAL (SELECT m.id,m.role,m.content,m.position,m.queue_input` + topicHistory + `
  AND ($2='' OR m.position<(SELECT position FROM session_messages WHERE session_id=$1 AND id=$2))) m ON true
  WHERE s.id=$1 AND s.bot_id=$3 AND s.user_id=$4`
 
-func (a *app) readTopic(ctx context.Context, t *sql.Tx, c callContext, i input, session, source, bot string) map[string]any {
+func (a *app) readTopic(ctx context.Context, t *sql.Tx, c callContext, i input, reads textReads, session, source, bot string) map[string]any {
 	if c.Session != session {
 		source = ""
 	}
 	args := []any{session, source, bot, c.Actor.UserID}
 	if i["query"] != nil || i["message_id"] != nil {
-		return a.messagePage(ctx, t, c, i, topicPage, args)
+		return a.messagePage(ctx, t, c, i, reads, topicPage, args)
 	}
 	raw := many(ctx, t, `SELECT * FROM (SELECT m.id,m.role,m.content,m.position`+topicPage+` ORDER BY m.position DESC LIMIT 6) recent ORDER BY position`, args...)
 	var rows []struct{ ID, Role, Content string }
@@ -116,7 +116,7 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 	receipt := toolIntent(ctx)
 	message := i.str("message")
 	require(i["ask"] == nil, 400, "unsupported topic option")
-	tx(ctx, a.db, func(t *sql.Tx) {
+	a.readWithOriginals(ctx, p, func(t *sql.Tx, reads textReads) {
 		userLock(ctx, t, p.UserID)
 		source := requireTopicTurn(ctx, t, c)
 		if tool == "suggest_topic_split" {
@@ -154,7 +154,7 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 		target := topicBot(ctx, t, p, key)
 		require(bot == "" || target == bot, 403, topicDenied)
 		if tool == "read_topic" {
-			result = a.readTopic(ctx, t, c, i, key, source, target)
+			result = a.readTopic(ctx, t, c, i, reads, key, source, target)
 			return
 		}
 		require(key != c.Session && exists(ctx, t, `SELECT FROM bot_sessions WHERE id=$1 AND NOT is_main AND closed_at IS NULL`, key), 409, "TOPIC_UNAVAILABLE: select a different active topic")

@@ -573,6 +573,7 @@ private fun Chat(
         }
     }
     val result = remember(conversation?.id, model.filePreviewEpoch, model.activeRepository, model.media.generation) { mutableStateOf<Pair<ChatResult, MediaPlayhead?>?>(null) }
+    val visibleReplies = remember(conversation?.id, model.activeRepository, model.media.generation) { mutableMapOf<String, String>() }
     val window = conversation?.window
     val slot = conversation?.takeIf { window == null }?.let { chat ->
         model.streamRow(chat.id)?.takeIf { model.liveChatStreams.entryFor(chat) != null }
@@ -740,9 +741,12 @@ private fun Chat(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
-                                    val text = message.transcriptText
+                                    val liveText = message.turnId?.let(visibleReplies::get)?.takeIf {
+                                        it.startsWith(message.text) && it.codePointCount(0, it.length) == message.fullTextLength
+                                    }
+                                    val text = liveText ?: message.transcriptText
                                     AssistantMessageContent(model, message, Modifier.weight(1f),
-                                        copyText = text.takeIf { message.id != live?.id && message.id != waiting?.id && message.isSettled }) {
+                                        copyText = text.takeIf { (message.fullTextLength == null || liveText != null) && message.id != live?.id && message.id != waiting?.id && message.isSettled }) {
                                         if (message.isQuestion && message.card_status == "confirmed") ReplyBadge(model, message, answers[message.id])
                                         if (message.question_card?.receipt_failed == true)
                                             Text(model.t("答复后续处理已中断", "Follow-up interrupted"), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
@@ -767,7 +771,7 @@ private fun Chat(
                                                     model.hosts?.sync?.isOffline(member) != true)
                                                     slot.thinkingSince?.let { ChatThinkingTime(it, model.display.english()) }
                                             }
-                                        } else if (message.id == live?.id && slot != null) LiveReply(model, slot)
+                                        } else if (message.id == live?.id && slot != null) LiveReply(model, slot, visibleReplies)
                                         else if (message.pendingAnswer && message.replyTarget != null && text != null) {
                                             Box(Modifier.clickable(role = Role.Button, onClickLabel = model.t("回复", "Reply")) {
                                                 model.setReply(conversation.id, message)
@@ -789,7 +793,9 @@ private fun Chat(
                                                     }
                                                 }
                                                 CompositionLocalProvider(LocalResultLinks provides links, LocalPictureMessage provides message) {
-                                                    SharedMarkdown(model, text, reply = message.role == "assistant")
+                                                    if (message.fullTextLength != null && liveText == null)
+                                                        MessageBody(model, conversation.id, message, text)
+                                                    else SharedMarkdown(model, text, reply = message.role == "assistant")
                                                 }
                                             }
                                         message.resource?.let { card ->
@@ -918,7 +924,9 @@ private fun ReplyBadge(model: AppModel, message: Message, answer: String?, reply
 }
 
 @Composable
-private fun LiveReply(model: AppModel, row: AppModel.StreamRow) {
+private fun LiveReply(model: AppModel, row: AppModel.StreamRow, visible: MutableMap<String, String>) {
+    val text = row.text
+    SideEffect { if (text.length > 2000) visible[row.turn] = text }
     MessageTypography(model) { SharedMarkdown(model, row.text, streaming = !row.ended, reply = true) }
 }
 
@@ -1085,7 +1093,9 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                         quote?.let { QuoteLink(model, it, session = conversation) }
                         if (text != null) {
                             CompositionLocalProvider(LocalPictureMessage provides message) {
-                                if (message.source == null) UserMessageBody(model, text) else MessageTypography(model) { SharedMarkdown(model, text) }
+                                MessageTypography(model) {
+                                    if (message.source == null) MessageBody(model, conversation.id, message, text) else SharedMarkdown(model, text)
+                                }
                             }
                         }
                         MessageAttachments(model, conversation.id, message.attachments, message)
@@ -1095,7 +1105,7 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
                 }
             }
             val sending = turn?.failed == false || message.status == "queued" || (message.status == "sending" && message.turnId.isNullOrBlank())
-            MessageTimestamp(model, message.id, message.createdAt, text.takeIf { turn == null && message.isSettled }, user = true,
+            MessageTimestamp(model, message.id, message.createdAt, text.takeIf { turn == null && message.isSettled && message.fullTextLength == null }, user = true,
                 message = message, modifier = if (sending) Modifier.testTag("local-sending")
                 .semantics { stateDescription = model.t("发送中", "Sending") } else Modifier)
         }
@@ -1110,8 +1120,28 @@ private fun MessageTypography(model: AppModel, body: @Composable () -> Unit) {
 }
 
 @Composable
-private fun UserMessageBody(model: AppModel, content: String) = MessageTypography(model) {
-    var reading by rememberSaveable(content) { mutableStateOf(false) }
+private fun MessageBody(model: AppModel, session: String, message: Message, content: String) {
+    val total = message.fullTextLength
+    val repo = model.activeRepository
+    var original by remember(repo, session, message.id) { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun open() {
+        if (total == null) { original = content; return }
+        if (loading || repo == null) return
+        loading = true
+        scope.launch {
+            try {
+                val body = repo.messageFullText(session, message.id)
+                if (repo === model.activeRepository) original = body
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+            catch (e: Exception) {
+                if (e is ApiFailure && e.body.str("code") == "NODE_OFFLINE")
+                    model.showOperationToast("派派所在电脑当前离线，连上后可查看完整内容", "This Pai’s computer is offline. Reconnect to read the full message.")
+                else model.showOperationToast("暂时无法读取全文，请稍后重试。", "Cannot load the full message. Try again later.", error = true)
+            } finally { loading = false }
+        }
+    }
     val blocks = remember(content) { messageBlocks(content) }
     // Allow half a line for fallback fonts and per-line rounding at large font scales.
     val lines = rememberTextMeasurer(cacheSize = 1).measure("\n".repeat(7), MaterialTheme.typography.bodyLarge)
@@ -1119,7 +1149,7 @@ private fun UserMessageBody(model: AppModel, content: String) = MessageTypograph
     // Resolve the visible branch during measurement, before the history anchors this row.
     SubcomposeLayout { constraints ->
         val body = subcompose("body") { Box { MarkdownDocument(model, blocks) } }.single().measure(constraints)
-        val visible = if (body.height <= lines.size.height + lines.getLineBottom(0) / 2) body else subcompose("preview") {
+        val visible = if (total == null && body.height <= lines.size.height + lines.getLineBottom(0) / 2) body else subcompose("preview") {
             Column {
                 Box(Modifier.height(previewHeight).clipToBounds().clearAndSetSemantics {}
                     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -1129,18 +1159,19 @@ private fun UserMessageBody(model: AppModel, content: String) = MessageTypograph
                     }) {
                     Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true)) { MarkdownDocument(model, blocks.take(6)) }
                     // Keep links, code and table controls inside the clipped document out of the hit path.
-                    Spacer(Modifier.matchParentSize().clickable { reading = true })
+                    Spacer(Modifier.matchParentSize().clickable { open() })
                 }
-                val count = remember(content) { content.codePointCount(0, content.length) }
-                Text(model.t("查看全文（$count 字）", "Read more ($count characters)"),
-                    Modifier.testTag("message-read-more").clickable(role = Role.Button) { reading = true }
+                val count = total ?: remember(content) { content.codePointCount(0, content.length) }
+                Text(model.t(if (total == null) "查看全文（$count 字）" else "查看全文（共 $count 字）", "Read more ($count characters)"),
+                    Modifier.testTag("message-read-more").clickable(role = Role.Button) { open() }
                         .heightIn(min = 48.dp).wrapContentHeight(),
                     style = MaterialTheme.typography.labelLarge, color = linear.link)
             }
         }.single().measure(constraints)
         layout(visible.width, visible.height) { visible.placeRelative(0, 0) }
     }
-    if (reading) ResourceFullscreen(model.t("消息全文", "Full message"), model.t("关闭", "Close"), { reading = false }, actions = {
+    val full = original ?: return
+    ResourceFullscreen(model.t("消息全文", "Full message"), model.t("关闭", "Close"), { original = null }, actions = {
         val focus = LocalFocusManager.current
         // Compose may release the selection handles while Android still owns a floating action mode.
         val window = (LocalView.current.parent as DialogWindowProvider).window
@@ -1160,7 +1191,7 @@ private fun UserMessageBody(model: AppModel, content: String) = MessageTypograph
             onDispose { window.callback = original }
         }
         IconButton({
-            if (model.copyText(content)) {
+            if (model.copyText(full)) {
                 focus.clearFocus()
                 selection?.finish()
             }
@@ -1170,7 +1201,7 @@ private fun UserMessageBody(model: AppModel, content: String) = MessageTypograph
     }) {
         Box(Modifier.testTag("message-reader").verticalScroll(rememberScrollState()).padding(20.dp),
             contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.widthIn(max = 780.dp).fillMaxWidth()) { MarkdownDocument(model, blocks, reply = true) }
+            Box(Modifier.widthIn(max = 780.dp).fillMaxWidth()) { MarkdownDocument(model, remember(full) { messageBlocks(full) }, reply = true) }
         }
     }
 }

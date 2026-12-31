@@ -34,7 +34,7 @@ const publicQuote = `CASE WHEN m.queue_input ? 'quoted_message_id' THEN coalesce
 
 // Called under the account lock, after replay lookup. The immutable decision,
 // not a client-provided task, option or approval, determines the destination.
-func (a *app) answerQuote(ctx context.Context, t *sql.Tx, j *foregroundJob, delivery string, files int) bool {
+func (a *app) answerQuote(ctx context.Context, t *sql.Tx, j *foregroundJob, delivery string, files int, storedBody string) bool {
 	mid := j.options.str("quoted_message_id")
 	var kind, task, worker, qid string
 	err := t.QueryRowContext(ctx, `SELECT coalesce(kind,''),coalesce(task_id,''),coalesce(target_id,''),coalesce(question_id,'')
@@ -54,7 +54,7 @@ func (a *app) answerQuote(ctx context.Context, t *sql.Tx, j *foregroundJob, deli
 		// its timeline anchor. Use that row instead of starting a second turn.
 		err = t.QueryRowContext(ctx, `UPDATE session_messages m SET role='user',content=$4,queue_input=$5
  FROM task_cards c WHERE c.user_id=$1 AND c.target_session_id=$2 AND c.reply_to_card_id=$3 AND c.status='pending'
- AND m.session_id=$2 AND m.id=c.origin_message_id RETURNING m.id`, j.p.UserID, j.session, mid, j.message, string(mustJSON(j.options))).Scan(&j.messageID)
+ AND m.session_id=$2 AND m.id=c.origin_message_id RETURNING m.id`, j.p.UserID, j.session, mid, storedBody, string(mustJSON(j.options))).Scan(&j.messageID)
 		require(err != sql.ErrNoRows, 409, "question no longer pending")
 		must(err)
 	case "worker-decision":
@@ -74,7 +74,7 @@ func (a *app) answerQuote(ctx context.Context, t *sql.Tx, j *foregroundJob, deli
 	}
 	if kind != "task-question" {
 		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,queue_input,created_at)
- VALUES($1,$2,'user',$3,$4,clock_timestamp())`, j.messageID, j.session, j.message, string(mustJSON(j.options)))
+ VALUES($1,$2,'user',$3,$4,clock_timestamp())`, j.messageID, j.session, storedBody, string(mustJSON(j.options)))
 	}
 	changed(ctx, t, `UPDATE bot_sessions SET last_message_at=clock_timestamp(),last_message_preview=$3,updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, j.p.UserID, j.session, textPreview(j.message, 160))
 	return true

@@ -81,6 +81,12 @@ if (action==="reader") {
     row("ack","assistant",t("我会把缺少的样本和复查结果分开列出。","I’ll list missing samples and review results separately.")));
   chat.needs_you=false;
 }
+const original="请复核以下交付记录。🧭\n\n"+"编号、日期和负责人都要逐项核实。".repeat(125)+"全文末尾";
+if (action==="overflow") {
+  const preview=Array.from(original).slice(0,400).join(""), full_text_length=Array.from(original).length;
+  messages.splice(0,messages.length,row("mine","user",preview,{full_text_length}),row("pai","assistant",preview,{full_text_length}));
+  chat.needs_you=false;
+}
 const toolHistory=action==="tool-steps" && width===320;
 const labels=[["查看设备","Checking devices"],["搜索记忆","Searching memory"],["读取技能","Reading skill"]];
 if (action==="tool-steps") {
@@ -136,6 +142,8 @@ const server = createServer(async (req,res)=>{
     res.on("close",()=>clients.delete(res));
     return;
   }
+  if (action==="overflow" && path==="/api/v1/sessions/chat/messages/mine/full-text")return json({code:"NODE_OFFLINE"},409);
+  if (action==="overflow" && path==="/api/v1/sessions/chat/messages/pai/full-text")return json({content:original});
   const main = account==="two"?{...chat,user_id,messages:[row("fresh","assistant","Welcome")]}:chat;
   const topics = action==="session"?[other]:[];
   if (path==="/api/v1/bots/"+chat.bot_id+"/topics")return json({main_session:main,items:topics,has_more:false});
@@ -225,6 +233,25 @@ async function verify(page,shot) {
   const msg=id=>loc("#message-"+id);
   const header=clip=>clip ? loc('.pai-motion [data-motion="'+clip+'"]').waitFor()
     : loc(".pai-motion [data-motion]").waitFor({state:"detached"});
+  if(action==="overflow") {
+    await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{async writeText(value){window.copied=value;}}}));
+    const count=Array.from(original).length;
+    for (const id of ["mine","pai"]) {
+      assert.equal(await msg(id).locator(".read-message").innerText(),t("查看全文（共 "+count+" 字）","Read more ("+count+" characters)"));
+      assert.ok(await msg(id).locator(".message-preview").evaluate(el=>getComputedStyle(el).maskImage.includes("linear-gradient")));
+    }
+    await shot("previews");
+    await msg("mine").locator(".read-message").click();
+    await page.getByText(t("派派所在电脑当前离线，连上后可查看完整内容","This Pai’s computer is offline. Reconnect to read the full message.")).waitFor();
+    await shot("offline");
+    await msg("pai").locator(".read-message").click();
+    const modal=loc(".message-reader");
+    assert.ok((await modal.innerText()).includes("全文末尾"));
+    await modal.getByRole("button",{name:t("复制全文","Copy full text")}).click();
+    assert.equal(await page.evaluate(()=>window.copied),original);
+    await shot("original");
+    return;
+  }
   if(action==="reader") {
     const trigger=msg("mine").locator(".read-message"),modal=loc(".message-reader");
     const view=loc(".chat-scroll"), count=Array.from(mine.content).length;
@@ -504,7 +531,7 @@ async function verify(page,shot) {
     emit("chat.stream.delta",{seq:++part,delta});
     await live.getByText("Final item").waitFor();
     assert.ok(Math.abs(await view.evaluate(el=>el.scrollTop)-top)<2);
-    messages.push(row("final","assistant",content,{turn_id:"dispatch",reply_to_message_id:"mine"}));
+    messages.push(row("final","assistant",content.slice(0,400),{full_text_length:Array.from(content).length,turn_id:"dispatch",reply_to_message_id:"mine"}));
     chat.active_turn_id=null;
     chat.status="idle";
     emit("chat.stream.end",{turn_id:"dispatch",seq:part+1,status:"completed",message_id:"final"});
@@ -1147,7 +1174,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["reader","markdown","long-stream","order","media","steps","tool-steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["overflow","reader","markdown","long-stream","order","media","steps","tool-steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{

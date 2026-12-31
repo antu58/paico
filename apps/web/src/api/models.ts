@@ -168,6 +168,7 @@ export type TopicContext = {source_session_id:string; proposal_id:string; contex
 export type TopicMessage = {source_session_id:string; source_bot_id:string; ask:boolean; conclusion?:string | null};
 export type ToolStep = {id:string; label:string; label_en:string; status:"running"|"succeeded"|"failed"|"canceled"};
 export type Message = {
+  full_text_length?: number;
   position?: number;
   thinking_ms?: number;
   topic_split?: TopicSplit | null;
@@ -497,6 +498,7 @@ export type RunnerStartup = "pending" | "ready" | "failed";
 export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   readonly seats?: import("./seats").SeatSession;
   topics?: import("./topics").TopicClient;
+  messageFullText?(session:Session,id:string):Promise<string>;
   sessionHistory?: {
     get(session:Session): Promise<string>;
     clear(session:Session,version:string): Promise<{pending:boolean;history_cleared_through:number}>;

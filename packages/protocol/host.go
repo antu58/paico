@@ -13,9 +13,11 @@ const (
 	ManagedEngine      = "managed"
 	SessionTitleOrigin = "session_title"
 
-	MaxHostFrameBytes = 256 << 10
-	MaxAnswerBytes    = 128 << 10 // Exclusive, before JSON encoding.
-	TurnOfferTimeout  = 3 * time.Second
+	MaxHostFrameBytes  = 256 << 10
+	ChatTextLimit      = 2000
+	ChatTextCorrection = "文字过长（超过 2,000 字），请精简正文，将超长内容改用作品或文件附件形式发送"
+	MaxAnswerBytes     = 128 << 10 // Exclusive, before JSON encoding.
+	TurnOfferTimeout   = 3 * time.Second
 
 	HostInvalidate = "host.invalidate"
 	HostSync       = "host.sync"

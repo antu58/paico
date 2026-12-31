@@ -238,7 +238,6 @@ final class AppState: ObservableObject {
     var outgoingChatTransfers: [String: Task<DeviceFileRef, Error>] = [:]
     @Published var uploadErrors: [String: String] = [:]
     @Published var attachmentBatch: UUID?
-    @Published var pastedFiles: [PastedFile] = []
     var readingEarlier = false
     @Published var activeConversation: String? {
         didSet {

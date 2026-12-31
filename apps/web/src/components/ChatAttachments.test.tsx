@@ -11,7 +11,7 @@ import { DraftLocalFiles, MessageLocalFiles } from "./ChatLocalFiles";
 import { TopicsContext, useTopics } from "../api/topics";
 import { BotView } from "./BotView";
 import { useChatDrafts, type LocalFileDraft } from "../api/chatDrafts";
-import { PastedText, useAttachmentDrafts } from "../api/attachmentDrafts";
+import { useAttachmentDrafts } from "../api/attachmentDrafts";
 import { createPreviewApi } from "../api/preview";
 import { quotaErrorMessage, quotaExceededCode } from "../api/storage";
 import { previewSeed } from "../api/seed";
@@ -150,16 +150,8 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
     const event=new Event("paste",{bubbles:true,cancelable:true});
     Object.defineProperty(event,"clipboardData",{value:{files:[],getData:()=>text}});
     await act(async()=>{input.dispatchEvent(event);});
-    expect(event.defaultPrevented).toBe(count>2000);
-    expect(input.value).toBe("");
-    if(count>2000){
-      const attachments=(await api.load()).sessions.find(s=>s.session_id===scope.session_id)!.draft_attachments!;
-      expect(attachments).toHaveLength(count-2000);
-      expect(host.querySelector(".draft-attachment .resource-name")?.lastChild?.textContent).toBe(".txt");
-      const file=await api.attachmentContent(attachments.at(-1)!.id);
-      expect(file.size).toBe(new TextEncoder().encode(text).length);
-      expect(await new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.readAsText(file);})).toBe(text);
-    }
+    expect(event.defaultPrevented).toBe(false);
+    expect(host.querySelector(".draft-attachment")).toBeNull();
   }
   for(const remove of host.querySelectorAll<HTMLButtonElement>(".draft-attachment-remove"))await act(async()=>remove.click());
   const fileInput=host.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -307,21 +299,6 @@ it("validates files and reserves pending attachment slots before preparing an in
  expect((await api.load()).sessions.find(s=>s.session_id===draftScope.session_id)?.draft_attachments).toHaveLength(1);
 });
 
-it("retains failed pasted text and retries with the same upload identity",async()=>{
-  const api=createPreviewApi({getItem:()=>null,setItem:()=>{}},0);
-  const upload=vi.spyOn(api,"uploadAttachment").mockRejectedValueOnce(Error("offline"));
-  const seed=previewSeed();
-  seed.bots.find(b=>b.bot_id===scope.bot_id)!.host_node_id=scope.target_node_id;
-  const file=new PastedText("界".repeat(2001));
-  let drafts!:ReturnType<typeof useAttachmentDrafts>;
-  function Harness(){drafts=useAttachmentDrafts(api,seed,()=>{},()=>{});return null;}
-  await act(async()=>root.render(<Harness/>));
-  await act(async()=>drafts.add([file],scope));
-  expect(drafts.drafts[0]?.file).toBe(file);
-  await act(async()=>drafts.drafts[0].retry!());
-  expect(upload).toHaveBeenCalledTimes(2);
-  expect(upload.mock.calls[0][1]?.client_upload_id).toBe(upload.mock.calls[1][1]?.client_upload_id);
-});
 
 it("clears confirmed history and its preview uploads but refuses a stale confirmation",async()=>{
   const data=new Map<string,string>(),api=createPreviewApi({getItem:k=>data.get(k)||null,setItem:(k,v)=>{data.set(k,v);}},0);

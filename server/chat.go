@@ -297,6 +297,7 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 		scheduleFields(i, "online_only")
 		jsonOut(w, 200, a.lookupNodes(ctx, a.db, p, i.yes("online_only"), pass.direct))
 	case "dispatch_worker":
+		argument(!overlong(i.raw("goal")), 400, argInvalidLength, protocol.ChatTextCorrection)
 		if modelAction || call.host != nil {
 			defer modelDispatchError(w)
 		}

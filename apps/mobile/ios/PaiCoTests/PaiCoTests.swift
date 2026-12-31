@@ -13614,12 +13614,12 @@ final class UserAvatarTests: XCTestCase {
     }
 }
 
-final class LongPasteTests: XCTestCase {
-    func testUnicodeBoundary() {
-        for n in 1999...2001 {
-            let value = String(repeating: "😀", count: n - 4) + "中\r\n "
-            XCTAssertEqual(longPasteBytes(value), n > 2000 ? Data(value.utf8) : nil)
-        }
+final class FullTextTests: XCTestCase {
+    func testOverflowPreview() throws {
+        let data = Data(#"{"role":"user","id":"message","content":"开头","full_text_length":2001}"#.utf8)
+        let row = try JSONDecoder().decode(ChatMessage.self, from: data)
+        XCTAssertEqual(row.full_text_length, 2001)
+        XCTAssertEqual(row.content, "开头")
     }
 }
 

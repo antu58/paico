@@ -203,6 +203,13 @@ extension AppState {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
+    func messageFullText(bot: String, session: String, message: String) async throws -> String {
+        struct Body: Decodable { let content: String }
+        let path = sessionPath(session, suffix: "/messages/" + HTTPClient.segment(message) + "/full-text")
+        let body: Body = try await topicRequest(bot, path: path)
+        return body.content
+    }
+
     private func topicsPath(_ bot: String) -> String { "/api/v1/bots/" + HTTPClient.segment(bot) + "/topics" }
 
     func fetchTopics(_ bot: String, archived: Bool = false, offset: Int = 0, limit: Int = 4) async throws -> TopicPage {

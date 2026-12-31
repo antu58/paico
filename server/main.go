@@ -547,6 +547,7 @@ func (a *app) routes() []route {
 	add("PUT", resource+"/versions/{version}/canvas", "saveCanvas", a.canvas)
 	add("POST", resource+"/{action}", "controlMessageTransfer", a.messageResource)
 	add("GET", "/api/v1/sessions/{id}/messages", "listChatSessionMessages", a.chatSessionMessages)
+	add("GET", "/api/v1/sessions/{id}/messages/{message}/full-text", "readMessageFullText", a.messageFullText)
 	add("POST", "/api/v1/sessions/{id}/retry", "retryChatSession", a.retryChatSession)
 	add("POST", "/api/v1/sessions/{id}/stop", "stopChatSession", a.stopChatSession)
 	add("DELETE", "/api/v1/sessions/{id}/queue/{messageId}", "cancelQueuedMessage", a.cancelQueuedMessage)

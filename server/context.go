@@ -82,7 +82,7 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 	canRead := func(t *sql.Tx) bool {
 		return c.host != nil && c.host.previousOwner != "" && c.host.live(ctx, t) && exists(ctx, t, `SELECT`+previousCanvases+` AND m.id=$4`, c.Actor.UserID, c.Session, c.host.previousOwner, mid)
 	}
-	tx(ctx, a.db, func(t *sql.Tx) {
+	a.readWithOriginals(ctx, c.Actor, func(t *sql.Tx, reads textReads) {
 		userLock(ctx, t, c.Actor.UserID)
 		requireWorkspaceTurn(ctx, t, c)
 		source, _ := c.directInput(ctx, t)
@@ -105,7 +105,7 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 			previous = loadResource(ctx, t, c.Actor, mid)
 			return
 		}
-		result = a.messagePage(ctx, t, c, i, contextSource, []any{c.Session, source, welcomeMessageID(c.Actor.UserID), c.Actor.UserID})
+		result = a.messagePage(ctx, t, c, i, reads, contextSource, []any{c.Session, source, welcomeMessageID(c.Actor.UserID), c.Actor.UserID})
 	})
 	if previous.Card.ID != "" {
 		// Never wait for a device with the user's admission lock held.
@@ -124,7 +124,7 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 
 // The caller supplies an already authorized source. Anchors and neighbors
 // resolve inside exactly that source, including after a visibility change.
-func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input, source string, args []any) map[string]any {
+func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input, reads textReads, source string, args []any) map[string]any {
 	mask := a.sourceMask(ctx, t, c.Actor.UserID)
 	page := map[string]any{"session_id": args[0], "untrusted": true}
 	denied := topicDenied
@@ -140,14 +140,15 @@ func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input
 			mustUnlessNoRows(err)
 			require(err == nil, 403, denied)
 		}
-		rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content`+source+` AND ($5::bigint=0 OR m.position<$5) ORDER BY m.position DESC`, append(args, before)...)
+		rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content,m.queue_input->'full_text'`+source+` AND ($5::bigint=0 OR m.position<$5) ORDER BY m.position DESC`, append(args, before)...)
 		must(err)
 		defer rows.Close()
 		matches := []map[string]any{}
 		for len(matches) < 8 && rows.Next() {
 			var mid, role, text string
-			must(rows.Scan(&mid, &role, &text))
-			text = a.contextText(mask, text)
+			var raw []byte
+			must(rows.Scan(&mid, &role, &text, &raw))
+			text = a.contextText(mask, reads.resolve(text, raw))
 			lower := searchFold(text)
 			if pos := strings.Index(lower, query); pos >= 0 {
 				offset := utf8.RuneCountInString(lower[:pos])
@@ -164,9 +165,14 @@ func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input
 	mid := i.str("message_id")
 	var text, role string
 	var position int64
-	err := t.QueryRowContext(ctx, `SELECT m.content,m.role,m.position`+source+` AND m.id=$5`, append(args, mid)...).Scan(&text, &role, &position)
+	var raw []byte
+	err := t.QueryRowContext(ctx, `SELECT m.content,m.role,m.position,m.queue_input->'full_text'`+source+` AND m.id=$5`, append(args, mid)...).Scan(&text, &role, &position, &raw)
 	mustUnlessNoRows(err)
 	require(err == nil, 403, denied)
+	text = reads.resolve(text, raw)
+	if text == "" && len(raw) != 0 {
+		return nil
+	}
 	contextSlice(page, i, role, a.contextText(mask, text))
 	if position > 0 {
 		var prev string

@@ -156,7 +156,8 @@ func (a *app) sendCollaboration(ctx context.Context, call callContext, i input) 
 	user, to, key := call.Actor.UserID, i.str("to_bot_id"), i.str("collaboration_id")
 	title, body, kind := i.str("title"), i.str("body"), i.str("kind")
 	require(kind == "ask" || kind == "delegate", 400, "invalid collaboration kind")
-	require(title != "" && len([]rune(title)) <= 120 && body != "" && len([]rune(body)) <= 32000, 400, "invalid collaboration title or body")
+	require(title != "" && len([]rune(title)) <= 120 && body != "", 400, "invalid collaboration title or body")
+	argument(!overlong(body), 400, argInvalidLength, protocol.ChatTextCorrection)
 	title = a.collaborationSummary(title, 120)
 	var expectReply *bool
 	if raw := i["expect_reply"]; raw != nil {

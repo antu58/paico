@@ -62,6 +62,15 @@ func (src artifactSource) request(ctx context.Context, p actor, n *nodeConn, op 
 	r := out.Resource
 	require(r != nil && r.Op == op && r.Identity == src.Cache && r.Artifact == src.File, 409, "INTERRUPTED: invalid artifact receipt")
 	require(r.SHA256 == src.Hash, 409, "FILE_CHANGED: artifact changed")
+	if op == "read_artifact" && r.SizeBytes > protocol.ResourceChunk {
+		require(r.SizeBytes <= 2<<20 && len(out.Data) == protocol.ResourceChunk, 409, "FILE_CHANGED: invalid size")
+		for int64(len(out.Data)) < r.SizeBytes {
+			m.Resource.Offset = int64(len(out.Data))
+			next := resourceRPC(ctx, n, m)
+			require(next.Resource != nil && next.Resource.Offset == m.Resource.Offset && next.Resource.SHA256 == src.Hash && int64(len(next.Data)) == min(protocol.ResourceChunk, r.SizeBytes-m.Resource.Offset), 409, "FILE_CHANGED: invalid chunk")
+			out.Data = append(out.Data, next.Data...)
+		}
+	}
 	return out.Data
 }
 
