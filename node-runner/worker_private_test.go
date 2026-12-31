@@ -72,7 +72,7 @@ file=$(/usr/bin/grep -Eo '/[^"\\]*/paico-instruction-[[:alnum:]]+/instruction.tx
 				input = []byte(m.Message.Content)
 			}
 			root, err := os.ReadFile(filepath.Join(home, "workspaces"))
-			if err != nil || string(root) != filepath.Join(home, ".paico", "workspaces") || strings.Contains(string(input), "PAICO_WORKSPACES_DIR") {
+			if err != nil || string(root) != filepath.Join(testDir(t, home), ".paico", "workspaces") || strings.Contains(string(input), "PAICO_WORKSPACES_DIR") {
 				t.Fatal("workspace root must stay in the environment")
 			}
 			if _, err := os.Stat(string(root)); !os.IsNotExist(err) {

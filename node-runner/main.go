@@ -210,8 +210,11 @@ func (c config) workerWorkspacesDir(home string) string {
 			}
 			base = filepath.Dir(base)
 		}
-		if real := existingProjectDir(base); real != "" && !unsafeRepo(c, filepath.Join(real, strings.TrimPrefix(root, base))) {
-			return root
+		if real := existingProjectDir(base); real != "" {
+			actual := filepath.Join(real, strings.TrimPrefix(root, base))
+			if !unsafeRepo(c, actual) {
+				return actual
+			}
 		}
 	}
 	return ""

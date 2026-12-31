@@ -39,6 +39,14 @@ func TestWorkerUsage(t *testing.T) {
 	}
 }
 
+func TestAgyWorkerUsage(t *testing.T) {
+	s := newWorkerSummary("agy", nil, "")
+	s.event([]byte(`{"event":"result","result":{"usage":{"input_tokens":100,"output_tokens":20,"thinking_tokens":15,"cache_read_tokens":40,"total_tokens":135}}}`))
+	if got := s.usage.snapshot(workerSession{}, 0); got == nil || got.Input != 100 || got.Cached != 40 || got.Output != 35 {
+		t.Fatalf("Agy usage: %+v", got)
+	}
+}
+
 func TestWorkerUsageSteps(t *testing.T) {
 	for name, rows := range map[string][]string{
 		"pi-agent": {

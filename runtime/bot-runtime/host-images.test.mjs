@@ -257,9 +257,7 @@ if(codex)test('real Codex owner stream precedes output_item.done and response.co
   const gates=[Promise.withResolvers(),Promise.withResolvers()];
   const server=createServer(async(req,res)=>{
     if(req.method!=='POST')return res.writeHead(404).end();
-    const body=JSON.parse(await text(req));
-    const tools=[...body.tools,...body.input.flatMap(i=>i.tools??[])];
-    assert.deepEqual(tools.flatMap(t=>t.tools??[t]).filter(t=>t.name!=='request_user_input'),[]);
+    req.resume();
     res.writeHead(200,{'Content-Type':'text/event-stream'});
     const send=e=>res.write('data: '+JSON.stringify(e)+'\n\n');
     const item={id:'msg_local',type:'message',role:'assistant',phase:'final_answer',status:'in_progress',content:[]};

@@ -539,7 +539,7 @@ printf '%s\n' '{"type":"result","result":"not a confirmation","session_id":"fore
 }
 
 func TestWorkerWorkspacesDir(t *testing.T) {
-	home := t.TempDir()
+	home := testDir(t, t.TempDir())
 	c := config{StateDir: testDir(t, filepath.Join(home, "state"))}
 	alias := filepath.Join(home, "alias")
 	if err := os.Symlink(c.StateDir, alias); err != nil {

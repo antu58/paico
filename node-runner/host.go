@@ -73,9 +73,9 @@ var chatRequirements = map[string]struct {
 }{
 	"codex":    {"0.179.0", strings.Fields("--json --ephemeral --skip-git-repo-check --config")},
 	"gemini":   {"0.74.1", strings.Fields("--output-format --prompt")},
-	"claude":   {managedTools["claude"].minimum, strings.Fields("--print --output-format --verbose --include-partial-messages --no-session-persistence --input-format")},
+	"claude":   {managedTools["claude"].minimum, strings.Fields("--print --output-format --verbose --include-partial-messages --setting-sources --no-session-persistence --input-format")},
 	"pi-agent": {managedTools["pi-agent"].minimum, strings.Fields("--offline --no-session --mode --print")},
-	"agy":      {managedTools["agy"].minimum, strings.Fields("--input-format --output-format --model --effort --no-server")},
+	"agy":      {managedTools["agy"].minimum, strings.Fields("--input-format --output-format --model --effort --no-server --disable-slash-commands")},
 }
 
 func chatVersion(name, version string) bool {

@@ -369,6 +369,11 @@ func TestTaskWorkspace(t *testing.T) {
 		t.Fatal("not empty")
 	}
 	writeFixture(t, filepath.Join(dir, "output"), "first")
+	alias := filepath.Join(home, "workspace-link")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PAICO_WORKSPACES_DIR", alias)
 	j.ID = strings.Repeat("d", 32)
 	checkFixture(t, filepath.Join(resolve(dir), "output"), "first")
 	j.TaskID = strings.Repeat("e", 32)

@@ -415,7 +415,7 @@ class BrowserTest(Fixture):
             with probe.browser(f'http://127.0.0.1:{port}', True, offline=True, ready_selector='.done') as ui:
                 ui.wait('ready')
                 capture = ui.compare()
-                self.assertGreater(capture['blank']['ms'], 2000)
+                self.assertGreater(capture['blank']['ms'], 2200)  # include the time until recovery at 2.5s
                 self.assertNotIn('private', str(capture['blank']))
                 self.assertTrue(capture['blankShot'])
                 self.assertTrue(probe.checkpoint(self.root, MagicMock(leak=False), {}, capture, 4))
@@ -430,7 +430,8 @@ class BrowserTest(Fixture):
                 self.send_header('Content-Type', 'text/html')
                 self.end_headers()
                 self.wfile.write(b"""<main class="chat-area" data-active-turn="true" data-message-id="m">
-                  <div data-live-stream="true"></div></main><script>
+                  <div data-live-stream="true"></div></main>
+                  <main class="chat-area" data-active-turn="false"><button class="stop-response">stop</button></main><script>
                   const live=document.querySelector('[data-live-stream]');
                   setTimeout(()=>live.innerHTML='<div class="stream-thinking">...</div>',400);
                   setTimeout(()=>live.innerHTML='<div class="markdown">ok</div>',1100);

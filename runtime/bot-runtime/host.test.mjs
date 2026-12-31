@@ -866,6 +866,8 @@ exit "$EXIT"
 
 test('Agy publishes only a successful public result, never a private step or a failed turn', {skip},t=>{
   const run=replayCLI(t,'agy');
+  for(const error of ['authentication failed or timed out','authentication required'])
+    assert.equal(run(line({event:'result',result:{status:'ERROR',error}})).code,'CLI_AUTH_REQUIRED');
   const delta=line({event:'step_update',step_update:{step_type:'CORTEX_STEP_TYPE_RUN_COMMAND',text_delta:'never-return'}});
   const result={event:'result',result:{status:'SUCCESS',response:'ok'}};
   assert.deepEqual(run(delta+line(result)),{type:'finish',text:'ok'});

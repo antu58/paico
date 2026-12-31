@@ -52,11 +52,25 @@ func (c resourceCard) links() []resourceLink {
 }
 
 // Keep joiners in prose and other URLs; only repair local Markdown targets.
-var resourcePrefix = regexp.MustCompile("\\]\\([\\x{200b}\\x{200c}\\x{200d}\\x{feff}]+" + resourceAPI)
+var markdownTarget = regexp.MustCompile(`\]\(\s*<?[^\s<>()]+`)
+var zeroWidth = strings.NewReplacer("\u200b", "", "\u200c", "", "\u200d", "", "\ufeff", "")
+
+func cleanResourceLinks(body string) string {
+	if !strings.ContainsAny(body, "\u200b\u200c\u200d\ufeff") {
+		return body
+	}
+	return markdownTarget.ReplaceAllStringFunc(body, func(target string) string {
+		clean := zeroWidth.Replace(target)
+		if strings.HasPrefix(strings.TrimLeft(clean[2:], " \t\r\n<"), resourceAPI) {
+			return clean
+		}
+		return target
+	})
+}
 
 // Only real Markdown destinations can stand in for selected results.
 func linkedReply(body string, cards []resourceCard) string {
-	body = resourcePrefix.ReplaceAllString(body, "]("+resourceAPI)
+	body = cleanResourceLinks(body)
 	seen, _ := replyReferences(body)
 	return appendLinks(body, cards, seen)
 }
@@ -211,7 +225,7 @@ func publishedVersions(ctx context.Context, t *sql.Tx, user, session string, wan
 }
 
 func (a *app) linkPublished(ctx context.Context, t *sql.Tx, user, session, body string, refs resultRefs) (string, resultRefs) {
-	body = resourcePrefix.ReplaceAllString(body, "]("+resourceAPI)
+	body = cleanResourceLinks(body)
 	seen, want := replyReferences(body)
 	for key := range refs {
 		delete(want, key)

@@ -28,7 +28,7 @@ function install() {
     const visible = el => el.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
       el.getClientRects().length && el.getBoundingClientRect().height > 0;
     const silent = list('.chat-area:not([hidden])').some(area => visible(area) &&
-      (area.dataset.activeTurn==='true' || Array.from(area.querySelectorAll('.stop-response')).some(visible)) &&
+      (area.dataset.activeTurn==='true' || (area.dataset.activeTurn===undefined && Array.from(area.querySelectorAll('.stop-response')).some(visible))) &&
       !Array.from(area.querySelectorAll('.stream-thinking,[data-live-stream] .markdown')).some(el =>
         visible(el) && (el.matches('.stream-thinking') || el.innerText.trim() || el.querySelector('img,canvas,video'))));
     if (silent !== blank) {
@@ -110,23 +110,20 @@ async function run() {
     });
     const shot = async () => (await page.screenshot({style})).toString('base64');
     let pending, first;
+    function finishSilence() {
+      if (!pending) return;
+      const ms=performance.now()-pending.start;
+      if (ms>2000) first={...pending,ms};
+      pending=undefined;
+    }
     page.on('framenavigated', frame=>{
-      if (frame===page.mainFrame()) {
-        clearTimeout(pending?.timer);
-        pending=undefined;
-      }
+      if (frame===page.mainFrame()) finishSilence();
     });
     await page.exposeBinding('qaSilence', ({frame}, silent) => {
       if (!verified || frame!==page.mainFrame() || new URL(frame.url()).origin!==origin) return;
-      if (!silent) {
-        clearTimeout(pending?.timer);
-        pending=undefined;
-      } else if (!pending && !first) {
-        const at=Date.now();
-        // Capture the onset; the DOM may already have recovered at compare time.
-        const image=shot().catch(()=>null);
-        pending={timer:setTimeout(()=>{first={at:at/1000,ms:Date.now()-at,image};},2001)};
-      }
+      if (!silent) return finishSilence();
+      // Capture the onset; measure the interval at recovery or comparison.
+      if (!pending && !first) pending={at:Date.now()/1000,start:performance.now(),image:shot().catch(()=>null)};
     });
     await page.goto(origin, {waitUntil:'domcontentloaded'});
     const ready = async () => {
@@ -149,8 +146,7 @@ async function run() {
         .filter(j=>['link','search_zh','search_en'].includes(j.kind))
         .map(({kind,from,to})=>({kind, from:from && hash(from), to:to && hash(to)}));
       const live = await shot();
-      clearTimeout(pending?.timer);
-      pending=undefined;
+      finishSilence();
       const blank=first && {at:first.at,ms:first.ms};
       const blankShot=await first?.image;
       if (blank && !blankShot) throw Error();

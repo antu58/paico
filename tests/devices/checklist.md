@@ -35,7 +35,7 @@
 - [自动] #1015 `TestWorkerPrivateInput`、`TestWorkerTaskOnly`、`TestWorkerWorkspacesDir`、`TestSessionCacheWorkerTemp`、`managed-agent.test.cjs` 和 `pi-worker.test.mjs`：桌面保留节点覆盖，本机执行只接收任务、按需技能和续跑答复，根目录只传给执行环境；实体执行按系统用户家目录或显式根注入 `PAICO_WORKSPACES_DIR`，不随托管 HOME 或会话临时目录切换。临时 Git 工作树只放在 `<根>/<repo>/<name>`，不得散落在主仓旁；清会话后工作树仍可用。
 - [自动] `TestWorkerPrivateInput`：八种本机引擎及保留适配器通过 stdin 收到长任务的只读说明引用，执行中能读回含引号、换行、前导短横线的超 40 KiB 原文；进程参数不含敏感片段。首跑、续跑保留沙箱和会话绑定。
 - [自动] `TestWorkerUsage`、`TestWorkerSteerUsage`、`TestWorkerLifecycleHeartbeat`：仅累计 Pi 助手结束和 OpenCode 步骤结束，Qwen、Kimi 只认有效原生统计，Codex 多次追加累计量只上报差额；未启用或非当前作业不收帧。
-- [自动] `TestTaskWorkspace` 验证默认与自定义根、权限、同任务跨执行复用，拒绝不合法 ID 和软链逃逸。
+- [自动] `TestTaskWorkspace` 验证默认根、自定义根及合法根软链、权限、同任务跨执行复用，拒绝不合法 ID 和软链逃逸。
 
 本清单覆盖 Host v1 协议、设备密钥安全、原生执行与托管 CLI 后端契约；四端 UI 与平台能力差异见分端清单。
 
@@ -47,7 +47,7 @@
 - [自动] `tests/devices/api/test_secret_replay.py` 加载脱敏回放样本 `tests/devices/fixtures/secret-masking-replay.json` 验证无合成金丝雀原文回流、响应头含 `no-store` 及删后终态为 `failed`。
 - [自动] `tests/devices/api/verify_nodes.py` 在独立本机栈验证节点上线、能力发现与跨账号隔离。
 - [自动] `TestCodexChatProbeCache` 计数同一安装的版本、帮助、功能进程，冷启动 3 次，热态 0 次。登录与权限仍实时查询，槽切换、文件替换、失权及版本回退拒用旧证明。
-- [自动] `TestAgyChat`、`TestHostAgySelection`：托管 Agy 就绪后可同时选作对话与执行；复核变体、流式答复、工具续轮、用量和叫停，缺关键参数或档位失效不回退。
+- [自动] `TestAgyChat`、`TestHostAgySelection`：托管 Agy 就绪后可同时选作对话与执行；复核公开 PLANNER_RESPONSE 首字、工具续轮、含缓存用量、叫停与未登录分类，缺启动参数或档位失效不回退。`host-images.test.mjs` 用真机 Codex 回环验证终态前流式首字。
 - [自动] `TestAgyProbeNetworkFailureKeepsLocalReadiness` 区分目录读取超时、一般失败和明确要求重新登录。前两者保留本地就绪，要求登录时立即停用，均不影响其他引擎。
 - [自动] `TestRuntimeReconnect`、`TestManagedCLIWindows`、`TestHiddenCommand`（Windows）、`runtime/bot-runtime/host.test.mjs`：含空格路径、重连不重复自检、失败不假报对话能力、后台进程无控制台；无符号链接特权的隔离登录可发起对话。
 - [自动] `TestPiChatProbeCache`、`TestPiHostPool`：托管 Pi 同槽并发与连续聊天只探测一次版本及能力；换槽、替换、失去权限与不合格版本均不得借用旧就绪结果；账号切换销毁热进程。

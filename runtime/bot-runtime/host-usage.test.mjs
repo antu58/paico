@@ -24,7 +24,7 @@ const send=row=>console.log(JSON.stringify(row));
 switch('${engine}'){
   case 'agy':
     send({event:'step_update',step_type:'CORTEX_STEP_TYPE_AGENT_RESPONSE',step_update:{text_delta:text}});
-    send({event:'result',result:{status:'SUCCESS',response:text,usage:{promptTokenCount:10,cachedContentTokenCount:3,candidatesTokenCount:2,totalTokenCount:14}}});
+    send({event:'result',result:{status:'SUCCESS',response:text,usage:{input_tokens:10,cache_read_tokens:3,output_tokens:2,thinking_tokens:2,total_tokens:14}}});
     break;
   case 'pi-agent':
     const message={role:'assistant',stopReason:'stop',content:[{type:'text',text}],usage:{input:5,cacheRead:3,cacheWrite:2,output:4}};

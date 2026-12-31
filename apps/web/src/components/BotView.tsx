@@ -10,7 +10,7 @@ import {canSubmitChat} from "../api/hostSnapshot";
 import {HostIssue,HostProfile} from "./HostProfile";
 import {useHostValue} from "./HostDevices";
 import { useCopyText } from "./useCopyText";
-import type { LiveChatStore } from "../api/chatStreams";
+import { awaitingDecision, type LiveChatStore } from "../api/chatStreams";
 import { useComposerMentions } from "./ComposerMentions";
 import { Handoff } from "./Handoff";
 import { composerKey, composerPlatform } from "./composerKeys";
@@ -590,7 +590,8 @@ export function BotView({
     stream?.session_id === session?.session_id ? stream : undefined;
   const turn = running?.ended ? undefined : running?.turn_id;
   const hasBody = running?.reply.trim();
-  const waiting = turn && !hasBody;
+  const working = turn && session && !awaitingDecision(session, turn);
+  const waiting = working && !hasBody;
   const paiOffline=usePaiPresence(bot)==="offline";
   const activeTurn = waiting || hasBody ? running?.turn_id : undefined;
   const liveRow = useMemo<Message | undefined>(() => {
@@ -966,7 +967,7 @@ export function BotView({
   );
   return (
     <div className="bot-workspace" aria-label={author} data-session-id={session?.session_id || ""}>
-      <div className="chat-area" hidden={singleDetail} data-active-turn={turn ? true : undefined}>
+      <div className="chat-area" hidden={singleDetail} data-active-turn={working}>
         <header className="topbar compact-chat-heading">
           {mobile && <div className="topbar-actions chat-navigation">
             <button className="mobile-list-button" aria-label={zh?"打开 对话列表":"Open chat list"} onClick={openList}>

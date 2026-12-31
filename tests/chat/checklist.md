@@ -10,7 +10,7 @@
 
 - [自动] #1094d `npm --prefix apps/web test -- App.test.tsx -t "closed handoff task"`、`PaiCoUITests/PaiCoUITests/testFirstPersonCards` 和 `ReferenceReceiptUiTest#executionCardActions`。收发记录只在展开后核验历史任务，按任务与动态 ID 精确打开「查看动态详情 / View activity details」。无 ID、无权、任务或动态不可见时隐藏，不回退总览。切账号或切话题后迟到响应不能打开详情，历史任务不回填到活跃列表。
 - [自动] #1084 `TestSessionArtifact`、`TestCanvasInline`、`TestArtifactOnRunner`、`TestOwnerCanvasRevision`、`TestArtifactOrigin`。HTML、HTM、SVG、Markdown、TXT 新版本只写创作派派当时宿主的话题临时目录。重放不重复落盘，旧版本按原宿主和摘要读，断线、换机、撤权、跨租户、同名篡改、目录替换都不得回退到数据库，历史正文只读。
-- [自动] `TestMessageResourceMarkdownMixedLinks`：仅净化资源目的地址前的零宽字符，不破坏正文或重复追加链接。
+- [自动] `TestMessageResourceMarkdownMixedLinks`：净化本地资源目的地址内的零宽字符（空格、尖括号、路径及尾部），保留正文和外链，不重复追加。
 - [自动] #1092c `TestMessageResourceTimeline`、`TestMessageResourceRelay`。用真实工具结果与最终派派消息串起原图、时间数据和 HTML。验证相邻双图与隔段单图、独立图注、按需读取、时间联动、跨派委托只读回传。普通 HTML、代码围栏、缺帧、伪造引用、过期或撤权不得执行脚本或追加授权。
 - [实拍复核] #1092c `tests/chat/ui/message-resource.audit.cjs chrome light live/timeline`、`CanvasWindowUiTest#replyTimeline` 与 `PaiCoTests/MessageResourceTests/testLoopbackTimeline`。两组不同内容，核对深浅色、手机和平板。播放暂停、拖动选时、读数小图、表格跳回、预览返回、图集缩放切换与保存须在同一条真实消息验证。图注紧跟原比例双图，读数小图按约定比例显示，不让留白撑高图行。另查窄屏大字、长图、流式代码、表格、竖滑、纯文字回复与滚动位置。
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
@@ -150,7 +150,7 @@
 - [人工必核] 生成中切换派派对话模型或档位，核对在途回复保持原轮，配置刷新不插入消息或卡片；下一轮按实际路由回读，旧轮迟到帧不改写新正文。已派工任务不随默认设置改变。
 - [自动] `BotView.test.tsx`、`WorkerDecisionUiTest#canceledHistoryBeforeNextMessage` 和 `topics.audit.cjs` 验证历史设备收发行按原消息显示一次。取消不改写请求或追加独立状态。翻页、重连时缺失原行的终态不补到底部，仍在工作的设备可从输入框上方查看。
 - [人工必核] 四端在设备运行时连续追问，逐帧核对发送前、首字前、增量中、打断后及历史回读。本人乐观泡按消息 ID 对账一次；前台追问有等待反馈，设备收发行不遮盖新答复。翻页、重连后历史交接留在原位置，不粘底、不挤动新轮。
-- [人工必核] `TestToolActivityReplay` 与 Web `App.test.tsx`：活跃轮次到首字前保持思考气泡与计时，含排队切轮、隐藏工具步骤、静默间隔与空快照；无活跃轮次、仅等设备回执（2→1）或待确认时隐藏占位，真实正文立即显示；仅等回执不锁发送，最后回执唤醒才恢复思考，正文落库一条。失败、停止、切会话或回前台无残留。
+- [人工必核] `TestToolActivityReplay` 与 Web `App.test.tsx`：活跃轮次到首字前保持思考气泡与计时，含排队切轮、隐藏工具步骤、静默间隔与空快照；无活跃轮次、仅等设备回执（2→1）或待确认时隐藏占位，待确认不标为活跃输出，真实正文立即显示；仅等回执不锁发送，最后回执唤醒才恢复思考，正文落库一条。失败、停止、切会话或回前台无残留。
 - [人工必核] 首项按目录选择智能体，实体、无头和云端都显示原色图标。第二项直列模型，多来源按公开名称分组，按来源键选择和回读。设备和派派摘要统一显示智能体原色图标与模型名。仅同智能体不同来源的同名模型补来源名，非默认思考强度轻标，快速仅亮闪电。窄屏保留完整模型名和操作。核对改名回读、来源失效拒绝写入、切换后清除不支持的档位。
 
 ## 主会话与话题

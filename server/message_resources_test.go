@@ -547,6 +547,25 @@ func TestMessageResourceMarkdownMixedLinks(t *testing.T) {
 	}
 }
 
+func TestResourceLinkZeroWidth(t *testing.T) {
+	card := resourceCard{ID: id(), Kind: "artifact", Versions: []artifactVersion{{Version: 1, resourceFile: resourceFile{Name: "file.txt"}}}}
+	url := card.links()[0].url
+	prose := "فارسی\u200cمتن [外链](https://example.org/\u200c" + url + ") "
+	for target, clean := range map[string]string{
+		" \u200c" + url:       " " + url,
+		"<\ufeff" + url + ">": "<" + url + ">",
+		url + "\u200b":        url,
+		strings.Replace(url, "/versions/", "/versions/\u200c", 1): url,
+		strings.Replace(url, "resources", "res\u200dources", 1):   url,
+	} {
+		body := prose + "[文件](" + target + ")"
+		want := prose + "[文件](" + clean + ")"
+		if got := linkedReply(body, []resourceCard{card}); got != want {
+			t.Errorf("destination %q: got %q", target, got)
+		}
+	}
+}
+
 func TestMessageResourceMarkdown(t *testing.T) {
 	f := syntheticResources(t)
 	ctx, a := f.ctx, f.a

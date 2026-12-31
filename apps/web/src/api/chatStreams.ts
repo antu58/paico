@@ -205,7 +205,7 @@ export function persistedTurn(session:Session|undefined, stream:Pick<LiveChat,"t
   return index.turns.has(stream.turn_id)||!!stream.message_id&&index.replies.has(stream.message_id);
 }
 
-function awaitingDecision(session:Session, turn:string) {
+export function awaitingDecision(session:Session, turn:string) {
   return session.messages.some(m=>(m.turn_id===turn || m.activity_turn_id===turn) && !m.card_status &&
     m.question_card && m.question_card.kind!=="bot-collaboration");
 }

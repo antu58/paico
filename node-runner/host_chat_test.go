@@ -52,6 +52,9 @@ esac
 				return p.SupportsChat
 			}
 			help := chatHelpFixture(name)
+			if name == "claude" && probe(strings.Replace(help, "--setting-sources", "", 1), false) {
+				t.Fatal("accepted missing --setting-sources")
+			}
 			if !probe(help, false) || probe(help, true) {
 				t.Fatal("valid or failed capability probe misclassified")
 			}
@@ -141,9 +144,12 @@ case "$1" in
  case "$*" in *'--model gemini-4-neon-high --effort high'*) ;; *) exit 7;; esac
  read -r line
  echo '{"event":"step_update","step_update":{"step_type":"CORTEX_STEP_TYPE_RUN_COMMAND","text_delta":"private"}}'
- echo '{"event":"step_update","step_update":{"step_type":"CORTEX_STEP_TYPE_AGENT_RESPONSE","text_delta":"首"}}'
+ echo '{"event":"step_update","step_update":{"step_type":"CORTEX_STEP_TYPE_THINKING","text_delta":"private"}}'
+ echo '{"event":"step_update","step_update":{"step_type":"TEXT","tool_name":"read","text_delta":"private"}}'
+ echo '{"event":"step_update","step_update":{"text_delta":"private"}}'
+ echo '{"event":"step_update","step_update":{"step_type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","text_delta":"首"}}'
  case "$line" in *cancel*) exec /bin/sleep 30;; esac
- echo '{"event":"result","result":{"status":"SUCCESS","response":"首字","usage":{"inputTokens":10,"cachedInputTokens":3,"totalTokens":14}}}';;
+ echo '{"event":"result","result":{"status":"SUCCESS","response":"首字","usage":{"input_tokens":100,"output_tokens":20,"thinking_tokens":15,"cache_read_tokens":40,"total_tokens":135}}}';;
 esac
 `
 	writeManagedFixture(t, box, "agy", body)
@@ -157,7 +163,7 @@ esac
 	var frames []string
 	var usage protocol.TokenUsage
 	got, err := c.runChat(t.Context(), d, "", &usage, func(s string) { frames = append(frames, s) }, nil)
-	if err != nil || got != "首字" || strings.Join(frames, "/") != "首/首字" || usage != (protocol.TokenUsage{Input: 10, Cached: 3, Output: 4}) {
+	if err != nil || got != "首字" || strings.Join(frames, "/") != "首/首字" || usage != (protocol.TokenUsage{Input: 100, Cached: 40, Output: 35}) {
 		t.Fatalf("chat: %v frames=%v usage=%v", err, frames, usage)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -171,9 +177,11 @@ esac
 	if err == nil || ctx.Err() != context.Canceled {
 		t.Fatalf("cancel: %v %v", err, ctx.Err())
 	}
-	writeManagedFixture(t, box, "agy", strings.Replace(body, "--input-format ", "", 1))
-	if p = probe(); p.SupportsChat || !p.Runnable {
-		t.Fatal("missing streaming input must only disable chat")
+	for _, flag := range []string{"--input-format", "--disable-slash-commands"} {
+		writeManagedFixture(t, box, "agy", strings.Replace(body, flag+" ", "", 1))
+		if p = probe(); p.SupportsChat || !p.Runnable {
+			t.Errorf("missing %s must only disable chat", flag)
+		}
 	}
 }
 

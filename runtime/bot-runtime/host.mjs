@@ -123,7 +123,7 @@ function invocation(executable,script,turn,codex,images) {
 // Only fixed codes cross stdio. Diagnostics are bounded and never become reply text.
 function classify(value) {
   const s=typeof value==='string'?value:JSON.stringify(value);
-  if(/\b401\b|unauthorized|invalid[_ ]api[_ ]key|not logged in|login required|sign in again|(?:token|credentials?).{0,40}(?:expired|invalid|revoked)|refresh_token/i.test(s))return 'CLI_AUTH_REQUIRED';
+  if(/\b401\b|unauthorized|authentication (?:failed|required)|invalid[_ ]api[_ ]key|not logged in|login required|sign in again|(?:token|credentials?).{0,40}(?:expired|invalid|revoked)|refresh_token/i.test(s))return 'CLI_AUTH_REQUIRED';
   if(/insufficient_quota|exceeded your current quota|quota.{0,20}(?:exceeded|exhausted)|usage limit|credit balance|billing_hard_limit/i.test(s))return 'CLI_QUOTA_EXHAUSTED';
   if(/\b429\b|rate[_ ]limit|too many requests/i.test(s))return 'MODEL_RATE_LIMITED';
   if(/model.{0,80}(?:not[_ ]found|not supported|unavailable|does not exist|not available)|unsupported[_ ]model/i.test(s))return 'CLI_MODEL_UNAVAILABLE';
@@ -397,8 +397,12 @@ async function infer(executable,command,engine,stdin,prompt,images,reply) {
           const update=row.step_update??row.step??row;
           const index=update.step_index??row.step_index;
           if(index!=null&&index!==agyIndex){agyIndex=index;agyStep=undefined}
+          if(update.command||update.tool||update.tool_name||update.name){
+            agyStep=undefined; // Continuations without a step type are still tool output.
+            continue;
+          }
           agyStep=update.step_type??row.step_type??agyStep;
-          if(/^(?:CORTEX_STEP_TYPE_)?(?:AGENT_RESPONSE|ASSISTANT_MESSAGE|NOTIFY_USER)$/i.test(agyStep))
+          if(/^(?:CORTEX_STEP_TYPE_)?(?:AGENT_RESPONSE|NOTIFY_USER|ASSISTANT|ASSISTANT_MESSAGE|PLANNER_RESPONSE|RESPONSE|TEXT|ANSWER)$/i.test(agyStep))
             reply.delta(update.text_delta,visible(row,update));
         }else if(row.event==='result'){
           const r=row.result;
@@ -412,7 +416,7 @@ async function infer(executable,command,engine,stdin,prompt,images,reply) {
             const input=u.input_tokens??u.inputTokens??u.promptTokenCount;
             const total=u.total_tokens??u.totalTokens??u.totalTokenCount;
             count(input,total==null?u.output_tokens??u.outputTokens??u.candidatesTokenCount:total-input,
-              u.cached_input_tokens??u.cachedInputTokens??u.cachedReadTokens??u.cachedContentTokenCount??u.cache_read_input_tokens);
+              u.cache_read_tokens??u.cached_input_tokens??u.cachedInputTokens??u.cachedReadTokens??u.cachedContentTokenCount??u.cache_read_input_tokens);
           }
         }
         continue;

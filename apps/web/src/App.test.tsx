@@ -3999,6 +3999,8 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     f.revise({needs_you:true,messages:[user,{...finalMessage(),content:"",question_card:{kind:"agent-approval",approval_id:"approval"}}]});
     await f.sendEvent(undefined,150);
     expect(elapsed()).toBe("");
+    expect(host.querySelector(".stream-thinking")).toBeNull();
+    expect(host.querySelector(".chat-area")?.getAttribute("data-active-turn")).toBe("false");
     f.revise({needs_you:false,messages:[user]});
     await f.sendEvent(undefined,4000);
     expect(elapsed()).toBe("");

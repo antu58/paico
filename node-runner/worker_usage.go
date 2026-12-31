@@ -34,6 +34,7 @@ func (u *workerUsage) read(engine string, raw json.RawMessage) {
 		Scope                                                   string `json:"scope"`
 		Cached                                                  int64  `json:"cached_input_tokens"`
 		GeminiCached                                            int64  `json:"cached"`
+		AgyCached                                               *int64 `json:"cache_read_tokens"`
 		InputOther                                              *int64
 		InputCacheRead, InputCacheCreation                      int64
 		NativeInput                                             *int64 `json:"input"`
@@ -64,6 +65,9 @@ func (u *workerUsage) read(engine string, raw json.RawMessage) {
 	case "gemini":
 		v.Cached = v.GeminiCached
 	case "agy":
+		if v.AgyCached != nil {
+			v.Cached = *v.AgyCached // A subset of input, not additional tokens.
+		}
 		if v.Input != nil {
 			break
 		}
