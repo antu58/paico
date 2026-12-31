@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/antu58/paico/packages/protocol"
+	"github.com/lib/pq"
 )
 
 // Only the bound Host turn creates these entries. Neither a quoted message
@@ -23,6 +24,7 @@ type turnImage struct {
 	MIME     string `json:"mime_type"`
 	Hash     string `json:"sha256"`
 	Stored   bool   `json:"stored,omitempty"`
+	Message  string `json:"message_id,omitempty"`
 	Copy     string `json:"copy,omitempty"`
 }
 
@@ -39,7 +41,7 @@ type imageApproval struct {
 	Auto     bool
 }
 
-func (c callContext) selectedImages(i input, worker bool) []turnImage {
+func (c callContext) selectedImages(ctx context.Context, q querier, i input, worker bool) []turnImage {
 	var ids []string
 	if raw := i["attachments"]; raw != nil {
 		require(json.Unmarshal(raw, &ids) == nil && ids != nil && len(ids) <= 32, 400, "invalid attachments")
@@ -51,6 +53,18 @@ func (c callContext) selectedImages(i input, worker bool) []turnImage {
 				chosen = append(chosen, image)
 			}
 		}
+	}
+	// An explicit peer handoff can name an earlier owner image. Never
+	// turn history into a default attachment or a device execution grant.
+	if !worker && c.host != nil && c.pass().direct && len(ids) > len(chosen) {
+		var prior []turnImage
+		must(json.Unmarshal(many(ctx, q, `SELECT a.id,a.message_id,a.filename,a.mime_type,a.size_bytes::text AS size_bytes,u.sha256,true AS stored
+ FROM session_attachments a JOIN chat_uploads u ON (u.user_id,u.session_id,u.id)=(a.user_id,a.session_id,a.id)
+ JOIN `+visibleMessages+` origin ON (origin.session_id,origin.id)=(a.session_id,a.message_id)
+ WHERE a.user_id=$1 AND a.bot_id=$2 AND a.session_id=$3 AND a.id=ANY($4) AND a.kind='image' AND NOT a.deleting
+ AND origin.position<(SELECT position FROM session_messages WHERE session_id=$3 AND id=$5)
+ AND `+ownerHistorySource+` ORDER BY array_position($4::text[],a.id)`, c.Actor.UserID, c.Bot, c.Session, pq.Array(ids), c.SourceMessageID), &prior))
+		chosen = append(chosen, prior...)
 	}
 	if worker {
 		for _, key := range ids {
@@ -86,6 +100,7 @@ func (g imageDelivery) check(ctx context.Context, q querier, user string) {
    WHERE u.user_id=$1 AND s.bot_id=$2 AND s.id=$3 AND u.node_id=$4 AND u.id=$6 AND u.sha256=$7 AND d.result_id=$8
    AND u.saved_path IS NOT NULL AND NOT u.deleting AND b.host_node_id=u.node_id AND b.deleted_at IS NULL AND b.deleting_at IS NULL
    AND s.deleting_at IS NULL AND m.status IN ('sending','sent') AND NOT m.interrupted AND NOT m.webhook_origin
+   AND (NOT $11 OR m.status='sent' AND m.history_audience='' AND NOT m.queue_input ?| ARRAY['step_source','inline_resource'])
    AND NOT m.queue_input ?| ARRAY['sensitive','source','failed_source'] AND `+workbenchSession+` AND (
     m.role='user' AND m.queue_input @> '{"owner_workbench":true}' AND (
        EXISTS(SELECT FROM session_attachments a WHERE (a.user_id,a.bot_id,a.session_id,a.message_id,a.id)=(u.user_id,b.id,s.id,m.id,u.id)
@@ -95,12 +110,12 @@ func (g imageDelivery) check(ctx context.Context, q querier, user string) {
      ON (r.user_id,r.session_id,r.intent_key,r.result_id)=(u.user_id,u.session_id,u.id,c.id)
      WHERE c.user_id=u.user_id AND c.id=m.id AND c.kind='request' AND c.to_bot_id=b.id AND c.target_session_id=s.id
      AND c.origin='owner_workbench' AND c.grant_ref IS NULL AND c.status='running' AND r.scope='image-copy'
-     AND r.request_hash=u.sha256))`, user, g.Bot, g.Session, g.Source, g.Message, im.ID, im.Hash, g.Cache, im.MIME, im.Stored), 409, "image_unavailable")
+     AND r.request_hash=u.sha256))`, user, g.Bot, g.Session, g.Source, firstConfigured(im.Message, g.Message), im.ID, im.Hash, g.Cache, im.MIME, im.Stored, im.Message != ""), 409, "image_unavailable")
 	}
 }
 
 func (a *app) prepareImages(ctx context.Context, c *callContext, i input, worker bool) string {
-	chosen := c.selectedImages(i, worker)
+	chosen := c.selectedImages(ctx, a.db, i, worker)
 	if len(chosen) == 0 {
 		return ""
 	}
@@ -180,7 +195,7 @@ func (a *app) imageSource(ctx context.Context, p actor, g imageDelivery, im turn
 	var content []byte
 	if im.Stored {
 		meta := readAttachmentMeta(ctx, a.db, p.UserID, im.ID, false)
-		require(!meta.Deleting && meta.Message.String == g.Message && meta.Session.String == g.Session && meta.Bot.String == g.Bot, 409, "image_unavailable")
+		require(!meta.Deleting && meta.Message.String == firstConfigured(im.Message, g.Message) && meta.Session.String == g.Session && meta.Bot.String == g.Bot, 409, "image_unavailable")
 		b, err := a.readAttachmentObject(ctx, meta)
 		require(err == nil, 409, "image_source_unavailable")
 		content = b
@@ -204,7 +219,7 @@ func (im turnImage) publicRef() json.RawMessage {
 func (g imageDelivery) copies() []turnImage {
 	out := slices.Clone(g.Images)
 	for n := range out {
-		out[n].ID, out[n].Copy, out[n].Stored = out[n].Copy, "", false
+		out[n].ID, out[n].Copy, out[n].Stored, out[n].Message = out[n].Copy, "", false, ""
 	}
 	return out
 }

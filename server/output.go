@@ -73,6 +73,7 @@ func (d *collaborationDispatcher) releaseOutputs(ctx context.Context, now time.T
 				return
 			}
 			key, turn, body, refs := takeOutputs(ctx, t, r.User, r.Session)
+			body, refs = d.app.linkPublished(ctx, t, r.User, r.Session, body, refs)
 			changed(ctx, t, `INSERT INTO session_messages(id,session_id,turn_id,role,content,created_at,queue_input) VALUES($1,$2,$3,'assistant',$4,clock_timestamp(),jsonb_strip_nulls(jsonb_build_object('resource_refs',$5::jsonb)))`, key, r.Session, turn, body, string(mustJSON(refs)))
 			changed(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,last_message_preview=$2,last_message_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`, r.Session, textPreview(body, 160))
 		})

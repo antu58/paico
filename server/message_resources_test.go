@@ -413,7 +413,7 @@ func (f *resourceFixture) finishReply(text string) string {
 	f.t.Helper()
 	reply := id()
 	tx(f.ctx, f.a.db, func(t *sql.Tx) {
-		ok, stored := finishPlainChatMessageTx(f.ctx, t, f.p, f.origin, f.turn, reply, chatModelReply{Text: text}, true)
+		ok, stored := f.a.finishPlainChatMessageTx(f.ctx, t, f.p, f.origin, f.turn, reply, chatModelReply{Text: text}, true)
 		if !ok || stored != reply {
 			f.t.Fatal("missing final answer")
 		}
@@ -607,6 +607,39 @@ func (f *resourceFixture) startSummary(c callContext) {
 	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content,queue_input) VALUES($1,$2,'user',$3,'summarize','{"owner_workbench":true}')`, c.SourceMessageID, c.Session, c.Turn)
 }
 
+func TestMessageResourceAutoLink(t *testing.T) {
+	f := syntheticResources(t)
+	c := f.a.calls[f.sender]
+	key := f.artifact()
+	f.finishReply("published")
+	url := resourceAPI + key + "/versions/2"
+	link := "[open](" + url + ")"
+	check := func(body string, want bool) {
+		t.Helper()
+		f.startSummary(c)
+		reply := f.finishReply(body)
+		got := exists(f.ctx, f.a.db, `SELECT FROM (`+projectedMessages+` WHERE m.id=$2) r WHERE resource_links->0->>'id'=$3
+			AND resource_links->0->>'rev'='2' AND strpos(content,$4)>0`, f.p.UserID, reply, key, url)
+		if got != want {
+			t.Errorf("automatic reference: want %t, got %t", want, got)
+		}
+	}
+	check(link, true)
+	check("作品 ID："+key, true)
+	// A background review publishes only when the queued output is released.
+	pending := id()
+	exec(f.ctx, f.a.db, "INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,$5)", f.p.UserID, c.Session, pending, id(), link)
+	f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Minute))
+	f.fact(`SELECT FROM session_messages WHERE id=$1 AND content=$2 AND queue_input->'resource_refs'->>$3='2'`, pending, link, key)
+	check("[not published]("+resourceAPI+key+"/versions/1)", false)
+	check("~~~\n"+link+"\n~~~\n[external](https://example.org"+url+") /tmp/"+key, false)
+	exec(f.ctx, f.a.db, "UPDATE session_intent_receipts SET result_id='retired-'||result_id WHERE session_id=$1 AND scope='session-cache'", c.Session)
+	check(link, false)
+	exec(f.ctx, f.a.db, "UPDATE session_intent_receipts SET result_id=substr(result_id,9) WHERE session_id=$1 AND scope='session-cache'", c.Session)
+	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{resource_card,versions,1,status}','"cleared"') WHERE id=$1`, key)
+	check(link, false)
+}
+
 func TestMessageResourceRelinkRevoked(t *testing.T) {
 	for _, revoke := range []string{"pause", "delete"} {
 		t.Run(revoke, func(t *testing.T) {
@@ -627,6 +660,9 @@ func TestMessageResourceRelinkRevoked(t *testing.T) {
 			reply := f.finishReply("summary")
 			f.fact(`SELECT FROM (`+projectedMessages+` WHERE m.id=$2) r WHERE jsonb_array_length(resource_links)=1
 				AND resource_links->0->>'id'=$3 AND strpos(content,$3)>0 AND strpos(content,$4)=0`, f.p.UserID, reply, keep, key)
+			f.startSummary(c)
+			stale := f.finishReply("[old](" + resourceAPI + key + "/versions/2)")
+			f.fact(`SELECT FROM session_messages WHERE id=$1 AND NOT queue_input ? 'resource_refs'`, stale)
 		})
 	}
 }
@@ -652,6 +688,12 @@ func TestMessageResourceRelink(t *testing.T) {
 		f.a.calls[f.sender] = other
 		f.action("relink", work, 404)
 		f.action("relink", image, 404)
+		tx(f.ctx, f.a.db, func(t *sql.Tx) {
+			_, refs := f.a.linkPublished(f.ctx, t, other.Actor.UserID, other.Session, "[private]("+resourceAPI+key+"/versions/2)", nil)
+			if len(refs) > 0 {
+				f.t.Fatal("automatic reference crossed owner or topic")
+			}
+		})
 	}
 	f.startSummary(c)
 	f.action("relink", map[string]any{"message_id": key, "version": 1}, 404)
@@ -676,6 +718,50 @@ func TestMessageResourceRelink(t *testing.T) {
 	}
 	reply := f.finishReply("summary")
 	f.fact(`SELECT FROM (`+projectedMessages+` WHERE m.id=$2) r WHERE resource_links->0->>'id'=$3 AND resource_links->0->>'rev'='2' AND content LIKE '%/versions/2)%'`, f.p.UserID, reply, key)
+}
+
+func TestOwnerAnswerOpenTask(t *testing.T) {
+	for _, mode := range []string{"text", "artifact", "both"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newCollaborationFixture(t)
+			d := f.a.collaborationDispatcher()
+			f.send(f.sender, f.bots[1], nil, 202)
+			req, _ := f.claim()
+			d.saveOutcome(req, chatModelReply{Text: "reviewed"}, nil)
+			f.idle()
+			r, _ := f.claim()
+			_, token, finish := f.a.startTestCard(t, r)
+			f.action(token, "cards.send", map[string]any{"to": "owner", "task_id": req.Task, "description": "Which edition?"}, 200)
+			finish("waiting")
+			var q string
+			must(f.a.db.QueryRow("SELECT id FROM decisions WHERE task_id=$1", req.Task).Scan(&q))
+			api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+			api.replyTo(q, id(), "Create this edition", 202)
+			j, _ := f.claim()
+			if j.Parent != r.ID {
+				t.Fatal("not a nested owner receipt")
+			}
+			_, token, finish = f.a.startTestCard(t, j)
+			text, key := "ready for review", ""
+			if mode != "text" {
+				key = f.action(token, "resources.artifact", map[string]any{"name": "draft.html", "content": "<p>draft</p>"}, 200)["message_id"].(string)
+			}
+			if mode == "artifact" {
+				text = ""
+				d.saveOutcome(j, chatModelReply{}, modelEmpty)
+			} else {
+				finish(text)
+			}
+			d.releaseOutputs(f.ctx, time.Now().Add(time.Minute))
+			f.fact("SELECT FROM items WHERE id=$1 AND status='doing'", req.Task)
+			f.fact(`SELECT FROM (`+projectedMessages+` WHERE m.session_id=$2 AND m.turn_id=$3) r WHERE strpos(content,$4)>0
+				AND ($5='' OR resource_links->0->>'id'=$5 AND strpos(content,$5)>0)`, f.p.UserID, f.origin, j.Turn, text, key)
+			if key != "" {
+				(&resourceFixture{collaborationFixture: f}).startSummary(f.a.calls[f.sender])
+				f.action(f.sender, "resources.relink", map[string]any{"message_id": key, "version": 1}, 200)
+			}
+		})
+	}
 }
 
 func TestOwnerAnswerArtifact(t *testing.T) {

@@ -413,7 +413,7 @@ func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, r
 				} else if host != nil {
 					reply.Text = a.searchRedact(a.sourceMask(ctx, t, p.UserID).text(reply.Text))
 				}
-				stored, committed = finishPlainChatMessageTx(ctx, t, p, key, turn, replyID, reply, succeeded, failureReason...)
+				stored, committed = a.finishPlainChatMessageTx(ctx, t, p, key, turn, replyID, reply, succeeded, failureReason...)
 				if stored && committed != "" && succeeded && host != nil && host.compaction != nil {
 					recordContext(ctx, t, host.call, host.compaction)
 				}
@@ -531,7 +531,7 @@ func committedCard(ctx context.Context, q querier, session, turn string) bool {
  WHERE c.target_session_id=$1 AND c.turn_id=$2 AND i.status='done' AND a.outcome='succeeded'`, session, turn)
 }
 
-func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) (bool, string) {
+func (a *app) finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) (bool, string) {
 	content, thinking := reply.Text, reply.Thinking
 	var generation int64
 	err := t.QueryRowContext(ctx, `SELECT coalesce(active_turn_generation,engine_generation) FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4 AND (NOT $5 OR active_turn_expires_at IS NULL OR active_turn_expires_at>clock_timestamp()) FOR UPDATE`, p.UserID, p.Subject, key, turn, succeeded).Scan(&generation)
@@ -584,6 +584,9 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 				}
 				content += "\n\n" + body
 			}
+		}
+		if content != "" && (direct || reply.background) {
+			content, reply.resources = a.linkPublished(ctx, t, p.UserID, key, content, reply.resources)
 		}
 	}
 	res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET engine_handoff=NULL,status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,needs_you=skiff_session_pending(id),unread_count=unread_count+($5<>'')::int,last_message_at=CASE WHEN $5<>'' THEN now() ELSE last_message_at END,last_message_preview=coalesce(nullif($5,''),last_message_preview),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4`, p.UserID, p.Subject, key, turn, textPreview(content, 160))

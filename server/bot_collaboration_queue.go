@@ -401,7 +401,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			if runErr != nil || !j.hostJob.host.call.workspaceLive(ctx, t) {
 				reply = chatModelReply{}
 			}
-			ok, replyID = finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, reply, true)
+			ok, replyID = d.app.finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, reply, true)
 			committed = replyID
 			if ok {
 				streamStatus = "completed"
@@ -500,7 +500,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			reply.Thinking = ""
 		}
 		var stored bool
-		stored, replyID = finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, reply, runErr == nil, chatFailureReason(runErr, ""))
+		stored, replyID = d.app.finishPlainChatMessageTx(ctx, t, j.Actor, j.Session, j.Turn, replyID, reply, runErr == nil, chatFailureReason(runErr, ""))
 		if stored {
 			streamStatus = "completed"
 		} else {
@@ -545,7 +545,7 @@ const ownerReceiptConclusion = `WITH RECURSIVE chain AS (
  SELECT j.*` + cardBinding + ` AND j.id=$6 AND ` + runningCard + `
  AND (j.from_kind='device' OR j.from_kind='owner' AND EXISTS(SELECT FROM items i
     WHERE (i.user_id,i.id,i.epoch,i.bot_id,i.session_id)=(j.user_id,j.task_id,j.task_epoch,j.to_bot_id,j.delivery_session_id)
-    AND i.status='done'` + closedByCard + `))
+    AND (i.status='doing' OR i.status='done'` + closedByCard + `)))
  UNION
  SELECT p.* FROM ` + deliveryCards + ` p JOIN chain c ON (p.user_id,p.id,p.root_id)=(c.user_id,c.parent_id,c.root_id)
  WHERE p.status='running' AND p.turn_id IS NULL

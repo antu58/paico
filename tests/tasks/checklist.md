@@ -1,5 +1,6 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
+- [自动] #1108 `TestOwnerAnswerOpenTask`：嵌套答卡续跑给出文字或作品后，任务仍 doing，原话题能读回复、打开和重挂该版。`TestPeerImageAfterCompaction`：两次压缩后按原图 ID 再派，按像素验证，拒绝越权或清理后的引用。`TestReceiptAfterTaskDone`：排队时前台结项，回执启动附本任务最新版本和最近状态事件。
 - [自动] #1108 `TestOwnerAnswerArtifact`、`TestCollaborationActivityFields`：仅工作台主人原卡答复可在同任务同话题新建作品，`TestOwnerAnswerFailure`、`BotView.test.tsx` 验证续跑失败增量刷新原卡且保留已回复；按 pai_id 查本方协作计时、公开进度，拒绝混用分页参数。`host-pi.test.mjs` 核 Pi 常驻说明不超过 1,750 字符。
 
 - [自动] #1084 `go test -race -count=1 ./server -run '^TestDispatchTaskReceipt$'` 按[回执样本](../fixtures/chat/dispatch-receipt.json)经真实设备连接回放。显式建单、自动建单都由创建任务的派派显式 `tasks.update(done)` 结项。否决、部分修复、统计对象错误、复合委托未完成、完整交付和复述数值均只确认通信。`part_only`、`partial_fix`、`unrelated_number`、`unfinished_fix` 与正常回包均核两枚通信绿点，重复提交和恢复后仍 `doing`，无待办、系统结项或重要提醒。显式更新后只产生一次派派结项事件。整理超时或中断保留原回包，调度提示只追加一次。`TestReferenceReceiptProjection` 核对隐藏原回包不附加公开提示，设备名称为空时只展示通用设备名。
