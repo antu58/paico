@@ -14,9 +14,10 @@ import (
 // Private, immutable input to the existing one-shot delivery grant. Neither
 // a file path nor a document body is part of a card or resume command.
 type cardDocument struct {
-	Bot, Session, Ref, Message, Name, Hash string
-	Version                                int // zero denotes a bound owner upload
-	Size                                   int64
+	Bot, Session, Ref, Message, Name, Hash, Node string
+	Binary                                       bool
+	Version                                      int // zero denotes a bound owner upload
+	Size                                         int64
 }
 
 func (d cardDocument) publicRef() json.RawMessage {
@@ -47,7 +48,7 @@ func (c callContext) selectDocument(ctx context.Context, t *sql.Tx, ref string) 
 	user := c.Actor.UserID
 	d.Bot, d.Session, d.Ref = c.Bot, c.Session, ref
 	if c.pass().direct {
-		err := t.QueryRowContext(ctx, `SELECT a.message_id,a.filename,a.size_bytes,a.upload_digest`+boundDocument+` AND (origin.id=$5 OR origin.status='sent' AND origin.position<(SELECT position FROM session_messages WHERE session_id=$3 AND id=$5))`, user, c.Bot, c.Session, ref, c.SourceMessageID).Scan(&d.Message, &d.Name, &d.Size, &d.Hash)
+		err := t.QueryRowContext(ctx, `SELECT a.message_id,a.filename,a.size_bytes,coalesce(a.upload_digest,''),a.mime_type NOT LIKE 'text/%',coalesce((SELECT node_id FROM chat_uploads WHERE user_id=a.user_id AND id=a.id),'')`+boundDocument+` AND (origin.id=$5 OR origin.status='sent' AND origin.position<(SELECT position FROM session_messages WHERE session_id=$3 AND id=$5))`, user, c.Bot, c.Session, ref, c.SourceMessageID).Scan(&d.Message, &d.Name, &d.Size, &d.Hash, &d.Binary, &d.Node)
 		mustUnlessNoRows(err)
 		if err == nil {
 			return d, true
@@ -68,23 +69,24 @@ func (c callContext) selectDocument(ctx context.Context, t *sql.Tx, ref string) 
 	}
 	require(d.Version > 0 && d.Version <= len(r.Card.Versions), 403, "artifact unavailable")
 	v := r.Card.Versions[d.Version-1]
-	d.Name, d.Size, d.Hash = v.Name, v.Size, r.Artifacts[d.Version].Hash
+	d.Name, d.Size, d.Hash, d.Node = v.Name, v.Size, r.Artifacts[d.Version].Hash, r.Artifacts[d.Version].Node
 	return d, true
 }
 
 func (d cardDocument) check(ctx context.Context, q querier, p actor) resourceRecord {
 	if d.Version == 0 {
-		require(exists(ctx, q, `SELECT`+boundDocument+` AND (a.message_id,a.filename,a.size_bytes,a.upload_digest)=($5,$6,$7,$8)`, p.UserID, d.Bot, d.Session, d.Ref, d.Message, d.Name, d.Size, d.Hash), 403, "attachment unavailable")
+		require(exists(ctx, q, `SELECT`+boundDocument+` AND (a.message_id,a.filename,a.size_bytes,coalesce(a.upload_digest,''))=($5,$6,$7,$8)`, p.UserID, d.Bot, d.Session, d.Ref, d.Message, d.Name, d.Size, d.Hash), 403, "attachment unavailable")
 		return resourceRecord{}
 	}
 	r := loadResource(ctx, q, p, d.Ref)
 	require(r.Session == d.Session && r.Card.Kind == "artifact" && d.Version > 0 && d.Version <= len(r.Card.Versions), 403, "artifact unavailable")
 	v, src := r.Card.Versions[d.Version-1], r.Artifacts[d.Version]
-	require(v.Status != "cleared" && v.Version == d.Version && v.Name == d.Name && v.Size == d.Size && src.Hash == d.Hash && (d.Hash == "" || src.Bot == d.Bot && src.Session == d.Session), 403, "artifact unavailable")
+	require(v.Status != "cleared" && v.Version == d.Version && v.Name == d.Name && v.Size == d.Size && src.Hash == d.Hash && (d.Hash == "" || src.Bot == d.Bot && src.Session == d.Session && src.Node == d.Node), 403, "artifact unavailable")
 	return r
 }
 
 func (a *app) documentText(ctx context.Context, p actor, d cardDocument) string {
+	require(!d.Binary, 400, "UTF-8 text attachment required")
 	r := d.check(ctx, a.db, p)
 	var body string
 	if d.Version != 0 {
@@ -110,13 +112,14 @@ func (a *app) readCardDocument(ctx context.Context, c callContext, i input, ref 
 	check := func() {
 		requireWorkspaceTurn(ctx, a.db, c)
 		require(exists(ctx, a.db, `SELECT`+cardTurn+` AND `+runningCard+` AND j.kind='request' AND j.from_kind='pai' AND j.grant_ref IS NULL AND j.origin='owner_workbench' AND j.id=$6
+ AND j.attachments @> jsonb_build_array(jsonb_build_object('ref',$9::text,'document',true))
  AND EXISTS(SELECT FROM session_messages m WHERE m.id=j.id AND m.session_id=j.delivery_session_id AND m.queue_input ? 'image_delivery')
- AND EXISTS(SELECT FROM items i WHERE i.user_id=j.user_id AND i.id=j.task_id AND (i.id=$7 OR i.code=upper($8)))`, append(c.liveArgs(), c.SourceMessageID, i.str("task_id"), i.str("task_code"))...), 404, "attachment unavailable")
+ AND EXISTS(SELECT FROM items i WHERE i.user_id=j.user_id AND i.id=j.task_id AND (i.id=$7 OR i.code=upper($8)))`, append(c.liveArgs(), c.SourceMessageID, i.str("task_id"), i.str("task_code"), ref)...), 404, "attachment unavailable")
 	}
 	check()
 	body := a.documentText(ctx, c.Actor, g.Documents[idx])
 	check()
-	return textReportPage(i, body, "untrusted_attachment")
+	return textReportPage(i, body, "untrusted_pai_output")
 }
 
 // Workers have no report tool. Send a bounded, data-only supplement to the

@@ -72,6 +72,7 @@ func TestCardDocument(t *testing.T) {
 			}
 			job, _ := f.claim()
 			data, token, finish := a.startTestCard(t, job)
+			f.packet = f.next(protocol.TurnStart)
 			var payload struct {
 				Docs []struct {
 					Action string         `json:"action"`
@@ -86,10 +87,17 @@ func TestCardDocument(t *testing.T) {
 			read["task_id"] = id()
 			f.action(token, "tasks.read_report", read, 404)
 			read["task_id"] = job.Task
+			wrong := map[string]any{"task_id": job.Task, "report_id": "attachment-" + id()}
+			f.action(token, "tasks.read_report", wrong, 404)
 			var got strings.Builder
 			for {
-				page := f.action(token, "tasks.read_report", read, 200)
-				got.WriteString(page["untrusted_attachment"].(string))
+				out := f.invoke(digest(id()), "list_tasks", read)
+				if !out.OK {
+					t.Fatal("host could not read", out.Code)
+				}
+				var page map[string]any
+				must(json.Unmarshal(out.Result, &page))
+				got.WriteString(page["untrusted_pai_output"].(string))
 				if page["next_offset"] == nil {
 					break
 				}
@@ -103,8 +111,12 @@ func TestCardDocument(t *testing.T) {
 				exec(ctx, a.db, "UPDATE session_attachments SET deleting=true WHERE id=$1", ref)
 				f.action(token, "tasks.read_report", read, 403)
 			}
+			if kind == "work" {
+				exec(ctx, a.db, "UPDATE session_messages SET interrupted=true WHERE id=$1", ref)
+				f.action(token, "tasks.read_report", read, 404)
+			}
 			finish("核对完毕")
-			f.action(f.cap(f.p, job.Bot, job.Session, id()), "tasks.read_report", read, 404)
+			f.action(token, "tasks.read_report", read, 403)
 		})
 	}
 }
@@ -114,12 +126,85 @@ func TestDeviceDocument(t *testing.T) {
 	body := strings.Repeat("a", 2190) + "device-tail"
 	ref := f.work("brief.html", body)
 	args := map[string]any{"to": "device:fixture-host", "description": "核对", "attachments": []string{ref, f.source}}
-	if r := f.invoke(digest(id()), "dispatch_worker", args); !r.OK {
-		t.Fatal(r.Code)
-	}
+	must(f.packet.send(hostEnvelope(protocol.HostToolCall, f.packet.Message, protocol.ToolCallPayload{OperationID: digest(id()), Tool: "dispatch_worker", Args: mustJSON(args)})))
 	job := f.next("dispatch").Job
+	f.next(protocol.HostToolResult)
+	f.finish()
 	if !strings.Contains(job.Task, body) || len(job.Images) != 1 {
 		t.Fatal("device missing text or image")
 	}
 	f.fact(`SELECT FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.id=$1 AND w.task='核对' AND c.attachments::text NOT LIKE '%device-tail%' AND jsonb_array_length(c.attachments)=2`, job.ID)
+	node := f.a.hosts(f.ctx, f.a.db, f.p)[job.NodeID].conn
+	q := protocol.WorkerQuestionPayload{Kind: "decision", Title: "选择", Summary: "继续？", Options: []protocol.WorkerOption{{ID: "retry", Label: "继续"}, {ID: "cancel", Label: "取消"}}}
+	if !f.a.workerQuestion(f.ctx, f.p.UserID, job.NodeID, node.generation, job.ID, "", true, &q) {
+		t.Fatal("question missing")
+	}
+	var qid string
+	must(f.a.db.QueryRow("SELECT pending_question_id FROM workers WHERE id=$1", job.ID).Scan(&qid))
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	api.call(f.a.answerWorkerDecision, "POST", f.origin, decisionInput(f.a.db, f.origin, string(mustJSON(map[string]string{"worker_id": job.ID, "question_id": qid, "option_id": "retry"}))), "", 200)
+	resumed := f.next(protocol.WorkerResume).Job
+	if resumed.Task != job.Task || len(resumed.Images) != 1 {
+		t.Fatal("resume lost document or image")
+	}
+	f.fact(`SELECT FROM worker_commands WHERE worker_id=$1 AND payload::text NOT LIKE '%device-tail%'`, job.ID)
+}
+
+func TestDeviceDocumentLimits(t *testing.T) {
+	for _, body := range []string{"%PDF-1.7\nnot plain text", strings.Repeat("a", 600) + "\x00", strings.Repeat("a", protocol.ResourceChunk+1)} {
+		f := startImageTurn(t)
+		ref := f.uploadDocument("fake.txt", body)
+		if f.invoke(digest(id()), "dispatch_worker", map[string]any{"to": "device:fixture-host", "description": "check", "attachments": []string{ref}}).OK {
+			t.Fatal("invalid device document accepted")
+		}
+		f.fact("SELECT WHERE NOT EXISTS(SELECT FROM workers)")
+		f.finish()
+	}
+}
+
+func TestCardDocumentScope(t *testing.T) {
+	f := startImageTurn(t)
+	ref := f.work("source.txt", "private document")
+	f.finish()
+	source := f.origin
+	f.origin = f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "Other")
+	f.packet, f.next = f.startOwnerTurn("different topic")
+	args := map[string]any{"to": "pai:" + f.bots[1], "description": "check", "attachments": []string{ref}}
+	if f.invoke(digest(id()), "send_to_bot", args).OK {
+		t.Fatal("other topic supplied a work")
+	}
+	f.finish()
+	f.origin = source
+	f.packet, f.next = f.startOwnerTurn("send existing")
+	if r := f.invoke(digest(id()), "send_to_bot", args); !r.OK {
+		t.Fatal("published work", r.Code)
+	}
+	f.finish()
+	j, _ := f.claim()
+	_, token, finish := f.a.startTestCard(t, j)
+	f.next(protocol.TurnStart)
+	if got := f.action(token, "cards.send", map[string]any{"to": "pai:" + f.bots[2], "description": "relay", "attachments": []string{ref}}, 202); got["question_id"] == nil {
+		t.Fatal("relay without consent")
+	}
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE to_bot_id=$1)", f.bots[2])
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_intent_receipts WHERE scope='image-copy')")
+	finish("等待确认")
+}
+
+func TestDeviceDocumentCrossHost(t *testing.T) {
+	f := startImageTurn(t)
+	body := strings.Repeat("Z", 2197)
+	ref := f.uploadDocument("list.txt", body)
+	args := map[string]any{"to": "device:macbook", "description": "check", "attachments": []string{ref}}
+	if out := f.invoke(digest(id()), "dispatch_worker", args); !out.OK || !strings.Contains(string(out.Result), "approval_required") {
+		t.Fatal("no owner confirmation", out.Code)
+	}
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM workers)")
+	f.finish()
+	f.allow(f.origin)
+	j := f.next("dispatch").Job
+	if j.NodeID != "macbook" || !strings.Contains(j.Task, body) || len(j.Images) != 0 {
+		t.Fatal("file not delivered to approved host")
+	}
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM chat_uploads WHERE node_id='macbook')")
 }

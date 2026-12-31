@@ -132,6 +132,7 @@ func (a *app) prepareAttachments(ctx context.Context, c *callContext, i input, w
 				continue
 			}
 			if d, ok := c.selectDocument(ctx, t, ref); ok {
+				require(!worker || !d.Binary, 400, "UTF-8 text attachment required")
 				require(!slices.Contains(g.Documents, d), 400, "duplicate attachment")
 				g.Documents = append(g.Documents, d)
 			} else {
@@ -175,7 +176,7 @@ func (a *app) prepareAttachments(ctx context.Context, c *callContext, i input, w
 			g.Images[k].Copy = id()
 		}
 		// A direct, explicit delegation on the owner's own host needs no transfer consent.
-		if g.Target == g.Source && c.pass().direct {
+		if g.Target == g.Source && c.pass().direct && !slices.ContainsFunc(g.Documents, func(d cardDocument) bool { return d.Node != "" && d.Node != g.Source }) {
 			c.images = &g
 			return
 		}
@@ -282,7 +283,7 @@ func (a *app) deliverImages(ctx context.Context, c callContext, g imageDelivery)
 		g.check(ctx, t, p)
 		requireNotDraining(ctx, t, p.UserID, g.Source, g.Target)
 		target = a.imageNode(ctx, t, p, g.Target)
-		require(target.generation == g.Generation, 409, "image_target_changed")
+		require(len(g.Images) == 0 || target.generation == g.Generation, 409, "image_target_changed")
 		if g.Recipient != "" {
 			require(c.Bot == g.Recipient && c.host.frame.HostEpoch == g.Epoch && target == c.host.n, 403, "image recipient changed")
 		} else {

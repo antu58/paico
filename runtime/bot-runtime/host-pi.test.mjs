@@ -46,7 +46,10 @@ test("Pi retries an oversized delegation with the returned work ID, not a path",
 const {results}=prompt;
 const send=(description,attachments)=>end(JSON.stringify({tool:'cards.send',args:{to:'pai:B',description,attachments}}));
 if(!results.length)send('文'.repeat(2197));
-else if(results.length===1)end(JSON.stringify({tool:'resources.artifact',args:{name:'list.txt',content:'文'.repeat(2197)}}));
+else if(results.length===1){
+  if(!results[0].result.suggested_action.includes('attachments: [message_id]'))process.exit(2);
+  end(JSON.stringify({tool:'resources.artifact',args:{name:'list.txt',content:'文'.repeat(2197)}}));
+}
 else if(results.length===2){
   if(!prompt.contracts['cards.send'].attachments.includes("message_id"))process.exit(3);
   send('核对末行',[results[1].result.message_id]);
@@ -56,6 +59,20 @@ else if(results.length===2){
   const calls=r.stdout.trim().split('\n').map(JSON.parse).filter(row=>row.type==="tool");
   assert.deepEqual(calls.map(row=>row.tool),['publish_artifact','send_to_bot']);
   assert.deepEqual(calls[1].args.attachments,[mid]);
+});
+
+test("Pi uses the document action advertised on this incoming card",t=>{
+  const opts=fixture(t,`
+if(!prompt.results.length)end(JSON.stringify({tool:'use_action',args:prompt.input.text_attachments[0]}));
+else end(prompt.results[0].result.untrusted_pai_output.slice(-4));`,["list_tasks"]);
+  const request=JSON.parse(opts.input),input={task_id:'a'.repeat(32),report_id:'attachment-'+'b'.repeat(32)};
+  request.turn.input.text_attachments=[{action:"tasks.read_report",filename:"list.txt",input}];
+  const result={ok:true,result:{report_id:input.report_id,untrusted_pai_output:"x".repeat(2193)+"TAIL"}};
+  const r=spawnSync(process.execPath,[adapter],{...opts,input:JSON.stringify(request)+'\n'+JSON.stringify(result)+'\n'});
+  assert.equal(r.status,0);
+  const frames=r.stdout.trim().split('\n').map(JSON.parse);
+  assert.deepEqual(frames.find(row=>row.tool==="list_tasks").args,input);
+  assert.equal(frames.at(-1).text,'TAIL');
 });
 
 test("Pi cannot dispatch an oversized card even after exhausting the tool budget",t=>{

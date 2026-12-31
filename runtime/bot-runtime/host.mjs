@@ -704,7 +704,9 @@ async function run({executable,script,turn,memory,codex}){
     if(call.tool==='remote.call'&&!/^mcp\.mcp_[a-f0-9]{32}\.[A-Za-z0-9_.-]{1,128}$/.test(call.args?.action))throw new Failure('CLI_INVALID_TOOL');
     const action=call.tool,op=catalog[action];
     if(action==='cards.send' && typeof call.args?.description==='string' && Array.from(call.args.description.slice(0,4001)).length>2000){
-      results.push({ok:false,code:'invalid_arguments',result:{reason:'invalid_length',message:'文字过长（超过 2,000 字），请精简正文，将超长内容改用作品或文件附件形式发送'}});
+      const result={reason:'invalid_length',message:'文字过长（超过 2,000 字），请精简正文，将超长内容改用作品或文件附件形式发送'};
+      if(call.args.to!=='owner'&&contracts['resources.artifact'])result.suggested_action='resources.artifact → cards.send with short description and attachments: [message_id]';
+      results.push({ok:false,code:'invalid_arguments',result});
       continue;
     }
     if(!['read_memory_index','remember_fact','forget_fact'].includes(op?.backend)&&

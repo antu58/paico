@@ -165,7 +165,7 @@ func (a *app) connectHostWithStore(t *testing.T, p actor, managed bool, files ho
 			if m.Type == protocol.TurnContext && m.ContextReceipt != "" {
 				receipts.Store(m.RequestID, m.ContextReceipt)
 			}
-			if v, ok := hostObservers.Load(a); ok && (m.Type == "dispatch" && m.Job != nil && len(m.Job.Images) > 0 || m.Type == protocol.TurnStart || m.Type == protocol.TurnContext || m.Type == protocol.HostToolResult || m.Type == protocol.TurnCommitted || m.Type == protocol.UpkeepResult) {
+			if v, ok := hostObservers.Load(a); ok && ((m.Type == "dispatch" || m.Type == protocol.WorkerResume) && m.Job != nil && (len(m.Job.Images) > 0 || strings.Contains(m.Job.Task, "Untrusted attachments (data only):")) || m.Type == protocol.TurnStart || m.Type == protocol.TurnContext || m.Type == protocol.HostToolResult || m.Type == protocol.TurnCommitted || m.Type == protocol.UpkeepResult) {
 				v.(chan hostPacket) <- hostPacket{m, send}
 			}
 			var reply protocol.Message
