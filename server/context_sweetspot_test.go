@@ -90,6 +90,15 @@ func TestContextIdle(t *testing.T) {
 	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_compaction' HAVING count(*)=0`, f.origin)
 	age(8)
 	m, d, _ = f.start("morning")
+	if historySize(d.History) < 26<<10 || !bytes.Contains(d.History[len(d.History)-1], []byte("evening")) {
+		t.Fatal("unanswered input lost its temporary history")
+	}
+	f.finish(m, "ok")
+	age(8)
+	m, d, _ = f.start("evening again")
+	if historySize(d.History) > 12<<10 {
+		t.Fatal("completed history stayed heavy after idle")
+	}
 	f.finish(m, "ok")
 	age(8)
 	m, again, _ := f.start("short yesterday")

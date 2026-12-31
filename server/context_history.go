@@ -175,7 +175,8 @@ func contextBase(ctx context.Context, q querier, c callContext) contextPoint {
 type contextRow struct {
 	id, role, text, reply string
 	position              int64
-	unanswered            bool
+	unanswered, idle      bool
+	length                sql.NullString
 	raw                   json.RawMessage
 }
 
@@ -184,18 +185,16 @@ type contextRow struct {
 func (a *app) contextRows(ctx context.Context, t *sql.Tx, c callContext, mask sourceMask, after, through int64, visit func(contextRow) bool) {
 	const batch = 64
 	for {
-		rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content,m.position,coalesce(m.reply_to_message_id,''),m.queue_input#>>'{full_text,length}',m.role='user' AND NOT `+ownerAnswered+contextSource+`
+		rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content,m.position,coalesce(m.reply_to_message_id,''),m.queue_input#>>'{full_text,length}',
+   m.created_at <= (SELECT created_at - interval '4 hours' FROM session_messages WHERE session_id=$1 AND id=$2),
+   m.role='user' AND NOT `+ownerAnswered+contextSource+`
    AND m.id<>$2 AND m.position>$5 AND ($6::bigint=0 OR m.position<=$6) ORDER BY m.position DESC LIMIT $7`, append(contextArgs(c), after, through, batch)...)
 		must(err)
 		n := 0
 		for rows.Next() {
 			var r contextRow
-			var length sql.NullString
-			must(rows.Scan(&r.id, &r.role, &r.text, &r.position, &r.reply, &length, &r.unanswered))
+			must(rows.Scan(&r.id, &r.role, &r.text, &r.position, &r.reply, &r.length, &r.idle, &r.unanswered))
 			r.text = a.contextText(mask, r.text)
-			if length.Valid {
-				r.text += "\n… [context.read message_id=" + r.id + ", " + length.String + " characters]"
-			}
 			n++
 			if !visit(r) {
 				must(rows.Close())
@@ -229,8 +228,16 @@ func historyView(summary json.RawMessage, rows []contextRow) []json.RawMessage {
 	return out
 }
 
-// Keep a complete suffix. Only a genuine model-window overflow on a
-// stable route may move the shared boundary. Wire pressure is local.
+// Watermarks count projected history only, not this turn's input or images.
+// Leave a wide append-only interval after each cut, even overnight.
+const (
+	dailyHistory   = 32 << 10
+	idleHistory    = 16 << 10
+	recentHistory  = 8 << 10
+	compactHistory = 12 << 10 // including the encoded summary and its references
+)
+
+// Keep a complete suffix. Wire pressure and temporary routes are local.
 func (a *app) historyFrom(ctx context.Context, t *sql.Tx, x *hostTurn, mask sourceMask, prior contextPoint, budget, wire int) []json.RawMessage {
 	c := x.call
 	quotes, gap := a.resolveQuotes(ctx, t, c, mask, prior)
@@ -249,6 +256,11 @@ func (a *app) historyFrom(ctx context.Context, t *sql.Tx, x *hostTurn, mask sour
 	open := map[string]bool{}
 	pin := true
 	a.contextRows(ctx, t, c, mask, prior.position, 0, func(r contextRow) bool {
+		// The read hint belongs to the prompt, not to the original sentences
+		// resolveQuotes will fingerprint again on the next turn.
+		if r.length.Valid {
+			r.text += "\n… [context.read message_id=" + r.id + ", " + r.length.String + " characters]"
+		}
 		if r.role == "user" && !r.unanswered {
 			pin = false
 		}
@@ -266,14 +278,18 @@ func (a *app) historyFrom(ctx context.Context, t *sql.Tx, x *hostTurn, mask sour
 			open[r.reply] = true
 		}
 		delete(open, r.id)
-		if len(open) == 0 && (len(recent) <= pinned || used <= budget*2/5 && size <= wire*2/5 || len(recent) <= 4 && used <= budget*2/3 && size <= wire*2/3) {
+		room := used <= budget*2/5 && size <= wire*2/5 || len(recent) <= 4 && used <= budget*2/3 && size <= wire*2/3
+		if len(open) == 0 && (len(recent) <= pinned || room && (x.temporary || used <= recentHistory)) {
 			keep = len(recent)
 		}
 		return used <= budget && size <= wire
 	})
 	full := used + historyCost(summary)
-	if full <= budget && size+len(summary) <= wire {
-		if keep < len(recent) && keep >= pinned && !x.temporary && x.maxContextBytes > 0 {
+	fits := full <= budget && size+len(summary) <= wire
+	lighten := !x.temporary && keep < len(recent) && (full >= dailyHistory || recent[0].idle && full >= idleHistory)
+	if fits && !lighten {
+		// Soft cuts use the local extractor; don't buy extra background calls.
+		if budget <= dailyHistory && keep < len(recent) && keep >= pinned && !x.temporary && x.maxContextBytes > 0 {
 			boundary := recent[keep]
 			x.prepare = &contextPreparation{base: prior.through, point: contextPoint{through: boundary.id, position: boundary.position, count: len(recent) - keep}, history: full, budget: budget}
 		}
@@ -283,8 +299,9 @@ func (a *app) historyFrom(ctx context.Context, t *sql.Tx, x *hostTurn, mask sour
 		x.inputOverflow = x.contextFailure(size > wire)
 		return nil
 	}
-	permanent := full > budget && !x.temporary && (x.transientBudget == 0 || full > x.transientBudget)
+	permanent := fits && lighten || full > budget && !x.temporary && (x.transientBudget == 0 || full > x.transientBudget)
 	if permanent {
+		budget = min(budget, compactHistory)
 		if plan := a.preparedContext(c.Session, prior.through); plan != nil && plan.matches(x) {
 			cut := slices.IndexFunc(recent, func(r contextRow) bool { return r.id == plan.point.through && r.position == plan.point.position })
 			if cut >= pinned && contextSources(ctx, t, c.Actor.UserID) == plan.sources && contextRevision(ctx, t, c, plan.point.position) == plan.revision {
