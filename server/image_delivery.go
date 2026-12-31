@@ -132,7 +132,6 @@ func (a *app) prepareAttachments(ctx context.Context, c *callContext, i input, w
 				continue
 			}
 			if d, ok := c.selectDocument(ctx, t, ref); ok {
-				require(!worker || !d.Binary, 400, "UTF-8 text attachment required")
 				require(!slices.Contains(g.Documents, d), 400, "duplicate attachment")
 				g.Documents = append(g.Documents, d)
 			} else {
@@ -146,6 +145,7 @@ func (a *app) prepareAttachments(ctx context.Context, c *callContext, i input, w
 		g.check(ctx, t, c.Actor)
 		var recipient string
 		if worker {
+			checkWorkerDocuments(g.Documents)
 			if i.str("node_id") == "" {
 				if len(g.Documents) == 0 {
 					return
@@ -188,7 +188,7 @@ func (a *app) prepareAttachments(ctx context.Context, c *callContext, i input, w
 		task := a.resolveTaskAttachment(ctx, t, user, c.Bot, i, nil)
 		automatic := task == ""
 		purpose := firstConfigured(i.str("task"), i.str("body"))
-		require(purpose != "" && len([]rune(purpose)) <= 4000 && a.receiptSafeText(purpose) == purpose, 400, "explicit image purpose required")
+		require(purpose != "" && !overlong(purpose) && a.receiptSafeText(purpose) == purpose, 400, "explicit attachment purpose required")
 		if task == "" {
 			task = a.insertTask(ctx, t, user, c.Bot, c.Session, "doing", input{"title": jsonString(textPreview(purpose, 120))})
 		}
@@ -375,7 +375,7 @@ func (d *collaborationDispatcher) deliverImageTurn(parent context.Context, j *co
 				}
 			}
 			log.Printf("event=image_delivery card_id=%s code=%s cause_type=%T", j.ID, code, v)
-			j.Prompt += "\nOriginal image delivery was not confirmed (" + code + "). No image input is available."
+			j.Prompt += "\nAttachment delivery was not confirmed (" + code + "). No attachment input is available."
 			j.hostJob.host.incoming = nil
 			if j.From == "pai" {
 				d.saveOutcome(j, chatModelReply{}, modelRejected)

@@ -498,7 +498,7 @@ func (a *app) startHost(j *foregroundJob) {
 			data.Resources = imageResources(ctx, t, p.UserID, j.bot, j.session, l.node, data.CacheID, x.images)
 		}
 		if j.expectedAttachments > 0 {
-			must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,a.size_bytes::text AS size_bytes,a.mime_type,CASE WHEN a.mime_type NOT LIKE 'text/%' THEN u.saved_path END AS path,u.sha256 FROM session_attachments a
+			must(json.Unmarshal(many(ctx, t, `SELECT a.id,a.filename,a.size_bytes::text AS size_bytes,a.mime_type,u.saved_path AS path,u.sha256 FROM session_attachments a
 				JOIN chat_uploads u ON (u.id,u.user_id,u.session_id)=(a.id,a.user_id,a.session_id)
 				WHERE a.user_id=$1 AND a.session_id=$2 AND a.message_id=$3 AND u.node_id=$4 AND NOT u.deleting AND NOT a.deleting AND u.saved_path IS NOT NULL ORDER BY a.created_at,a.id`, p.UserID, j.session, j.messageID, l.node), &data.Resources))
 			require(len(data.Resources) == j.expectedAttachments, 409, "HOST_CHANGED")

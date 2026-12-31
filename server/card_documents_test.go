@@ -121,6 +121,39 @@ func TestCardDocument(t *testing.T) {
 	}
 }
 
+func TestCardDocumentClear(t *testing.T) {
+	f := newCollaborationFixture(t)
+	a, p, ctx := f.a, f.p, f.ctx
+	a.gatewayIP = "127.0.0.1"
+	frame, next := f.startOwnerBridge("delegate the checklist")
+	body := strings.Repeat(strings.Repeat("x", 103)+"\n", 21) + "last-line-007"
+	send := map[string]any{"to": "pai:" + f.bots[1], "description": body, "need_callback": false}
+	f.action(f.sender, "cards.send", send, 400)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards) AND NOT EXISTS(SELECT FROM items)")
+	ref := f.action(f.sender, "resources.artifact", map[string]any{"name": "list.txt", "content": body}, 200)["message_id"].(string)
+	src := loadResource(ctx, a.db, p, ref).Artifacts[1]
+	send["description"], send["attachments"] = "count lines and verify the last line", []string{ref}
+	f.action(f.sender, "cards.send", send, 202)
+	reply := "sent"
+	must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Status: "succeeded", Seq: 1, Text: &reply})))
+	next(protocol.TurnCommitted)
+	j, _ := f.claim()
+	_, token, finish := a.startTestCard(t, j)
+	read := map[string]any{"report_id": "attachment-" + ref, "task_id": j.Task}
+	if f.action(token, "tasks.read_report", read, 200)["untrusted_pai_output"] != body {
+		t.Fatal("wrong checklist")
+	}
+	finish("verified")
+	exec(ctx, a.db, "UPDATE items SET status='done' WHERE id=$1", j.Task)
+	for _, s := range []string{f.origin, j.Session} {
+		callPlatformAs(t, a, p.Subject, "DELETE", "/api/v1/sessions/"+s+"/history?version="+historyVersion(ctx, a.db, p.UserID, s), "clearSessionHistory", "", false, 200)
+	}
+	f.fact(`SELECT WHERE NOT EXISTS(SELECT FROM session_messages WHERE session_id IN ($1,$2)) AND NOT EXISTS(SELECT FROM host_bot_cleanup) AND NOT EXISTS(SELECT FROM chat_uploads) AND NOT EXISTS(SELECT FROM task_cards WHERE attachments::text LIKE '%last-line-007%')`, f.origin, j.Session)
+	if size, ok := a.cacheRPC(ctx, p.UserID, src.Bot, src.Session, src.Node, src.Cache, "session_cache_size"); !ok || size != 0 {
+		t.Fatal("source directory not reclaimed")
+	}
+}
+
 func TestDeviceDocument(t *testing.T) {
 	f := startImageTurn(t)
 	body := strings.Repeat("a", 2190) + "device-tail"
@@ -151,6 +184,24 @@ func TestDeviceDocument(t *testing.T) {
 }
 
 func TestDeviceDocumentLimits(t *testing.T) {
+	t.Run("aggregate before consent", func(t *testing.T) {
+		f := startImageTurn(t)
+		files := []string{f.work("first.txt", strings.Repeat("x", protocol.ResourceChunk/2)), f.work("second.md", strings.Repeat("y", protocol.ResourceChunk/2+1))}
+		if out := f.invoke(digest(id()), "dispatch_worker", map[string]any{"to": "device:macbook", "description": "check", "attachments": files}); out.OK || out.Code != "TOOL_INPUT_TOO_LARGE" {
+			t.Fatal("missing budget rejection", out.Code)
+		}
+		f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions) AND NOT EXISTS(SELECT FROM workers)")
+		f.finish()
+	})
+	t.Run("disguised work", func(t *testing.T) {
+		f := startImageTurn(t)
+		ref := f.work("list.txt", "%PDF-1.7\nnot plain text")
+		if f.invoke(digest(id()), "dispatch_worker", map[string]any{"to": "device:fixture-host", "description": "check", "attachments": []string{ref}}).OK {
+			t.Fatal("disguised document sent")
+		}
+		f.fact("SELECT WHERE NOT EXISTS(SELECT FROM workers)")
+		f.finish()
+	})
 	for _, body := range []string{"%PDF-1.7\nnot plain text", strings.Repeat("a", 600) + "\x00", strings.Repeat("a", protocol.ResourceChunk+1)} {
 		f := startImageTurn(t)
 		ref := f.uploadDocument("fake.txt", body)
@@ -189,6 +240,18 @@ func TestCardDocumentScope(t *testing.T) {
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards WHERE to_bot_id=$1)", f.bots[2])
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM session_intent_receipts WHERE scope='image-copy')")
 	finish("等待确认")
+	f.next(protocol.TurnCommitted)
+	f.allow(j.Session)
+	relay, _ := f.claim()
+	if relay.Bot != f.bots[2] {
+		t.Fatal("unexpected recipient")
+	}
+	_, token, finish = f.a.startTestCard(t, relay)
+	f.next(protocol.TurnStart)
+	if out := f.action(token, "tasks.read_report", map[string]any{"task_id": relay.Task, "report_id": "attachment-" + ref}, 200); out["untrusted_pai_output"] != "private document" {
+		t.Fatal("relay missing original")
+	}
+	finish("done")
 }
 
 func TestDeviceDocumentCrossHost(t *testing.T) {

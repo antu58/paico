@@ -28,7 +28,7 @@ test('Codex attaches only the private snapshot, including after a tool callback'
   writeFileSync(executable,`#!${process.execPath}
 const fs=require('fs');
 const input=JSON.parse(fs.readFileSync(0,'utf8').split('\\n').pop());
-if(input.resources[1].id!=='fixture-image'||input.resources[1].path)process.exit(1);
+if(input.resources[1].id!=='fixture-image'||input.resources.some(r=>r.path))process.exit(1);
 fs.appendFileSync('args',JSON.stringify(process.argv.slice(2))+'\\n');
 const policy=input.contracts['cards.send'].properties.attachments.description;
 if(!/current resource IDs.+on this host.+exact recipient, purpose and one-time owner consent/.test(policy))process.exit(2);
