@@ -84,7 +84,7 @@
 ## 动态上下文
 
 - [自动] `TestOwnerCanvasRevision` 主人在同一话题连续微调两次。新轮次只有上一轮作品编号和版本，按需分段读取前一版，凭版本原位更新。正文不进历史和搜索，已换版、非 HTML、敏感创作、其他话题、插入其他轮次后的旧编号均不得借此读取。
-- [自动] `runtime/bot-runtime/host.test.mjs`、`host-pi.test.mjs` 验证宿主仅展示授权契约，零工具轮不带工具字段，Pi 按名补查，个人设备的工作目录与实际来源、模型声明的思考档位仅对派工可见，不能提示固定的最高档或允许降级；`TestModelContextWindow`、`TestModelChannelPi`、`TestModelCatalogArguments`、`TestHostModelSelection`、`TestHostManagedModelSelection`、`node --test runtime/bot-runtime/pi-rpc.test.mjs`：Pi 与 Codex 仅透传所选模型真实窗口；托管目录按实际解析结果取值，无值兼容旧节点，同名模型不跨渠道借用窗口。
+- [自动] `runtime/bot-runtime/host.test.mjs`、`host-pi.test.mjs` 验证宿主仅展示授权契约，零工具轮不带工具字段，Pi 按名补查。Pi 与非 Pi 的 `pais.create` 仅列名，获准后按全名、`create`、`pai` 或「新建派派」查契约，提交确认卡即停；未授权不列名、不可查调。Pi 删派、提议拆题按需发现，仍须主人明确要求和确认。个人设备的工作目录与实际来源、模型声明的思考档位仅对派工可见，不能提示固定的最高档或允许降级；`TestModelContextWindow`、`TestModelChannelPi`、`TestModelCatalogArguments`、`TestHostModelSelection`、`TestHostManagedModelSelection`、`node --test runtime/bot-runtime/pi-rpc.test.mjs`：Pi 与 Codex 仅透传所选模型真实窗口；托管目录按实际解析结果取值，无值兼容旧节点，同名模型不跨渠道借用窗口。
 
 - [自动] #1074 `TestContextQueuedDelivery`、`TestContextQueuedSelection`、`TestContextFrames`。前后台分别阻塞宿主轮次表和连接写入，交替等待后重验原文、轮次和撤权。单线程调度下，分片之间也要让已排队的操作有机会执行。改敏、编辑、删除、停止、取消或切换选句路由都不能收到旧末片。连续提前到达的正文、工具、成功终帧和选句无效，拒绝能打断排队。核对回环实收、草稿、查询结果与最终入库，缺失、过期、提前或格式错误的末片回执无效。
 - [自动] #1074 `TestContextDamagedCorrection`、`TestContextHiddenAnswer`、`TestContextCheckpointCommit`、`TestContextRevisionScope`。更正被改敏、改写、删除或旧句撤敏后，叠加旧答复隐藏或删除、三句替代链断裂、缺口、快照及游标损坏、替代关系与校验同时丢失、整条整理记录丢失。宿主只保留能核实的原句和真正待答的输入，旧决定不能作为摘要、待答输入或附件复活。整理记录写入失败不丢答复，幂等重试不增事件。旧版引用可读。重验摘要引用、游标和待发正文，已整理且未引用的旧文不影响投递。
@@ -122,7 +122,7 @@
 - [自动] `TestSessionTitle`：主人保存去首尾空白后 1–60 个 Unicode 码点，空或超长 400，跨号 403；成功读回历史和列表新标题，产生本人 session.updated 增量事件，按原游标补同步命中新标题。
 - [自动] `TestSessionTitle` 与 `TestHostRunner/desktop-title-cancel`：仅用近期有效脱敏对话（排除凭据、私有路径、系统事件和隐藏来源），AI 只返回单个候选，不写标题、消息或事件；过短 422、宿主离线或无模型 409、失败脱敏，取消中止独立轮次。
 - [人工必核] 四端生成仅回填，失败或取消保留输入，明确保存后列表与历史经 SSE 同步；在获准商业隔离栈独立核对仅本人推理计量、拒绝跨号。
-- [自动] `TestActionBridgeReplay` 全量对照动作目录，核对主对话直接发布、原消息改稿、拒绝外联和跨类型覆盖。远程结果分页缺失报告返回 404，拒绝空资料更新，实调资源获取/归还、一次性登记与推荐选项，含设备执行列表与不存在活动的查询、取消、引导拒绝，不能漏掉新增动作或调用已移除动作。
+- [自动] `TestActionBridgeReplay` 全量对照动作目录，核对主对话直接发布、原消息改稿、未交付作品不可再引用、拒绝外联和跨类型覆盖。远程结果分页缺失报告返回 404，拒绝空资料更新，实调资源获取/归还、一次性登记与推荐选项，含设备执行列表与不存在活动的查询、取消、引导拒绝，不能漏掉新增动作或调用已移除动作。
 - [自动] `TestQuotedQuestionRaceAndApprovalFence` 与 `TestChatIntentReceipt` 验证审批防线、迟到回执不覆写与高并发同键去重。
 - [自动] `TestSessionAttachmentsPostgres`、`TestTurnImages`、`TestChatImage`、`node --test host-images.test.mjs`：仅本轮已绑定、在宿主对应会话目录且摘要与 MIME 匹配的图片可进视觉输入；越界、链接、篡改、缺失与普通文件不得读入。Codex 首轮与工具续跑、Pi RPC、Claude 传图，`pi-rpc.test.mjs` 与 `web.test.mjs` 保持核心提示词 190 字节上限，正文按主人语言使用 Markdown。派工契约限定本轮资源，同机直派按能力附图，跨机或再派须指定接收方、用途并获得一次授权，不支持时明确告知；真实 Codex 回环核对首次与 resume 的本轮像素。指定 gpt-6.3-astra 的带图修复请求及续轮只经授权的 `cards.send` 派工，顶层和 `additional_tools` 均不发布原生执行、文件、搜索或协作工具。
 - [自动] `TestArtifactPreview`：普通 HTML 经授权下发原文，拒绝状态写入和伪造 standalone 声明。用 `testStandaloneCard` 和 `standaloneCard` 验证文件链接按需打开、独立页切换源码和导航拦截。核对未授权文件仍显示原有文件信息。

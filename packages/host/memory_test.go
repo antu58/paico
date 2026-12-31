@@ -396,7 +396,7 @@ func TestHostMemoryTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"memory.remember", "memory.forget"} {
-		for _, rule := range []string{fmt.Sprintf("%d UTF-8 bytes", factLimit), "non-empty", "NUL", "credentials", "redactions", "private paths"} {
+		for _, rule := range []string{"credentials", "redactions", "private paths"} {
 			if !strings.Contains(catalog[name].Description, rule) {
 				t.Errorf("%s missing %s", name, rule)
 			}

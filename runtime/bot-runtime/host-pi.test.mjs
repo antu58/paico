@@ -135,7 +135,7 @@ test('Pi scoped core and exact discovery → use_action pass^3',t=>{
   const allowed=['ask_task','list_tasks','read_memory_index','read_topic','publish_artifact','suggest_topic_split'];
   for(let k=0;k<3;k++)for(const direct of [true,false]){
     const opts=fixture(t,`const {contracts,tools,results}=prompt;
-if(!contracts['cards.send']||!contracts.memory||!contracts.suggest_topic_split||!contracts['tasks.list']||tools||
+if(!contracts['cards.send']||!contracts.memory||contracts.suggest_topic_split||!contracts.find_actions.includes('suggest_topic_split')||!contracts['tasks.list']||tools||
    !contracts.find_actions.includes('topics.read')||contracts.find_actions.includes('topics.send')||
    contracts['topics.read']||contracts['resources.artifact']||JSON.stringify(contracts).length>1750)process.exit(2);
 if(results.at(-1)?.ok)end('OK');
@@ -149,11 +149,23 @@ else if(results[0]['topics.read']?.properties&&!results[0]['resources.lease'])en
     assert.deepEqual(tool.args,direct?{}:{topic:'a'});
     assert.equal(stream.text,'OK');assert.equal(finish.type,'finish');
   }
-  for(const [tool,args] of [['find_actions',{query:'topics.send'}],['use_action',{action:'topics.send',input:{}}],['use_action',{action:'cards.send',input:{to:'device:desk'}}],['use_action',{action:'remember_fact',input:{fact:'private'}}]]){
+  for(const [tool,args] of [['find_actions',{query:'pais.delete'}],['find_actions',{query:'新建派派'}],['find_actions',{query:'topics.send'}],['use_action',{action:'topics.send',input:{}}],['use_action',{action:'cards.send',input:{to:'device:desk'}}],['use_action',{action:'remember_fact',input:{fact:'private'}}]]){
     const opts=fixture(t,`end(${JSON.stringify(JSON.stringify({tool,args}))})`,[...allowed,'remember_fact']);
     const r=spawnSync(process.execPath,[adapter],opts);
     assert.equal(JSON.parse(r.stdout).code,'CLI_INVALID_TOOL');
   }
+});
+
+test('Pi discovers the Main-only topic proposal and submits it for confirmation',t=>{
+  const opts=fixture(t,`const {contracts,results}=prompt;
+    if(contracts.suggest_topic_split||!contracts.find_actions.includes('suggest_topic_split'))process.exit(1);
+    if(!results.length)end(JSON.stringify({tool:'find_actions',args:{query:'suggest_topic_split'}}));
+    else if(results.at(-1).ok)end('OK');
+    else if(/owner explicitly.*Main.*confirmation/.test(results[0].suggest_topic_split.description))
+      end(JSON.stringify({tool:'suggest_topic_split',args:{title:'QA',context_summary:'Test plan'}}));`,['suggest_topic_split']);
+  const r=spawnSync(process.execPath,[adapter],{...opts,input:opts.input+'{"ok":true}\n'});
+  assert.equal(r.status,0,r.stdout);
+  assert.equal(JSON.parse(r.stdout.split('\n')[0]).tool,'suggest_topic_split');
 });
 
 test('legacy transition text and reasoning stay private',async t=>{
@@ -182,9 +194,14 @@ test('legacy transition text and reasoning stay private',async t=>{
 });
 
 for (const [action,backend,args] of [['pais.create','create_pai',{name:'QA',summary:'QA',persona:'QA'}],['pais.delete','delete_pai',{bot_id:'b'.repeat(32)}]])
-test(`a committed ${action} proposal ends Pi without a second inference`,async t=>{
-  const opts=fixture(t,`if(!prompt.contracts['${action}']||prompt.results.length)process.exit(1);
-    end(JSON.stringify({tool:'${action}',args:${JSON.stringify(args)}}));`,[backend]);
+for (const query of action==='pais.create'?['pais.create','create','pai','新建派派']:['pais.delete','删除派派'])
+test(`a committed ${action} proposal ends Pi immediately (query: ${query})`,async t=>{
+  const opts=fixture(t,`
+    const {contracts,results}=prompt;
+    if(contracts['${action}']||!contracts.find_actions.includes('${action}'))process.exit(1);
+    if(!results.length)end(JSON.stringify({tool:'find_actions',args:{query:'${query}'}}));
+    else if(results[0]['${action}']?.description.includes('confirmation card'))
+      end(JSON.stringify({tool:'use_action',args:{action:'${action}',input:${JSON.stringify(args)}}}));`,[backend]);
   const frame=JSON.parse(opts.input);
   frame.turn.origin='owner_workbench';
   const p=spawn(process.execPath,[adapter],opts);
@@ -192,7 +209,10 @@ test(`a committed ${action} proposal ends Pi without a second inference`,async t
   const {createInterface}=await import('node:readline');
   const rows=createInterface({input:p.stdout})[Symbol.asyncIterator]();
   p.stdin.write(JSON.stringify(frame)+'\n');
-  assert.equal(JSON.parse((await rows.next()).value).tool,backend);
+  assert.equal(JSON.parse((await rows.next()).value).type,'discovery');
+  const call=JSON.parse((await rows.next()).value);
+  assert.equal(call.tool,backend);
+  assert.deepEqual(call.args,args);
   p.stdin.write(JSON.stringify({ok:true,committed:{status:'succeeded',message_id:'a'.repeat(32)}})+'\n');
   const end=JSON.parse((await rows.next()).value);
   assert.equal(end.type,'finish');

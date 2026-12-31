@@ -41,6 +41,7 @@ async function invoke(action,input={},expected=200){
   const update=await invoke("resources.artifact",{...draft,content:"<p>version 2</p>",message_id:artifact.message_id,expected_version:1});
   assert.equal(update.rev,2);
   assert.equal(update.message_id,artifact.message_id);
+  await invoke("resources.relink",{message_id:update.message_id,version:update.rev},404);
   assert.deepEqual(await invoke("secrets.list"),[]);
   const credential={name:"BRIDGE_AUTH",value:crypto.randomUUID()};
   const result=await invoke("secrets.save",credential,201);
