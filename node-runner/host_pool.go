@@ -19,154 +19,200 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
-type piPool struct {
+type chatPool struct {
 	sync.Mutex
 	clients map[*chatProcess]bool
 }
 type chatProcess struct {
-	in                           io.WriteCloser
-	frames                       chan []byte
-	readErr                      error // Published by closing frames.
-	cancel                       context.CancelFunc
-	done                         chan struct{}
-	bot, session, user, key, dir string
-	profile                      [3]os.FileInfo
-	idle                         *time.Timer
-	last                         time.Time
-	retired                      bool
+	in                                   io.WriteCloser
+	frames                               chan []byte
+	readErr                              error // Published by closing frames.
+	cancel                               context.CancelFunc
+	done                                 chan struct{}
+	bot, session, user, engine, key, dir string
+	files                                map[string]os.FileInfo
+	watch                                *time.Timer
+	last, expires                        time.Time // Both zero during a turn.
+	retired                              bool
 }
 
-func (p *piPool) invalidate(bot, session string) {
+// A preference change retires the old selection; the turn context still
+// owns an in-flight reply. Revocation and disconnect also cancel that context.
+func (p *chatPool) invalidate(bot, session string) {
 	p.Lock()
-	var stopped []*chatProcess
+	defer p.Unlock()
 	for c := range p.clients {
 		if bot != "" && bot != c.bot || session != "" && session != c.session {
 			continue
 		}
-		// Preferences invalidate reuse. The turn's context owns cancellation
-		// on interrupt, deletion, revocation and disconnect.
-		if c.idle == nil {
+		if c.last.IsZero() {
 			c.retired = true
-			continue
+		} else {
+			p.drop(c)
 		}
-		p.drop(c, false)
-		stopped = append(stopped, c)
-	}
-	p.Unlock()
-	for _, c := range stopped {
-		<-c.done
-	}
-}
-func (p *piPool) drop(c *chatProcess, graceful bool) {
-	delete(p.clients, c)
-	if c.idle != nil {
-		c.idle.Stop()
-	}
-	if graceful {
-		c.in.Close()
-		time.AfterFunc(time.Second, c.cancel)
-	} else {
-		c.cancel()
 	}
 }
 
-func (p *piPool) take(cfg config, e engine, d protocol.TurnStartPayload) (*chatProcess, error) {
-	if protocol.IsolatedQuestion(d.Origin) || cfg.UserID == "" || d.BotID == "" || d.SessionID == "" {
-		return cfg.startChat(e, d, false)
+func (p *chatPool) stopEngine(name string) {
+	p.Lock()
+	defer p.Unlock()
+	for c := range p.clients {
+		if c.engine == name {
+			p.drop(c)
+		}
 	}
-	if d.Engine != "pi-agent" {
-		p.invalidate(d.BotID, d.SessionID)
-		return cfg.startChat(e, d, false)
+}
+
+// Snapshot and terminate the whole tree while the parent still owns it.
+// Closing stdin first can orphan detached grandchildren before the walk.
+func (p *chatPool) drop(c *chatProcess) {
+	delete(p.clients, c)
+	if c.watch != nil {
+		c.watch.Stop()
 	}
-	// Bind the verified host scope, not model-supplied identity. Start a
-	// fresh in-memory RPC session; only the process and static profile stay hot.
-	selection := d.TurnEngine
-	selection.MessageID = ""
-	raw, _ := json.Marshal([]any{cfg.Server, cfg.NodeID, d.CacheID, e.Executable, selection, d.Origin, d.MemoryMode, d.AllowedTools})
-	key := hash(raw)
-	var profile [3]os.FileInfo
-	for i, name := range []string{"auth.json", "models.json", "settings.json"} {
-		f, err := os.Lstat(filepath.Join(e.home, ".pi", "agent", name))
+	c.cancel()
+	<-c.done
+}
+
+func (c *chatProcess) unchanged() bool {
+	for path, old := range c.files {
+		current, err := os.Stat(path)
+		if err != nil && !os.IsNotExist(err) || !sameFile(current, old) {
+			return false
+		}
+	}
+	return true
+}
+
+func (cfg config) chatFiles(e engine) (map[string]os.FileInfo, error) {
+	paths := []string{cfg.HostNode, cfg.HostModule, e.Executable, filepath.Join(cfg.toolbox.root, e.managed, "current")}
+	var home string
+	var names []string
+	switch e.managed {
+	case "pi-agent":
+		home, names = filepath.Join(e.home, ".pi", "agent"), []string{"auth.json", "models.json", "settings.json"}
+	case "codex":
+		home, names = codexHome(), []string{"auth.json", "config.toml"}
+	case "agy":
+		home, names = managedHome(), append(slices.Clone(agyFiles), ".gemini/settings.json", ".gemini/antigravity-cli/settings.json")
+	}
+	for _, name := range names {
+		paths = append(paths, filepath.Join(home, name))
+	}
+	files := make(map[string]os.FileInfo, len(paths))
+	for _, path := range paths {
+		f, err := os.Stat(path)
 		if err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
-		profile[i] = f
+		files[path] = f
 	}
+	return files, nil
+}
+
+func (p *chatPool) take(cfg config, e engine, d protocol.TurnStartPayload, version string, channel *codexChannel) (*chatProcess, error) {
+	if protocol.IsolatedQuestion(d.Origin) || cfg.UserID == "" || d.BotID == "" || d.SessionID == "" {
+		return cfg.startChat(e, d, false)
+	}
+	warm := d.Engine == "pi-agent" || d.Engine == "agy" && !older(version, "1.6.7") ||
+		d.Engine == "codex" && d.Origin == "owner_workbench" && !older(version, "0.180.0")
+	if !warm {
+		p.invalidate(d.BotID, d.SessionID)
+		return cfg.startChat(e, d, false)
+	}
+	selection := d.TurnEngine
+	selection.MessageID = ""
+	raw, _ := json.Marshal([]any{cfg.Server, cfg.NodeID, cfg.StateDir, cfg.HostNode, cfg.HostModule,
+		d.CacheID, e.Executable, selection, d.Origin, d.MemoryMode, d.AllowedTools, channel, managedEnv(e)})
+	key := hash(raw)
 	p.Lock()
 	defer p.Unlock()
 	var oldest *chatProcess
 	for c := range p.clients {
 		select {
 		case <-c.done:
-			delete(p.clients, c)
+			p.drop(c)
 			continue
 		default:
 		}
-		if c.user != cfg.UserID || !slices.EqualFunc(profile[:], c.profile[:], sameFile) {
-			p.drop(c, false)
+		if c.user != cfg.UserID || !c.unchanged() || !c.last.IsZero() && !time.Now().Before(c.expires) {
+			p.drop(c)
 			continue
 		}
 		if c.bot == d.BotID && c.session == d.SessionID {
-			if c.idle == nil {
+			if c.last.IsZero() {
 				if c.key != key {
 					c.retired = true
 				}
 				continue
 			}
 			if c.key != key {
-				p.drop(c, false)
+				p.drop(c)
 				continue
 			}
-			if !c.idle.Stop() {
-				p.drop(c, true)
-				continue
-			}
-			c.idle = nil
+			c.last, c.expires = time.Time{}, time.Time{}
 			return c, nil
 		}
-		if c.idle != nil && (oldest == nil || c.last.Before(oldest.last)) {
+		if !c.last.IsZero() && (oldest == nil || c.last.Before(oldest.last)) {
 			oldest = c
 		}
 	}
 	if len(p.clients) >= 2 {
-		if oldest == nil { // Active turns are never evicted.
+		if oldest == nil {
 			return cfg.startChat(e, d, false)
 		}
-		p.drop(oldest, true)
+		p.drop(oldest)
+	}
+	files, err := cfg.chatFiles(e)
+	if err != nil {
+		return nil, err
 	}
 	c, err := cfg.startChat(e, d, true)
 	if err != nil {
 		return nil, err
 	}
-	c.bot, c.session, c.user, c.key, c.profile = d.BotID, d.SessionID, cfg.UserID, key, profile
+	c.bot, c.session, c.user, c.engine, c.key, c.files = d.BotID, d.SessionID, cfg.UserID, d.Engine, key, files
 	if p.clients == nil {
 		p.clients = make(map[*chatProcess]bool)
 	}
 	p.clients[c] = true
+	// Detect out-of-band profile and slot changes even during a stalled
+	// inference. Normal toolbox operations stop affected clients directly.
+	c.watch = time.AfterFunc(time.Second, func() {
+		p.Lock()
+		defer p.Unlock()
+		if !p.clients[c] {
+			return
+		}
+		next := time.Second
+		if !c.last.IsZero() {
+			next = min(next, time.Until(c.expires))
+		}
+		if next <= 0 || !c.unchanged() {
+			p.drop(c)
+			return
+		}
+		c.watch.Reset(next)
+	})
 	return c, nil
 }
-func (p *piPool) put(c *chatProcess, success bool) {
+
+func (p *chatPool) put(c *chatProcess, success bool) {
 	p.Lock()
-	if !success || c.retired || !p.clients[c] {
-		p.drop(c, false)
-		p.Unlock()
-		<-c.done
+	defer p.Unlock()
+	if !success || c.retired || !p.clients[c] || !c.unchanged() {
+		p.drop(c)
 		return
 	}
-	ttl, err := time.ParseDuration(os.Getenv("PAICO_PI_IDLE_TTL"))
+	ttl, err := time.ParseDuration(progressFirst(os.Getenv("PAICO_CHAT_IDLE_TTL"), os.Getenv("PAICO_PI_IDLE_TTL")))
 	if err != nil || ttl <= 0 {
 		ttl = 12 * time.Minute
 	}
 	c.last = time.Now()
-	last := c.last
-	c.idle = time.AfterFunc(ttl, func() {
-		p.Lock()
-		defer p.Unlock()
-		if p.clients[c] && c.idle != nil && c.last == last {
-			p.drop(c, true)
-		}
-	})
-	p.Unlock()
+	c.expires = c.last.Add(ttl)
+	if ttl < time.Second {
+		c.watch.Reset(ttl)
+	}
 }
 
 func (c config) sessionEnv(env []string, bot, session, cache string) ([]string, *os.Root, error) {
@@ -190,12 +236,12 @@ func (c config) startChat(e engine, d protocol.TurnStartPayload, pooled bool) (*
 	}
 	var dir string
 	var release func()
-	if d.Engine == "agy" && slices.ContainsFunc(d.Resources, func(raw json.RawMessage) bool {
+	if d.Engine == "agy" && (pooled || slices.ContainsFunc(d.Resources, func(raw json.RawMessage) bool {
 		var r struct {
 			MIME string `json:"mime_type"`
 		}
 		return json.Unmarshal(raw, &r) == nil && strings.HasPrefix(r.MIME, "image/")
-	}) {
+	})) {
 		// Agy advertises its workspace to read_file. Keep snapshot paths
 		// independent of the host state, session and original upload names.
 		if temp != nil {
@@ -249,7 +295,7 @@ func (c config) startChat(e engine, d protocol.TurnStartPayload, pooled bool) (*
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, c.HostNode, c.HostModule)
 	if pooled {
-		cmd.Args = append(cmd.Args, "--pi-rpc")
+		cmd.Args = append(cmd.Args, "--chat-rpc")
 	}
 	cmd.Env, cmd.Dir = env, dir
 	configureProcess(cmd)

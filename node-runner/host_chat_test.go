@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -138,7 +139,7 @@ func TestAgyChat(t *testing.T) {
 	writeAgentFixture(t, home, ".gemini/antigravity-cli/antigravity-oauth-token", "fixture", 0600)
 	body := `#!/bin/sh
 case "$1" in
- --version) echo 'agy 1.6.7';;
+ --version) echo 'agy 1.6.6';; # legacy stream-json
  --help) printf '%s\n' --print --output-format --input-format --model --effort --disable-slash-commands --no-server --mode;;
  models) printf 'gemini-4-neon-low\tNeon Low\ngemini-4-neon-high\tNeon High\n';;
  *)
@@ -227,6 +228,117 @@ esac
 	}
 }
 
+func TestChatPool(t *testing.T) {
+	c, d := piFixture(t)
+	t.Setenv("PAICO_MANAGED_HOME", c.StateDir)
+	t.Setenv("PAICO_CHAT_IDLE_TTL", "2s")
+	t.Setenv("PAICO_PI_IDLE_TTL", "1h")
+	pi := piRun(t, c, d)
+	writeManagedFixture(t, c.toolbox, "agy", "#!"+c.HostNode+"\n"+`
+const fs=require('fs'), arg=process.argv[2];
+if(arg==='--version')console.log('agy 1.6.7');
+else if(arg==='--help')console.log('--input-format\n--output-format\n--model\n--effort\n--no-server\n--disable-slash-commands');
+else if(arg==='acp'){
+ const send=x=>console.log(JSON.stringify(x));
+ const child=require('child_process').spawn('/bin/sleep',['30'],{detached:true,stdio:'ignore'});
+ fs.writeFileSync(process.env.HOME+'/'+process.pid,String(child.pid));
+ let n=0,session,cwd;
+ require('readline').createInterface({input:process.stdin}).on('line',line=>{
+  const {id,method,params}=JSON.parse(line);
+  const respond=result=>send({id,result});
+  if(method==='initialize')return respond({protocolVersion:1});
+  if(method==='session/new'&&!session){
+   if(cwd&&cwd!==params.cwd||fs.readdirSync(params.cwd).length)process.exit(4);
+   cwd=params.cwd;
+   fs.writeFileSync(cwd+'/marker','prior');
+   return respond({sessionId:session='s'+(++n)});
+  }
+  if(!session||session!==params.sessionId)process.exit(2);
+  if(method==='session/close'){session=null;return respond({})}
+  if(method!=='session/prompt')process.exit(3);
+  if(line.includes('denied'))return send({id,error:{code:-32000,message:'Authentication required'}});
+  const emit=(sessionId,sessionUpdate,text)=>send({method:'session/update',params:{sessionId,update:{sessionUpdate,content:{type:'text',text}}}});
+  emit('s0','agent_message_chunk','stale');
+  emit(session,'agent_thought_chunk','private');
+  emit(session,'agent_message_chunk',String(process.pid));
+  if(!line.includes('stall'))respond({stopReason:'end_turn'});
+ });
+}else process.exit(4);`)
+	p := (*c.discovery.probes)[0]
+	p.Engine, p.Version = "agy", "1.6.7"
+	*c.discovery.probes = append(*c.discovery.probes, p)
+	a := d
+	a.Engine, a.SessionID = "agy", "other"
+	pid := piRun(t, c, a)
+	if piRun(t, c, a) != pid || piRun(t, c, d) != pi {
+		t.Fatal("two engines should stay hot")
+	}
+	assertGone := func(pid string) {
+		t.Helper()
+		assertMockExited(t, filepath.Join(c.StateDir, pid))
+		if exec.Command("kill", "-0", pid).Run() == nil {
+			t.Fatal("CLI survived")
+		}
+	}
+	writeAgentFixture(t, c.StateDir, ".gemini/settings.json", "{}", 0600)
+	next := piRun(t, c, a)
+	if next == pid {
+		t.Fatal("settings change reused old CLI")
+	}
+	assertGone(pid)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	a.Input = []byte(`{"message":"stall"}`)
+	if _, err := c.runChat(ctx, a, "", nil, func(s string) {
+		if s == next {
+			cancel()
+		}
+	}, nil); err == nil || ctx.Err() != context.Canceled {
+		t.Fatal("missed cancellation", err)
+	}
+	assertGone(next)
+	a.Input = d.Input
+	pid = piRun(t, c, a)
+	a.Input = []byte(`{"message":"denied"}`)
+	if _, err := c.runChat(t.Context(), a, "", nil, func(string) { t.Error("streamed failed request") }, nil); err == nil {
+		t.Fatal("missing auth error")
+	} else if f, ok := err.(host.RuntimeFailure); !ok || f.Code != "CLI_AUTH_REQUIRED" {
+		t.Fatal("auth failure misclassified", err)
+	}
+	assertGone(pid)
+	a.Input = d.Input
+	t.Setenv("PAICO_CHAT_IDLE_TTL", "150ms")
+	pid = piRun(t, c, a)
+	until := time.Now().Add(3 * time.Second)
+	for exec.Command("kill", "-0", pid).Run() == nil && time.Now().Before(until) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	assertGone(pid)
+}
+
+// Shared by the local probe and the Core → host → device integration.
+func codexChatScript(node string) string {
+	return `exec "` + node + `" -e '
+const send=x=>console.log(JSON.stringify(x));
+let threadId,first=process.argv[1];
+require("readline").createInterface({input:process.stdin}).on("line",line=>{
+ const {id,method,params}=JSON.parse(line);
+ const reply=result=>send({id,result});
+ if(method==="initialize")return reply({});
+ if(method==="initialized")return;
+ if(method==="thread/start"&&params.ephemeral&&!threadId)
+   return reply({thread:{id:threadId="t"+id,ephemeral:true}});
+ if(!threadId||params.threadId!==threadId)process.exit(2);
+ if(method==="thread/unsubscribe"){threadId=null;return reply({status:"unsubscribed"})}
+ if(method!=="turn/start")process.exit(3);
+ reply({turn:{id:"r"}});
+ const item={type:"agentMessage",id:"a",text:first||"done"};
+ send({method:"item/completed",params:{threadId,turnId:"r",item}});
+ send({method:"turn/completed",params:{threadId,turn:{id:"r",status:"completed"}}});
+ if(first)first="accepted by Core";
+});' "$answer"`
+}
+
 func TestCodexChatProbeCache(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX executable fixture")
@@ -241,6 +353,7 @@ func TestCodexChatProbeCache(t *testing.T) {
 	}
 	home := isolatedAgentHome(t)
 	b := newToolbox(home)
+	t.Cleanup(func() { b.chat.invalidate("", "") })
 	file := filepath.Join(home, "calls")
 	body := `#!/bin/sh
 record() { echo "$1" >> "` + file + `"; }
@@ -257,15 +370,7 @@ case "$1" in
     exit
   fi
   record chat
-  read -r init
-  echo '{"id":1,"result":{}}'
-  read -r ready
-  read -r start
-  echo '{"id":2,"result":{"thread":{"id":"t"}}}'
-  read -r turn
-  echo '{"id":3,"result":{"turn":{"id":"r"}}}'
-  echo '{"method":"item/completed","params":{"threadId":"t","turnId":"r","item":{"type":"agentMessage","id":"a","text":"done"}}}'
-  echo '{"method":"turn/completed","params":{"threadId":"t","turn":{"id":"r","status":"completed"}}}' ;;
+  ` + codexChatScript(node) + ` ;;
  exec)
   test "$2" = --help || exit 1
   record help; echo '` + chatHelpFixture("codex") + `';;
@@ -296,8 +401,8 @@ esac
 		}
 	}
 	t.Logf("cold static calls 2, two warm turns %d, actual runs %d", staticProbes()-2, count("chat"))
-	if staticProbes() != 2 || count("chat") != 2 {
-		t.Error("re-probed unchanged installation")
+	if staticProbes() != 2 || count("chat") != 1 {
+		t.Error("restarted or re-probed unchanged app-server")
 	}
 	writeAgentFixture(t, home, "no-approval", "", 0600)
 	next := b.probe(ctx, "codex", false, nil)

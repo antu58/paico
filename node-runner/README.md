@@ -59,11 +59,11 @@ Server 是自有 Linux、macOS 或 Windows 上的常驻客户端，只需出站 
 
 Pi 的联网插件随宿主交付。独立 Server 用 Node 24 在 `runtime/bot-runtime` 运行 `npm ci --include=dev --ignore-scripts` 和 `node bundle-web.mjs "$STAGE/runtime/bot-runtime/web"`，连同同版宿主脚本、`actions/catalog.json` 部署到只读目录。新装、升级、回退或已有槽位下次启动均从这里挂载，无需联网安装，不写现有个人配置。低于最低版本须先升级 Pi。节点注册按实际加载结果上报 `pi_web_access`，缺包时不授予联网能力，修复同版套件后重连。离线时搜索和读取返回不可用，不影响其他工具。
 
-Pi 的版本和能力探测只缓存成功结果，换槽或文件变化后重验。对话按需启动 RPC，单个节点进程最多保留两个热进程，优先回收最久未用的空闲进程。默认空闲 12 分钟，可用 `PAICO_PI_IDLE_TTL` 设置正时长（如 `10m`）。按账号、派派、会话、权限、模型档位与工作区隔离；取消、失败或撤权即销毁。复用进程不复用对话记录，每个独立上下文只注入一份获准的当前记忆热页和固定规则。
+本机 Pi、Agy 1.6.7+ 与前台 Codex 0.180.0+ 共用两个热进程位。按需启动，优先回收最久未用的空闲进程；全忙时新轮用单轮进程。默认空闲 12 分钟，可用 `PAICO_CHAT_IDLE_TTL` 设置正时长（如 `10m`，兼容 `PAICO_PI_IDLE_TTL`）。仅同账号、派派、会话、引擎、供应商、模型、思考档位、速度、权限和缓存代次复用。切换偏好不打断在途回复，旧进程不再复用；停止、超时、失败、撤权、换槽和节点退出清理进程树。
 
 [设备双默认与派派选模](../server/README.md#设备与派派选模)固定引擎、供应商和模型。Pi 用隔离的 `PI_CODING_AGENT_DIR` 读取已登录模型，`--list-models` 与只读 RPC 的 `thinkingLevelMap` 共同决定思考档位；对话和任务均传 `--provider`、`--model` 及可选 `--thinking`。OpenCode 只列本机已连接供应商的 `provider/model`，有明确变体才传 `#variant`。Codex 只按模型目录中声明的档位传 `model_reasoning_effort` 和 `service_tier`，不把“标准”拼成未经支持的 CLI 参数。
 
-对话使用独立工作目录和托管账号。Codex 开临时线程，Claude Code 和 Pi 不保存会话。Agy 用 `--input-format=stream-json --output-format stream-json` 从标准输入接收本轮上下文，按探测到的模型和思考档位启动；只把公开答复和用量交给宿主。PaiCo 工具调用按本轮授权处理。
+只复用进程，不续用上一轮记录。Pi RPC 用 `new_session`；Codex app-server 每次推理新开 `ephemeral` 线程，完成后取消订阅。Agy ACP 每轮 `session/new`，图片直传像素，同轮工具续步只传新增回执，结束前 `session/close`；按每次 `session/prompt` 的用量累计，缓存读计入总输入。CLI 可能另行生成会话标题，该请求不在 ACP 回包用量内。旧版 Agy 和单轮调用沿用 stream-json。
 
 本机控制通道使用 `files` 请求与 `SKIFF_FILES` 回包，只接受 `select`、`check` 和 `reveal`。选择绑定文件身份，不授权父目录。定位票据限 15 秒内使用一次。
 
@@ -83,9 +83,9 @@ Pi 的版本和能力探测只缓存成功结果，换槽或文件变化后重�
 
 Windows 上 Codex 直接执行官方归档的 `bin/codex.exe`，Pi Agent 执行 ZIP 根目录的 `pi.exe`。脚本型工具通过私有 Node 24 直接启动入口，不经系统 npm 或命令行脚本。安装失败时 `progress.error`、复检失败时 `reason` 仅传固定诊断码，区分无法启动、权限、缺文件、异常退出、超时和版本错误，不包含原始输出或路径。单测 `TestManagedCLIWindows` 用原生替身验证八个工具入口、含空格路径、私有 PATH、彩色输出和对话选项。
 
-离线回归：`go test -race -count=1 ./node-runner -run '^Test(ManagedCLI|HostChatVersions|HostChatCapabilities|AgyChat)'`。覆盖伪造来源、预发布、摘要篡改、旧包、同版重试、失败回退及 Pi 参数移除。实装核验用独立空 HOME 和 `state_dir`，逐项比对 `probe` 的 `version`、`latest_version` 与官方元数据，未登录应为 `needs_login`。
+离线回归：`go test -race -count=1 ./node-runner -run '^Test(ManagedCLI|HostChatVersions|HostChatCapabilities|AgyChat|ChatPool|PiHostPool|CodexChatProbeCache)'`。覆盖伪造来源、预发布、摘要篡改、旧包、同版重试、失败回退及 Pi 参数移除。实装核验用独立空 HOME 和 `state_dir`，逐项比对 `probe` 的 `version`、`latest_version` 与官方元数据，未登录应为 `needs_login`。
 
-实装核验：macOS 或 Linux 下用新建的隔离工具箱安装五款对话 CLI，PATH 使用 Node 24。运行 `PAICO_TEST_CHAT_STATE=/绝对路径/测试目录 go test -race -count=1 -v ./node-runner -run '^TestHostChatInstalled$'` 检查协议兼容性。除 Agy 外另接本地回环模型验证文本。`TestAgyChat` 用隔离 CLI 替身核对真实帧格式，不调用厂商模型。
+实装核验：macOS 或 Linux 下用新建的隔离工具箱安装五款对话 CLI，PATH 使用 Node 24。运行 `PAICO_TEST_CHAT_STATE=/绝对路径/测试目录 go test -race -count=1 -v ./node-runner -run '^TestHostChatInstalled$'` 检查协议兼容性。除 Agy 外另接本地回环模型验证文本。`TestAgyChat` 用隔离替身核对 stream-json。指定 `PAICO_TEST_AGY` 和 `PAICO_TEST_CODEX` 为实装可执行文件，运行 `node --test runtime/bot-runtime/host-images.test.mjs`，以空 HOME 和本机回环服务核对热进程、会话隔离、图片与用量，不调用厂商模型。
 
 ### 自定义提供商与执行边界
 

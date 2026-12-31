@@ -119,7 +119,7 @@
 - [自动] `node --test runtime/bot-runtime/host-pi.test.mjs`：Pi 完整成功正文在退出前只发布一次；截断或包裹的 JSON 工具请求、推理块、异常、空回复、原生工具均不可见。首轮仅授权索引与核心契约；三次独立回放直调与查后调用，拒绝未授权发现、越权目标和记忆写入。
 - [自动] `TestTurnAdmissionSnapshot`、`TestForegroundPreferenceRace` 核对直发只读取目标宿主，其他设备损坏的旧目录不会阻塞。同连接同代次准备期间改选只重新确认一次，重复变更、迁移和撤权不落消息。无目标轮次的旧客户端在宿主预检期间遇到新轮也不得打断。
 - [自动] `TestPiPreferenceChange` 验证修改默认值时在跑的 Pi 回复自然完成，新轮启用新设置，显式停止仍立即撤销上游。
-- [自动] `TestPiHostPool`、`TestHostLoop` 与 `TestHostInvalidate`：同用户、派派、会话、权限、模型档位和工作区才复用 Pi，重置上下文；取消、超时、异常、撤权、删除与切换立即失效，空闲超期和容量淘汰必须清理进程与目录。
+- [自动] #1136 `TestChatPool`、`TestPiHostPool`、`TestHostLoop`、`TestHostInvalidate`：Pi、Agy ACP、Codex 前台共用两个热位；仅同账号、派派、会话、权限、来源、模型档位、缓存代次复用。取消、超时、异常、撤权、换槽、空闲到期与容量淘汰清理进程树。`host-images.test.mjs` 用真机回环核对跨轮同进程、新上下文、图片、工具续步和分轮计量。
 
 - [自动] `tests/chat/api/cases.py` 经 `python3 tests/run.py api --case Q-1`（需独立观测器）核验指定宿主引擎与模型的短问答结果与独立 `executions` 记录一致。
 - [自动] `tests/chat/api/cases.py` 经 `python3 tests/run.py api --case Q-2` 验证同投递键重放只回复一次、同键异体 409 冲突拒绝且另一会话不可见。

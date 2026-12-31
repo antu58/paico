@@ -475,9 +475,7 @@ func (d *deviceOperations) loginCLI(ctx context.Context, input <-chan protocol.M
 		return errors.New("login_unavailable")
 	}
 	defer release()
-	if m.Tool == "pi-agent" {
-		d.config.toolbox.pi.invalidate("", "")
-	}
+	d.config.toolbox.chat.stopEngine(m.Tool)
 	err := d.runLogin(ctx, input, m, e, output)
 	if m.Tool == "codex" && d.telemetry != nil {
 		d.telemetry.codexChanged(true)

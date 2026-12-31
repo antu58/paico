@@ -105,6 +105,8 @@ func (b *toolbox) probeChat(ctx context.Context, e engine) (string, bool, error)
 		p = &b.piProbe
 	case "codex":
 		p = &b.codexProbe
+	case "agy":
+		p = &b.agyProbe
 	default:
 		version, err := checkManagedVersion(ctx, e)
 		return version, err == nil && e.supportsChat(ctx, version), err
@@ -118,8 +120,8 @@ func (b *toolbox) probeChat(ctx context.Context, e engine) (string, bool, error)
 	if p.path == e.Executable && sameFile(file, p.file) {
 		return p.version, true, nil
 	}
-	if p.file != nil && e.managed == "pi-agent" {
-		b.pi.invalidate("", "")
+	if p.file != nil {
+		b.chat.stopEngine(e.managed)
 	}
 	p.file = nil
 	version, err := checkManagedVersion(ctx, e)
@@ -211,20 +213,33 @@ func chatFailure(reason string) host.RuntimeFailure {
 
 func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page string, usage *protocol.TokenUsage, stream func(string), tool func(protocol.ToolCallPayload) (protocol.ToolResultPayload, error)) (string, error) {
 	if d.Engine == "" || !c.chatReady(d.TurnEngine) {
+		if c.toolbox != nil {
+			c.toolbox.chat.invalidate(d.BotID, d.SessionID)
+		}
 		return "", host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}
 	}
 	e, release, ok := c.toolbox.acquire(d.Engine)
 	if !ok {
+		c.toolbox.chat.stopEngine(d.Engine)
 		return "", host.RuntimeFailure{Code: "CLI_NOT_FOUND", Stage: "setup"}
 	}
 	defer release()
 	// Updates can replace the active slot between probe and reservation.
-	_, ok, err := c.toolbox.probeChat(ctx, e)
+	version, ok, err := c.toolbox.probeChat(ctx, e)
 	if err != nil || !ok || ctx.Err() != nil {
 		return "", host.RuntimeFailure{Code: protocol.CodeHostAgentUnavailable, Stage: "setup"}
 	}
-	pool := &c.toolbox.pi
-	proc, err := pool.take(c, e, d)
+	pool := &c.toolbox.chat
+	var channel *codexChannel
+	if d.Engine == "codex" && d.Provider != "" && d.Provider != "openai" {
+		ch, valid := activeCodexChannel()
+		if !valid || ch.ID != d.Provider || ch.URL == "" {
+			pool.invalidate(d.BotID, d.SessionID)
+			return "", host.RuntimeFailure{Code: "HOST_MODEL_UNAVAILABLE", Stage: "setup"}
+		}
+		channel = &ch
+	}
+	proc, err := pool.take(c, e, d, version, channel)
 	if err != nil {
 		return "", err
 	}
@@ -247,12 +262,8 @@ func (c config) runChat(ctx context.Context, d protocol.TurnStartPayload, page s
 	if d.Origin == "memory_upkeep" {
 		frame["memory"] = page
 	}
-	if d.Engine == "codex" && d.Provider != "" && d.Provider != "openai" {
-		ch, valid := activeCodexChannel()
-		if !valid || ch.ID != d.Provider || ch.URL == "" {
-			return "", host.RuntimeFailure{Code: "HOST_MODEL_UNAVAILABLE", Stage: "setup"}
-		}
-		frame["codex"] = ch
+	if channel != nil {
+		frame["codex"] = channel
 	}
 	if err = sendChatStartup(enc, frame); err != nil {
 		if _, capacity := err.(host.RuntimeFailure); capacity {
