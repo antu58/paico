@@ -171,6 +171,16 @@ struct PaiCoApp: App {
         _preferences = StateObject(wrappedValue: p)
         _state = StateObject(wrappedValue: appState)
     }
+    #if DEBUG
+    private var previewWidth: CGFloat? {
+        guard state.storage.isIsolated else { return nil }
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--preview-compact-workbench") { return 600 }
+        if arguments.contains("--preview-columns-workbench") { return 669 }
+        return nil
+    }
+    #endif
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -193,7 +203,7 @@ struct PaiCoApp: App {
                 case .signedIn:
                     Workbench()
                         #if DEBUG
-                        .frame(maxWidth: state.storage.isIsolated && ProcessInfo.processInfo.arguments.contains("--preview-compact-workbench") ? 600 : nil)
+                        .frame(maxWidth: previewWidth)
                         #endif
                         .accessibilityElement(children: .contain)
                         .disabled(state.loading)
@@ -718,7 +728,7 @@ enum Area: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - Unified Workbench Shell (iPad Web-Aligned 3-Pane / iPhone Minimal Shell)
+// MARK: - Window-adaptive workbench
 
 // A floating iPad window draws the system controls over the first custom
 // toolbar. Observe the actual scene so keyboard resizing does not move it.
@@ -751,20 +761,126 @@ private struct FloatingWindowProbe: UIViewRepresentable {
     }
 }
 
-enum WorkbenchLayout {
-    case phone, compact, wide
+enum WorkbenchLayout: Equatable, Sendable {
+    case phone
+    case columns(rail: CGFloat, list: CGFloat)
 
-    init(width: CGFloat, shortWindow: Bool) {
-        if shortWindow || width < 600 { self = .phone }
-        else { self = width < 960 ? .compact : .wide }
+    static func minimums(_ textScale: CGFloat) -> (list: CGFloat, body: CGFloat) {
+        let scale = max(1, textScale)
+        return (124 + ceil(80 * scale), 32 + ceil(328 * scale))
+    }
+
+    init(width: CGFloat, textScale: CGFloat = 1) {
+        let (minimumList, minimumBody) = Self.minimums(textScale)
+        guard width >= 50 + minimumList + minimumBody else { self = .phone; return }
+
+        // Grow the list faster in small windows, then reserve extra space for reading.
+        let rail = min(60, max(50, (width * 0.036 + 26).rounded()), width - minimumList - minimumBody)
+        let preferred = min(276, (width * 0.194 + 74).rounded(), (width * 0.12 + 136).rounded())
+        self = .columns(rail: rail, list: min(max(minimumList, preferred), width - rail - minimumBody))
+    }
+
+    var railWidth: CGFloat {
+        if case let .columns(rail, _) = self { return rail }
+        return 0
+    }
+
+    var listWidth: CGFloat {
+        if case let .columns(_, list) = self { return list }
+        return 0
+    }
+}
+
+enum PaiDetailsPlacement: Equatable, Sendable {
+    case bottom, center, sidebar(width: CGFloat)
+
+    func needsRegularContainer(compactWindow: Bool, isolated: Bool) -> Bool {
+        self == .center && compactWindow && isolated
+    }
+
+    var sidebarWidth: CGFloat? {
+        if case let .sidebar(width) = self { return width }
+        return nil
+    }
+}
+
+// Never mount a second BotPanel under a dismissing sheet. A nested editor
+// keeps its original presenter until the user finishes the edit.
+enum PaiDetailsRoute: Equatable {
+    case closed, sheet, dismissing, sidebar
+
+    mutating func update(open: Bool, placement: PaiDetailsPlacement, editing: Bool) {
+        guard self != .dismissing else { return }
+        guard open else { self = .closed; return }
+        guard !editing else { return }
+        if placement.sidebarWidth != nil {
+            self = self == .sheet ? .dismissing : .sidebar
+        } else {
+            self = .sheet
+        }
+    }
+
+    mutating func didDismiss(open: Bool, placement: PaiDetailsPlacement) {
+        guard self == .dismissing else { return }
+        self = .closed
+        update(open: open, placement: placement, editing: false)
+    }
+}
+
+// SwiftUI proposes the safe content width. Do not subtract the insets again.
+// Only an active vertical division through the pane affects horizontal capacity.
+struct WorkbenchSpace: Equatable, Sendable {
+    let width: CGFloat
+    let layout: WorkbenchLayout
+    private(set) var leading: CGFloat = 0
+    private(set) var trailing: CGFloat = 0
+    private(set) var gap: CGFloat = 0
+
+    private let scale: CGFloat
+
+    var details: PaiDetailsPlacement {
+        guard layout != .phone else { return .bottom }
+        // Reserve the conversation list even while it is collapsed. Opening
+        // it again must never push the detail pane over the transcript.
+        let available = width - leading - trailing - gap
+        let body = available - layout.railWidth - layout.listWidth
+        // Match the 304 pt inspector at the default size. The 108 pt for
+        // margins and fixed controls does not scale with its text.
+        let panel = 108 + ceil(196 * scale)
+        guard available >= 1100, body >= WorkbenchLayout.minimums(scale).body + panel else { return .center }
+        return .sidebar(width: panel)
+    }
+
+    init(size: CGSize, textScale: CGFloat = 1, reserved: [CGRect] = []) {
+        scale = max(1, textScale)
+        width = size.width
+        let normal = WorkbenchLayout(width: size.width, textScale: textScale)
+        // System edge strips aren't dividers. Only reserve an interior band
+        // with usable content on both sides of the view's safe proposal.
+        guard let fold = reserved.first(where: {
+            $0.minY <= 0 && $0.maxY >= size.height && $0.minX > 0 && $0.maxX < size.width && $0.width > 0
+        }) else { layout = normal; return }
+
+        let left = fold.minX
+        let right = size.width - fold.maxX
+        let minimum = WorkbenchLayout.minimums(textScale)
+        if left >= 50 + minimum.list && right >= minimum.body {
+            let rail = min(normal.railWidth, left - minimum.list)
+            layout = .columns(rail: rail, list: left - rail)
+            gap = fold.width
+        } else {
+            // Don't put the composer across a fold when one pane is too small.
+            if left >= right { trailing = size.width - left }
+            else { leading = size.width - right }
+            layout = WorkbenchLayout(width: max(left, right), textScale: textScale)
+        }
     }
 }
 
 struct Workbench: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Environment(\.horizontalSizeClass) private var size
-    @Environment(\.verticalSizeClass) private var verticalSize
+    @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 17
     @Environment(\.scenePhase) private var deviceScenePhase
     @State private var area: Area
     init(initialArea: Area = .bots, initialTasks: TaskListState = TaskListState(),
@@ -772,7 +888,8 @@ struct Workbench: View {
         _area = State(initialValue: initialArea)
         _tasks = State(initialValue: initialTasks)
         _tabs = State(initialValue: initialTabs)
-        _memberInspector = State(initialValue: initialMemberInspector)
+        _memberDetails = State(initialValue: initialMemberInspector ? initialTabs.active.map { PaiDetailsTarget(botID: $0.botID, sessionID: $0.sessionID) } : nil)
+        _openInitialDetails = State(initialValue: initialMemberInspector && initialTabs.active == nil)
     }
     @State private var botPath: [Destination] = []
     @State private var pendingPhoneRoute: Destination?
@@ -781,9 +898,11 @@ struct Workbench: View {
     @State private var profilePath = NavigationPath()
     @State private var skillSelection: String?
     @State private var tabs = SessionTabs()
-    @State private var memberInspector = false
-    @State private var pinnedSidebar = true
-    @State private var sidebarDrawer = false
+    @State private var memberDetails: PaiDetailsTarget?
+    @State private var detailsRoute = PaiDetailsRoute.closed
+    @State private var editingDetails = false
+    @State private var openInitialDetails: Bool
+    @State private var sidebarOpen = true
     @State private var focus: TabletFocus?
     @State private var phoneSearch = false
     @State private var pendingSearchTarget: SearchTarget?
@@ -805,48 +924,39 @@ struct Workbench: View {
             SessionTab(botID: $0.botID, sessionID: $0.draftSessionId)
         })
     }
-    // Use the window's actual width in Stage Manager, including when it changes
-    // without a size-class transition. Reserve room for the composer and drawer.
     @State private var floatingWindow = false
-    @State private var windowWidth: CGFloat = 0
+    @State private var space = WorkbenchSpace(size: .zero)
+    private var layout: WorkbenchLayout { space.layout }
     @State private var tabletChat = TabletChatWindow()
-    private var layout: WorkbenchLayout {
-        guard windowWidth > 0 else { return size == .regular ? .wide : .phone }
-        return WorkbenchLayout(width: windowWidth, shortWindow: verticalSize == .compact)
-    }
-    // Keep the existing navigation stack until the standalone detail is popped.
-    private var isTablet: Bool { layout != .phone || (area == .bots && memberInspector) }
-    private let listWidth: CGFloat = 280
-    private let inspectorWidth: CGFloat = 304
-    private var roomForChat: CGFloat { windowWidth - TabletIconRail.width - inspectorWidth }
-    private var standaloneDetail: Bool {
-        area == .bots && memberInspector && windowWidth > 0 && (layout == .phone || roomForChat < 360)
-    }
-    private var sidebarOpen: Bool {
-        if memberInspector && roomForChat - listWidth < 360 { return false }
-        return layout == .wide ? pinnedSidebar : sidebarDrawer
-    }
-    private var sidebarWidth: CGFloat {
-        min(304, max(232, (windowWidth * 0.27 + 40).rounded()))
-    }
+    private var isTablet: Bool { layout != .phone }
+    private var sidebarWidth: CGFloat { layout.listWidth }
 
     private var shell: some View {
-        Group {
-            if isTablet {
-                tabletShell
-            } else {
-                phoneShell
+        HStack(spacing: 0) {
+            Group {
+                if isTablet {
+                    tabletShell.environment(\.workbenchTabs, $tabs.forCurrentStack { isTablet })
+                } else {
+                    phoneShell.environment(\.workbenchTabs, $tabs.forCurrentStack { !isTablet })
+                }
+            }
+            .frame(minWidth: 0, maxWidth: .infinity)
+            if detailsRoute == .sidebar, let entry = memberDetails, let bot = detailBot {
+                detailSidebar(bot, entry: entry)
             }
         }
+        .padding(.leading, space.leading)
+        .padding(.trailing, space.trailing)
         .padding(.top, floatingWindow ? 44 : 0)
+        .environment(\.workbenchGap, space.gap)
         .background {
             if #available(iOS 26, *), UIDevice.current.userInterfaceIdiom == .pad {
                 FloatingWindowProbe(floating: $floatingWindow)
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .environment(\.workbenchTabs, $tabs)
-        .environment(\.tabletChatWindow, UIDevice.current.userInterfaceIdiom == .pad && area == .bots ? tabletChat : nil)
+        .environment(\.tabletChatWindow, tabletChat)
+        .environment(\.workbenchDetails, $memberDetails)
         .task(id: area) {
             guard deviceScenePhase == .active, !state.preview else { return }
             state.requestSync(workspace: true, transfers: false, refreshNodes: area == .nodes,
@@ -864,13 +974,13 @@ struct Workbench: View {
         .onChange(of: state.workspace.bots.map(\.id)) { _, ids in
             botPath.removeAll { !ids.contains($0.id) }
             if let pendingPhoneRoute, !ids.contains(pendingPhoneRoute.id) { self.pendingPhoneRoute = nil }
-            if let id = tabs.lastBotID, !ids.contains(id) { memberInspector = false }
-            if let deleting = state.memberDeletionRequest, !ids.contains(deleting.id) { memberInspector = false }
+            if let memberDetails, !ids.contains(memberDetails.botID) { self.memberDetails = nil }
         }
     }
 
     private var presentedShell: some View {
         let owner = state.hosts?.account
+        let scale = bodySize / 17
         let record = Binding<NewRecord?>(get: { state.newRecord }, set: { value in
             guard state.hosts?.account == owner else { return }
             if value == nil {
@@ -886,7 +996,7 @@ struct Workbench: View {
             botPath = []
             tabs = SessionTabs()
             pendingPhoneRoute = nil
-            memberInspector = false
+            memberDetails = nil
             state.newRecord = nil
             tasks = TaskListState()
             profilePath = NavigationPath()
@@ -914,9 +1024,28 @@ struct Workbench: View {
                 .skiffSheetNavigation()
                 .presentationDetents([.large])
         }
-        .sheet(item: $state.titleEdit) { edit in SessionTitleEditor(edit: edit) }
+        .modifier(ConversationPrompts(enabled: detailsRoute != .sheet && detailsRoute != .dismissing))
+        .background { detailsPresenter }
+        .onChange(of: detailsPlacement, initial: true) { _, placement in
+            if placement == nil { editingDetails = false }
+            updateDetails()
+        }
+        .onChange(of: detailsEditing) { updateDetails() }
+        .onChange(of: tabs.active, initial: true) { _, entry in
+            if openInitialDetails, let entry {
+                openInitialDetails = false
+                memberDetails = PaiDetailsTarget(botID: entry.botID, sessionID: entry.sessionID)
+            } else if detailsRoute == .sidebar, memberDetails != nil {
+                if let entry, entry.botID != memberDetails?.botID {
+                    memberDetails = PaiDetailsTarget(botID: entry.botID, sessionID: entry.sessionID)
+                } else if let entry {
+                    memberDetails?.sessionID = entry.sessionID
+                } else {
+                    memberDetails = nil
+                }
+            }
+        }
         .sheet(isPresented: tabletSheet($state.showsNotificationCenter)) { NotificationCenterSheet() }
-        .modifier(MemberDeletionPrompt())
         .onChange(of: state.hosts?.guide == .visible ? owner : nil, initial: true) { _, candidate in
             if candidate != nil {
                 guard area == .bots, state.newRecord == nil, !state.showsGlobalSearch,
@@ -934,15 +1063,23 @@ struct Workbench: View {
                 HostLanding(guided: type == .guide) { record.wrappedValue = nil }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            guard width > 0 else { return }
-            let next = WorkbenchLayout(width: width, shortWindow: verticalSize == .compact)
-            if (layout == .phone) != (next == .phone), area == .bots, !memberInspector, UIDevice.current.userInterfaceIdiom == .pad {
-                tabletChat.resize(state.activeConversation)
+        .onGeometryChange(for: WorkbenchSpace.self) { geometry in
+            var reserved: [CGRect] = []
+            #if compiler(>=6.4)
+            if #available(iOS 27.1, *) {
+                reserved = (geometry.reservedRegions(kind: .division) + geometry.reservedRegions(kind: .occlusion))
+                    .map(\.frame)
             }
-            windowWidth = width
+            #endif
+            return WorkbenchSpace(size: geometry.size, textScale: scale, reserved: reserved)
+        } action: { next in
+            guard next.width > 0 else { return }
+            if area == .bots {
+                if (layout == .phone) != (next.layout == .phone) { tabletChat.resize() }
+                else { tabletChat.willReflow() }
+            }
+            space = next
         }
-        .onChange(of: layout) { _, _ in sidebarDrawer = false }
         .onChange(of: isTablet) { _, expanded in
             if expanded {
                 if area == .notifications {
@@ -961,7 +1098,7 @@ struct Workbench: View {
                 }
                 if area == .bots, let destination = botPath.last {
                     let selected = state.chatConversation(state.activeConversation)
-                    openTab(destination.id, selected?.botID == destination.id ? selected?.id : destination.conversation)
+                    openTab(destination.id, destination.expandedSession(visible: selected, tab: tabs.active))
                 }
             } else {
                 focus = nil
@@ -974,18 +1111,6 @@ struct Workbench: View {
                 }
                 botPath = phoneSearch ? [] : tabs.active.map { [$0.destination] } ?? []
             }
-        }
-        .alert(state.sessionCleanup?.deleting == true ? p.text("删除话题？", "Delete topic?") : p.text("清空聊天记录？", "Clear chat history?"),
-               isPresented: Binding(get: { state.sessionCleanup != nil }, set: { shown in
-                   if !shown { Task { @MainActor in state.sessionCleanup = nil } }
-               }),
-               presenting: state.sessionCleanup) { request in
-            Button(request.deleting ? p.text("删除话题", "Delete topic") : p.text("清空记录", "Clear history"), role: .destructive) {
-                Task { await state.confirmSessionCleanup(request) }
-            }
-            Button(p.text("取消", "Cancel"), role: .cancel) {}
-        } message: { request in
-            Text(state.cleanupMessage(request))
         }
     }
 
@@ -1010,7 +1135,8 @@ struct Workbench: View {
                 botPath = [Destination(id: pai.id)]
             }
         }
-        .onChange(of: area) { previous, _ in
+        .onChange(of: area) { previous, next in
+            if next != .bots { memberDetails = nil }
             if previous == .tasks { tasks.selection = nil; tasks.scheduleID = nil }
             state.hosts?.cancelAcquisition()
             state.hosts?.pendingPai = nil
@@ -1058,7 +1184,7 @@ struct Workbench: View {
             phoneSearch = false
             state.showsNotificationCenter = false
             state.showsGlobalSearch = false
-            memberInspector = false
+            memberDetails = nil
             state.newRecord = nil
             area = .bots
             profilePath = NavigationPath()
@@ -1129,13 +1255,11 @@ struct Workbench: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(SkiffTheme.canvas)
-            .padding(.leading, standaloneDetail ? 0 : TabletIconRail.width)
+            .padding(.leading, layout.railWidth)
             .environment(\.chatObscured, focus != nil)
             .accessibilityHidden(focus != nil)
             .allowsHitTesting(focus == nil)
-            if !standaloneDetail {
-                TabletIconRail(area: $area, focus: $focus)
-            }
+            TabletIconRail(width: layout.railWidth, area: $area, focus: $focus)
         }
     }
 
@@ -1143,74 +1267,107 @@ struct Workbench: View {
         let activeBot = state.workspace.bots.first { $0.id == (tabs.active?.botID ?? tabs.lastBotID) }
             ?? state.workspace.orderedMembers.first
         let settingUp = activeBot.flatMap { state.hosts?.baseline?.bots[$0.id] }?.needsSetup == true
-        let drawer = layout == .compact && sidebarOpen
         return HStack(spacing: 0) {
+            if sidebarOpen {
+                conversationList(activeBot)
+                    .tabletListBackground()
+                    .padding(.vertical, 10)
+            }
             tabletConversation(activeBot, settingUp: settingUp)
-            if memberInspector, !standaloneDetail, !settingUp, let activeBot {
-                details(for: activeBot, inline: true)
-                    .overlay(alignment: .topTrailing) { inspectorToggle.padding(.trailing, 6).padding(.top, 2) }
-                    .overlay(alignment: .leading) {
-                        LinearDivider(vertical: true, color: SkiffTheme.tabletInspectorLine)
-                            .padding(.top, 10).padding(.bottom, 4)
-                            .allowsHitTesting(false)
-                    }
-                    .padding(.vertical, 12)
-                    .padding(.trailing, 12)
-                    .frame(width: inspectorWidth)
-            }
+                .frame(maxWidth: .infinity)
+                .padding(.leading, space.gap == 0 || sidebarOpen ? space.gap : layout.listWidth + space.gap)
         }
-        .navigationDestination(isPresented: Binding(get: { standaloneDetail }, set: { open in
-            if !open && standaloneDetail { memberInspector = false }
-        })) {
-            if let activeBot {
-                details(for: activeBot, inline: false)
-                    .navigationTitle(p.text("派派详情", "Pai Details"))
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
-            }
-        }
-        .onChange(of: tabs.active) { _, active in
-            if active == nil { memberInspector = false }
-        }
-        .accessibilityHidden(drawer)
-        .padding(.leading, sidebarOpen && !drawer ? listWidth : 0)
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .overlay {
-            if drawer { SkiffTheme.scrim.onTapGesture { sidebarDrawer = false } }
+    }
+
+    private var detailBot: Bot? {
+        guard let memberDetails else { return nil }
+        return state.workspace.bots.first { $0.id == memberDetails.botID }
+    }
+
+    private var detailsPlacement: PaiDetailsPlacement? {
+        guard space.width > 0, area == .bots, detailBot != nil else { return nil }
+        return space.details
+    }
+
+    private var detailsEditing: Bool {
+        editingDetails || state.titleEdit != nil || state.memberDeletionRequest != nil || state.sessionCleanup != nil
+    }
+
+    private func updateDetails() {
+        let previous = detailsRoute
+        var next = previous
+        next.update(open: detailsPlacement != nil, placement: space.details, editing: detailsEditing)
+        guard next != previous else { return }
+        // Hand off on native dismissal without playing a second slide-out during a resize.
+        var transaction = Transaction()
+        transaction.disablesAnimations = next == .dismissing
+        withTransaction(transaction) { detailsRoute = next }
+        if (previous == .sidebar) != (detailsRoute == .sidebar) { tabletChat.willReflow() }
+    }
+
+    // The sheet presenter lives outside both chat stacks. Switching the
+    // horizontal trait here does not change the phone navigation or tab bar.
+    private var detailsPresenter: some View {
+        let showing = Binding(get: { detailsRoute == .sheet }, set: { shown in
+            if !shown, detailsRoute == .sheet { memberDetails = nil }
+        })
+        return Color.clear
+            .sheet(isPresented: showing, onDismiss: {
+                if detailsRoute == .dismissing {
+                    tabletChat.willReflow()
+                    detailsRoute.didDismiss(open: detailsPlacement != nil, placement: space.details)
+                }
+            }) {
+                if let entry = memberDetails, let bot = detailBot {
+                    PaiDetailsSheet(bot: bot, session: entry.sessionID, columns: isTablet, page: entry.page) { id in
+                        memberDetails = nil
+                        guard tabs.active != SessionTab(botID: entry.botID, sessionID: id) else { return }
+                        if isTablet { openTab(entry.botID, id) }
+                        else { state.navigationRequest = Destination(id: entry.botID, conversation: id) }
+                    }
+                    .background { PaiDetailsContainer(placement: space.details) }
+                    .onPreferenceChange(PaiDetailsEditing.self) { editingDetails = $0 }
+                }
+            }
+            .environment(\.horizontalSizeClass, isTablet ? .regular : .compact)
+    }
+
+    private func detailSidebar(_ bot: Bot, entry: PaiDetailsTarget) -> some View {
+        let width = space.details.sidebarWidth
+        return BotPanel(bot: bot, selectedSession: entry.sessionID, choose: { id in
+            openTab(bot.id, id)
+        }, page: entry.page)
+        .environment(\.inlinePaiDetails, true)
+        .id(bot.id)
+        .overlay(alignment: .topTrailing) {
+            TabletBarButton(symbol: "sidebar.right", label: p.text("收起派派详情", "Collapse Pai Details")) {
+                tabletChat.willReflow()
+                memberDetails = nil
+            }
+            .accessibilityIdentifier("skiff-close-pai-details")
+            .padding(.trailing, 6)
+            .padding(.top, 2)
         }
         .overlay(alignment: .leading) {
-            if sidebarOpen {
-                let list = conversationList(activeBot)
-                Group {
-                    if drawer {
-                        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        list.background(.thinMaterial, in: shape)
-                            .clipShape(shape)
-                            .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
-                    } else { list.tabletListBackground() }
-                }
-                .padding(.vertical, 12)
-            }
+            LinearDivider(vertical: true, color: SkiffTheme.tabletInspectorLine)
         }
+        .onPreferenceChange(PaiDetailsEditing.self) { editingDetails = $0 }
+        // A child sheet owns its drafts. If a resize crosses the boundary
+        // during editing, keep that presenter mounted without taking space.
+        .frame(width: width ?? 304)
+        .frame(width: width ?? 0)
+        .clipped()
+        .accessibilityHidden(width == nil || focus != nil)
+        .allowsHitTesting(width != nil && focus == nil)
     }
 
-    private func details(for bot: Bot, inline: Bool) -> some View {
-        BotPanel(bot: bot, selectedSession: tabs.active?.sessionID, choose: { id in
-            openTab(bot.id, id)
-            if !inline { memberInspector = false }
-        })
-        .environment(\.inlinePaiDetails, inline)
-        .id(bot.id)
-    }
-
-    private var inspectorToggle: some View {
-        TabletBarButton(symbol: "sidebar.right", label: memberInspector ? p.text("收起派派详情", "Collapse Pai Details") : p.text("派派详情", "Pai Details")) {
-            if !memberInspector { tabletChat.willOpenInspector() }
-            memberInspector.toggle()
+    private func detailsButton(_ bot: Bot) -> some View {
+        TabletBarButton(symbol: space.details.sidebarWidth == nil ? "ellipsis" : "sidebar.right",
+                        label: p.text("派派详情", "Pai Details")) {
+            tabletChat.willReflow()
+            memberDetails = PaiDetailsTarget(botID: bot.id, sessionID: tabs.active?.sessionID)
         }
-        .foregroundStyle(SkiffTheme.ink)
-        .accessibilityAddTraits(memberInspector ? .isSelected : [])
-        .accessibilityValue(memberInspector ? p.text("已展开", "Expanded") : p.text("已收起", "Collapsed"))
         .accessibilityIdentifier("skiff-chat-member-details")
     }
 
@@ -1220,12 +1377,12 @@ struct Workbench: View {
                 VStack(spacing: 0) {
                     ZStack(alignment: .bottom) {
                         if let activeBot, !settingUp {
-                            ChatPortrait(bot: activeBot, paused: focus != nil || standaloneDetail)
+                            ChatPortrait(bot: activeBot, paused: focus != nil || memberDetails != nil)
                         }
                         HStack {
                             if !sidebarOpen { sidebarToggle.chatGlassControl() }
                             Spacer()
-                            if !settingUp && !memberInspector && activeBot != nil { inspectorToggle.chatGlassControl() }
+                            if !settingUp, detailsRoute != .sidebar, let activeBot { detailsButton(activeBot).chatGlassControl() }
                         }
                         .padding(.leading, 6)
                         .padding(.trailing, 18)
@@ -1266,19 +1423,15 @@ struct Workbench: View {
                           selectedSession: tabs.active?.sessionID, select: openTab,
                           embeddedSidebar: true)
         }
-        .frame(width: listWidth)
+        .frame(width: layout.listWidth)
         .foregroundStyle(SkiffTheme.ink)
     }
 
     private var sidebarToggle: some View {
         TabletBarButton(symbol: "sidebar.left",
                        label: sidebarOpen ? p.text("收起左侧栏", "Collapse sidebar") : p.text("展开左侧栏", "Expand sidebar")) {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                let expand = !sidebarOpen
-                if expand && roomForChat - listWidth < 360 { memberInspector = false }
-                if layout == .wide { pinnedSidebar = expand }
-                else { sidebarDrawer = expand }
-            }
+            tabletChat.willReflow()
+            sidebarOpen.toggle()
         }
         .accessibilityIdentifier("skiff-toggle-sidebar")
     }
@@ -1474,14 +1627,12 @@ struct Workbench: View {
             tabs.select(botID: botID)
         }
         if state.hosts?.baseline?.bots[botID]?.needsSetup == true {
-            memberInspector = false
-            sidebarDrawer = false
+            memberDetails = nil
             return
         }
         guard let sessionID = sessionID ?? state.initialChat(for: botID) else { return }
         let tab = SessionTab(botID: botID, sessionID: sessionID)
         guard validTabs(includingArchived: true).contains(tab) else { return }
-        sidebarDrawer = false
         guard tabs.active != tab else { return }
         state.revealConversation(sessionID)
         tabs.open(tab, temporary: state.newChatDraft(for: sessionID) != nil || state.chatConversation(sessionID)?.archived == true)
@@ -1507,7 +1658,7 @@ struct TabletBarButton: View {
 // MARK: - iPad Left Icon Rail
 
 private struct TabletIconRail: View {
-    static let width: CGFloat = 56
+    let width: CGFloat
     @EnvironmentObject private var p: Preferences
     @Binding var area: Area
     @Binding var focus: TabletFocus?
@@ -1540,7 +1691,7 @@ private struct TabletIconRail: View {
                     .contentShape(Rectangle())
                     .onHover { hover(focus, inside: $0) }
                     .accessibilityAction(.escape) { self.focus = nil }
-                    .padding(.leading, Self.width - 6)
+                    .padding(.leading, width - 6)
                     .padding(.bottom, bottom)
                 }
                 // A docked keyboard can leave less space than the icon stack needs.
@@ -1549,7 +1700,7 @@ private struct TabletIconRail: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)
-                .frame(width: Self.width)
+                .frame(width: width)
             }
         }
         .sheet(item: Binding(get: { focus?.detail == true ? focus : nil }, set: { focus = $0 })) { item in
@@ -1706,6 +1857,140 @@ private struct SettingsPresentation: PresentationSizing {
 
 // MARK: - iPad Chat Workspace
 
+// Present conversation actions from the currently visible navigation stack.
+private struct ConversationPrompts: ViewModifier {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(MemberDeletionPrompt(enabled: enabled))
+            .sheet(item: Binding(get: { enabled ? state.titleEdit : nil }, set: { if enabled { state.titleEdit = $0 } })) { edit in
+                SessionTitleEditor(edit: edit)
+            }
+            .alert(state.sessionCleanup?.deleting == true ? p.text("删除话题？", "Delete topic?") : p.text("清空聊天记录？", "Clear chat history?"),
+                   isPresented: Binding(get: { enabled && state.sessionCleanup != nil }, set: { shown in
+                       if enabled && !shown { Task { @MainActor in state.sessionCleanup = nil } }
+                   }),
+                   presenting: state.sessionCleanup) { request in
+                Button(request.deleting ? p.text("删除话题", "Delete topic") : p.text("清空记录", "Clear history"), role: .destructive) {
+                    Task { await state.confirmSessionCleanup(request) }
+                }
+                Button(p.text("取消", "Cancel"), role: .cancel) {}
+            } message: { request in
+                Text(state.cleanupMessage(request))
+            }
+    }
+}
+
+struct PaiDetailsEditing: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = nextValue() || value
+    }
+}
+
+extension View {
+    // Several levels can own sheets. A parent without a sheet must not
+    // overwrite a nested editor's preference.
+    func paiDetailsEditing(_ editing: Bool) -> some View {
+        transformPreference(PaiDetailsEditing.self) { $0 = $0 || editing }
+    }
+}
+
+@Observable final class PaiDetailsPage {
+    var information: Bool
+    var archived = false
+    init(information: Bool = true) { self.information = information }
+}
+
+struct PaiDetailsTarget: Identifiable {
+    let botID: String
+    var sessionID: String?
+    let page = PaiDetailsPage()
+    var id: String { botID }
+}
+
+// UIKit adapts a sheet using its presentation container, not the content's
+// SwiftUI size class. Only the modal's own container may opt into a form sheet.
+private struct PaiDetailsContainer: UIViewControllerRepresentable {
+    let placement: PaiDetailsPlacement
+
+    final class Controller: UIViewController {
+        var placement: PaiDetailsPlacement = .bottom
+        private weak var adjusted: UIView?
+
+        override func viewWillLayoutSubviews() {
+            super.viewWillLayoutSubviews()
+            apply()
+        }
+
+        func apply() {
+            var ancestor = parent
+            while let host = ancestor {
+                defer { ancestor = host.parent }
+                guard let presenter = host.presentingViewController,
+                      presenter.presentedViewController === host,
+                      let container = host.sheetPresentationController?.containerView,
+                      let window = container.window else { continue }
+                let isolated = container !== window && view.isDescendant(of: container)
+                    && presenter.viewIfLoaded?.isDescendant(of: container) == false
+                let compact = window.traitCollection.horizontalSizeClass == .compact
+                guard placement.needsRegularContainer(compactWindow: compact, isolated: isolated) else {
+                    restore()
+                    return
+                }
+                guard container !== adjusted else { return }
+                restore()
+                guard !container.traitOverrides.contains(UITraitHorizontalSizeClass.self) else { return }
+                adjusted = container
+                container.traitOverrides.horizontalSizeClass = .regular
+                return
+            }
+        }
+
+        func restore() {
+            adjusted?.traitOverrides.remove(UITraitHorizontalSizeClass.self)
+            adjusted = nil
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Controller { Controller() }
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.placement = placement
+        controller.apply()
+    }
+    static func dismantleUIViewController(_ controller: Controller, coordinator: ()) { controller.restore() }
+}
+
+struct PaiDetailsSheet: View {
+    @EnvironmentObject private var p: Preferences
+    @Environment(\.dismiss) private var dismiss
+    let bot: Bot
+    let session: String?
+    let columns: Bool
+    var page: PaiDetailsPage? = nil
+    let choose: (String) -> Void
+
+    var body: some View {
+        BotPanel(bot: bot, selectedSession: session, choose: choose, page: page)
+            .navigationTitle(p.text("派派详情", "Pai Details"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    SkiffSheetButton(.close) { dismiss() }
+                        .accessibilityIdentifier("skiff-close-pai-details")
+                }
+            }
+            .skiffSheetNavigation(background: ProfileStyle.canvas)
+            .modifier(ConversationPrompts(enabled: true))
+            .presentationDetents(columns ? [.large] : [.fraction(0.72), .large])
+            .presentationDragIndicator(columns ? .hidden : .visible)
+            .presentationCompactAdaptation(.sheet)
+    }
+}
+
 struct TabletChatWorkspace: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -1746,6 +2031,8 @@ struct TabletChatWorkspace: View {
 
 extension EnvironmentValues {
     @Entry var workbenchTabs: Binding<SessionTabs>?
+    @Entry var workbenchGap: CGFloat = 0
+    @Entry var workbenchDetails: Binding<PaiDetailsTarget?>?
     @Entry var chatObscured = false
 }
 

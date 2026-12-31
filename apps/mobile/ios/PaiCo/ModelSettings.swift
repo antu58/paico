@@ -480,6 +480,7 @@ struct ModelSettingRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(target.canInherit ? "host-chat-model" : target == .worker ? "default-worker" : "default-chat")
+            .paiDetailsEditing(editor != nil)
             .sheet(isPresented: Binding(get: { editor != nil }, set: { if !$0 { editor = nil } })) {
                 if let editor { ModelPicker(hosts: hosts, context: editor) }
             }

@@ -4,14 +4,16 @@
 
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，须分别覆盖 iPhone 竖屏窄布局与 iPad 分栏宽布局，不可互相替代。
 
+- [自动] `TopicsTests/testClearHistoryDropsOnlyItsWindowPositions`、`testHistoryClearAfterMissedEventsAndLateReceipt` 验证阅读旧消息后仅清本机缓存保留位置和草稿。清话题记录后，换窗、旧页迟到、反复进入和新消息均不恢复旧行，其他话题的位置与草稿不变。
+
 - [自动] `HostSetupTests/testSetupPanel`、`HostSetupTests/testPaiLifecycleAppearance`、`PaiCoTests/testLifecycleNativeScreensInBothAppearances`、`PaiCoTests/testOptimisticOutboxNativeScreens` 在前台加载主会话和话题，重试不重复、显式草稿与主会话隔离，确认后本地气泡不重复。
 
 - [自动] `PaiCoTests/PaiCoTests/testLinearPaletteFollowsLightAndDarkAppearance` 验证平板外壳、左轨选中底和图标的深浅色值，保留原有品牌强调色。
 - [实拍复核] `PaiCoUITests/NodeQuotaUITests/testDevicesAndSkillsNavigationMatrix` 在 iPad 中英深浅下切换到非默认设备，收起列表后读屏找不到设备行、按钮位置固定且详情保持，重新展开仍是原设备，搜索及技能入口可用。
-- [实拍复核] `PaiCoUITests/NavigationIconUITests/testNavigationIconMatrix` 逐图核对中英深浅下 iPad 系统状态栏和左轨同底，工作台浅色纯白、深色随主题，对话、设备、技能和 MCP 常驻左列表用不透明浅灰 16pt 圆角，无投影和玻璃，只有展开的派派信息左侧有单线，保留各页内部分组。左轨按搜索、对话、设备、任务、技能、MCP 服务依次可点，通知在头像上方。切换五个常驻页面，只有当前项为灰底加粗线框且读屏选中，触区至少 44pt，无侧线。iPhone 对照保留单条原生底栏、无左轨及灰色外壳。
-- [实拍复核] `PaiCoTests/HostSetupTests/testInspectorLayout` 逐图核对 iPad 常规高度下 1000pt 起可显示三栏，720–999pt 先收列表，低于 720pt 走单页，暂收不覆盖手动偏好，调整窗口不重复请求已加载的消息。
-- [实拍复核] `PaiCoTests/HostSetupTests/testChatIdentity`、`PaiCoUITests/PaiCoUITests/testInlineInspector`、`testCompactInspectorBack`：iPad 1210pt 右栏 304pt，聊天 874→570pt，顶栏、消息和输入区一起让位，无压暗；逐图核对转屏、大字、窄窗单页返回。
-- [实拍复核] iPhone 跑 `PaiCoUITests/PaiCoUITests/testPhonePaiInformation` 与 `testPaiDetailsHistoryNavigation`，逐图确认信息和记录独占一页，原生分段控件上下边缘（距中心约 22pt）均可切换，原生返回或选会话后输入区可用。
+- [实拍复核] `PaiCoUITests/NavigationIconUITests/testNavigationIconMatrix` 逐图核对中英深浅下 iPad 系统状态栏和左轨同底，工作台浅色纯白、深色随主题，对话、设备、技能和 MCP 常驻左列表用不透明浅灰 16pt 圆角，无投影和玻璃，派派信息按可用宽度在右栏或原生弹窗中呈现，保留各页内部分组。左轨按搜索、对话、设备、任务、技能、MCP 服务依次可点，通知在头像上方。切换五个常驻页面，只有当前项为灰底加粗线框且读屏选中，触区至少 44pt，无侧线。iPhone 对照保留单条原生底栏、无左轨及灰色外壳。
+- [实拍复核] `PaiCoTests/HostSetupTests/testInspectorLayout` 核对 510 至 1210 pt 的长名称与大字。窄窗按同一窗口、字号和尺寸等级独立呈现的原生空面板校准左右及底边，三边各允许 2 pt 误差。中窗居中，同一个原生弹窗跨两档保留。宽窗切为独立右栏，调整窗口不重复请求已加载的消息。
+- [实拍复核] `PaiCoTests/HostSetupTests/testChatIdentity`、`PaiCoUITests/PaiCoUITests/testInlineInspector`、`testCompactInspectorBack`：iPad 1210 pt 正文 874 pt，打开右栏后 570 pt，收起恢复 874 pt。大字、转屏、键盘与缩窗往返不丢话题、草稿、阅读位置和详情层级。
+- [实拍复核] iPhone 跑 `PaiCoUITests/PaiCoUITests/testPhonePaiInformation` 与 `testPaiDetailsHistoryNavigation`，逐图确认信息和记录共用底部弹窗，原生分段控件上下边缘（距中心约 22pt）均可切换，关闭或选会话后输入区可用。
 - [自动] `PaiCoTests/PaiCoTests/testInitialSnapshotRecoveryAndSessionBoundary` 验证冷启身份/快照短断后保持工作台可见、自动补拉接续 SSE、换号取消旧请求。
 - [自动] `PaiCoTests/HostWorkspaceTests/testForegroundResumeCache` 与 `testStableDisplayDuringReconnect` 验证前后台往返与三轮断连期间缓存零闪烁且不复用撤权态。
 - [实拍复核] 隔离模拟器用 `xcrun simctl push` 注入合成 APNs 消息，核对派派名称、摘要和系统隐藏预览，点击定位原会话。
@@ -29,4 +31,20 @@
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testTabletFocusMenu` 横屏深浅色下点按左轨头像和通知，在入口旁显示小菜单，保留图标轨，点外部收起，切换入口无重叠。点账号、设置或通知条目，隐私政策从设置打开，菜单收起并居中呈现原生卡片，设置页按内容收紧，保留纵向滚动，关闭后原话题、侧栏和草稿仍在。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testNativeNavigationAndNotificationCenterInBothAppearances` 在宽屏等待其他派派的话题加载，切换派派并打开历史话题后，点铃铛和通知项进入卡片，重试成功后提示、空列表和铃铛标记同步更新。
 - [人工必核] iPad 接入指针时悬停即开，斜跨空隙移入菜单不闪退，离开收起，支持键盘焦点。横竖屏和大字下验证菜单、通知处理、隐私及账号设置、保存和取消、按 Esc 退出；横向压窄或全屏打开信息时无重叠，回到设备、任务或会话保持原选择和滚动位置。设备、技能和 MCP 列表收放控件固定在原锚点，收起后原详情和选中项保留，非聊天页无派派栏。
-- [自动] `PaiCoTests/HostSetupTests/testChatIdentity` 与 `PaiCoTests/PaiCoTests/testLinearPaletteFollowsLightAndDarkAppearance` 核对浅深主题的列表、选中底和分隔线颜色。检查 1、2 和多项列表宽度稳定，派派、话题和设备整行浅色选中底 #EEF0F4、深色 #1D2026、圆角 7pt，文字略加粗，点击和焦点仍独立，左轨和正文同底，展开时右栏同底且仅左缘一条内缩细线，收起后无残线。核对横屏信息首行空白处的亮度变化，深色中文在线、浅色英文离线均不得有高反差横纹。用 `PaiCoUITests/PaiCoUITests/testInspectorMaterial` 实拍展开、滚动和重开，检查两侧内缘无正文透字，头像与收放按钮可操作。
+- [自动] `PaiCoTests/HostSetupTests/testChatIdentity` 与 `PaiCoTests/PaiCoTests/testLinearPaletteFollowsLightAndDarkAppearance` 核对浅深主题的列表、选中底和分隔线颜色。检查 1、2 和多项列表宽度稳定，派派、话题和设备整行浅色选中底 #EEF0F4、深色 #1D2026、圆角 7pt，文字略加粗，点击和焦点仍独立，左轨和正文同底，右栏默认关闭，打开仅浅竖线分隔，中窄窗复用原生 sheet。核对横屏信息首行空白处的亮度变化，深色中文在线、浅色英文离线均不得有高反差横纹。用 `PaiCoUITests/PaiCoUITests/testInspectorMaterial` 实拍展开、滚动和重开，检查两侧内缘无正文透字，头像与关闭按钮可操作。
+- [自动] `PaiCoTests/PaiCoTests/testConversationLayoutUsesAvailableWindow` 和 `PaiCoUITests/PaiCoUITests/testCompactChatDrawer` 按安全区内可用宽度验收。普通字号轨道、列表、正文至少 50、204、360 pt，613 单栏，614 并排。669、834、1000 分别约 50/204、56/236、60/256，510 走手机导航。大字按内容预算收窄，展开列表不能遮挡正文，收放不换会话。
+- [自动] `testWorkbenchFitsOnBothSidesOfReservedRegion` 用合成的竖向分隔区验证左右容纳、单侧不足、边缘遮挡与临时键盘高度变化。iPad 实测安全区内 1210 × 782 pt，系统另报贴左 32 × 834 pt 遮挡，不能把贴边条当成内部分隔，正文仍须 874 pt。实际分屏及折叠区另验。
+- [自动] `testRetainedTranscriptRemeasuresDuringTabSwitch` 复放实测事件。第 24 条长回复手势结束后切话题，旧页仍在且没有重新出现事件，正文总高度与底部坐标同时增加 609 pt。沿用原页或进入详情再返回都应保留同段，允许误差 3 pt。主动滚动必须立即接管。
+- [自动] `testChatWindowMatchingFormerTranscriptWidth` 在 382 pt 可用宽度后切到原 613 pt 正文，分别验安全区、真实内容和含安全区的滚动容器。侧边系统区不可算进正文，也不可再扣一次。原容差 1 pt。
+- [自动] `testTopicNavigation` 通过系统返回按钮完成关闭话题、重新进入、详情跳转、草稿和键盘检查。系统按钮可能在侧面工具栏，不依赖导航栏的方向。
+- [自动] `testDetailsUseSpaceAfterNavigationAndFolds`、`testDetailsHaveOnePresenterPerWindow` 验 613/614、1099/1100 pt 和字号、折痕的可用空间，切换时每窗最多一个详情，用户关掉后拉宽不重开。
+- [实拍复核] `testInlineInspector`、`testInspectorLayout` 与 `testInspectorMaterial` 验 1210 pt 默认关闭、左右各自收放，展开时列表和聊天可点。614 pt 居中弹窗左右可见工作台，不能只按中心坐标判断。613、600、510 pt 及 740 pt 大字的底部面板与独立原生参照在窗口坐标系内比较。切到话题后缩窄再放宽，当前页、归档筛选、草稿、阅读位置与跟随最新均保留。编辑中跨档不丢输入，取消后仅出现一个正确形态的详情，关闭后不反弹。中英文、浅深、键盘与大字分别实拍。
+- [实拍复核] `testChatWindowDetailsContinuity` 同一窗口打开详情跨 1100/1099、614/613，验证选中会话、未发送草稿、历史定位或跟随最新及左右栏实际占用。用 `testDetailsPreserveEditorAcrossResize` 验姓名编辑器里的未提交内容。录屏需标明窗口模拟宽度，不能替代系统分屏、折叠或真机。
+- [实拍复核] `testArchivedTopicsAcrossDetailModes` 在预览账号归档另一话题，选“已归档”后在右栏与居中弹窗之间往返。筛选项必须仍选中，只显示已归档话题，关闭后不反弹，原会话和未发送草稿保留。
+- [自动] `HostSetupTests/testInspectorBottomGeometry` 验证原生零间距和系统留白，额外悬空、左右或上下偏移、水平收窄、叠出第二层弹窗都必须失败。
+- [自动] `testDetailsPresentationHost` 只允许在独立的原生弹窗容器中为并排详情使用常规尺寸等级，工作台和共享容器不得改变。用 `testInspectorLayout` 同时记录模拟窗口、实际场景、弹窗容器及实际详情的宽度和尺寸等级，回到单栏后核对底部面板，往返仍为同一弹窗。窄窗、中窗和右栏的临界值不因键盘改变。
+- [自动] `testVisibleConversationPrecedesLoading` 在加载开始前就能读到可见会话，旧页异步任务不能重新认领或取消新会话。同话题换视图、跨话题切换均检查所有者、草稿与历史状态。
+- [实拍复核] `testChatWindowBoundaries`、`testChatWindowDetailsContinuity` 从触发前挂显示层采样，分列首个可读帧、650 ms 时刻前后样本和稳定值。迟读不能算按时。1099 → 1100 时记录弹窗退出与正文宽度，保留原断言，延后恢复也算原时刻失败。用 `testTopicNavigation` 保留列表容器与标签原 4 pt 判据，同时记录原手势时的首行位置。用 `testTopicFirstRowAfterScroll` 单独量滚到开头停稳后的首行。
+- [自动] `testChatTopBarGeometry` 用同高按钮和同一正文对照上下排列与系统顶栏。分开记录滚动框、扣除系统内缩后的起点、首行相对按钮下缘的距离。后两项均至少 4 pt，滚动后按钮不移。
+- [实拍复核] `testTopicBarVisibility` 保留多话题，打开 60 条评审记录，浅色、深色分别对照下滑前、第一次慢滑、两次到顶。按同一标签的实测位置，从前两张减去停稳背景，分别检查文字区和按钮底边下方 4 pt 是否仍有正文笔画。对照录屏逐帧检查标签、标签之间和下方渐隐区。另跑 `testTopicNavigation` 原容器 4 pt 断言，不能用首行留白代替。
+- [实拍复核] `testChatWindowFirstFrame` 和 `testChatWindowSceneFirstFrame` 分别从新进程进入模拟宽窗和场景原尺寸，触发前挂上显示采样。按同一单调时钟对齐录屏中的时间标记与读数，保留首个可辨正文帧、650 ms 前后相邻帧、模型实读和稳定复查。另跑 `testSameWindowHotEntry`，冷进后在同一窗口切往短会话，再次定位原第 20 条。分开记录宿主页离开、会话选中、目标正文出现与稳定时刻。标记缺失、跳帧或晚读均单列，不以稳定值替代。

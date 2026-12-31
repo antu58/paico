@@ -78,7 +78,7 @@ struct TopicList: View {
     let bot: String
     let selection: String?
     let choose: (String) -> Void
-    @State private var archived = false
+    @Binding var archived: Bool
     @State private var creating = false
     @State private var ids: [String] = []
     @State private var offset = 0
@@ -160,6 +160,7 @@ struct TopicList: View {
         .onChange(of: archived) { _, _ in ids = []; error = nil; loading = true }
         .onAppear { visible = true }
         .onDisappear { visible = false }
+        .paiDetailsEditing(creating)
         .sheet(isPresented: $creating) {
             TopicTitleSheet(title: "", creating: true) { title in
                 let target = try await state.createTopic(bot, title: title)

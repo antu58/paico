@@ -10,6 +10,14 @@ struct Destination: Hashable {
         conversation ?? sessions().first { $0.botID == id && $0.is_main == true }?.id
     }
 
+    // The phone route keeps its entry topic even after a tab switch. The
+    // active conversation can clear before the wider stack takes over.
+    func expandedSession(visible: Conversation?, tab: SessionTab?) -> String? {
+        if let visible { return visible.botID == id ? visible.id : conversation }
+        if let tab, tab.botID == id { return tab.sessionID }
+        return conversation
+    }
+
     @MainActor func creatingSessionIfNeeded(in state: AppState) async -> Self? {
         resolvingDraft(in: state)
     }
@@ -89,6 +97,16 @@ struct SessionTabs: Equatable {
         if let active, !valid.contains(active) {
             self.active = history.last { $0.botID == lastBotID } ?? entries.first
         }
+    }
+}
+
+extension Binding where Value == SessionTabs {
+    // A disappearing navigation stack can still publish its original tab.
+    func forCurrentStack(_ isCurrent: @escaping () -> Bool) -> Self {
+        Binding(get: { wrappedValue }, set: { value, transaction in
+            guard isCurrent() else { return }
+            self.transaction(transaction).wrappedValue = value
+        })
     }
 }
 
@@ -462,8 +480,6 @@ struct WorkspaceList: View {
                 HStack(spacing: 0) {
                     target(bot.id, conversation: c.id) {
                         SidebarSessionLabel(conversation: c, status: status, selected: isSelected)
-                            .background(isSelected ? selection : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .accessibilityValue(status.accessibilityLabel(p))
@@ -473,6 +489,8 @@ struct WorkspaceList: View {
                     .accessibilityIdentifier("skiff-sidebar-session-" + c.id)
                     .disabled(deleting)
                 }
+                .background(isSelected ? selection : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
         }
         .task(id: state.topics.changes[bot.id, default: 0]) {
@@ -1585,8 +1603,9 @@ struct SidebarSessionLabel: View {
                    let summary = conversation.topicPreview(p) {
                     Text(summary).font(.caption).foregroundStyle(SkiffTheme.muted)
                 }
-            }.lineLimit(1)
-            Spacer(minLength: 0)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if status == .completedRead && state.hasTextDraft(conversation) {
                 Text(p.text("[草稿]", "[Draft]")).font(.caption2.weight(.medium))
                     .foregroundStyle(SkiffTheme.draftPrefix)

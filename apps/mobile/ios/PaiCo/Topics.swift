@@ -119,9 +119,25 @@ extension Conversation {
     var pending = Set<String>()
     var edits: [String: String] = [:]
     var needsRead = Set<String>()
-    @ObservationIgnored var reading: [String: String] = [:]
+    @ObservationIgnored private var reading: [String: ChatReadingScope] = [:]
     @ObservationIgnored var recheck: String?
     @ObservationIgnored var tail: Task<Void, Never>?
+
+    func readingScope(_ id: String) -> ChatReadingScope {
+        if let scope = reading[id] { return scope }
+        let scope = ChatReadingScope()
+        reading[id] = scope
+        return scope
+    }
+
+    func attachReader(_ reader: ChatBottomScroll, in window: TabletChatWindow?, session id: String?, searching: Bool = false) {
+        if let id { readingScope(id).track(reader, in: window) }
+        window?.attach(reader, session: id, searching: searching)
+    }
+
+    func forgetReading(_ id: String) {
+        reading.removeValue(forKey: id)?.invalidate(id)
+    }
 
     func invalidate(_ bot: String) { changes[bot, default: 0] += 1 }
 }
@@ -442,7 +458,7 @@ extension AppState {
     func forgetHistory(_ id: String) {
         if sessionCleanup?.row.id == id { sessionCleanup = nil }
         loadingHistory[id] = nil
-        topics.reading[id] = nil
+        topics.forgetReading(id)
         if searchMessageJump?.sessionID == id { searchMessageJump = nil }
         clearDrafts(sessionID: id)
         media.remove(id)

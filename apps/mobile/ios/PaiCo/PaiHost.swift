@@ -86,6 +86,7 @@ struct HostInformation: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .paiDetailsEditing(editor != nil)
         .sheet(item: $editor) { scope in
             HostChatPicker(hosts: hosts, scope: scope)
         }

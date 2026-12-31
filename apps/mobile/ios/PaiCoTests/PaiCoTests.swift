@@ -1216,6 +1216,312 @@ final class ChatReplyTests: XCTestCase {
 }
 
 final class ChatTimelineFollowTests: XCTestCase {
+    @MainActor func testRetainedTranscriptRemeasuresDuringTabSwitch() {
+        // A retained page can remeasure before it ever disappears. No new
+        // reader, appear event or width change occurs in this sequence.
+        let window = TabletChatWindow()
+        let reader = ChatBottomScroll()
+        window.attach(reader, session: "topic")
+        reader.open("topic", followLatest: true)
+        let unexpected: (String, UnitPoint) -> Void = { _, _ in XCTFail("Unexpected scroll") }
+        reader.beginUserScroll("topic")
+        reader.update(layout(viewport: 569, height: 46057.5, bottom: 1083), session: "topic", scroll: { XCTFail() })
+        reader.observe("topic", row: "reply-24", top: -871.5, span: -1337.5, centered: true, restore: unexpected)
+        reader.endUserScroll("topic", legacyMomentum: false, scroll: { XCTFail() })
+        let main = ChatBottomScroll()
+        window.attach(main, session: "main")
+        reader.update(layout(viewport: 569, height: 46666.5, bottom: 1692), session: "topic", scroll: { XCTFail() })
+        var y: CGFloat = -262.5
+        reader.observe("topic", row: "reply-24", top: y, span: -1337.5, centered: true) { row, point in
+            XCTAssertEqual(row, "reply-24")
+            y = point.y * -1337.5
+        }
+        XCTAssertEqual(y, -871.5, accuracy: 3)
+        reader.beginUserScroll("topic")
+        reader.observe("topic", row: "reply-23", top: -100, span: -400, centered: true, restore: unexpected)
+        XCTAssertEqual(reader.position?.row, "reply-23")
+    }
+
+    @MainActor func testTopicReturnUsesMeasuredRow() {
+        // The last reply is in the eager tail. Its top is observable even when
+        // the viewport has shifted back to the preceding long reply.
+        for (before, after): (CGFloat, CGFloat) in [(-735, 1439), (-740, -131), (-744.5, 2262.5)] {
+            let window = TabletChatWindow()
+            let original = ChatBottomScroll()
+            let span: CGFloat = 569 - 1930.5
+            let inset: CGFloat = 140
+            let transcript = layout(viewport: 569, height: 46666.5, bottom: before - inset + 1930.5 + 48)
+            let unexpected: (String, UnitPoint) -> Void = { _, _ in XCTFail("Unexpected scroll") }
+            window.attach(original, session: "topic")
+            original.open("topic", followLatest: true)
+            original.beginUserScroll("topic")
+            original.update(transcript, session: "topic", scroll: { XCTFail() })
+            original.observe("topic", row: "reply-24", top: before - inset, span: span, centered: true, restore: unexpected)
+            original.endUserScroll("topic", legacyMomentum: false, scroll: { XCTFail() })
+            let main = ChatBottomScroll()
+            window.attach(main, session: "main")
+            original.close("topic")
+            let reader = ChatBottomScroll()
+            window.attach(reader, session: "topic")
+            reader.resized("topic", width: 874, restore: unexpected, scroll: { XCTFail() })
+            var requests: [String] = []
+            let restore: (String, UnitPoint) -> Void = { row, point in
+                requests.append(row)
+                XCTAssertEqual(inset + point.y * span, before, accuracy: 3)
+            }
+            reader.appeared("topic", restore: restore, scroll: { XCTFail() })
+            reader.update(transcript, session: "topic", scroll: { XCTFail() })
+            reader.observe("topic", row: "reply-24", top: before - inset, span: span, centered: true, restore: restore)
+            XCTAssertEqual(requests, ["reply-24"])
+            requests.removeAll()
+            // Replay the observed displacement independently of the content height.
+            let shifted = layout(viewport: 569, height: transcript.contentHeight, bottom: transcript.bottomY + after - before)
+            reader.update(shifted, session: "topic", scroll: { XCTFail() })
+            if after > 709 {
+                reader.observe("topic", row: "reply-23", top: -300, span: -960, centered: true, restore: restore)
+            }
+            reader.observe("topic", row: "reply-24", top: after - inset, span: span, centered: after < 709, restore: restore)
+            XCTAssertEqual(requests, ["reply-24"])
+            XCTAssertEqual(reader.position?.row, "reply-24")
+            reader.observe("topic", row: "reply-24", top: after - inset, span: span, centered: after < 709, restore: unexpected)
+            reader.observe("topic", row: "reply-24", top: before - inset, span: span, centered: true, restore: unexpected)
+            reader.beginUserScroll("topic")
+            reader.observe("topic", row: "reply-23", top: -300, span: -960, centered: true, restore: unexpected)
+            XCTAssertEqual(reader.position?.row, "reply-23")
+            reader.observe("main", row: "wrong", top: 0, span: -960, centered: true, restore: unexpected)
+            XCTAssertEqual(reader.position?.row, "reply-23")
+        }
+    }
+
+    @MainActor func testWindowRestoresAtFirstUsableWidth() {
+        let window = TabletChatWindow()
+        let original = ChatBottomScroll()
+        window.attach(original, session: "history")
+        original.open("history", followLatest: false)
+        original.update(layout(viewport: 641, height: 3550, bottom: 2175), session: "history", scroll: { XCTFail() })
+        original.readingAnchor = "note-20"
+        original.readingPoint = UnitPoint(x: 0.5, y: 0.5380577427821522)
+        window.resize()
+        let reader = ChatBottomScroll()
+        window.attach(reader, session: "history")
+        XCTAssertEqual(reader.position?.initialOffset?.y ?? 1, 0.473, accuracy: 0.01)
+        var requests: [String] = []
+        let restore: (String, UnitPoint) -> Void = { row, _ in requests.append(row) }
+        reader.resized("history", width: 132, restore: restore, scroll: { XCTFail() })
+        reader.appeared("history", restore: restore, scroll: { XCTFail() })
+        original.close()
+        reader.observe("history", row: "note-37", top: 260, span: 580, centered: true, restore: restore)
+        reader.resized("history", width: 613, restore: restore, scroll: { XCTFail() })
+        XCTAssertEqual(requests, ["note-20", "note-20"])
+        XCTAssertEqual(reader.position?.row, "note-20")
+        reader.resume("history")
+        reader.observe("history", row: "note-20", top: 0, span: 580, centered: true, restore: { _, _ in XCTFail() })
+        XCTAssertNil(reader.position)
+    }
+
+    @MainActor func testTopicReturnAfterLateMeasurement() {
+        let window = TabletChatWindow()
+        let first = ChatBottomScroll()
+        window.attach(first, session: "A")
+        first.open("A", followLatest: false)
+        let span: CGFloat = 569 - 1930.5
+        let top: CGFloat = -735
+        let inset: CGFloat = 140
+        let measured = layout(viewport: 569, height: 46666.5, bottom: 1103.5)
+        let unexpected: (String, UnitPoint) -> Void = { _, _ in XCTFail("Unexpected restore") }
+        first.resized("A", width: 874, restore: unexpected, scroll: { XCTFail() })
+        first.update(measured, session: "A", scroll: { XCTFail() })
+        first.readingAnchor = "history-24"
+        first.readingPoint = UnitPoint(x: 0.5, y: (top - inset) / span)
+        window.attach(ChatBottomScroll(), session: "B")
+
+        func returning() -> ChatBottomScroll {
+            let reader = ChatBottomScroll()
+            window.attach(reader, session: "A")
+            reader.resized("A", width: 874, restore: unexpected, scroll: { XCTFail() })
+            return reader
+        }
+        let reader = returning()
+        var y: CGFloat = 0
+        let restore: (String, UnitPoint) -> Void = { row, point in
+            XCTAssertEqual(row, "history-24")
+            y = inset + point.y * span
+        }
+        reader.appeared("A", restore: restore, scroll: { XCTFail() })
+        XCTAssertEqual(y, top, accuracy: 3)
+        reader.update(layout(viewport: 569, height: 46057.5, bottom: 1103.5),
+                      session: "A", scroll: { XCTFail() })
+        y += 609
+        reader.update(measured, session: "A", scroll: { XCTFail() })
+        reader.observe("A", row: "history-24", top: y - inset, span: span, centered: true, restore: restore)
+        XCTAssertEqual(y, top, accuracy: 3)
+        reader.update(measured, session: "A", scroll: { XCTFail() })
+        reader.observe("A", row: "history-24", top: y - inset, span: span, centered: true, restore: unexpected)
+
+        for interrupt: (ChatBottomScroll) -> Void in [
+            { $0.beginUserScroll("A") }, { $0.open("B", followLatest: false) }, { reader in
+                var changed = measured
+                changed.rows += 1
+                reader.update(changed, session: "A", scroll: { XCTFail() })
+            }
+        ] {
+            let other = returning()
+            other.appeared("A", restore: { _, _ in }, scroll: { XCTFail() })
+            interrupt(other)
+            other.update(measured, session: "A", scroll: { XCTFail() })
+            other.observe("A", row: "history-24", top: -126 - inset, span: span, centered: true, restore: unexpected)
+            other.close()
+        }
+    }
+
+    @MainActor func testOpeningSearchStartsAtResult() {
+        let scroll = ChatBottomScroll()
+        var row: String?
+        scroll.appeared("A", openingRow: "note-20", restore: { target, point in
+            row = target
+            XCTAssertEqual(point, .center)
+        }, scroll: { XCTFail("Search must not start at the tail") })
+        XCTAssertEqual(row, "note-20")
+        XCTAssertTrue(scroll.readingHistory)
+        scroll.beginUserScroll("A")
+        scroll.appeared("A", openingRow: "note-20", restore: { _, _ in XCTFail() }, scroll: { XCTFail() })
+        scroll.open("B", followLatest: true)
+        scroll.appeared("A", openingRow: "note-20", restore: { _, _ in XCTFail() }, scroll: { XCTFail() })
+        XCTAssertEqual(scroll.sessionID, "B")
+        XCTAssertFalse(scroll.readingHistory)
+    }
+
+    @MainActor func testReadingPointAcrossTabsAndWindowChanges() {
+        let window = TabletChatWindow()
+        let first = ChatBottomScroll()
+        window.attach(first, session: "A")
+        first.open("A", followLatest: false)
+        first.readingAnchor = "history-24"
+        first.readingPoint = UnitPoint(x: 0.5, y: 1250.0 / 1719)
+        let second = ChatBottomScroll()
+        window.attach(second, session: "B")
+        second.open("B", followLatest: true)
+        // The leaving stack must not overwrite the window after its replacement attaches.
+        first.readingAnchor = "stale"
+        window.save(first, session: "A")
+        let other = ChatBottomScroll()
+        TabletChatWindow().attach(other, session: "A")
+        XCTAssertFalse(other.readingHistory)
+        window.attach(second, session: "A")
+        var reader = second
+        var layout = WorkbenchLayout.phone
+        for width: CGFloat in [599, 600, 599, 613, 614, 613, 669, 959, 960, 959, 382, 669] {
+            let next = WorkbenchLayout(width: width)
+            if (next == .phone) != (layout == .phone) {
+                window.resize()
+                reader.close()
+                reader = ChatBottomScroll()
+                window.attach(reader, session: "A")
+            }
+            layout = next
+            reader.resized("A", width: width, restore: { _, _ in }, scroll: { XCTFail() })
+            reader.appeared("A", restore: { row, point in
+                XCTAssertEqual(row, "history-24")
+                XCTAssertEqual(-1719 * point.y, -1250, accuracy: 3)
+            }, scroll: { XCTFail("Unexpected follow at \(width)") })
+            XCTAssertEqual(reader.position?.row, "history-24")
+            XCTAssertEqual(reader.position?.point, first.readingPoint)
+        }
+        let search = ChatBottomScroll()
+        window.attach(search, session: "A", searching: true)
+        XCTAssertNil(search.position)
+        window.attach(reader, session: "A")
+        reader.resume("A")
+        window.resize()
+        let latest = ChatBottomScroll()
+        window.attach(latest, session: "A")
+        XCTAssertFalse(latest.readingHistory)
+    }
+
+    @MainActor func testDetailReturnPreservesReadingPoint() {
+        let scroll = ChatBottomScroll()
+        scroll.open("A", followLatest: false)
+        scroll.resized("A", width: 132, restore: { _, _ in XCTFail() }, scroll: { XCTFail() })
+        let span: CGFloat = 539 - 2258
+        let before: CGFloat = -1250
+        scroll.readingAnchor = "history-24"
+        scroll.readingPoint = UnitPoint(x: 0.5, y: before / span)
+        scroll.suspend("A")
+        // On return, geometry can report another row before the old position is restored.
+        scroll.readingAnchor = "history-23"
+        scroll.readingPoint = .center
+        var top: CGFloat = 2255
+        var restores = 0
+        let restore: (String, UnitPoint) -> Void = { row, point in
+            XCTAssertEqual(row, "history-24")
+            top = span * point.y
+            restores += 1
+        }
+        scroll.appeared("A", restore: restore, scroll: { XCTFail("Reading history") })
+        XCTAssertEqual(top, before, accuracy: 3)
+        top = before + 267 // Same row, different paragraph after the lazy stack settles.
+        scroll.resized("A", width: 613, restore: restore, scroll: { XCTFail() })
+        XCTAssertEqual(restores, 2)
+        XCTAssertEqual(top, before, accuracy: 3)
+        scroll.appeared("A", restore: { _, _ in XCTFail("Already restored") }, scroll: { XCTFail() })
+    }
+
+    @MainActor func testSidebarResizePreservesHistoryUntilUserScroll() {
+        let scroll = ChatBottomScroll()
+        scroll.open("A", followLatest: false)
+        var rows: [String] = []
+        func resize(_ width: CGFloat) {
+            scroll.resized("A", width: width, restore: { row, point in
+                rows.append(row)
+                XCTAssertEqual(point.y, 0.72, accuracy: 0.001)
+            }, scroll: { XCTFail() })
+        }
+        resize(415)
+        scroll.readingAnchor = "history-24"
+        scroll.readingPoint = UnitPoint(x: 0.5, y: 0.72)
+        scroll.willReflow()
+        resize(619)
+        XCTAssertEqual(rows, ["history-24"])
+        scroll.observe("A", row: "history-23", top: -30, span: -400, centered: true, restore: { _, _ in XCTFail() })
+        scroll.willReflow()
+        resize(415)
+        XCTAssertEqual(rows, ["history-24", "history-24"])
+        scroll.willReflow()
+        scroll.beginUserScroll("A")
+        resize(619)
+        XCTAssertEqual(rows.count, 2)
+        scroll.close()
+    }
+
+    @MainActor func testDetailReturnYieldsToNewIntent() {
+        let scroll = ChatBottomScroll()
+        let unexpected: (String, UnitPoint) -> Void = { _, _ in XCTFail("Stale return") }
+        scroll.open("A", followLatest: true)
+        scroll.readingAnchor = "last"
+        scroll.suspend("A")
+        var followed = false
+        scroll.appeared("A", restore: unexpected, scroll: { followed = true })
+        XCTAssertTrue(followed)
+
+        let actions: [(ChatBottomScroll) -> Void] = [
+            { $0.beginUserScroll("A") }, { $0.resume("A") },
+            { $0.pause("A") }, { $0.open("B", followLatest: false) }
+        ]
+        var restores = 0
+        for interrupt in actions {
+            let reading = ChatBottomScroll()
+            reading.open("A", followLatest: false)
+            reading.readingAnchor = "old"
+            reading.suspend("A")
+            reading.appeared("A", restore: { _, _ in restores += 1 }, scroll: { XCTFail() })
+            interrupt(reading)
+            reading.observe("A", row: "old", top: -10, span: -500, centered: true, restore: unexpected)
+            reading.appeared("A", restore: unexpected, scroll: {})
+            reading.appeared("B", restore: unexpected, scroll: {})
+        }
+        XCTAssertEqual(restores, actions.count)
+    }
+
     func testOffscreenContentAfterNavigation() {
         func outside(_ bottom: CGFloat, height: CGFloat = 1200) -> Bool {
             ChatTimelineLayout(viewportHeight: 500, contentHeight: height, bottomY: bottom).outsideViewport
@@ -1231,6 +1537,7 @@ final class ChatTimelineFollowTests: XCTestCase {
         var follow = ChatTimelineFollow()
         _ = follow.update(layout(viewport: 500, height: 2800, bottom: 500))
         XCTAssertTrue(follow.update(layout(viewport: 500, height: 2800, bottom: 596)))
+        XCTAssertTrue(follow.update(layout(viewport: 775, height: 3568, bottom: 669)), "Reflow left a gap below the last row")
         follow.beginUserScroll()
         XCTAssertFalse(follow.update(layout(viewport: 500, height: 2800, bottom: 780)))
         follow.endUserScroll()
@@ -1630,6 +1937,118 @@ final class MobileExperienceTests: XCTestCase {
         _ = await app.perform { throw URLError(.networkConnectionLost) }
         XCTAssertNotNil(app.error, "A foreground write failure still reaches the user")
         await app.setSceneActive(false)
+    }
+}
+
+// Test-only compositor clock. The small magenta marker moves 100 pt/s over
+// a green strip, even when the XCTest main thread is busy building the chat.
+// In a recording, (marker center X - 8) * 10 is milliseconds since origin.
+@MainActor private final class ChatFrameClock {
+    let window: UIWindow
+    let origin: CFTimeInterval
+    private let marker = CALayer()
+
+    init(scene: UIWindowScene, hot: Bool) {
+        window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.isUserInteractionEnabled = false
+        window.accessibilityElementsHidden = true
+        window.backgroundColor = .clear
+        let root = UIViewController()
+        root.view.backgroundColor = .clear
+        window.rootViewController = root
+        let track = CALayer()
+        track.frame = CGRect(x: 0, y: scene.coordinateSpace.bounds.height - (hot ? 62 : 46), width: 316, height: 8)
+        track.backgroundColor = UIColor.green.cgColor
+        marker.frame = CGRect(x: 4, y: 0, width: 8, height: 8)
+        marker.backgroundColor = UIColor.magenta.cgColor
+        track.addSublayer(marker)
+        root.view.layer.addSublayer(track)
+        window.isHidden = false
+        origin = CACurrentMediaTime()
+        let motion = CABasicAnimation(keyPath: "position.x")
+        motion.fromValue = 8
+        motion.toValue = 308
+        motion.duration = 3
+        motion.timingFunction = CAMediaTimingFunction(name: .linear)
+        motion.beginTime = marker.convertTime(origin, from: nil)
+        motion.fillMode = .forwards
+        motion.isRemovedOnCompletion = false
+        marker.add(motion, forKey: "time")
+        CATransaction.flush()
+    }
+
+    let running = XCTestExpectation(description: "Compositor marker visible before navigation")
+
+    @objc func sample(_ link: CADisplayLink) {
+        guard link.timestamp > origin, window.windowScene?.activationState == .foregroundActive,
+              let x = marker.presentation()?.position.x, x > 8 else { return }
+        link.invalidate()
+        running.fulfill()
+    }
+}
+
+// Start the display link before showing or resizing the window. A CADisplayLink
+// timestamp alone cannot establish when the test was able to read the layer.
+@MainActor private final class ChatSearchFrames {
+    private var start = CACurrentMediaTime()
+    private let find: () -> UIScrollView?
+    private let state: () -> String
+    private weak var transcript: UIScrollView?
+    private(set) var samples: [String] = []
+    private var lastState: String?
+    private var beforeDeadline: String?
+    private var afterDeadline: String?
+    var elapsed: Int { Int(ceil((CACurrentMediaTime() - start) * 1000)) }
+    var remaining: Double { max(0, start + 0.650 - CACurrentMediaTime()) }
+
+    init(find: @escaping () -> UIScrollView?, state: @escaping () -> String) {
+        self.find = find
+        self.state = state
+    }
+
+    func trigger(clock: ChatFrameClock?) {
+        start = CACurrentMediaTime()
+        if let clock {
+            samples.append("origin \(clock.origin) trigger \(start) offset-ms \((start - clock.origin) * 1000)")
+        }
+        record("trigger")
+    }
+
+    func record(_ event: String) { samples.append("\(elapsed) ms \(event)") }
+
+    @objc func sample(_ link: CADisplayLink) {
+        if transcript?.window == nil {
+            transcript = find()
+            if transcript != nil { record("transcript found") }
+        }
+        let phase = state()
+        var value = "no visible transcript"
+        var key = phase
+        if let transcript, !transcript.isHidden, let layer = transcript.layer.presentation(),
+           !layer.isHidden, layer.opacity > 0, layer.bounds.height > 0 {
+            let range = transcript.contentSize.height - layer.bounds.height
+            if range > 0 {
+                let ratio = layer.bounds.minY / range
+                let width = Int(transcript.safeAreaLayoutGuide.layoutFrame.width.rounded())
+                value = "at \(ratio) width \(width)"
+                key += " \(width) \(abs(ratio - 0.5) <= 0.15)"
+            }
+        }
+        let read = elapsed
+        let vsync = Int(((link.timestamp - start) * 1000).rounded())
+        let sample = "\(read) ms display \(vsync) \(value) \(phase)"
+        if key != lastState || (read >= 590 && read <= 710) {
+            samples.append(sample)
+            lastState = key
+        }
+        if read <= 650 { beforeDeadline = sample }
+        else if afterDeadline == nil { afterDeadline = sample }
+    }
+
+    var report: String {
+        (samples + ["last through 650 ms: " + (beforeDeadline ?? "none"),
+                    "first after 650 ms: " + (afterDeadline ?? "none")]).joined(separator: "\n")
     }
 }
 
@@ -5123,6 +5542,31 @@ final class PaiCoTests: XCTestCase {
         XCTAssertNil(app.collapsedConversations[chat.id])
     }
 
+    @MainActor func testVisibleConversationPrecedesLoading() async {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        app.conversations = [Conversation(id: "a", botID: "one"), Conversation(id: "b", botID: "one")]
+        let old = UUID(), replacement = UUID(), next = UUID()
+        app.setDraftText("Alpha", sessionID: "a")
+        app.setDraftText("Bravo", sessionID: "b")
+        app.selectVisibleConversation("a", owner: old, readingEarlier: true)
+        XCTAssertEqual(app.activeConversation, "a")
+        XCTAssertTrue(app.readingEarlier)
+        app.selectVisibleConversation("a", owner: replacement, readingEarlier: true)
+        app.leaveConversation("a", owner: old)
+        await app.readVisibleConversation("a", owner: old)
+        XCTAssertEqual(app.conversationOwner, replacement)
+        XCTAssertTrue(app.readingEarlier)
+        app.selectVisibleConversation("b", owner: next, readingEarlier: false)
+        await app.readVisibleConversation("a", owner: replacement)
+        app.leaveConversation("a", owner: replacement)
+        XCTAssertEqual(app.activeConversation, "b")
+        XCTAssertEqual(app.conversationOwner, next)
+        XCTAssertFalse(app.readingEarlier)
+        XCTAssertEqual(app.draftText(for: "a"), "Alpha")
+        XCTAssertEqual(app.draftText(for: "b"), "Bravo")
+    }
+
     @MainActor func testConversationActivationBelongsToNewestVisibleChat() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
@@ -5137,12 +5581,199 @@ final class PaiCoTests: XCTestCase {
         XCTAssertNil(app.activeConversation)
     }
 
+    @MainActor func testTopicSelectionOnWindowExpansion() {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        let first = SessionTab(botID: "one", sessionID: "a")
+        let second = SessionTab(botID: "one", sessionID: "b")
+        app.conversations = [Conversation(id: "a", botID: "one"), Conversation(id: "b", botID: "one")]
+        var tabs = SessionTabs()
+        tabs.open(first)
+        let route = first.destination
+        app.setDraftText("草稿 A", sessionID: first.id)
+        tabs.open(second)
+        app.setDraftText("草稿 B", sessionID: second.id)
+
+        for preserve in [false, true] {
+            let owner = UUID()
+            app.activeConversation = second.id
+            app.conversationOwner = owner
+            app.leaveConversation(second.id, owner: owner, preserveComposer: preserve)
+            XCTAssertNil(app.activeConversation)
+            let restored = route.expandedSession(visible: app.chatConversation(app.activeConversation), tab: tabs.active)
+            XCTAssertEqual(restored, second.id)
+            XCTAssertEqual(app.draftText(for: restored), "草稿 B")
+        }
+        XCTAssertEqual(route.expandedSession(visible: app.chatConversation(first.id), tab: tabs.active), first.id)
+        XCTAssertEqual(route.expandedSession(visible: Conversation(id: "z", botID: "two"), tab: tabs.active), first.id)
+        XCTAssertEqual(route.expandedSession(visible: nil, tab: nil), first.id)
+        XCTAssertEqual(Destination(id: "two", conversation: "z").expandedSession(visible: nil, tab: tabs.active), "z")
+        tabs.close(second)
+        XCTAssertEqual(tabs.active, first)
+        XCTAssertEqual(app.draftText(for: tabs.active?.id), "草稿 A")
+    }
+
+    @MainActor func testRetiredStackCannotReplaceSelectedTopic() {
+        let a = SessionTab(botID: "one", sessionID: "a")
+        let b = SessionTab(botID: "one", sessionID: "b")
+        var tabs = SessionTabs()
+        var tablet = false
+        let shared = Binding(get: { tabs }, set: { tabs = $0 })
+        let phone = shared.forCurrentStack { !tablet }
+        phone.wrappedValue.open(a)
+        phone.wrappedValue.open(b)
+        XCTAssertEqual(tabs.active, b)
+
+        tablet = true
+        let wide = shared.forCurrentStack { tablet }
+        // The retiring phone bar can still synchronize its original destination.
+        phone.wrappedValue.open(a)
+        XCTAssertEqual(tabs.active, b)
+        wide.wrappedValue.open(a)
+        XCTAssertEqual(tabs.active, a)
+
+        tablet = false
+        wide.wrappedValue.open(b)
+        XCTAssertEqual(tabs.active, a)
+        let returned = shared.forCurrentStack { !tablet }
+        returned.wrappedValue.open(b)
+        XCTAssertEqual(tabs.active, b)
+        returned.wrappedValue.close(b)
+        XCTAssertEqual(tabs.active, a)
+    }
+
     func testConversationLayoutUsesAvailableWindow() {
-        XCTAssertEqual(WorkbenchLayout(width: 599, shortWindow: false), .phone)
-        XCTAssertEqual(WorkbenchLayout(width: 600, shortWindow: false), .compact)
-        XCTAssertEqual(WorkbenchLayout(width: 959, shortWindow: false), .compact)
-        XCTAssertEqual(WorkbenchLayout(width: 960, shortWindow: false), .wide)
-        XCTAssertEqual(WorkbenchLayout(width: 932, shortWindow: true), .phone)
+        for width: CGFloat in [390, 510, 599, 600, 613] {
+            XCTAssertEqual(WorkbenchLayout(width: width), .phone)
+        }
+        for (width, rail, list): (CGFloat, CGFloat, CGFloat) in [
+            (614, 50, 204), (669, 50, 204), (834, 56, 236), (1000, 60, 256), (1210, 60, 276)
+        ] {
+            XCTAssertEqual(WorkbenchLayout(width: width), .columns(rail: rail, list: list))
+        }
+        for scale: CGFloat in [1, 1.2, 1.5, 2] {
+            var previous: CGFloat = 0
+            for width in stride(from: CGFloat(510), through: 1366, by: 1) {
+                let layout = WorkbenchLayout(width: width, textScale: scale)
+                guard case let .columns(rail, list) = layout else {
+                    XCTAssertEqual(previous, 0, "A larger window must not drop back to one column")
+                    continue
+                }
+                let body = width - rail - list
+                XCTAssertGreaterThanOrEqual(body, 32 + 328 * scale)
+                XCTAssertGreaterThanOrEqual(list, 204)
+                XCTAssertGreaterThanOrEqual(rail, 50)
+                XCTAssertGreaterThanOrEqual(body, previous - 1)
+                previous = body
+            }
+            XCTAssertGreaterThan(previous, 0)
+        }
+        XCTAssertEqual(WorkbenchLayout(width: 669, textScale: 1.5), .phone)
+        XCTAssertEqual(WorkbenchLayout(width: 834 - 2 * 110), .columns(rail: 50, list: 204))
+    }
+
+    func testWorkbenchFitsOnBothSidesOfReservedRegion() {
+        let size = CGSize(width: 834, height: 900)
+        // A system edge strip can extend through the safe content vertically.
+        // It does not split the window, even when the keyboard shortens it.
+        let landscape = CGSize(width: 1210, height: 782)
+        for x: CGFloat in [0, 1178] {
+            let strip = CGRect(x: x, y: -32, width: 32, height: 834)
+            XCTAssertEqual(WorkbenchSpace(size: landscape, reserved: [strip]), WorkbenchSpace(size: landscape))
+        }
+        let fold = CGRect(x: 300, y: 0, width: 24, height: 900)
+        let split = WorkbenchSpace(size: size, reserved: [fold])
+        XCTAssertEqual(split.layout.railWidth + split.layout.listWidth, fold.minX)
+        XCTAssertEqual(split.gap, 24)
+        XCTAssertEqual(split.leading, 0)
+        XCTAssertEqual(split.trailing, 0)
+        let narrow = WorkbenchSpace(size: size, reserved: [CGRect(x: 220, y: 0, width: 16, height: 900)])
+        XCTAssertEqual(narrow.layout, .phone)
+        XCTAssertEqual(narrow.leading, 236)
+        XCTAssertEqual(narrow.trailing, 0)
+        let edge = WorkbenchSpace(size: size, reserved: [CGRect(x: 614, y: 0, width: 16, height: 900)])
+        XCTAssertEqual(edge.layout, .columns(rail: 50, list: 204))
+        XCTAssertEqual(edge.trailing, 220)
+        XCTAssertEqual(WorkbenchSpace(size: size, reserved: [CGRect(x: 100, y: 0, width: 50, height: 22)]).layout,
+                       WorkbenchLayout(width: size.width))
+        XCTAssertEqual(WorkbenchSpace(size: CGSize(width: 834, height: 150), reserved: [fold]).layout, split.layout)
+    }
+
+    func testDetailsUseSpaceAfterNavigationAndFolds() {
+        func space(_ width: CGFloat, scale: CGFloat = 1, height: CGFloat = 834, fold: CGFloat? = nil) -> WorkbenchSpace {
+            let regions = fold.map { [CGRect(x: $0, y: 0, width: 20, height: 834)] } ?? []
+            return WorkbenchSpace(size: CGSize(width: width, height: height), textScale: scale, reserved: regions)
+        }
+        for width: CGFloat in [382, 510, 613] { XCTAssertEqual(space(width).details, .bottom) }
+        for width: CGFloat in [614, 669, 834, 1000, 1099] { XCTAssertEqual(space(width).details, .center) }
+        for width: CGFloat in [1100, 1210] {
+            XCTAssertEqual(space(width).details, .sidebar(width: 304))
+            XCTAssertEqual(space(width, height: 180).details, space(width).details)
+        }
+        XCTAssertEqual(space(1119, fold: 320).details, .center)
+        XCTAssertEqual(space(1120, fold: 320).details, .sidebar(width: 304))
+        XCTAssertEqual(space(1210, fold: 650).details, .center)
+        XCTAssertEqual(space(1210, fold: 100).details, .center)
+        XCTAssertEqual(space(1220, fold: 100).details, .sidebar(width: 304))
+        XCTAssertEqual(space(1100, scale: 1.5).details, .center)
+        XCTAssertEqual(space(669, scale: 1.5).details, .bottom)
+        for scale: CGFloat in [1, 1.25, 1.5, 2] {
+            for width in stride(from: CGFloat(614), through: 1700, by: 1) {
+                let window = space(width, scale: scale)
+                guard case let .sidebar(panel) = window.details else { continue }
+                XCTAssertGreaterThanOrEqual(panel, 304)
+                XCTAssertGreaterThanOrEqual(width - window.layout.railWidth - window.layout.listWidth - panel,
+                                            WorkbenchLayout.minimums(scale).body)
+            }
+        }
+    }
+
+    func testDetailsPresentationHost() {
+        for width: CGFloat in [613, 614, 639, 640, 669, 834, 1099, 1100, 1210] {
+            let space = WorkbenchSpace(size: CGSize(width: width, height: 834))
+            let center = (614..<1100).contains(width)
+            XCTAssertEqual(space.details.needsRegularContainer(compactWindow: true, isolated: true), center)
+            XCTAssertFalse(space.details.needsRegularContainer(compactWindow: false, isolated: true))
+            XCTAssertFalse(space.details.needsRegularContainer(compactWindow: true, isolated: false))
+        }
+        let large = WorkbenchSpace(size: CGSize(width: 740, height: 834), textScale: 1.5)
+        XCTAssertFalse(large.details.needsRegularContainer(compactWindow: true, isolated: true))
+    }
+
+    func testDetailsHaveOnePresenterPerWindow() {
+        var route = PaiDetailsRoute.closed
+        let wide = PaiDetailsPlacement.sidebar(width: 304)
+        for placement: PaiDetailsPlacement in [.bottom, .center, wide] {
+            route.update(open: false, placement: placement, editing: false)
+            XCTAssertEqual(route, .closed)
+        }
+        route.update(open: true, placement: wide, editing: false)
+        XCTAssertEqual(route, .sidebar)
+        route.update(open: true, placement: .bottom, editing: true)
+        XCTAssertEqual(route, .sidebar)
+        route.update(open: true, placement: .bottom, editing: false)
+        XCTAssertEqual(route, .sheet)
+        route.update(open: true, placement: .center, editing: false)
+        XCTAssertEqual(route, .sheet)
+        route.update(open: true, placement: wide, editing: true)
+        XCTAssertEqual(route, .sheet)
+        route.update(open: true, placement: wide, editing: false)
+        XCTAssertEqual(route, .dismissing)
+        route.update(open: true, placement: .center, editing: false)
+        XCTAssertEqual(route, .dismissing)
+        route.didDismiss(open: true, placement: .center)
+        XCTAssertEqual(route, .sheet)
+        route.update(open: true, placement: wide, editing: false)
+        route.didDismiss(open: true, placement: wide)
+        XCTAssertEqual(route, .sidebar)
+        route.update(open: false, placement: wide, editing: false)
+        XCTAssertEqual(route, .closed)
+        route.didDismiss(open: true, placement: .center)
+        XCTAssertEqual(route, .closed, "A late dismiss callback cannot reopen a closed pane")
+        route.update(open: true, placement: .center, editing: false)
+        route.update(open: true, placement: wide, editing: false)
+        route.didDismiss(open: false, placement: wide)
+        XCTAssertEqual(route, .closed)
     }
 
     func testSSEParserIncrementalFramesIDsAndHeartbeat() throws {
@@ -7234,6 +7865,59 @@ final class PaiCoTests: XCTestCase {
     }
 
     @MainActor func testChatWindowContinuity() async throws {
+        try await checkChatWindow(widths: [1000, 740, 390, 740, 510, 600, 960])
+    }
+
+    @MainActor func testChatWindowBoundaries() async throws {
+        for following in [false, true] {
+            try await checkChatWindow(widths: [1000, 382, 669, 599, 600, 599, 613, 614, 613, 834, 959, 960, 959, 960],
+                                      available: true, following: following)
+        }
+    }
+
+    @MainActor func testChatWindowWidthAndAppearanceSeparately() async throws {
+        // First grow without changing appearance, then change appearance at constant width.
+        try await checkChatWindow(widths: [1000, 382, 669, 669], available: true,
+                                  styles: [.light, .light, .light, .dark])
+    }
+
+    @MainActor func testChatWindowMatchingFormerTranscriptWidth() async throws {
+        // Keep the original 382 → 669 transition above. Also match the former
+        // open reading pane (669 minus the old 56 pt rail) with the list visible.
+        let target: CGFloat = 669 - 56
+        let expanded = try XCTUnwrap(stride(from: CGFloat(614), through: 1210, by: 1).first { width in
+            let layout = WorkbenchLayout(width: width)
+            return width - layout.railWidth - layout.listWidth == target
+        })
+        try await checkChatWindow(widths: [1000, 382, expanded], available: true,
+                                  styles: [.light, .light, .dark], finalTranscriptWidth: target)
+    }
+
+    @MainActor func testChatWindowDetailsContinuity() async throws {
+        for following in [false, true] {
+            try await checkChatWindow(widths: [1210, 1100, 1099, 834, 669, 614, 613, 614, 1099, 1100, 1210],
+                                      available: true, following: following, details: true)
+        }
+    }
+
+    @MainActor func testChatWindowFirstFrame() async throws {
+        try await checkChatWindow(widths: [1000], available: true, clocked: true)
+    }
+
+    @MainActor func testChatWindowSceneFirstFrame() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        try await checkChatWindow(widths: [scene.coordinateSpace.bounds.width], available: true, clocked: true, originalWindow: true)
+    }
+
+    @MainActor func testSameWindowHotEntry() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let width = scene.coordinateSpace.bounds.width
+        try await checkChatWindow(widths: [width, width], available: true, clocked: true, originalWindow: true)
+    }
+
+    @MainActor private func checkChatWindow(widths: [CGFloat], available: Bool = false,
+                                            clocked: Bool = false, originalWindow: Bool = false, following: Bool = false, details: Bool = false,
+                                            styles: [UIUserInterfaceStyle]? = nil, finalTranscriptWidth: CGFloat? = nil) async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let p = Preferences(defaults: storage.defaults)
         p.language = .zh
@@ -7249,17 +7933,23 @@ final class PaiCoTests: XCTestCase {
         app.conversations[app.conversations.count - 1].messages = (1...40).map { index in
             .init(id: "note-\(index)", user: false, content: "第 \(index) 次评审意见\n保留全局搜索，分屏时给对话多留一些空间。")
         }
-        app.searchMessageJump = .init(sessionID: id, messageID: "note-20")
+        if !following { app.searchMessageJump = .init(sessionID: id, messageID: "note-20") }
         var tabs = SessionTabs()
         tabs.open(SessionTab(botID: bot.id, sessionID: id))
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.windows.first { $0.isKeyWindow }
         let window = UIWindow(windowScene: scene)
         defer { window.isHidden = true; previous?.makeKeyAndVisible() }
-        let host = UIHostingController(rootView: Workbench(initialTabs: tabs)
+        var measured: CGFloat = 0
+        var probe: ChatSearchFrames?
+        var sawGeometry = false
+        let host = UIHostingController(rootView: Workbench(initialTabs: tabs, initialMemberInspector: details)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                measured = $0
+                if !sawGeometry { sawGeometry = true; probe?.record("geometry") }
+            }
+            .onAppear { probe?.record("workbench appeared") }
             .environmentObject(p).environmentObject(app).environment(\.scenePhase, .active))
-        window.rootViewController = host
-        window.makeKeyAndVisible()
         func transcript(_ view: UIView) -> UIScrollView? {
             if let scroll = view as? UIScrollView, scroll.contentSize.height > window.bounds.height * 2 { return scroll }
             for child in view.subviews {
@@ -7267,25 +7957,159 @@ final class PaiCoTests: XCTestCase {
             }
             return nil
         }
-        for width: CGFloat in [1000, 740, 510, 600, 960] {
-            window.overrideUserInterfaceStyle = width >= 600 && width < 960 ? .dark : .light
-            window.frame = CGRect(x: 0, y: 0, width: width, height: 900)
-            try await Task.sleep(for: .milliseconds(650))
+        if clocked {
+            // Do not start the recording epoch during the system's launch transition.
+            let active = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                scene.activationState == .foregroundActive
+            }, object: nil)
+            await fulfillment(of: [active], timeout: 10)
+        }
+        // Cross the navigation-stack boundary in both directions on the phone idiom too.
+        var inset: CGFloat = 0
+        for (step, width) in widths.enumerated() {
+            if clocked && step > 0 {
+                app.navigationRequest = Destination(id: bot.id, conversation: "chat-1")
+                let away = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    app.activeConversation == "chat-1" && app.navigationRequest == nil && transcript(window) == nil
+                }, object: nil)
+                await fulfillment(of: [away], timeout: 5)
+                XCTAssertEqual(app.activeConversation, "chat-1")
+            }
+            let clock = clocked ? ChatFrameClock(scene: scene, hot: step > 0) : nil
+            defer { clock?.window.isHidden = true }
+            if let clock {
+                let link = CADisplayLink(target: clock, selector: #selector(ChatFrameClock.sample(_:)))
+                link.add(to: .main, forMode: .common)
+                defer { link.invalidate() }
+                await fulfillment(of: [clock.running], timeout: 2)
+            }
+            let frames = ChatSearchFrames(find: { transcript(window) }) {
+                let sheet = host.presentedViewController
+                let presentation = sheet == nil ? "inline" : (sheet?.isBeingDismissed == true ? "dismissing" : "sheet")
+                return "\(presentation) target=\(app.activeConversation == id) jump=\(app.searchMessageJump != nil)"
+            }
+            let selection = app.$activeConversation.sink { current in
+                frames.record(current == nil ? "inactive" : (current == id ? "selected" : "other"))
+            }
+            let link = CADisplayLink(target: frames, selector: #selector(ChatSearchFrames.sample(_:)))
+            link.add(to: .main, forMode: .common)
+            defer {
+                link.invalidate()
+                selection.cancel()
+                let trace = XCTAttachment(string: frames.report)
+                trace.name = "Display-\(step)-\(Int(width))-\(following ? "latest" : "reading")"
+                trace.lifetime = .keepAlways
+                add(trace)
+            }
+            probe = frames
+            defer { probe = nil }
+            frames.trigger(clock: clock)
+            if clocked && step > 0 { app.searchMessageJump = .init(sessionID: id, messageID: "note-20") }
+            if originalWindow { app.navigationRequest = Destination(id: bot.id, conversation: id) }
+            if step == 0 {
+                window.rootViewController = host
+                frames.record("root assigned")
+                window.makeKeyAndVisible()
+                frames.record("window activated")
+            }
+            let windowWidth = originalWindow ? width : width + inset
+            window.overrideUserInterfaceStyle = styles?[step] ?? (width >= 600 && width < 960 ? .dark : .light)
+            if originalWindow {
+                XCTAssertEqual(window.bounds.size, scene.coordinateSpace.bounds.size)
+            } else {
+                window.frame = CGRect(x: 0, y: 0, width: windowWidth, height: 900)
+            }
+            frames.record("geometry assigned")
+            try await Task.sleep(for: .seconds(frames.remaining))
+            frames.record("deadline read started")
             window.layoutIfNeeded()
-            XCTAssertEqual(host.view.bounds.width, width, accuracy: 1)
-            XCTAssertEqual(app.activeConversation, id)
+            XCTAssertEqual(host.view.bounds.width, windowWidth, accuracy: 1)
+            if available {
+                // Calibrate once against the actual content width, independent of device type.
+                if step == 0 {
+                    XCTAssertGreaterThan(measured, 0)
+                    inset = windowWidth - measured
+                } else {
+                    XCTAssertEqual(measured, originalWindow ? width - inset : width, accuracy: 0.5)
+                }
+            }
+            let active = app.activeConversation
             let scroll = try XCTUnwrap(transcript(window))
-            XCTAssertEqual(scroll.contentOffset.y / (scroll.contentSize.height - scroll.bounds.height), 0.5,
-                           accuracy: 0.15, "Keep reading near the middle at \(width) pt")
-            if width == 1000 { app.setDraftText("保留这条草稿", sessionID: id) }
+            let range = scroll.contentSize.height - scroll.bounds.height
+            let initial = scroll.contentOffset.y / range
+            let contentWidth = scroll.safeAreaLayoutGuide.layoutFrame.width
+            let presented = host.presentedViewController
+            let sampledAt = frames.elapsed
+            frames.record("model \(initial) width \(contentWidth) dismissing=\(presented?.isBeingDismissed == true)")
+            XCTAssertEqual(active, id)
+            print("Chat sample", step, "available", measured, "transcript", scroll.bounds.width, "ms", sampledAt)
+            var expectedSidebarBody: CGFloat?
+            if details {
+                let scale = UIFont.preferredFont(forTextStyle: .body, compatibleWith: window.traitCollection).pointSize / 17
+                let space = WorkbenchSpace(size: CGSize(width: measured, height: 900), textScale: scale)
+                let side = space.details.sidebarWidth
+                XCTAssertEqual(presented == nil, side != nil)
+                XCTAssertNil(host.presentedViewController?.presentedViewController)
+                let expected = measured - space.layout.railWidth - space.layout.listWidth - (side ?? 0)
+                if side != nil { expectedSidebarBody = expected }
+                XCTAssertEqual(contentWidth, expected, accuracy: 1)
+            }
+            if step == widths.count - 1, let finalTranscriptWidth {
+                // Native chrome can occupy a side of the scroll view. Verify
+                // the usable transcript and its enclosing bounds independently.
+                let sides = scroll.safeAreaInsets.left + scroll.safeAreaInsets.right
+                XCTAssertEqual(scroll.bounds.width, finalTranscriptWidth + sides, accuracy: 1)
+                XCTAssertEqual(scroll.safeAreaLayoutGuide.layoutFrame.width, finalTranscriptWidth, accuracy: 1)
+                XCTAssertEqual(scroll.contentSize.width, finalTranscriptWidth, accuracy: 1)
+            }
+            if following {
+                XCTAssertLessThanOrEqual(abs(range + scroll.adjustedContentInset.bottom - scroll.contentOffset.y), 64)
+            } else {
+                XCTAssertEqual(initial, 0.5, accuracy: 0.15, "Keep reading near the middle at \(width) pt")
+            }
+            if step == 0 { app.setDraftText("保留这条草稿", sessionID: id) }
             XCTAssertEqual(app.draftText(for: id), "保留这条草稿")
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
                 window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }
             let attachment = XCTAttachment(image: image)
-            attachment.name = "Chat-window-\(Int(width))"
+            attachment.name = "Chat-window-\(step)-\(Int(measured))-\(following ? "latest" : "reading")"
             attachment.lifetime = .keepAlways
             add(attachment)
+            if let expected = expectedSidebarBody {
+                if presented != nil || abs(contentWidth - expected) > 1 {
+                    // Only measure recovery. The original assertions above remain failed.
+                    let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                        host.presentedViewController == nil &&
+                            abs((transcript(window)?.safeAreaLayoutGuide.layoutFrame.width ?? 0) - expected) <= 1
+                    }, object: nil)
+                    await fulfillment(of: [settled], timeout: 1.55)
+                }
+                frames.record("post-image width \(transcript(window)?.safeAreaLayoutGuide.layoutFrame.width ?? 0)")
+            }
+            if (step == 0 || clocked) && !following {
+                // The original position check is unchanged. A late read cannot
+                // establish what was on screen at the 650 ms deadline.
+                let positioned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    let ratio = scroll.contentOffset.y / (scroll.contentSize.height - scroll.bounds.height)
+                    return app.searchMessageJump == nil && abs(ratio - 0.5) <= 0.15
+                }, object: nil)
+                await fulfillment(of: [positioned], timeout: 1.55)
+                let ratio = scroll.contentOffset.y / (scroll.contentSize.height - scroll.bounds.height)
+                XCTAssertEqual(ratio, 0.5, accuracy: 0.15)
+                XCTAssertEqual(app.activeConversation, id)
+                frames.record("settled \(ratio)")
+                let sample = XCTAttachment(string: "Search 650 ms \(initial), settled \(ratio)\n" +
+                    "Measured at \(sampledAt) ms, settled check at \(frames.elapsed) ms, presentation \(frames.samples)" +
+                    (sampledAt > 650 ? " (late read, deadline unverified)" : ""))
+                sample.lifetime = .keepAlways
+                add(sample)
+            } else if !following {
+                let sample = XCTAttachment(string: "Step \(step) at \(measured) pt, \(sampledAt) ms, " +
+                    "model \(initial), presentation transitions \(frames.samples)")
+                sample.lifetime = .keepAlways
+                add(sample)
+            }
         }
     }
 
@@ -12795,6 +13619,62 @@ final class LongPasteTests: XCTestCase {
         for n in 1999...2001 {
             let value = String(repeating: "😀", count: n - 4) + "中\r\n "
             XCTAssertEqual(longPasteBytes(value), n > 2000 ? Data(value.utf8) : nil)
+        }
+    }
+}
+
+extension PaiCoTests {
+    @MainActor func testChatTopBarGeometry() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        func vertical(_ view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView, scroll.contentSize.height > 1600 { return scroll }
+            for child in view.subviews { if let match = vertical(child) { return match } }
+            return nil
+        }
+        for native in [false, true] {
+            var button = CGRect.null
+            var first = CGRect.null
+            let label = Button("主会话") {}
+                .frame(width: 84, height: 44)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { button = $0 }
+            let messages = ScrollView {
+                VStack(spacing: 0) {
+                    Text("第一条")
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { first = $0 }
+                    Color.clear.frame(height: 2000)
+                }
+            }
+            let host = UIHostingController(rootView: NavigationStack {
+                Group {
+                    if native { messages.chatScrollEdge().chatTopBar { label } }
+                    else { VStack(spacing: 4) { label; messages } }
+                }
+                .navigationTitle("阅读位置")
+                .navigationBarTitleDisplayMode(.inline)
+            })
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                !button.isNull && !first.isNull && vertical(window)?.layer.presentation() != nil
+            }, object: nil)
+            await fulfillment(of: [ready], timeout: 5)
+            let sc = try XCTUnwrap(vertical(window))
+            let box = sc.convert(sc.bounds, to: host.view)
+            let viewport = box.minY + sc.adjustedContentInset.top
+            print("GEOMETRY", native, "bar", button, "frame", box, "inset", sc.adjustedContentInset,
+                  "viewport", viewport, "first", first, "container-gap", box.minY - button.maxY,
+                  "viewport-gap", viewport - button.maxY, "row-gap", first.minY - button.maxY)
+            XCTAssertGreaterThanOrEqual(first.minY - button.maxY, 4)
+            XCTAssertGreaterThanOrEqual(viewport - button.maxY, 4)
+            let old = button
+            sc.setContentOffset(CGPoint(x: 0, y: 205 - sc.adjustedContentInset.top), animated: false)
+            let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in first.minY < button.minY }, object: nil)
+            await fulfillment(of: [moved], timeout: 5)
+            XCTAssertEqual(old, button)
+            print("MOVED", native, "bar", button, "row", first, "container", sc.convert(sc.bounds, to: host.view))
         }
     }
 }

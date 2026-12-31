@@ -606,6 +606,112 @@ extension HostSetupTests {
         try await screenshot(window, "Tasks-no-open")
     }
 
+    private struct InspectorSheetFrame {
+        let frame: CGRect
+        var nested = false
+
+        func matchesBottom(of native: Self) -> Bool {
+            guard !nested, !native.nested, !frame.isEmpty, !native.frame.isEmpty else { return false }
+            // Either detent can be selected. Only the top edge may move independently.
+            return abs(frame.minX - native.frame.minX) <= 2 &&
+                abs(frame.maxX - native.frame.maxX) <= 2 &&
+                abs(frame.maxY - native.frame.maxY) <= 2
+        }
+    }
+
+    func testInspectorBottomGeometry() {
+        let host = CGRect(x: 0, y: 0, width: 613, height: 834)
+        for gap: CGFloat in [0, 8] {
+            let bounds = host.insetBy(dx: gap, dy: gap)
+            let native = InspectorSheetFrame(frame: bounds)
+            let panel = bounds.divided(atDistance: bounds.height * 0.72, from: .maxYEdge).slice
+            let actual = InspectorSheetFrame(frame: panel)
+            XCTAssertTrue(actual.matchesBottom(of: native))
+            XCTAssertTrue(InspectorSheetFrame(frame: panel.offsetBy(dx: 0, dy: -2)).matchesBottom(of: native))
+            for offset: CGFloat in [-3, 3] {
+                XCTAssertFalse(InspectorSheetFrame(frame: panel.offsetBy(dx: offset, dy: 0)).matchesBottom(of: native))
+                XCTAssertFalse(InspectorSheetFrame(frame: panel.offsetBy(dx: 0, dy: offset)).matchesBottom(of: native))
+            }
+            XCTAssertFalse(InspectorSheetFrame(frame: panel.insetBy(dx: 3, dy: 0)).matchesBottom(of: native))
+            XCTAssertFalse(InspectorSheetFrame(frame: panel.insetBy(dx: 0, dy: 12)).matchesBottom(of: native))
+            XCTAssertFalse(InspectorSheetFrame(frame: panel, nested: true).matchesBottom(of: native))
+            XCTAssertFalse(actual.matchesBottom(of: InspectorSheetFrame(frame: bounds, nested: true)))
+        }
+    }
+
+    @MainActor private struct InspectorSample {
+        let panel: InspectorSheetFrame
+        let sizes: [CGSize]
+        let horizontal: [UIUserInterfaceSizeClass]
+        let vertical: [UIUserInterfaceSizeClass]
+        let textSize: UIContentSizeCategory
+
+        init(window: UIWindow, sheet: UIViewController) throws {
+            let presenter = try XCTUnwrap(sheet.presentingViewController)
+            let container = try XCTUnwrap(sheet.presentationController?.containerView)
+            XCTAssertTrue(sheet.view.window === window && container.window === window)
+            let traits = [window.traitCollection, presenter.traitCollection, container.traitCollection, sheet.traitCollection]
+            sizes = [window.bounds.size, presenter.view.bounds.size, container.bounds.size]
+            horizontal = traits.map(\.horizontalSizeClass)
+            vertical = traits.map(\.verticalSizeClass)
+            textSize = window.traitCollection.preferredContentSizeCategory
+            panel = InspectorSheetFrame(frame: sheet.view.convert(sheet.view.bounds, to: window),
+                                        nested: sheet.presentedViewController != nil)
+        }
+    }
+
+    // No Workbench, PaiDetailsSheet or presentation-container overrides in the control.
+    private struct NativeInspectorReference: View {
+        let shown: Bool
+
+        var body: some View {
+            Color.clear.sheet(isPresented: .constant(shown)) {
+                Color.clear
+                    .presentationDetents([.fraction(0.72), .large])
+                    .presentationDragIndicator(.visible)
+                    .presentationCompactAdaptation(.sheet)
+            }
+            .environment(\.horizontalSizeClass, .compact)
+        }
+    }
+
+    @MainActor private func checkNativeBottom(_ sample: InspectorSample, in window: UIWindow, locale: Locale) async throws {
+        let frame = window.frame
+        let category = window.traitCollection.preferredContentSizeCategory
+        defer {
+            window.rootViewController = nil
+            window.frame = frame
+            window.traitOverrides.preferredContentSizeCategory = category
+        }
+        func reference(_ shown: Bool) -> some View {
+            NativeInspectorReference(shown: shown).environment(\.locale, locale)
+        }
+        let host = UIHostingController(rootView: reference(false))
+        window.rootViewController = host
+        window.frame.size = sample.sizes[0]
+        window.traitOverrides.preferredContentSizeCategory = sample.textSize
+        window.makeKeyAndVisible()
+        host.rootView = reference(true)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard let sheet = host.presentedViewController else { return false }
+            return sheet.viewIfLoaded?.window === window && !sheet.isBeingPresented && sheet.transitionCoordinator == nil
+        }, object: nil)
+        await fulfillment(of: [ready], timeout: 5)
+        window.layoutIfNeeded()
+        let native = try InspectorSample(window: window, sheet: XCTUnwrap(host.presentedViewController))
+        XCTAssertFalse(window.traitOverrides.contains(UITraitHorizontalSizeClass.self))
+        XCTAssertEqual(sample.sizes, native.sizes)
+        XCTAssertEqual(sample.horizontal, native.horizontal)
+        XCTAssertEqual(sample.vertical, native.vertical)
+        XCTAssertEqual(sample.textSize, native.textSize)
+        print("Bottom sheet", window.bounds.size, "native", native.panel.frame, "details", sample.panel.frame)
+        XCTAssertTrue(sample.panel.matchesBottom(of: native.panel),
+                      "Expected one native bottom sheet. Details: \(sample.panel), control: \(native.panel)")
+        host.rootView = reference(false)
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in host.presentedViewController == nil }, object: nil)
+        await fulfillment(of: [closed], timeout: 5)
+    }
+
     @MainActor func testInspectorLayout() async throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad inspector") }
         let storage = SkiffStorage(mode: .isolatedFresh)
@@ -655,15 +761,68 @@ extension HostSetupTests {
                 .environmentObject(p).environmentObject(app).environment(\.locale, p.locale)
                 .environment(\.scenePhase, .active))
             window.makeKeyAndVisible()
-            for width: CGFloat in [1210, 1000, 999, 834, 740, 720, 719, 600, 510, 960] {
+            var presented: UIViewController?
+            var bottomSamples: [InspectorSample] = []
+            for (step, width) in [CGFloat(1210), 1100, 1099, 1000, 834, 740, 669, 640, 614, 613, 600, 510, 614, 640, 834, 1099, 1100, 1210].enumerated() {
                 window.frame = CGRect(x: 0, y: 0, width: width, height: width == 834 ? 1210 : 834)
                 window.traitOverrides.preferredContentSizeCategory = width == 740 ? .extraExtraExtraLarge : .large
-                // Wait for the system navigation transition across the single-column boundary.
-                if width == 719 || width == 960 { try await Task.sleep(for: .seconds(1)) }
-                try await screenshot(window, "Inspector-\(p.language.rawValue)-\(Int(width))")
+                if step == 0 {
+                    // Check continuity after the fixture has actually entered chat.
+                    let entered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                        app.activeConversation == chat.id
+                    }, object: nil)
+                    await fulfillment(of: [entered], timeout: 5)
+                }
+                let proposal = window.safeAreaLayoutGuide.layoutFrame
+                let scale = UIFont.preferredFont(forTextStyle: .body, compatibleWith: window.traitCollection).pointSize / 17
+                let placement = WorkbenchSpace(size: proposal.size, textScale: scale).details
+                XCTAssertEqual(placement == .bottom, width < 614 || width == 740, "740 pt uses XXXL text")
+                let needsSheet = placement.sidebarWidth == nil
+                let transitioned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    let controller = window.rootViewController?.presentedViewController
+                    return needsSheet ? controller?.viewIfLoaded?.window != nil && controller?.isBeingDismissed == false : controller == nil
+                }, object: nil)
+                await fulfillment(of: [transitioned], timeout: 5)
+                try await screenshot(window, "Inspector-\(p.language.rawValue)-\(step)-\(Int(width))")
+                // Read the safe frame and the presented frame in the same layout pass.
+                // During the detent transition the system can change the bottom inset.
+                let available = window.safeAreaLayoutGuide.layoutFrame
+                XCTAssertEqual(WorkbenchSpace(size: available.size, textScale: scale).details, placement)
+                print("Details window", width, "before", proposal, "safe", available, "placement", placement)
+                if needsSheet {
+                    let sheet = try XCTUnwrap(window.rootViewController?.presentedViewController)
+                    if let presented { XCTAssertTrue(sheet === presented, "Switching detents must preserve the detail stack") }
+                    else { presented = sheet }
+                    XCTAssertNil(sheet.presentedViewController)
+                    let frame = sheet.view.convert(sheet.view.bounds, to: window)
+                    let container = try XCTUnwrap(sheet.presentationController?.containerView)
+                    let presenter = try XCTUnwrap(sheet.presentingViewController)
+                    print("Details frame", width, frame, "scene", scene.coordinateSpace.bounds.size,
+                          "window", window.bounds.size, window.traitCollection.horizontalSizeClass.rawValue,
+                          "presenter", presenter.view.bounds.size, presenter.traitCollection.horizontalSizeClass.rawValue,
+                          "container", container.bounds.size, container.traitCollection.horizontalSizeClass.rawValue,
+                          "sheet", sheet.traitCollection.horizontalSizeClass.rawValue)
+                    XCTAssertEqual(presenter.traitCollection.horizontalSizeClass, window.traitCollection.horizontalSizeClass)
+                    XCTAssertFalse(window.traitOverrides.contains(UITraitHorizontalSizeClass.self))
+                    XCTAssertEqual(frame.midX, available.midX, accuracy: 2)
+                    if placement == .bottom {
+                        bottomSamples.append(try InspectorSample(window: window, sheet: sheet))
+                    } else {
+                        XCTAssertEqual(frame.midY, window.bounds.midY, accuracy: 24)
+                        XCTAssertGreaterThan(frame.minX, available.minX)
+                        XCTAssertLessThan(frame.maxX, available.maxX)
+                    }
+                } else {
+                    XCTAssertNil(window.rootViewController?.presentedViewController)
+                    presented = nil
+                }
+                XCTAssertEqual(app.activeConversation, chat.id)
                 XCTAssertEqual(app.draftText(for: chat.id), draft)
                 XCTAssertEqual(window.bounds.width, width, accuracy: 1)
             }
+            // Keep the workbench and its sheet alive for the complete round trip.
+            // Only then reuse the same UIWindow for independent native presentations.
+            for sample in bottomSamples { try await checkNativeBottom(sample, in: window, locale: p.locale) }
         }
     }
 
@@ -1306,20 +1465,30 @@ extension HostSetupTests {
                     try await hosts.refresh { _ in data }
                     XCTAssertEqual(app.paiPresence(bot)?.offline, phase == "offline")
                     let image = try await screenshot(window, "790-\(p.language.rawValue)-\(name)-\(phase)")
-                    if tablet && phase == "online" {
-                        // This empty row crosses the rail, 280pt list, conversation and optional 304pt inspector.
+                    if tablet && name == "chat" && phase == "online" {
+                        // The empty band spans a uniform list and a white (or dark) reading pane.
+                        let layout = WorkbenchLayout(width: image.size.width)
                         let row = try brightness(image, CGRect(x: 0, y: 480, width: image.size.width, height: 1 / image.scale))
-                        let scale = Int(image.scale)
-                        let canvas = row[4 * scale]
-                        XCTAssertNotEqual(row[150 * scale], canvas)
-                        XCTAssertEqual(Set(row[(56 * scale)..<(336 * scale)]).count, 1)
-                        let lines = row.indices.dropFirst(336 * scale).filter { row[$0] != canvas }
-                        let edge = (Int(image.size.width) - 304) * scale
-                        XCTAssertEqual(lines, name == "info" ? Array(edge..<(edge + scale)) : [])
+                        let start = Int(layout.railWidth * image.scale)
+                        let end = start + Int(layout.listWidth * image.scale)
+                        let canvas = row[4 * Int(image.scale)]
+                        XCTAssertNotEqual(row[start + 10], canvas)
+                        XCTAssertEqual(Set(row[start..<end]).count, 1)
+                        XCTAssertTrue(row.dropFirst(end).allSatisfy { $0 == canvas })
                     }
                     if tablet && name == "info" && phase == (p.chinese ? "online" : "offline") {
-                        // Empty gutter between the badge and the actions, across the portrait baseline.
-                        let strip = CGRect(x: image.size.width - 76, y: 110, width: 2, height: 44)
+                        let available = window.safeAreaLayoutGuide.layoutFrame
+                        let frame: CGRect
+                        if let width = WorkbenchSpace(size: available.size).details.sidebarWidth {
+                            XCTAssertNil(window.rootViewController?.presentedViewController)
+                            frame = CGRect(x: available.maxX - width, y: available.minY, width: width, height: available.height)
+                        } else {
+                            let sheet = try XCTUnwrap(window.rootViewController?.presentedViewController)
+                            frame = sheet.view.convert(sheet.view.bounds, to: window)
+                            XCTAssertEqual(frame.midX, window.bounds.midX, accuracy: 2)
+                        }
+                        // Sample the empty margin beside the profile.
+                        let strip = CGRect(x: frame.maxX - 10, y: frame.minY + 110, width: 2, height: 44)
                         let values = try brightness(image, strip)
                         XCTAssertLessThan(Int(values.max()!) - Int(values.min()!), 20, "Inspector band: \(phase)")
                     }
@@ -1339,6 +1508,7 @@ extension HostSetupTests {
                 tabs.open(SessionTab(botID: bot.id, sessionID: chat.id))
                 try await capture("chat", Workbench(initialTabs: tabs))
                 try await capture("info", Workbench(initialTabs: tabs, initialMemberInspector: true))
+                window.rootViewController?.dismiss(animated: false)
                 app.workspace.bots.append(Bot(id: "second", name: p.text("策展", "Curator"), avatar: "mascot:lion"))
                 try await screenshot(window, "sidebar-two-" + p.language.rawValue)
             } else {

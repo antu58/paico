@@ -583,6 +583,7 @@ extension View {
 }
 
 struct TabletListPanel: ViewModifier {
+    @Environment(\.workbenchGap) private var gap
     @EnvironmentObject private var p: Preferences
     @State private var collapsed = false
     let width: CGFloat
@@ -590,9 +591,9 @@ struct TabletListPanel: ViewModifier {
     func body(content: Content) -> some View {
         Group {
             if collapsed {
-                Color.clear.frame(width: 56)
+                Color.clear.frame(width: gap > 0 ? width : 56)
             } else {
-                content.frame(width: width).tabletListBackground().padding(.vertical, 12)
+                content.frame(width: width).tabletListBackground().padding(.vertical, 10)
             }
         }
         .overlay(alignment: .topLeading) {
@@ -602,8 +603,9 @@ struct TabletListPanel: ViewModifier {
             }
             .foregroundStyle(SkiffTheme.ink)
             .accessibilityIdentifier("skiff-toggle-sidebar")
-            .padding(.leading, 6).padding(.top, 14)
+            .padding(.leading, 6).padding(.top, 12)
         }
+        .padding(.trailing, gap)
     }
 }
 

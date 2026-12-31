@@ -25,7 +25,10 @@
 - [自动] `PaiCoTests/MemoryUpdateTests/testContextCompaction`、`testStreamPagingAndReconnect` 在主会话与话题只接收 system、显式 sent、summarized_messages 为正整数的整理消息。缺失、null、未知、零负数、小数、字符串、布尔、数组或对象错型、失败和正文仿冒不误显，携带整理字段的角色或状态错型不拖垮整页，同条携带记忆更新时优先按原记忆规则处理，旧消息不受影响。无状态的 message.created 仅触发回读，增量、重连和历史重叠按消息 ID 去重，等量不同 ID 按时间与 ID 排列，切会话切号隔离，保留活动轮次、流式正文、会话预览与未读。
 - [实拍复核] 独立包 `SKIFF_BUNDLE_ID=com.paico.app.uitest.context896` 串行运行 `PaiCoTests/HostSetupTests/testMemoryUpdateAppearance`，逐图核对 iPhone、iPad 主会话与话题、中英深浅色和窄宽大字。完成后仅见「已整理较早对话上下文」或「Earlier context summarized」，与记忆胶囊同样居中柔灰，无数量、头像、时间、动作、动画、加载或顶部提示，换行完整，输入区无遮挡。
 - [自动] `PaiCoTests/HostSetupTests/testContextCompactionScroll` 用长历史在底部和回看中插入整理消息，检查位置稳定、输入焦点和草稿保留。`PaiCoTests/MemoryUpdateTests/testMemoryInsertionDoesNotScrollOrDisableStreamFollow` 回放列表先高估胶囊再收缩，不补滚，后续回复增高仍跟随。
-- [实拍复核] `PaiCoTests/PaiCoTests/testChatWindowContinuity` 与 `PaiCoUITests/PaiCoUITests/testCompactInspectorBack` 逐图核对 iPad 同窗宽窄往返、窄窗独立信息页返回，确认当前会话、在读历史消息和草稿保留，左列表浅灰圆角，右栏同底且仅展开时左缘有一条短于栏高的细线，收起左轨后不留缺口。
+- [自动] `PaiCoTests/PaiCoTests/testTopicSelectionOnWindowExpansion` 从话题 A 进入窄窗后切到 B，旧页面先退出或应用转后台时，展开仍显示 B 的草稿。关闭 B 后回到 A，其他派派和无选中标签的入口仍按原目标打开。
+- [自动] `PaiCoTests/PaiCoTests/testRetiredStackCannotReplaceSelectedTopic` 窄窗 A 切 B，展开后旧窄页迟到的 A 同步不能盖掉 B。收窄后旧宽页也不能改回去，当前页仍能切换。设备复验需在键盘弹出时把工作台扩到 669 点再缩回，分别检查 B、A 的草稿。
+- [实拍复核] `PaiCoTests/PaiCoTests/testChatWindowContinuity` 在 iPhone 和 iPad 同窗往返 740、390、740、510 pt，模拟内屏、外屏、展开及分屏。定位到第 20 条历史消息并输入草稿，切窗后仍在原话题同一段，不能跳到最新一条。尺寸模拟不代替 iPhone Duo 真机折叠、键盘与安全区检查。
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testCompactInspectorBack` 核对同一工作台的原生派派详情，宽窗居中、窄窗底部。切换尺寸不关闭或重复弹出，二级跳转返回后草稿、会话和阅读位置仍在。
 - [自动] `PaiCoTests/MemoryUpdateTests` 在隔离存储回放空正文记忆更新、乱序重复、翻页、重连与切号，核对中英单类、双类、三类文案、流式回复连续、未读与预览不变。失败、零计数、畸形数据、其他会话和旧事件不得生成提示，普通系统消息和历史引擎切换保持原行为。
 - [自动] `PaiCoTests/HostWorkspaceTests/testFrozenHostVectors` 回放共享通知样例，若存在旧的 `memory.save.status` 帧，必须在解码时丢弃。核对派派详情刷新、流式回复及其余有效事件仍能正常识别。
 - [实拍复核] `PaiCoTests/HostSetupTests/testMemoryUpdateAppearance` 在 iPhone、iPad 分栏逐图核对中英深浅色和大字，胶囊相对聊天列居中、三类或宽度不足时汇总并可换行，无截断、操作、顶部提示或遮挡输入框。
@@ -39,7 +42,7 @@
 - [自动] `PaiCoTests/ModelSettingsTests/testFastIcon`、`testModelBrand` 与 `HostSetupTests/testConcreteChatModel` 验证生效来源与模型 ID 的品牌匹配。自动、默认、空值和不支持快速的模型无闪电，明确生效快速才点亮，覆盖失效时禁止自动切换账号。
 - [实拍复核] 独立包串行运行 `PaiCoTests/HostSetupTests/testModelAppearance`、`testConcreteChatModel`，逐图核对 iPhone 与 iPad 中英深浅、窄宽长名大字。首项按目录选择智能体，实体、无头和云端都显示原色图标。第二项直列模型，多来源按公开名称分组，按来源键选择和回读。设备和派派摘要统一显示智能体原色图标与模型名。仅同智能体不同来源的同名模型补来源名，非默认思考强度轻标，快速仅亮闪电。窄屏保留完整模型名和操作。核对改名回读、来源失效拒绝写入、切换后清除不支持的档位。
 - [自动] `PaiCoTests/PaiCoTests/testSendKeepsRichHistoryVisibleUntilFirstToken` 与 `testLocalMessageDates` 验证 48 条混排长历史在本地发送与等待首字时不白屏及本地跨日时间规则。`testSendsAreBoundToSessionAndKeepLaterDrafts` 验证同会话在途请求不可重复提交，确认后可排队，其他会话与后写草稿独立。
-- [实拍复核] `PaiCoUITests/PaiCoUITests/testInlineInspector` 与 `testPaiDetailsHistoryNavigation` 逐图核对横屏软键盘展开后左轨可滚至完整账号按钮、旋转后草稿、键盘上方流式尾行及历史选中态，点击聊天不收起并排栏。
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testInlineInspector` 与 `testPaiDetailsHistoryNavigation` 逐图核对横屏软键盘展开后左轨可滚至完整账号按钮、旋转后草稿、键盘上方流式尾行及历史选中态，关详情后仍可编辑，选话题后返回对应对话。
 - [人工必核] iPad 分屏连续拖动跨过两档宽度，放大字号，接收长回复并切后台再返回；核对会话、在读消息、焦点和草稿保留，硬件键盘与旁白可返回。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testReplyDraftLight`、`testReplyDraftDark`、`test710ResendConfirmation`、`testExecutionCardActions` 与 `test652SendFromHistoryWithKeyboard` 在 iPhone 竖屏与 iPad 横屏确认引用草稿、红叹号对齐、展开触区与软键盘下翻历史后流尾可见。
 - [实拍复核] `PaiCoTests/MessageResourceTests` 单选 `testMoveRetryThenConfirm` 及联调 `testLoopbackDownload` / `testLoopbackCancel`，核对资源版本号递增与回读一致。
@@ -69,7 +72,7 @@
 - [实拍复核] `MessageResourceTests/testCanvasHostedCard`、`testCanvasViewer`、`testCanvasCore`：iPhone / iPad 逐张核对作品原卡、全屏预览与返回，深浅色按钮和整数滑杆不遮挡、选择保留。
 - [人工必核] 隔离 Core 点按钮、拖整数滑杆后核 PUT 保存；下条消息自动携带 `canvas_states`，ACK 后不重送。
 
-- [人工必核] iPhone 与 iPad 实拍中英文深浅和大字，手机保留系统返回与详情入口，导航栏下方仅有打开的话题时显示标签，进入对话隐藏底栏。宽屏列表灰底，右栏同底单线，两侧无投影，左轨铃铛位于用户头像上方。检查 0/1/4/5+ 话题、原卡确认与背景回看、归档禁发、切号回执和键盘避让，操作热区至少 44 pt，引用操作按 0.01 pt 精度核对，防止坐标转换引入的浮点误报。
+- [人工必核] iPhone 与 iPad 实拍中英文深浅和大字，手机保留系统返回与详情入口，导航栏下方仅有打开的话题时显示标签，进入对话隐藏底栏。宽屏列表浅灰圆角、整行选中，无投影、遮罩或常驻右栏，左轨铃铛位于用户头像上方。检查 0/1/4/5+ 话题、原卡确认与背景回看、归档禁发、切号回执和键盘避让，操作热区至少 44 pt，引用操作按 0.01 pt 精度核对，防止坐标转换引入的浮点误报。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testTopicNavigation` 逐张核对手机浅深色聊天页。右上横向三点无内圈，读屏保留详情名称，点按直接进派派详情，返回仍选中原话题。无话题不留空行，单个和多个长标题话题横滚时主会话固定，标题热区至少 44 pt，长按与旁白可关闭或改名。上下滚动长 Markdown 列表，导航与标签之间无半截线，标签下留白固定，消息不穿透、无双线，关闭重开后草稿仍在。
 - [自动] `PaiCoTests/TopicsTests/testTabHistory` 回放首次进入主会话、异步补齐四条、切回主会话、同名和第五项、跨派派、归档只读、关闭回最近或主会话、关闭全部后事件刷新、重新打开、切号清理。关闭标签保留草稿、未读和待办，不提交会话变更。
 - [实拍复核] `testTopicNavigation` 派派主行不显示草稿，话题只在没有需要你、进行中和未读提示时，才在同一位置显示文字草稿标记。纯空白、仅附件不显示。
@@ -92,6 +95,11 @@
 - [自动] `PaiCoTests/ModelSettingsTests/testEffectiveModelLabels` 核验仅声明 `priority` 的目录仍提供标准和快速，旧快速选择按 `fast` 读入。
 - [人工必核] 历史快速配置配合只含旧快速别名的目录，核验显示快速、保存回读为 `fast`。切换模型默认标准，快速选中前后均能看到「快速模式会加快用量／额度消耗」。真实缺少能力时不能选择快速。
 - [自动] `PaiCoTests/ChatTimelineFollowTests` 回放尺寸稳定后的底部偏移、图片重排与减速结束，确认回看时不补滚。
+- [自动] `PaiCoTests/ChatTimelineFollowTests` 中的 `testDetailReturnPreservesReadingPoint`、`testDetailReturnYieldsToNewIntent` 和 `testSidebarResizePreservesHistoryUntilUserScroll` 回放长消息详情返回、先显示后收到首个有效宽度和收放列表后的行内位置。
+- [自动] `testTopicReturnAfterLateMeasurement` 与 `testTopicReturnUsesMeasuredRow` 回放切话题后目标行离屏或同一条内换段，覆盖 2174、609、3007 pt 偏移，列表总高度相同也要复核行坐标。保住第 24 条原段落，用户拖动、切换会话或追加新消息后不能重放旧位置。`testOpeningSearchStartsAtResult` 验证已就绪的搜索在页面出现时直接定位，保留窗口用例 650 ms 和稳定值两次记录。
+- [实拍复核] 用 `PaiCoUITests/PaiCoUITests/testMessageViewportAfterInformation` 在 iPhone、Duo 外屏和 iPad 连续往返三次，确认第 24 条仍可见且顶边偏差不超过 3 pt。返回后立即拖动、切话题、搜索或回到底部，旧位置不能抢回滚动。短消息及跟随最新也须复核。
+- [自动] `PaiCoTests/ChatTimelineFollowTests` 检查 A → B → A 保留长消息内位置，新旧页换序不串话题，搜索优先且不同窗口互不写回。连续跨 599/600、613/614、959/960 pt 保持阅读或跟随意图。`testChatWindowContinuity` 首次定位保留 650 ms 原检查并单记稳定值，`testChatWindowBoundaries` 校准系统占用宽度后测两种滚动状态。
+- [实拍复核] `testTopicViewportAfterInformation` 核对切话题回来仍在第 24 条同一段。用 `testGrowingTranscriptStaysVisibleWithKeyboardAndDoesNotPullHistoryDown` 在标签栏下、输入栏上拖动正文，通过同一帧内的正文标记和视口检查回看不抢滚动、回底继续跟随。相同可用宽度及尺寸等级下，展开态对照 iPad，收起态对照窄窗 iPhone。尺寸模拟、系统分屏和铰链切屏分别记录。首次显示从首个可见聊天帧核起；保留 650 ms 和稳定值，超时采样不可当作按时通过。用 `testChatWindowWidthAndAppearanceSeparately` 对照原边界用例，固定外观与切换外观分别录制 382 → 669 pt，逐帧检查不能先显示尾部再回到历史。另跑 `testChatWindowMatchingFormerTranscriptWidth` 对照旧版实际正文 613 pt，两组分开保留。
 - [自动] `PaiCoUITests/PaiCoUITests/testImageStreamBottom` 和 `testLargeImageStreamBottom` 在常规与大字号下连续多图后发送，检查思考行、流式尾行与输入区间距，回看不跳底，手动滑到底恢复跟随。配合 `testMainViewportAfterInformation` 和 `testMessageViewportAfterInformation` 验证信息页往返。
 - [人工必核] 主会话和子话题在历史长消息、贴底和流式回复期间反复打开信息再返回，无须滑动即显示消息，历史位置不跳动，贴底继续跟随。
 

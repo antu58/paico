@@ -89,6 +89,11 @@ extension AppState {
         return id
     }
     func activateConversation(_ id: String, owner: UUID? = nil, readingEarlier: Bool = false) async {
+        selectVisibleConversation(id, owner: owner, readingEarlier: readingEarlier)
+        await readVisibleConversation(id, owner: owner)
+    }
+    // Claim the visible page in the same turn as selection, before any asynchronous read.
+    func selectVisibleConversation(_ id: String, owner: UUID?, readingEarlier: Bool) {
         guard chatConversation(id) != nil else { return }
         if let previous = activeConversation, previous != id { discardEmptyComposer(previous) }
         revealConversation(id)
@@ -98,6 +103,9 @@ extension AppState {
             self.readingEarlier = readingEarlier
             renewViewLease()
         }
+    }
+    func readVisibleConversation(_ id: String, owner: UUID?) async {
+        guard activeConversation == id, conversationOwner == owner, chatConversation(id) != nil else { return }
         if newChatDraft(for: id) != nil { pendingConversationActivation = nil; return }
         if let row = chatConversation(id), row.window != nil || (!preview && row.next_before_cursor != nil && !row.unread) { return }
         if busy {
@@ -111,7 +119,7 @@ extension AppState {
         guard !busy, let id = pendingConversationActivation else { return }
         pendingConversationActivation = nil
         guard activeConversation == id else { return }
-        await activateConversation(id, owner: conversationOwner)
+        await readVisibleConversation(id, owner: conversationOwner)
     }
     func leaveConversation(_ id: String, owner: UUID? = nil, preserveComposer: Bool = false) {
         // SwiftUI may mount the next chat before the previous view disappears,

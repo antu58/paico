@@ -56,7 +56,8 @@ struct ChatTimelineLayout: Equatable, Sendable {
 
     var distanceToBottom: CGFloat { max(0, bottomY - viewportHeight) }
     var isNearBottom: Bool { distanceToBottom <= 64 }
-    var canScrollToBottom: Bool { contentHeight > viewportHeight + 1 && distanceToBottom > 1 }
+    // Lazy rows can shrink, leaving empty space below the last message after a resize.
+    var canScrollToBottom: Bool { contentHeight > viewportHeight + 1 && abs(bottomY - viewportHeight) > 1 }
 
     func sameSize(as other: Self) -> Bool {
         abs(contentHeight - other.contentHeight) < 0.5 && abs(viewportHeight - other.viewportHeight) < 0.5
@@ -117,26 +118,81 @@ struct ChatTimelineFollow {
     }
 }
 
-// The narrow iPad uses a separate navigation stack. Pass the current row
-// across that boundary once, scoped to this window and conversation.
+struct ChatReadingPosition: Equatable {
+    let row: String
+    let point: UnitPoint
+    let layout: ChatTimelineLayout?
+
+    // Before a lazy stack has measured the target, start at the previous
+    // relative offset. The measured row below is authoritative.
+    var initialOffset: UnitPoint? {
+        guard let layout, layout.contentHeight > layout.viewportHeight else { return nil }
+        let range = layout.contentHeight - layout.viewportHeight
+        return UnitPoint(x: 0.5, y: max(0, min(1, 1 - layout.distanceToBottom / range)))
+    }
+}
+
+private struct ChatRowMeasurement: Equatable, Sendable {
+    let top: CGFloat
+    let span: CGFloat
+    let centered: Bool
+}
+
+// One lifetime per topic history. A window can outlive its transcript, and
+// SwiftUI can keep several pages alive while transferring a single window.
+@MainActor
+final class ChatReadingScope {
+    private let windows = NSHashTable<TabletChatWindow>.weakObjects()
+    private let readers = NSHashTable<ChatBottomScroll>.weakObjects()
+    private(set) var valid = true
+
+    func track(_ scroll: ChatBottomScroll, in window: TabletChatWindow?) {
+        readers.add(scroll)
+        if let window { windows.add(window) }
+    }
+
+    func invalidate(_ id: String) {
+        valid = false
+        for window in windows.allObjects { window.forget(id) }
+        for reader in readers.allObjects where reader.sessionID == id {
+            reader.resume(id)
+            reader.close(id)
+        }
+    }
+}
+
+// Each workbench owns its reading positions, even when two windows share AppState.
 @MainActor
 final class TabletChatWindow {
     private weak var active: ChatBottomScroll?
-    private var handoff: (session: String, row: String)?
+    private var positions: [String: ChatReadingPosition] = [:]
 
-    func willOpenInspector() { active?.saveInspectorPosition() }
+    fileprivate func forget(_ id: String) { positions[id] = nil }
 
-    func resize(_ session: String?) {
-        guard let session, let active, active.readingHistory, let row = active.readingAnchor else { return }
-        handoff = (session, row)
+    func willReflow() { active?.willReflow() }
+
+    func save(_ scroll: ChatBottomScroll, session: String) {
+        guard active === scroll, scroll.sessionID == session else { return }
+        // SwiftUI may keep this page alive and remeasure it while the
+        // next tab appears. Protect the live offset as well as the snapshot.
+        scroll.willReflow()
+        positions[session] = scroll.position
     }
 
-    fileprivate func attach(_ scroll: ChatBottomScroll, session: String?) {
+    func resize() {
+        if let active, let id = active.sessionID { save(active, session: id) }
+        active = nil
+    }
+
+    func attach(_ scroll: ChatBottomScroll, session: String?, searching: Bool = false) {
+        // A new tab can appear before the old scroll view disappears.
+        if active !== scroll || scroll.sessionID != session { resize() }
         active = scroll
-        defer { handoff = nil }
-        guard let handoff, handoff.session == session else { return }
-        scroll.open(handoff.session, followLatest: false)
-        scroll.restoreRow = handoff.row
+        guard scroll.sessionID != session else { return }
+        scroll.close()
+        guard let session, !searching, let position = positions[session] else { return }
+        scroll.open(session, followLatest: false)
+        scroll.prepare(position)
     }
 }
 
@@ -149,18 +205,35 @@ extension EnvironmentValues {
 }
 
 @MainActor
-private final class ChatBottomScroll {
+final class ChatBottomScroll {
     var readingAnchor: String?
-    var restoreRow: String?
     private(set) var sessionID: String?
     var readingPoint = UnitPoint.center
-    private var inspectorPosition: (row: String, point: UnitPoint, width: CGFloat)?
+    private var pendingPosition: ChatReadingPosition?
+    private var restoring: ChatReadingPosition?
+    private var corrected = false
     private var viewportWidth: CGFloat = 0
 
-    func saveInspectorPosition() {
-        guard readingHistory, let readingAnchor else { return }
-        inspectorPosition = (readingAnchor, readingPoint, viewportWidth)
+    var position: ChatReadingPosition? {
+        guard readingHistory else { return nil }
+        return pendingPosition ?? restoring ?? readingAnchor.map {
+            ChatReadingPosition(row: $0, point: readingPoint, layout: follow.layout)
+        }
     }
+
+    fileprivate func prepare(_ position: ChatReadingPosition) {
+        readingAnchor = position.row
+        readingPoint = position.point
+        pendingPosition = position
+    }
+
+    // The list resizes the same transcript in place. Pin the intended
+    // row before reflow can report a different center, until the next gesture.
+    func willReflow() {
+        guard !dragging, pendingPosition == nil, let position else { return }
+        restoring = position
+    }
+
     var readingChanged: ((String, Bool) -> Void)?
     private var follow = ChatTimelineFollow() {
         didSet {
@@ -181,25 +254,46 @@ private final class ChatBottomScroll {
         cancel()
         sessionID = nil
         readingAnchor = nil
-        inspectorPosition = nil
+        readingPoint = .center
         follow = ChatTimelineFollow()
     }
 
     func suspend(_ id: String) {
         guard sessionID == id else { return }
-        cancel()
         follow.endUserScroll()
+        let saved = position
+        cancel()
+        pendingPosition = saved
+    }
+
+    func appeared(_ id: String, openingRow: String? = nil,
+                  restore: (String, UnitPoint) -> Void, scroll: () -> Void) {
+        guard !dragging, sessionID == nil || sessionID == id else { return }
+        if let openingRow {
+            open(id, followLatest: false)
+            pause(id)
+            restore(openingRow, .center)
+            return
+        }
+        guard sessionID == id else { return }
+        if follow.mayFollow {
+            scroll()
+        } else if let saved = pendingPosition {
+            restorePosition(saved, restore: restore)
+        }
     }
 
     private func cancel() {
         task?.cancel()
         task = nil
+        pendingPosition = nil
+        restoring = nil
+        corrected = false
     }
 
     func beginUserScroll(_ id: String) {
         guard sessionID == id else { return }
         cancel()
-        inspectorPosition = nil
         follow.beginUserScroll()
     }
 
@@ -216,14 +310,14 @@ private final class ChatBottomScroll {
 
     func resume(_ id: String) {
         guard sessionID == id else { return }
-        inspectorPosition = nil
+        cancel()
         follow.resume()
     }
 
     var readingHistory: Bool { !follow.follows }
     var dragging: Bool { follow.dragging }
 
-    func resized(_ id: String, width: CGFloat, restore: @escaping (String, UnitPoint) -> Void,
+    func resized(_ id: String, width: CGFloat, restore: (String, UnitPoint) -> Void,
                  scroll: @escaping () -> Void) {
         let previous = viewportWidth
         viewportWidth = width
@@ -231,26 +325,52 @@ private final class ChatBottomScroll {
         if follow.mayFollow {
             scroll()
             request(id, replacing: true, scroll: scroll)
-            return
-        }
-        guard let saved = inspectorPosition, abs(saved.width - width) < 1 else { return }
-        cancel()
-        restore(saved.row, saved.point)
-        // The lazy stack may revise its height after the width transaction.
-        task = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-            guard let self, self.sessionID == id, self.viewportWidth == width,
-                  self.inspectorPosition != nil else { return }
-            self.task = nil
-            self.inspectorPosition = nil
-            restore(saved.row, saved.point)
+        } else if let restoring {
+            // The first width can belong to an intermediate navigation layout.
+            corrected = false
+            restore(restoring.row, restoring.point)
         }
     }
 
+    private func restorePosition(_ saved: ChatReadingPosition, restore: (String, UnitPoint) -> Void) {
+        cancel()
+        restoring = saved
+        readingAnchor = saved.row
+        readingPoint = saved.point
+        restore(saved.row, saved.point)
+    }
+
+    func observe(_ id: String, row: String, top: CGFloat, span: CGFloat, centered: Bool,
+                 restore: (String, UnitPoint) -> Void) {
+        guard sessionID == id, pendingPosition == nil else { return }
+        if let target = restoring {
+            // A temporary center row must not replace the reader's intended row.
+            // Reconcile the actual row, including an offscreen eager last reply.
+            guard target.row == row else { return }
+            if abs(top - span * target.point.y) <= 1 {
+                corrected = false
+            } else if !corrected {
+                corrected = true
+                restore(row, target.point)
+            }
+            return
+        }
+        guard centered else { return }
+        readingAnchor = row
+        readingPoint = UnitPoint(x: 0.5, y: abs(span) < 1 ? 0.5 : min(1, max(0, top / span)))
+    }
+
     func update(_ layout: ChatTimelineLayout, session id: String, scroll: @escaping () -> Void) {
-        let changedRows = follow.layout?.rows != layout.rows
-        guard sessionID == id, follow.update(layout) else { return }
-        if changedRows || !layout.isNearBottom {
+        guard sessionID == id else { return }
+        let previous = follow.layout
+        let shouldScroll = follow.update(layout)
+        if let saved = restoring?.layout, saved.rows != layout.rows || saved.updates != layout.updates {
+            cancel()
+        } else if let previous, !previous.sameSize(as: layout) {
+            corrected = false
+        }
+        guard shouldScroll else { return }
+        if previous?.rows != layout.rows || !layout.isNearBottom {
             cancel()
             scroll()
             return
@@ -279,17 +399,20 @@ private struct ChatTimelineInteraction: ViewModifier {
     let begin: () -> Void
     let end: (Bool) -> Void
     @GestureState private var legacyDragging = false
-    @State private var readingAnchor: String?
+    let initialOffset: UnitPoint?
+    @State var readingAnchor: String?
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.scrollPosition(id: $readingAnchor).defaultScrollAnchor(.bottom, for: .initialOffset).onScrollPhaseChange { _, phase in
-                switch phase {
-                case .interacting, .decelerating: begin()
-                case .idle: end(false)
-                default: break
+            content.scrollPosition(id: $readingAnchor)
+                .defaultScrollAnchor(initialOffset, for: .initialOffset)
+                .onScrollPhaseChange { _, phase in
+                    switch phase {
+                    case .interacting, .decelerating: begin()
+                    case .idle: end(false)
+                    default: break
+                    }
                 }
-            }
         } else {
             content.scrollPosition(id: $readingAnchor)
                 .simultaneousGesture(DragGesture(minimumDistance: 8)
@@ -343,6 +466,7 @@ struct BotChat: View {
     @State private var document: Attachment?
     @State private var photo: Photo?
     @State private var photoZoom = PreviewZoom()
+    @Environment(\.workbenchDetails) private var workbenchDetails
     @State private var detailsSheet = false
     private struct ChatTask: Identifiable {
         let task: WorkspaceTask
@@ -352,6 +476,7 @@ struct BotChat: View {
     @State private var runningTask: ChatTask?
     @State private var questionCursor: String?
     @State private var searchHighlight: SearchMessageJump?
+    @State private var openingJump: SearchMessageJump?
     @State private var showPhotos = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var importing = false
@@ -404,18 +529,18 @@ struct BotChat: View {
     }
 
     private var portrait: some View {
-        ChatPortrait(bot: bot, paused: obscured || detailsSheet || runningTask != nil || photo != nil ||
+        ChatPortrait(bot: bot, paused: obscured || detailsSheet || workbenchDetails?.wrappedValue != nil || runningTask != nil || photo != nil ||
                      camera || showPhotos || importing, size: 42)
             .accessibilityLabel(headerTitle)
     }
 
     var body: some View {
-        let phone = UIDevice.current.userInterfaceIdiom == .phone
         VStack(spacing: 0) {
             Group {
                 if let current {
                     if current.window != nil || !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system || $0.isSystemNotice }) || replying || state.liveChatStreams.message(for: current.id) != nil {
-                        messageList(current).id(current.id)
+                        let scope = state.topics.readingScope(current.id)
+                        messageList(current, scope: scope).id(ObjectIdentifier(scope))
                     } else {
                         RiverEmptyState(scene: .call, title: p.text("开始一段新对话", "Start a conversation"))
                     }
@@ -528,23 +653,22 @@ struct BotChat: View {
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if showsConversationToolbar {
-                    Button(p.text("派派详情", "Pai Details"), systemImage: "ellipsis") { detailsSheet = true }
-                        .accessibilityIdentifier("skiff-chat-member-details")
+                    Button(p.text("派派详情", "Pai Details"), systemImage: "ellipsis") {
+                        bottomScroll.willReflow()
+                        if let workbenchDetails {
+                            workbenchDetails.wrappedValue = PaiDetailsTarget(botID: bot.id, sessionID: selected)
+                        } else { detailsSheet = true }
+                    }
+                    .accessibilityIdentifier("skiff-chat-member-details")
                 }
             }
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
-        .navigationDestination(isPresented: $detailsSheet) {
-            VStack(spacing: 0) {
-                BotPanel(bot: bot, selectedSession: selected, choose: { id in
-                    choose(id); detailsSheet = false
-                }, requestDeletion: { member in
-                    state.memberDeletionRequest = member
-                })
+        .sheet(isPresented: $detailsSheet) {
+            PaiDetailsSheet(bot: bot, session: selected, columns: false) { id in
+                choose(id)
+                detailsSheet = false
             }
-            .navigationTitle(phone ? p.text("派派详情", "Pai Details") : bot.displayName(chinese: p.chinese))
-            .navigationBarTitleDisplayMode(.inline)
-            .background((phone ? ProfileStyle.canvas : SkiffTheme.canvas).ignoresSafeArea())
         }
         .photosPicker(isPresented: $showPhotos, selection: $photos, maxSelectionCount: max(1, 5 - drafts.filter { $0.deviceFile == nil }.count), matching: .images)
         .onChange(of: photos) { _, items in
@@ -607,7 +731,7 @@ struct BotChat: View {
             guard resource == nil, document == nil, photo == nil else { return }
             visible = false
             if let selected {
-                let preserve = camera || showPhotos || importing || detailsSheet
+                let preserve = camera || showPhotos || importing || detailsSheet || workbenchDetails?.wrappedValue != nil
                 if !preserve { state.invalidateUpload(sessionID: selected) }
                 state.cancelDraftFocus(for: selected)
                 state.leaveConversation(selected, owner: activationOwner, preserveComposer: preserve)
@@ -667,40 +791,30 @@ struct BotChat: View {
         }
     }
 
-    private func saveReading(_ id: String) {
-        state.topics.reading[id] = bottomScroll.readingHistory ? bottomScroll.readingAnchor : nil
-    }
-
     private func choose(_ id: String?) {
         if selected != id {
             questionCursor = nil
             searchHighlight = nil
+            openingJump = state.searchMessageJump?.sessionID == id ? state.searchMessageJump : nil
             if let old = selected {
-                saveReading(old)
                 state.invalidateUpload(sessionID: old)
                 state.cancelDraftFocus(for: old)
                 state.leaveConversation(old, owner: activationOwner)
             }
         }
         selected = id
-        if let id {
-            state.revealConversation(id)
-            if bottomScroll.sessionID != id, state.searchMessageJump?.sessionID != id, let row = state.topics.reading[id] {
-                bottomScroll.open(id, followLatest: false)
-                bottomScroll.restoreRow = row
-            } else { bottomScroll.restoreRow = nil }
-        }
-        tabletWindow?.attach(bottomScroll, session: state.searchMessageJump == nil ? id : nil)
+        if let id { state.revealConversation(id) }
+        state.topics.attachReader(bottomScroll, in: tabletWindow, session: id, searching: state.searchMessageJump?.sessionID == id)
         if let id, visible && phase == .active { activateIfVisible(id) }
     }
     private func activateIfVisible(_ id: String) {
-        Task {
-            guard visible, !obscured, selected == id, phase == .active else { return }
-            bottomScroll.readingChanged = { [weak state, activationOwner] session, earlier in
-                state?.setReadingEarlier(earlier, session: session, owner: activationOwner)
-            }
-            await state.activateConversation(id, owner: activationOwner, readingEarlier: bottomScroll.sessionID == id && bottomScroll.readingHistory)
+        guard visible, !obscured, selected == id, phase == .active else { return }
+        bottomScroll.readingChanged = { [weak state, activationOwner] session, earlier in
+            state?.setReadingEarlier(earlier, session: session, owner: activationOwner)
         }
+        state.selectVisibleConversation(id, owner: activationOwner,
+                                        readingEarlier: bottomScroll.sessionID == id && bottomScroll.readingHistory)
+        Task { [state, activationOwner] in await state.readVisibleConversation(id, owner: activationOwner) }
     }
     private func add(_ files: [AppState.UploadInput], picked: AppState.UploadSelection) async {
         await state.uploadAttachments(files, botID: picked.botID, sessionID: picked.sessionID, picked: picked)
@@ -847,7 +961,7 @@ struct BotChat: View {
         }
     }
 
-    private func messageList(_ session: Conversation) -> some View {
+    private func messageList(_ session: Conversation, scope: ChatReadingScope) -> some View {
         let entry = session.window == nil ? state.liveChatStreams.entry(for: session) : nil
         let live = entry.flatMap { entry -> ChatMessage? in
             guard entry.visible else { return nil }
@@ -875,9 +989,16 @@ struct BotChat: View {
         let updates = messages.reduce(0) { $0 + ($1.isSystemNotice ? 1 : 0) }
         let rows = messages.count - updates
         let lastRowID = messages.last?.timelineKey
-        let jumpReady = jump?.sessionID == session.id && messages.contains { $0.id == jump?.messageID }
+        let jumpRow = jump.flatMap { target -> String? in
+            guard target.sessionID == session.id else { return nil }
+            return messages.first { $0.id == target.messageID }?.timelineKey
+        }
         let spacing: CGFloat = 18
+        // A delayed callback may target a newly populated history with the same session ID.
+        let isCurrent = { scope.valid && selected == session.id }
+        let reading = bottomScroll.position
         @ViewBuilder func row(_ message: ChatMessage, proxy: ScrollViewProxy) -> some View {
+            let isTarget = reading?.row == message.timelineKey
             if message.isSystemNotice {
                 SystemNoticePill(update: message.memory_update, chinese: p.chinese)
                     .id(message.id)
@@ -958,9 +1079,14 @@ struct BotChat: View {
                                     .environment(\.chatResults, message.resource_links.map { _ in
                                         ChatResults(links: message.results, images: message.resultImages, session: session.id,
                                                     owner: state.draftGeneration, reply: message.id, reveal: { id in
+                                            guard isCurrent() else { return }
                                             bottomScroll.pause(session.id)
-                                            DispatchQueue.main.async { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                                            DispatchQueue.main.async {
+                                                guard isCurrent() else { return }
+                                                withAnimation { proxy.scrollTo(id, anchor: .center) }
+                                            }
                                         }) {
+                                            guard isCurrent() else { return }
                                             bottomScroll.pause(session.id)
                                             resource = $0
                                         }
@@ -996,6 +1122,7 @@ struct BotChat: View {
                         }
                         if let card = message.resource {
                             MessageResourceView(sessionID: session.id, card: card, owner: state.draftGeneration, present: {
+                                guard isCurrent() else { return }
                                 bottomScroll.pause(session.id)
                                 resource = $0
                             })
@@ -1069,24 +1196,33 @@ struct BotChat: View {
                 .accessibilityIdentifier("skiff-chat-message-" + message.id)
                 .padding(.vertical, message.isHandoff ? -6 : 0)
                 .id(message.timelineKey)
-                .onGeometryChange(for: CGFloat?.self) { geometry in
+                .onGeometryChange(for: ChatRowMeasurement?.self) { geometry in
                     guard let height = geometry.bounds(of: .scrollView)?.height, height > 0 else { return nil }
                     let frame = geometry.frame(in: .scrollView)
-                    guard frame.minY <= height / 2, frame.maxY + spacing > height / 2 else { return nil }
-                    // scrollTo aligns the same fraction of the row and viewport.
-                    let span = height - frame.height
-                    return abs(span) < 1 ? 0.5 : min(1, max(0, frame.minY / span))
-                } action: { fraction in
-                    guard let fraction, !detailsSheet, selected == session.id else { return }
-                    bottomScroll.readingAnchor = message.timelineKey
-                    bottomScroll.readingPoint = UnitPoint(x: 0.5, y: fraction)
+                    let centered = frame.minY <= height / 2 && frame.maxY + spacing > height / 2
+                    guard centered || isTarget else { return nil }
+                    return ChatRowMeasurement(top: frame.minY, span: height - frame.height, centered: centered)
+                } action: { measurement in
+                    guard isCurrent(), let measurement, !detailsSheet else { return }
+                    bottomScroll.observe(session.id, row: message.timelineKey, top: measurement.top,
+                                         span: measurement.span, centered: measurement.centered) { row, point in
+                        guard state.searchMessageJump?.sessionID != session.id else { return }
+                        proxy.scrollTo(row, anchor: point)
+                    }
                 }
             }
         }
 
         return ScrollViewReader { proxy in
+            let restore = { (row: String, point: UnitPoint) in
+                guard isCurrent() else { return }
+                if let target = state.searchMessageJump, target.sessionID == session.id {
+                    guard target == openingJump, row == jumpRow else { return }
+                }
+                proxy.scrollTo(row, anchor: point)
+            }
             let scroll = {
-                guard !detailsSheet, selected == session.id, state.searchMessageJump?.sessionID != session.id,
+                guard isCurrent(), !detailsSheet, state.searchMessageJump?.sessionID != session.id,
                       searchHighlight?.sessionID != session.id else { return }
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
@@ -1115,7 +1251,7 @@ struct BotChat: View {
                                        contentHeight: geometry.size.height,
                                        bottomY: geometry.frame(in: .scrollView).maxY, rows: rows, updates: updates)
                 } action: { layout in
-                    guard !detailsSheet, selected == session.id, layout.viewportHeight > 0 else { return }
+                    guard isCurrent(), !detailsSheet, layout.viewportHeight > 0 else { return }
                     if layout.outsideViewport, visible, !bottomScroll.dragging, state.searchMessageJump == nil {
                         if bottomScroll.readingHistory, let row = bottomScroll.readingAnchor {
                             proxy.scrollTo(row, anchor: bottomScroll.readingPoint)
@@ -1137,8 +1273,13 @@ struct BotChat: View {
                     transaction.scrollContentOffsetAdjustmentBehavior = .disabled
                 }
             }
-            .modifier(ChatTimelineInteraction(begin: { bottomScroll.beginUserScroll(session.id) },
-                                              end: { bottomScroll.endUserScroll(session.id, legacyMomentum: $0, scroll: scroll) }))
+            .modifier(ChatTimelineInteraction(begin: { if isCurrent() { bottomScroll.beginUserScroll(session.id) } },
+                                              end: { momentum in
+                                                  guard isCurrent() else { return }
+                                                  bottomScroll.endUserScroll(session.id, legacyMomentum: momentum, scroll: scroll)
+                                              },
+                                              initialOffset: reading == nil ? .bottom : reading?.initialOffset,
+                                              readingAnchor: reading?.row))
             .scrollDismissesKeyboard(.interactively)
             .id(timelineOrigin)
             .chatScrollEdge()
@@ -1148,39 +1289,37 @@ struct BotChat: View {
             }
             .accessibilityIdentifier("skiff-chat-message-list")
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                guard selected == session.id, width > 0 else { return }
-                bottomScroll.resized(session.id, width: width, restore: { row, point in
-                    proxy.scrollTo(row, anchor: point)
-                }, scroll: scroll)
+                guard isCurrent(), width > 0 else { return }
+                bottomScroll.resized(session.id, width: width, restore: restore, scroll: scroll)
             }
             .onAppear {
-                if bottomScroll.sessionID == session.id, !bottomScroll.readingHistory { scroll() }
+                guard isCurrent() else { return }
+                scope.track(bottomScroll, in: tabletWindow)
+                bottomScroll.appeared(session.id, openingRow: openingJump == jump ? jumpRow : nil,
+                                      restore: restore, scroll: scroll)
             }
             .onDisappear {
-                // A detail push keeps this ScrollView and its intra-row offset alive.
+                guard scope.valid else { return }
+                // A detail push can lose the offset inside a message taller than the viewport.
                 if detailsSheet, selected == session.id {
                     bottomScroll.suspend(session.id)
                     return
                 }
-                if selected == session.id { saveReading(session.id) }
+                if selected == session.id { tabletWindow?.save(bottomScroll, session: session.id) }
                 bottomScroll.close(session.id)
             }
-            .task(id: jumpReady ? jump : nil) {
-                if let row = bottomScroll.restoreRow {
-                    bottomScroll.restoreRow = nil
-                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                    guard selected == session.id else { return }
-                    proxy.scrollTo(row, anchor: .center)
-                    return
-                }
-                guard jumpReady, selected == session.id, let jump else { return }
+            .task(id: jumpRow == nil ? nil : jump) {
+                guard isCurrent(), let jumpRow, let jump else { return }
                 bottomScroll.open(session.id, followLatest: false)
                 bottomScroll.pause(session.id)
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                guard state.searchMessageJump == jump, selected == session.id else { return }
-                withAnimation(.easeInOut(duration: 0.25)) {
+                // A newly opened chat should start at the requested result, not animate from its tail.
+                await Task.yield()
+                guard isCurrent(), !Task.isCancelled, state.searchMessageJump == jump else { return }
+                let animation: Animation? = openingJump == jump ? nil : .easeInOut(duration: 0.25)
+                openingJump = nil
+                withAnimation(animation) {
                     searchHighlight = jump
-                    proxy.scrollTo(messages.first { $0.id == jump.messageID }?.timelineKey ?? jump.messageID, anchor: .center)
+                    proxy.scrollTo(jumpRow, anchor: .center)
                 }
                 state.searchMessageJump = nil
             }
@@ -1190,10 +1329,12 @@ struct BotChat: View {
                 withAnimation(.easeOut(duration: 0.2)) { searchHighlight = nil }
             }
             .onChange(of: scrollRequest) { _, _ in
+                guard isCurrent() else { return }
                 bottomScroll.resume(session.id)
                 bottomScroll.request(session.id, scroll: scroll)
             }
             .onChange(of: composerFocused) { _, focused in
+                guard isCurrent() else { return }
                 if !focused { state.composerTyping(nil) }
                 if focused {
                     // Let the keyboard's first layout transaction finish;
@@ -4297,10 +4438,11 @@ struct BotPanel: View {
     var selectedSession: String?
     var choose: (String) -> Void
     var requestDeletion: ((Bot) -> Void)?
-    @State private var information: Bool
-    init(bot: Bot, selectedSession: String?, choose: @escaping (String) -> Void, initialInformation: Bool = true, requestDeletion: ((Bot) -> Void)? = nil) {
+    @State private var page: PaiDetailsPage
+    init(bot: Bot, selectedSession: String?, choose: @escaping (String) -> Void, initialInformation: Bool = true,
+         requestDeletion: ((Bot) -> Void)? = nil, page: PaiDetailsPage? = nil) {
         self.bot = bot; self.selectedSession = selectedSession; self.choose = choose; self.requestDeletion = requestDeletion
-        _information = State(initialValue: initialInformation)
+        _page = State(initialValue: page ?? PaiDetailsPage(information: initialInformation))
     }
     var current: Bot { state.workspace.bots.first(where: { $0.id == bot.id }) ?? bot }
 
@@ -4316,7 +4458,7 @@ struct BotPanel: View {
                     .padding(.leading, 16)
                     .padding(.trailing, 54)
                 } else {
-                    Picker(p.text("派派详情", "Pai Details"), selection: $information) {
+                    Picker(p.text("派派详情", "Pai Details"), selection: $page.information) {
                         Text(p.text("信息", "Information")).tag(true)
                         Text(p.text("话题", "Topics")).tag(false)
                     }
@@ -4326,7 +4468,7 @@ struct BotPanel: View {
                         // Extend only the uncovered edges of the native segments.
                         HStack(spacing: 0) {
                             ForEach([true, false], id: \.self) { info in
-                                Color.clear.contentShape(Rectangle()).onTapGesture { information = info }
+                                Color.clear.contentShape(Rectangle()).onTapGesture { page.information = info }
                             }
                         }
                         .accessibilityHidden(true)
@@ -4337,21 +4479,21 @@ struct BotPanel: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("skiff-member-details-tabs")
 
-            if information {
+            if page.information {
                 MemberInformation(bot: current, selectedSession: selectedSession, requestDeletion: requestDeletion, chooseConversation: { id in
                     choose(id)
-                    information = false
+                    page.information = false
                 }).id(bot.id)
             } else {
-                TopicList(bot: bot.id, selection: selectedSession, choose: choose)
+                TopicList(bot: bot.id, selection: selectedSession, choose: choose, archived: $page.archived)
             }
         }
         .background(inline ? Color.clear : ProfileStyle.canvas)
     }
 
     private func tab(_ title: String, info: Bool) -> some View {
-        let selected = information == info
-        return Button { information = info } label: {
+        let selected = page.information == info
+        return Button { page.information = info } label: {
             Text(title)
                 .font(.footnote.weight(selected ? .semibold : .regular))
                 .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.muted)
@@ -4502,6 +4644,7 @@ final class MemberDeletionConfirmation: ObservableObject {
 }
 
 struct MemberDeletionPrompt: ViewModifier {
+    var enabled = true
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     @State private var prompt: MemberDeletionConfirmation?
@@ -4510,10 +4653,10 @@ struct MemberDeletionPrompt: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onChange(of: state.memberDeletionRequest?.id, initial: true) { _, _ in
+            .onChange(of: enabled ? state.memberDeletionRequest?.id : nil, initial: true) { _, _ in
                 deleting = false
                 input = ""
-                prompt = state.memberDeletionRequest.map { MemberDeletionConfirmation(bot: $0, chinese: p.chinese) }
+                prompt = enabled ? state.memberDeletionRequest.map { MemberDeletionConfirmation(bot: $0, chinese: p.chinese) } : nil
             }
             .overlay {
                 if deleting, let prompt {
@@ -4764,6 +4907,8 @@ struct MemberInformation: View {
         }
         .modifier(MemberConnectorManagement(presentation: connectorPresentation, botID: bot.id, choose: chooseConversation))
         .onChange(of: latest) { _, next in if next == nil { dismiss() } }
+        .paiDetailsEditing(editField != nil || avatarSheet || addSkill ||
+                    connectorPresentation.sheet != nil || connectorPresentation.deletion != nil || connectorPresentation.failure != nil)
         .sheet(item: $editField) { field in
             MemberProfileDialog(bot: bot, editingName: field == .name)
                 .presentationDetents([.medium, .large])

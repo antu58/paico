@@ -765,8 +765,66 @@ import XCTest
         XCTAssertEqual(deletes, 1)
     }
 
+    func testClearHistoryDropsOnlyItsWindowPositions() async throws {
+        let state = try await fixture()
+        state.setDraftText("Keep", sessionID: "old")
+        let first = TabletChatWindow(), second = TabletChatWindow()
+        func read(_ window: TabletChatWindow, _ id: String, _ row: String) -> ChatBottomScroll {
+            let scroll = ChatBottomScroll()
+            state.topics.attachReader(scroll, in: window, session: id)
+            scroll.open(id, followLatest: false)
+            scroll.readingAnchor = row
+            window.resize()
+            return scroll
+        }
+        let stale = read(first, "main", "p")
+        _ = read(first, "old", "other")
+        _ = try state.media.clear(state.conversations)
+        let cached = ChatBottomScroll()
+        let scope = state.topics.readingScope("main")
+        state.topics.attachReader(cached, in: first, session: "main")
+        XCTAssertEqual(cached.position?.row, "p")
+        XCTAssertEqual(state.draftText(for: "main"), "Unsent")
+        first.resize()
+        let active = read(second, "main", "p")
+        second.attach(active, session: "main")
+        state.forgetHistory("main")
+        XCTAssertFalse(scope.valid)
+        XCTAssertNil(cached.position)
+        XCTAssertNil(active.position)
+        XCTAssertFalse(active.readingHistory)
+        XCTAssertTrue(state.draftText(for: "main").isEmpty)
+        XCTAssertEqual(state.draftText(for: "old"), "Keep")
+        first.save(stale, session: "main")
+        for window in [first, second, first] {
+            let fresh = ChatBottomScroll()
+            state.topics.attachReader(fresh, in: window, session: "main")
+            fresh.open("main", followLatest: true)
+            XCTAssertFalse(fresh.readingHistory)
+            XCTAssertNil(fresh.position)
+            var followed = false
+            fresh.appeared("main", restore: { _, _ in XCTFail("Restored cleared row") }, scroll: { followed = true })
+            XCTAssertTrue(followed)
+            window.resize()
+        }
+        // A later gesture in the new history must survive a retained page's disappearance.
+        let latest = read(first, "main", "new")
+        first.save(stale, session: "main")
+        let revisit = ChatBottomScroll()
+        state.topics.attachReader(revisit, in: first, session: "main")
+        XCTAssertEqual(revisit.position?.row, "new")
+        XCTAssertEqual(latest.position?.row, "new")
+        let other = ChatBottomScroll()
+        state.topics.attachReader(other, in: first, session: "old")
+        XCTAssertEqual(other.position?.row, "other")
+    }
+
     func testHistoryClearAfterMissedEventsAndLateReceipt() async throws {
         let state = try await fixture()
+        let reader = ChatBottomScroll()
+        state.topics.attachReader(reader, in: nil, session: "main")
+        reader.open("main", followLatest: false)
+        reader.readingAnchor = "p"
         var row = try XCTUnwrap(state.chatConversation("main"))
         var message = try XCTUnwrap(row.messages.first)
         message.position = 4
@@ -791,6 +849,8 @@ import XCTest
         state.mergeAdmission(.init(session_id: "main", session: row, message: message), sessionID: "main", observedTurn: nil)
         XCTAssertEqual(state.chatConversation("main")?.messages.map(\.id), ["new"])
         XCTAssertNil(state.chatConversation("main")?.window)
+        XCTAssertNil(reader.position)
+        XCTAssertFalse(reader.readingHistory)
         XCTAssertTrue(state.draftText(for: "main").isEmpty)
         XCTAssertEqual(state.media.bytes, 0)
         XCTAssertNotNil(state.chatConversation("old"))
