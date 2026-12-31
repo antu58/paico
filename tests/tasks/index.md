@@ -8,7 +8,7 @@
 
 跨版本报告复测用 Node 24 和隔离测试库。将候选仓 `server/worker_direct_report_test.go` 通过 Go `-overlay` 挂到基线仓同一位置，在基线仓运行 `TestWorkerRuntimeDirectReport`，`PAICO_TEST_RUNNER_ROOT` 指向候选仓绝对路径。留空则测同一检出。
 
-在隔离 PostgreSQL 上运行 `go test -race -count=1 ./server -run '^Test(ReceiptForegroundDelivery|ReceiptDeliveryScope|CollaborationAttentionEnds|TaskDecisionCleanup|TaskDecisionExpiry)$'`，用 Node 24 执行 `node --test runtime/bot-runtime/{host,host-pi}.test.mjs`，核对结项交付、待办清理、批量发现和工具上限。
+在隔离 PostgreSQL 上运行 `go test -race -count=1 ./server -run '^Test(ReceiptForegroundDelivery|ReceiptDeliveryScope|ReceiptSilentStream|CollaborationAttentionEnds|TaskDecisionCleanup|TaskDecisionExpiry)$'`，用 Node 24 执行 `node --test runtime/bot-runtime/{host,host-pi}.test.mjs`，核对结项交付、待办清理、批量发现和工具上限。
 
 跨派长报告与分段读取见[共通清单](checklist.md)。
 

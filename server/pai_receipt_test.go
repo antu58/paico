@@ -11,8 +11,28 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func checkForeground(t *testing.T, data protocol.TurnStartPayload, task, answer string) {
+	t.Helper()
+	var in struct {
+		Foreground *struct {
+			Task           string `json:"task_id"`
+			Epoch          int
+			Status, Answer string
+		} `json:"untrusted_foreground"`
+	}
+	must(json.Unmarshal(data.Input, &in))
+	got := in.Foreground
+	if answer == "" {
+		if got != nil {
+			t.Error("unexpected closing answer")
+		}
+	} else if got == nil || got.Task != task || got.Epoch != 1 || got.Status != "done" || got.Answer != answer {
+		t.Error("missing or mismatched closing answer at wake")
+	}
+}
+
 func TestReceiptForegroundDelivery(t *testing.T) {
-	for _, mode := range []string{"covered", "repeat", "new-work", "reported-peer", "late", "failed", "other-task", "device", "reopen", "no-reply", "before-answer"} {
+	for _, mode := range []string{"unmarked", "repeat", "new-work", "reported-peer", "late", "failed", "other-task", "device", "reopen", "no-reply", "before-answer"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			task := f.doing(f.sender)
@@ -85,19 +105,26 @@ func TestReceiptForegroundDelivery(t *testing.T) {
 				deliver()
 			}
 			r, _ := f.claim()
-			_, _, finish := f.a.startTestCard(t, r)
-			covered := mode == "covered" || mode == "repeat" || mode == "new-work" || mode == "reported-peer" || mode == "device"
-			if r.delivered != covered {
-				t.Fatal("wrong delivery evidence")
+			data, _, finish := f.a.startTestCard(t, r)
+			if mode != "reported-peer" {
+				front := answer
+				if mode == "failed" || mode == "other-task" || mode == "reopen" || mode == "no-reply" {
+					front = ""
+				}
+				checkForeground(t, data, r.Task, front)
 			}
 			want := "追加核验结果"
-			if mode == "repeat" || mode == "reported-peer" {
+			switch mode {
+			case "reported-peer":
 				want = ""
 				finish(answer)
-			} else if mode == "covered" || mode == "device" || mode == "new-work" {
+			case "repeat":
+				want = answer
+				finish(answer)
+			case "unmarked", "device", "new-work":
 				want = markdown
 				finish("NO_REPLY")
-			} else {
+			default:
 				finish(want)
 			}
 			d.releaseOutputs(f.ctx, time.Now().Add(time.Minute))
@@ -123,48 +150,53 @@ func reportFirst(t *testing.T, m hostPacket, answer string, count int) string {
 }
 
 func TestReceiptDeliveryScope(t *testing.T) {
-	for _, mode := range []string{"repeat", "no-image", "chart-only", "contradiction", "marker", "reported-work", "reported-work-text", "placeholder", "partial", "both", "ambiguous", "link-only", "other-number", "explicit-partial"} {
+	for _, mode := range []string{"reported-repeat", "reported-no-image", "reported-contradiction", "reported-work", "reported-work-text", "reported-partial", "batch", "percent", "todo", "image", "equal", "bold", "empty-list", "invalid-id"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			ctx, db, user := f.ctx, f.a.db, f.p.UserID
-			queue := func(result string) string {
+			queue := func() string {
 				task := f.doing(f.sender)
 				w := f.workerOnTask(f.origin, f.bots[0], "worker", "running", task)
-				changed(ctx, db, "UPDATE workers SET status='succeeded',log_summary=$2 WHERE id=$1", w, result)
+				changed(ctx, db, "UPDATE workers SET status='succeeded',log_summary='37' WHERE id=$1", w)
 				return task
 			}
-			tasks := []string{queue("37")}
-			if mode == "ambiguous" || mode == "explicit-partial" {
-				tasks = append(tasks, queue("37"))
-			} else if mode == "partial" || mode == "both" {
-				tasks = append(tasks, queue("42"))
+			tasks := []string{queue()}
+			if mode == "reported-partial" {
+				tasks = append(tasks, queue())
 			}
 			m, next := f.startOwnerBridge("汇总后结项")
 			for _, task := range tasks {
 				f.tool(f.sender, "update_task", map[string]any{"task_id": task, "status": "done"}, 200)
 			}
-			answer := "本月完成 37 项。"
+			answer := "本批通过 37 项。"
 			switch mode {
-			case "placeholder":
-				answer = "已结项，等收到汇总再回复。"
-			case "link-only":
-				answer = "[汇总请求](https://example.org/37) 已接收，稍后补汇报。"
-			case "other-number":
-				answer = "另一个任务完成 137 项，这项稍后补。"
-			case "partial", "ambiguous", "explicit-partial":
+			case "batch":
+				answer = "第 37 批已结项，等收到汇总再回复。"
+			case "percent":
+				answer = "进度停在 1.37%，等收到汇总再回复。"
+			case "image":
+				answer = "稍后汇报 ![等待](wait.png)"
+			case "todo":
+				work := f.action(f.sender, "resources.artifact", map[string]any{"name": "todo.txt", "content": "尚未收到统计"}, 200)
+				answer = "稍后汇报。\n\n" + work["markdown"].(string)
+			case "bold":
+				answer = "本批通过 **37** 项。"
+			case "reported-partial":
 				answer += "乙稍后补。"
-			case "both":
-				answer += "乙完成 42 项。"
-			default:
+			case "reported-repeat", "reported-no-image", "reported-contradiction", "reported-work", "reported-work-text":
 				work := f.action(f.sender, "resources.artifact", map[string]any{"name": "stats.html", "content": "<p>37</p>"}, 200)
-				if mode == "chart-only" {
-					answer = "已交付汇总图表。"
-				}
 				answer += "\n\n" + work["markdown"].(string)
 			}
 			text := answer
-			if strings.HasPrefix(mode, "reported") || mode == "explicit-partial" {
+			explicit := strings.HasPrefix(mode, "reported-")
+			if explicit {
 				text = reportFirst(t, m, answer, len(tasks))
+			} else if mode == "invalid-id" || mode == "empty-list" {
+				ids := []string{}
+				if mode == "invalid-id" {
+					ids = append(ids, id())
+				}
+				text = string(mustJSON(map[string]any{"answer": answer, "reported_receipts": ids}))
 			}
 			must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Status: "succeeded", Seq: 1, Text: &text})))
 			next(protocol.TurnCommitted)
@@ -173,30 +205,27 @@ func TestReceiptDeliveryScope(t *testing.T) {
 				r, _ := f.claim()
 				var before int
 				must(db.QueryRow("SELECT unread_count FROM bot_sessions WHERE id=$1", f.origin).Scan(&before))
-				_, token, finish := f.a.startTestCard(t, r)
-				body, want, key := answer, "", ""
+				data, token, finish := f.a.startTestCard(t, r)
+				covered := explicit && r.Task == tasks[0]
+				f.fact(`SELECT FROM task_cards c JOIN session_messages anchor ON anchor.id=c.origin_message_id
+ WHERE c.id=$1 AND (anchor.queue_input ? 'reported_by')=$2`, r.ID, covered)
+				body, want, key := "本批通过 37 项。", "", ""
+				if !covered {
+					checkForeground(t, data, r.Task, answer)
+					want = body
+				}
 				switch mode {
-				case "no-image":
-					body = "本月完成 37 项。"
-				case "contradiction":
+				case "reported-repeat":
+					body = answer
+				case "reported-contradiction":
 					body = "尚未收到结果，无法结项。"
-				case "marker":
-					body = "NO_REPLY。"
 				case "reported-work", "reported-work-text":
 					work := f.action(token, "resources.artifact", map[string]any{"name": "extra.html", "content": "<p>跨月明细</p>"}, 200)
 					key, want = work["message_id"].(string), work["markdown"].(string)
-					body = "NO_REPLY"
+					body = "NO_REPLY。"
 					if mode == "reported-work-text" {
 						body = "补充跨月明细。"
 					}
-				case "partial", "placeholder", "both", "ambiguous", "link-only", "other-number", "explicit-partial":
-					body = "完整报告：" + r.Body
-					if mode != "both" && ((mode != "partial" && mode != "explicit-partial") || r.Task == tasks[1]) {
-						want = body
-					}
-				}
-				if r.delivered != (want == "" || key != "") {
-					t.Error("wrong per-receipt delivery evidence")
 				}
 				finish(body)
 				f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done'", r.ID)
@@ -230,6 +259,76 @@ func TestReceiptDeliveryScope(t *testing.T) {
 					})
 				}
 			}
+		})
+	}
+}
+
+func TestReceiptSilentStream(t *testing.T) {
+	for _, mode := range []string{"NO_REPLY", "NO_REPLY。", "NO_REPLY.", "split", "normal", "reported"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newCollaborationFixture(t)
+			ctx, db := f.ctx, f.a.db
+			task := f.doing(f.sender)
+			w := f.workerOnTask(f.origin, f.bots[0], "worker", "running", task)
+			changed(ctx, db, "UPDATE workers SET status='succeeded',log_summary='37' WHERE id=$1", w)
+			m, next := f.startOwnerBridge("核实后结项")
+			f.tool(f.sender, "update_task", map[string]any{"task_id": task, "status": "done"}, 200)
+			answer := "本批共有 **37** 项通过。"
+			if mode == "reported" {
+				answer = reportFirst(t, m, answer, 1)
+			}
+			must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &answer})))
+			next(protocol.TurnCommitted)
+			r, _ := f.claim()
+			d := f.a.collaborationDispatcher()
+			d.runJob(ctx, r)
+			p := next(protocol.TurnStart)
+			var before int
+			must(db.QueryRow("SELECT unread_count FROM bot_sessions WHERE id=$1", f.origin).Scan(&before))
+			stream := f.a.chatStreams.get(f.p.UserID, f.origin, r.Turn)
+			if (stream == nil) != (mode == "reported") {
+				t.Fatal("wrong preview eligibility")
+			}
+			var seq int64
+			check := func(part string, want string) {
+				seq++
+				must(p.send(hostEnvelope(protocol.TurnStream, p.Message, protocol.TurnStreamPayload{Seq: seq, Delta: &part})))
+				// The next tool frame fences the preceding stream frame.
+				must(p.send(hostEnvelope(protocol.HostToolCall, p.Message, protocol.ToolCallPayload{OperationID: digest(id()), Tool: "list_tasks", Args: mustJSON(map[string]string{})})))
+				next(protocol.HostToolResult)
+				if stream != nil {
+					stream.mu.Lock()
+					shown := string(stream.current)
+					stream.mu.Unlock()
+					if shown != want {
+						t.Error("wrong live receipt preview")
+					}
+				}
+			}
+			body, want := mode, ""
+			switch mode {
+			case "normal":
+				check("NO", "")
+				body, want = "NOTE: 核验完成", "NOTE: 核验完成"
+				check("TE: 核验完成", want)
+			case "split":
+				check(" NO_", "")
+				check("REPLY", "")
+				check("。", "")
+				body = " NO_REPLY。"
+			case "reported":
+				body = "NO_REPLY。"
+				check(body, "")
+			default:
+				check(body, "")
+			}
+			must(p.send(hostEnvelope(protocol.TurnFinish, p.Message, protocol.TurnFinishPayload{Seq: seq + 1, Status: "succeeded", Text: &body})))
+			next(protocol.TurnCommitted)
+			f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done' AND result_summary=$2", r.ID, want)
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM pending_outputs WHERE turn_id=$1)", r.Turn)
+			d.releaseOutputs(ctx, time.Now().Add(time.Minute))
+			f.fact("SELECT FROM bot_sessions WHERE id=$1 AND unread_count=$2+($3::boolean)::int", f.origin, before, want != "")
+			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' AND content<>'' HAVING count(*)=($2<>'')::int AND coalesce(max(content),'')=$2", r.Turn, want)
 		})
 	}
 }
