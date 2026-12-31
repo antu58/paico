@@ -4,10 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/lib/pq"
 
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -47,12 +50,27 @@ func contextPreview(mid, text string) string {
 
 // Direct context admits sent owner inputs independently of assistant completion.
 // Cross-topic retrieval and memory still require completed exchanges.
-const contextSource = ` FROM session_messages m
- JOIN session_messages origin ON origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)
- WHERE m.session_id=$1 AND ` + historyMessage + ` AND (
+const contextOrigin = `origin.session_id=m.session_id AND origin.id=coalesce(m.reply_to_message_id,m.id)`
+
+// The delivery set depends only on this user and session, not on each reply.
+const contextVisible = `(
  (m.id=$2 AND ` + ownerInput + `) OR (m.position<(SELECT position FROM session_messages WHERE session_id=$1 AND id=$2) AND
- ((` + ownerHistorySource + ` AND (m.role='user' OR m.role='assistant' AND origin.turn_id=m.turn_id)) OR m.role='assistant' AND (m.id=$3 OR m.queue_input ?| array['topic_context','topic_message'] OR EXISTS(SELECT FROM ` + deliveryCards + ` c WHERE c.user_id=$4 AND c.delivery_session_id=m.session_id
- AND c.turn_id=m.turn_id AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done')))))`
+ ((` + ownerHistorySource + ` AND (m.role='user' OR m.role='assistant' AND origin.turn_id=m.turn_id)) OR m.role='assistant' AND (m.id=$3 OR m.queue_input ?| array['topic_context','topic_message'] OR m.turn_id IN (
+ SELECT c.turn_id FROM ` + deliveryCards + ` c WHERE c.user_id=$4 AND c.delivery_session_id=$1
+ AND c.origin IN ('owner_workbench','schedule') AND c.grant_ref IS NULL AND c.status='done')))))`
+const contextSource = ` FROM session_messages m JOIN session_messages origin ON ` + contextOrigin + `
+ WHERE m.session_id=$1 AND ` + historyMessage + ` AND ` + contextVisible
+
+// Bound the candidate set before checking each origin by key. Keep only the
+// position of a rejected row so even an invisible batch advances the cursor.
+const contextBatch = `SELECT hit.id,hit.role,hit.content,hit.original,m.position FROM (
+ SELECT m.id,m.session_id,m.role,m.content,m.position,m.turn_id,m.reply_to_message_id,m.queue_input
+ FROM session_messages m WHERE m.session_id=$1 AND m.position<=$5 AND ` + historyMessage
+const contextHits = ` ORDER BY m.position DESC LIMIT $6) m
+ LEFT JOIN LATERAL (
+ SELECT m.id,m.role,m.content,m.queue_input->'full_text' AS original
+ FROM session_messages origin WHERE ` + contextOrigin + ` AND ` + contextVisible + ` LIMIT 1
+ ) hit ON true ORDER BY m.position DESC`
 
 func (a *app) contextText(mask sourceMask, text string) string {
 	return redactContextPaths(a.searchRedact(mask.text(text)))
@@ -128,6 +146,22 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 	return result
 }
 
+// SQL is only a necessary condition for Go's Unicode match. Use a literal
+// run whose case is stable across database locales: even ASCII i, j and k
+// can differ (Turkish I, Lithuanian J, dotted İ and the Kelvin sign).
+// If no run is safe, page by position alone.
+var historyLiteral = regexp.MustCompile(`[a-hl-z0-9\p{Han}]+`)
+
+func historyNeedle(query string) string {
+	var best string
+	for _, part := range historyLiteral.FindAllString(query, -1) {
+		if utf8.RuneCountInString(part) > utf8.RuneCountInString(best) {
+			best = part
+		}
+	}
+	return best
+}
+
 // The caller supplies an already authorized source. Anchors and neighbors
 // resolve inside exactly that source, including after a visibility change.
 func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input, reads *textReads, source string, args []any) map[string]any {
@@ -140,30 +174,91 @@ func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input
 	if i["query"] != nil {
 		query := strings.ToLower(i.str("query"))
 		require(query != "" && !strings.ContainsRune(query, 0), 400, "invalid query")
-		var before int64
+		upper := int64(math.MaxInt64)
 		if i["before_message_id"] != nil {
-			err := t.QueryRowContext(ctx, `SELECT m.position`+source+` AND m.id=$5`, append(args, i.str("before_message_id"))...).Scan(&before)
+			err := t.QueryRowContext(ctx, `SELECT m.position`+source+` AND m.id=$5`, append(args, i.str("before_message_id"))...).Scan(&upper)
 			mustUnlessNoRows(err)
 			require(err == nil, 403, denied)
+			upper--
 		}
-		rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content,m.queue_input->'full_text'`+source+` AND ($5::bigint=0 OR m.position<$5) ORDER BY m.position DESC`, append(args, before)...)
-		must(err)
-		defer rows.Close()
+		if source == contextSource && reads.offline == nil {
+			reads.offline = make(map[[2]string]bool)
+		}
 		matches := []map[string]any{}
-		// Each unresolved newer original could fill a slot. Do not consult
-		// any older source until the remaining slots are known.
-		for len(matches)+len(reads.pending) < 8 && rows.Next() {
-			var mid, role, text string
-			var raw []byte
-			must(rows.Scan(&mid, &role, &text, &raw))
-			text = a.contextText(mask, reads.resolve(text, raw))
-			lower := searchFold(text)
-			if pos := strings.Index(lower, query); pos >= 0 {
-				offset := utf8.RuneCountInString(lower[:pos])
-				matches = append(matches, map[string]any{"message_id": mid, "role": role, "offset": offset, "excerpt": textPreview(string([]rune(text)[offset:]), 160)})
+		keep := make(map[fullText]string)
+		recheck := reads.recheck
+		reads.recheck = nil
+		// A stored opening cannot rule out a match in the original. Let
+		// PostgreSQL combine the body and sparse original indexes, newest
+		// first. A batch of raw hits may all disappear after redaction.
+		needle := historyNeedle(query)
+		base := `SELECT m.id,m.role,m.content,m.queue_input->'full_text',m.position` + source + ` AND m.position<=$5`
+		end := ` ORDER BY m.position DESC LIMIT $6`
+		if source == contextSource {
+			base, end = contextBatch, contextHits
+		}
+		batch := 64
+		for len(matches)+len(reads.pending) < 8 {
+			// Reauthorize just the saved IDs after device I/O. An OR with
+			// these IDs prevents a deep page from seeking to its cursor.
+			if len(recheck) == 0 && reads.before > 0 {
+				upper = min(upper, reads.before-1)
+			}
+			stmt, params := base, append(args, upper, batch)
+			if len(recheck) != 0 {
+				stmt += ` AND m.id=ANY($7)`
+				params = append(params, pq.Array(recheck))
+			} else if needle != "" {
+				stmt += ` AND (lower(m.content) LIKE $7 OR m.queue_input ? 'full_text')`
+				params = append(params, searchPattern(needle))
+			}
+			rows, err := t.QueryContext(ctx, stmt+end, params...)
+			must(err)
+			n := 0
+			for len(matches)+len(reads.pending) < 8 && rows.Next() {
+				var mid, role, content *string
+				var raw []byte
+				var position int64
+				must(rows.Scan(&mid, &role, &content, &raw, &position))
+				n++
+				if reads.before == 0 || position < reads.before {
+					reads.before = position
+				}
+				if mid == nil {
+					continue
+				}
+				pending := len(reads.pending)
+				body, src := reads.original(*content, raw)
+				if len(reads.pending) > pending {
+					reads.recheck = append(reads.recheck, *mid)
+					continue
+				}
+				text := a.contextText(mask, body)
+				lower := searchFold(text)
+				if pos := strings.Index(lower, query); pos >= 0 {
+					offset := utf8.RuneCountInString(lower[:pos])
+					matches = append(matches, map[string]any{"message_id": *mid, "role": *role, "offset": offset, "excerpt": textPreview(string([]rune(text)[offset:]), 160)})
+					reads.recheck = append(reads.recheck, *mid)
+					if len(raw) != 0 {
+						keep[src] = body
+					}
+				}
+			}
+			must(rows.Close())
+			must(rows.Err())
+			if len(recheck) != 0 {
+				recheck = nil
+			} else if n < batch {
+				break
+			} else {
+				batch = 512 // amortize round trips past a dense run of redacted hits
 			}
 		}
-		must(rows.Err())
+		reads.loaded = keep
+		if len(reads.offline) != 0 {
+			page["coverage_gap"], page["reason"] = true, "NODE_OFFLINE"
+			page["warning"] = "Some long messages were not searched because their source device was offline."
+		}
 		page["matches"] = matches
 		if len(matches) == 8 {
 			page["before_message_id"] = matches[7]["message_id"]

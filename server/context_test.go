@@ -194,8 +194,16 @@ func TestContextSearch(t *testing.T) {
 	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=queue_input||'{"sensitive":[]}' WHERE id=$1`, hidden)
 	f.contextMessage(f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "other"), "原话-marker 跨会话")
 	f.contextMessage(f.origin, "sk-fixturesecret893")
+	literal := f.contextMessage(f.origin, `样本%_\Tail`)
+	f.contextMessage(f.origin, "样本XXTail")
+	for range 65 {
+		f.contextMessage(f.origin, "password=原话-marker")
+	}
 	_, finish := f.contextTurn("翻原话")
 	defer finish()
+	if hits := f.action("context.read", map[string]any{"query": `%_\taIL`}, 200)["matches"].([]any); len(hits) != 1 || hits[0].(map[string]any)["message_id"] != literal {
+		t.Fatal("pattern was not literal")
+	}
 	query := map[string]any{"query": "原话-MARKER"}
 	found := f.action("context.read", query, 200)["matches"].([]any)
 	if len(found) != 1 || found[0].(map[string]any)["message_id"] != match {
@@ -212,6 +220,73 @@ func TestContextSearch(t *testing.T) {
 	other := f.p
 	other.UserID = id()
 	f.tool(f.cap(other, f.bots[0], f.origin, f.turn), "use_action", map[string]any{"action": "context.read", "input": query}, 403)
+}
+
+func TestContextSearchCase(t *testing.T) {
+	f := topicTest{newCollaborationFixture(t)}
+	for _, body := range []string{"Über", "INVOICE", "方案Ⓐ", "雪松迁移", "İstanbul", "Kit", "方案B", "Σίγμα"} {
+		f.contextMessage(f.origin, body)
+	}
+	_, finish := f.contextTurn("lookup")
+	defer finish()
+	for _, query := range []string{"Über", "über", "INVOICE", "invoice", "方案Ⓐ", "方案ⓐ", "雪松迁移", "istanbul", "kit", "σίγμα", "ⓐ"} {
+		for _, action := range []string{"context.read", "topics.read"} {
+			args := map[string]any{"query": query}
+			if action == "topics.read" {
+				args["session_id"] = f.origin
+			}
+			if hits := f.action(action, args, 200)["matches"].([]any); len(hits) != 1 {
+				t.Errorf("%s %q: want one match, got %d", action, query, len(hits))
+			}
+		}
+	}
+}
+
+func TestContextSearchProgress(t *testing.T) {
+	f := topicTest{newCollaborationFixture(t)}
+	oldest := f.contextMessage(f.origin, "批量核验")
+	const count = 6144
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input)
+		SELECT md5(n::text),$1,'user','password=批量核验','{"owner_workbench":true}' FROM generate_series(1,$2) n`, f.origin, count)
+	check := func(want ...string) {
+		t.Helper()
+		c := f.a.calls[f.sender]
+		c.SourceMessageID = f.contextMessage(f.origin, "lookup")
+		exec(f.ctx, f.a.db, "ANALYZE session_messages,task_cards,workers,decisions,bots,bot_sessions,items")
+		tx(f.ctx, f.a.db, func(db *sql.Tx) {
+			page := f.a.messagePage(f.ctx, db, c, input{"query": mustJSON("批量核验")}, &textReads{}, contextSource, contextArgs(c))
+			hits := page["matches"].([]map[string]any)
+			var ids []string
+			for _, hit := range hits {
+				ids = append(ids, hit["message_id"].(string))
+			}
+			if !slices.Equal(ids, want) {
+				t.Fatal("wrong visible matches or order")
+			}
+			// Count actual visits (including origin checks), not wall time or
+			// a planner-specific node name. Starting each page at the top is quadratic.
+			visits := func(table string) int64 {
+				var n int64
+				must(db.QueryRow(`SELECT seq_tup_read+idx_tup_fetch FROM pg_stat_xact_user_tables
+					WHERE relid=$1::regclass`, table).Scan(&n))
+				return n
+			}
+			if n := visits("session_messages"); n < count || n > 8*count {
+				t.Errorf("unexpected message visits for %d candidates: %d", count, n)
+			}
+			if n := visits("task_cards"); n > 8*count {
+				t.Errorf("repeated delivery scans: %d visits", n)
+			}
+		})
+	}
+	check(oldest)
+	exec(f.ctx, f.a.db, `INSERT INTO task_cards(user_id,id,root_id,from_bot_id,to_bot_id,target_session_id,turn_id,status,description,need_callback)
+		SELECT $1,md5('card'||n),md5('card'||n),$2,$3,$4,md5('turn'||n),'done','closed',false FROM generate_series(1,1000)n`,
+		f.p.UserID, f.bots[1], f.bots[0], f.origin)
+	// Only the first reply has a delivered card. Skip a whole invisible batch.
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content)
+		SELECT 'reply'||n,$1,'assistant',md5('turn'||n),'批量核验' FROM generate_series(1000,1600)n ORDER BY n`, f.origin)
+	check("reply1000", oldest)
 }
 
 func TestContextSoft(t *testing.T) {
