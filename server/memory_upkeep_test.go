@@ -88,7 +88,8 @@ func TestMemoryUpkeepLateReply(t *testing.T) {
 	ctx, a, bot := f.ctx, f.a, f.bots[0]
 	api := foregroundTestAPI{t, a, f.p, bot, f.origin}
 	early := api.queued("早排队晚答复", nil)
-	read := upkeepReader(f)
+	f.idle()
+	exec(ctx, a.db, "UPDATE bot_sessions SET is_main=true WHERE id=$1", f.origin)
 	busy := a.createChatSession(ctx, a.db, f.p, f.bots[1], "占用账号队列")
 	exec(ctx, a.db, "UPDATE bot_sessions SET status='running',active_turn_id=$2,active_turn_expires_at=now()+interval '1 hour' WHERE id=$1", busy, id())
 	if a.foregroundDispatcher().claimAccount(ctx, f.p.UserID) != nil {
@@ -105,10 +106,13 @@ func TestMemoryUpkeepLateReply(t *testing.T) {
 	next := f.observeHost()
 	late := api.send("晚发早答复", "queue", nil, 202)["message_id"].(string)
 	finish(next)
-	read = upkeepReader(f)
+	read := upkeepReader(f)
 	page := read(protocol.UpkeepContextPayload{Limit: 1})
 	if len(page.Messages) != 1 || !bytes.Contains(page.Messages[0], []byte(late)) {
 		t.Fatal("expected only the completed exchange")
+	}
+	if len(read(protocol.UpkeepContextPayload{AfterMessage: late, Limit: 1}).Messages) != 0 {
+		t.Fatal("ID-only cursor replayed completed exchange")
 	}
 	a.deleteSession(ctx, f.p, api.session, nil)
 	exec(ctx, a.db, "UPDATE bot_sessions SET active_turn_id=NULL,active_turn_expires_at=NULL,status='idle' WHERE id=$1", busy)
