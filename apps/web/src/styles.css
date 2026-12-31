@@ -2913,27 +2913,29 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
     position: relative;
   }
   .mobile-nav {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
     flex: none;
-    height: calc(57px + env(safe-area-inset-bottom));
+    min-height: calc(57px + env(safe-area-inset-bottom));
     padding: 4px 4px env(safe-area-inset-bottom);
     border-top: 1px solid var(--line);
     background: var(--bg);
     z-index: var(--layer-navigation);
   }
   .mobile-nav button {
+    /* Share space equally until a label needs more. Bound its intrinsic minimum for long words. */
+    flex: 1;
+    width: 40%;
     display: flex;
     flex-direction: column;
-    align-items: center;
+    align-items: stretch;
     justify-content: center;
     gap: 3px;
     padding: 4px 2px;
     color: var(--muted);
     font-size: clamp(10px,3vw,11px);
     line-height: 1.2;
-    white-space: nowrap;
-    min-width: 0;
+    overflow-wrap: break-word;
   }
   .mobile-nav button.active {
     color: var(--accent-text);
@@ -2941,6 +2943,9 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
   }
   .mobile-nav button > span {
     position: relative;
+    /* 20px icon + margins + button padding keep even short labels at least 44px wide. */
+    margin-inline: 10px;
+    align-self: center;
     display: inline-flex;
     align-items: center;
     justify-content: center;
