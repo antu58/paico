@@ -84,28 +84,14 @@ internal fun ProfileName(name: String, subtitle: String, modifier: Modifier) {
 }
 
 @Composable
-internal fun <T> ProfileChoice(label: String, value: T, options: List<Pair<T, String>>, select: (T) -> Unit,
-                               icon: @Composable () -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        ProfileOption(label, options.first { it.first == value }.second, Modifier.clickable { expanded = true }, icon)
-        LinearDropdownMenu(expanded, { expanded = false }) {
-            options.forEach { (key, name) ->
-                LinearDropdownItem(name, { expanded = false; select(key) }, selected = value == key)
-            }
-        }
-    }
-}
-
-@Composable
 internal fun ProfileOption(label: String, value: String, modifier: Modifier, icon: @Composable () -> Unit) {
     Row(modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 15.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { icon() }
         Text(label, color = linear.ink, style = MaterialTheme.typography.bodyMedium)
         Text(value, Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End, color = linear.secondary,
-            style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        LinearChevronDown()
+            style = MaterialTheme.typography.bodySmall)
+        LinearChevronRight(color = linear.secondary, size = 14.dp)
     }
 }
 

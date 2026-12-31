@@ -1,0 +1,26 @@
+.profile-summary { color: var(--muted); max-width: 48%; text-align: end; font-size: 13px; overflow-wrap: anywhere; }
+.profile-item > .profile-summary + svg:last-child { margin-left: -6px; }
+.language-page label { display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--muted); background: var(--profile-track); border-radius: 12px; margin-bottom: 12px; }
+.settings-dialog .language-page input[type=search] { flex: 1; min-width: 0; padding: 0; background: transparent; border: 0; height: 42px; }
+.language-page label:focus-within { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.language-page .profile-item[aria-pressed] > svg { color: var(--accent-text); }
+.language-page .profile-item + .profile-item { border-top: 1px solid var(--profile-separator); }
+.settings-dialog:has(.appearance-page) { background: var(--profile-bg); }
+.appearance-page { display: grid; gap: 12px; font-size: 15px; }
+.message-sample { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 18px; line-height: 1.5; background: light-dark(white,#08090a); }
+.message-sample time { font-size: 12px; color: var(--muted); align-self: center; }
+.appearance-page .message-sample p { margin: 0; font-size: inherit; line-height: inherit; overflow-wrap: anywhere; }
+.message-sample p:nth-of-type(odd) { align-self: flex-end; background: light-dark(#f2f3f6,#1a1b20); border-radius: 16px 16px 5px 16px; padding: 8px 13px; max-width: 90%; }
+.display-options { padding: 0 14px; background: var(--profile-card); border-radius: 18px; }
+.display-options > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.display-options > div:first-child { flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--profile-separator); }
+.display-options > div:nth-child(2) { padding-top: 12px; }
+.display-options span, .appearance-page small { color: var(--muted); }
+.appearance-page small { margin-inline: 14px; font-size: 13px; }
+.theme-options { display: flex; background: light-dark(#e5e7ed,#27282e); border-radius: 11px; padding: 3px; }
+.theme-options button { min-height: 44px; padding-inline: clamp(6px,2vw,12px); border-radius: 9px; font-size: 14px; }
+.theme-options button[aria-pressed=true] { background: light-dark(white,#414249); font-weight: 550; }
+.size-options { margin-inline: -10px; }
+.size-options input { min-width: 0; flex: 1; padding: 0; border: 0; background: transparent; accent-color: var(--accent); height: 44px; cursor: pointer; }
+.size-options button { width: 44px; height: 48px; }
+.size-options button:last-child { font-size: 22px; }

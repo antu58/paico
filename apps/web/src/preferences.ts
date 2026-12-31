@@ -6,8 +6,8 @@ export type Theme = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
 const languageKey = "skiff.language";
 const themeKey = "skiff.theme";
-const languages = ["system", "zh", "en"] as const;
-const themes = ["system", "light", "dark"] as const;
+export const languages = ["system", "zh", "en"] as const;
+export const themes = ["system", "light", "dark"] as const;
 
 function readPreference<T extends string>(key: string, choices: readonly T[], fallback: T): T {
   try {

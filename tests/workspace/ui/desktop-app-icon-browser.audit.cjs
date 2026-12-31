@@ -56,15 +56,19 @@ async function assertBrand(page, theme, selector) {
 }
 async function openSettings(page, mobile = false) {
   await page.locator(mobile ? ".mobile-nav button:last-child" : ".account-button").click();
-  if (mobile) return page.getByLabel(/^(外观|Appearance)$/);
-  await page.getByRole("button", { name: /^(设置|Settings)$/ }).click();
-  const dialog = page.getByRole("dialog", { name: /^(设置|Settings)$/ });
-  await dialog.waitFor();
-  assert.doesNotMatch(await dialog.innerText(), /应用图标|App Icon/i);
-  const box = await dialog.boundingBox();
-  const { w, h } = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
-  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= w + 1 && box.y + box.height <= h + 1);
-  return dialog.getByLabel(/^(外观|Appearance)$/);
+  if (!mobile) {
+    await page.getByRole("button", { name: /^(设置|Settings)$/ }).click();
+    const dialog = page.getByRole("dialog", { name: /^(设置|Settings)$/ });
+    await dialog.waitFor();
+    assert.doesNotMatch(await dialog.innerText(), /应用图标|App Icon/i);
+    const box = await dialog.boundingBox();
+    const { w, h } = await page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= w + 1 && box.y + box.height <= h + 1);
+  }
+  await page.locator('[data-detail="appearance"]').click();
+  const choices = page.locator(".theme-options");
+  assert.equal(await choices.locator('[aria-pressed=true]').getAttribute("value"), "system");
+  return value => choices.locator(`[value="${value}"]`).click();
 }
 async function screenshot(page, name) {
   if (!screenshots || !full && (name.includes("-brand-") || loginURL && name.startsWith("chrome-") && !name.includes("-login-"))) return;
@@ -110,18 +114,17 @@ async function auditChrome() {
           await assertBrand(page, initial);
           await screenshot(page, `chrome-${lang}-brand-${initial}`);
         }
-        const select = await openSettings(page, mobile);
-        assert.equal(await select.inputValue(), "system");
+        const selectTheme = await openSettings(page, mobile);
         const opposite = initial === "light" ? "dark" : "light";
         await assertFavicon(page, initial);
         await screenshot(page, `chrome-${lang}-${width}-settings-${initial}`);
-        await select.selectOption(opposite);
+        await selectTheme(opposite);
         if (!mobile) await assertBrand(page, opposite);
         await assertFavicon(page, initial);
         await screenshot(page, `chrome-${lang}-${width}-settings-${opposite}`);
         await page.emulateMedia({ colorScheme: opposite });
         await assertFavicon(page, opposite);
-        await select.selectOption("system");
+        await selectTheme("system");
         if (!mobile) await assertBrand(page, opposite);
         await page.keyboard.press("Escape");
         if (!mobile) await screenshot(page, `chrome-${lang}-brand-${opposite}`);
@@ -231,11 +234,10 @@ require(${JSON.stringify(resolve(__dirname, "../../../apps/desktop/dist/main.js"
     };
     await assertNative(initialSystem, true);
     await assertFavicon(page, initialSystem);
-    const select = await openSettings(page);
-    assert.equal(await select.inputValue(), "system");
+    const selectTheme = await openSettings(page);
     const before = await readNative();
     for (const theme of ["light", "dark"]) {
-      await select.selectOption(theme);
+      await selectTheme(theme);
       await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
       await assertFavicon(page, initialSystem);
       await screenshot(page, `electron-settings-${theme}`);
@@ -248,7 +250,7 @@ require(${JSON.stringify(resolve(__dirname, "../../../apps/desktop/dist/main.js"
       await assertNative(system);
       assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
     }
-    await select.selectOption("system");
+    await selectTheme("system");
     await electron.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = "system"; });
     await assertNative(initialSystem);
     console.log(`PASS Electron ${before.platform}: system native icons ${initialSystem} → ${opposite} → ${initialSystem}; ignores legacy settings and app theme`);

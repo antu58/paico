@@ -1810,10 +1810,10 @@ describe("workspace title bar", () => {
     expect([...menu.querySelectorAll(".account-options button")].map(b=>b.textContent)).toEqual(["账号","设置"]);
     expect(menu.querySelector(".pai-engine-header, .cloud-storage")).toBeNull();
     await click([...menu.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent==="设置")!);
-    const themeSelect=document.querySelector<HTMLSelectElement>('.settings-dialog select[aria-label="外观"]')!;
-    await act(async()=>{themeSelect.value="light";themeSelect.dispatchEvent(new Event("change",{bubbles:true}));});
+    await click(document.querySelector<HTMLButtonElement>('[data-detail="appearance"]')!);
+    await click(document.querySelector<HTMLButtonElement>('.theme-options [value="light"]')!);
     expect(setTitleBarTheme).toHaveBeenLastCalledWith("light");
-    await act(async()=>{themeSelect.value="dark";themeSelect.dispatchEvent(new Event("change",{bubbles:true}));});
+    await click(document.querySelector<HTMLButtonElement>('.theme-options [value="dark"]')!);
     expect(setTitleBarTheme).toHaveBeenLastCalledWith("dark");
     await act(async () => { themeListeners.forEach(fn => fn()); });
     expect(setTitleBarTheme).toHaveBeenLastCalledWith("dark");
@@ -3419,16 +3419,17 @@ it("opens the central settings dialog by shortcut, switches language on one page
   expect(dialog.open).toBe(true);expect(dialog.querySelector(".profile-identity")).toBeNull();
   const button=(label:string)=>[...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b=>b.textContent===label)!;
   expect(dialog.querySelector(".account-center-nav")).toBeNull();
-  const language=dialog.querySelector<HTMLSelectElement>('[aria-label="语言"]')!;
-  await act(async()=>{language.value="en";language.dispatchEvent(new Event("change",{bubbles:true}));});
+  await click(dialog.querySelector<HTMLButtonElement>('[data-detail="language"]')!);
+  await click([...dialog.querySelectorAll<HTMLButtonElement>(".language-page button")].find(b=>b.textContent==="English")!);
+  await click(dialog.querySelector<HTMLButtonElement>('[aria-label="Back"]')!);
   expect(localStorage.getItem("skiff.language")).toBe("en");expect(dialog.textContent).toContain("Settings");
   expect(dialog.textContent).toContain("Prevent computer sleep");expect(dialog.textContent).toContain("Incoming files directory");expect(dialog.textContent).not.toContain("/test/desktop");
   expect(dialog.textContent).not.toContain("Authorized working directories");
   expect(button("Add directory")).toBeUndefined();
-  await click(button("PaiCo"));
+  await click(dialog.querySelector<HTMLButtonElement>('[data-detail="updates"]')!);
   const about = document.querySelector(".about-dialog")!;
   expect(about.textContent).toContain("0.1.0");
-  await click(about.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!);
+  await click(about.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!);
   await click(button("Privacy Policy"));expect(document.body.textContent).toContain("Workspace data");
 });
 
@@ -3454,8 +3455,9 @@ it("uses the system for favicon and the effective app theme for branding, with n
   await act(async()=>window.dispatchEvent(new KeyboardEvent("keydown",{key:",",ctrlKey:true,bubbles:true,cancelable:true})));
   const dialog=document.querySelector<HTMLDialogElement>(".settings-dialog")!;
   const selectTheme=async(value:string)=>{
-    const select=dialog.querySelector<HTMLSelectElement>('select:is([aria-label="外观"],[aria-label="Appearance"])')!;
-    await act(async()=>{select.value=value;select.dispatchEvent(new Event("change",{bubbles:true}));});
+    const open=dialog.querySelector<HTMLButtonElement>('[data-detail="appearance"]');
+    if(open) await click(open);
+    await click(dialog.querySelector<HTMLButtonElement>(`.theme-options [value="${value}"]`)!);
   };
   expect(dialog.textContent).not.toContain("应用图标");
   await selectTheme("dark");
@@ -3464,8 +3466,10 @@ it("uses the system for favicon and the effective app theme for branding, with n
   assertIcons("dark","dark");
   await selectTheme("light");
   assertIcons("dark","light");
-  const language=dialog.querySelector<HTMLSelectElement>('[aria-label="语言"]')!;
-  await act(async()=>{language.value="en";language.dispatchEvent(new Event("change",{bubbles:true}));});
+  await click(dialog.querySelector<HTMLButtonElement>('[aria-label="返回"]')!);
+  await click(dialog.querySelector<HTMLButtonElement>('[data-detail="language"]')!);
+  await click([...dialog.querySelectorAll<HTMLButtonElement>(".language-page button")].find(b=>b.textContent==="English")!);
+  await click(dialog.querySelector<HTMLButtonElement>('[aria-label="Back"]')!);
   expect(dialog.textContent).not.toContain("App Icon");
   await selectTheme("system");
   assertIcons("dark");
@@ -3562,7 +3566,7 @@ it("opens Updates from mobile Me without identifying the browser as an installed
   localStorage.setItem("skiff.language","en");
   await render(390);
   await click([...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")].find(b=>b.textContent==="Me")!);
-  const links = [...host.querySelectorAll<HTMLButtonElement>(".profile-page button")].filter(b=>b.textContent==="PaiCo");
+  const links = [...host.querySelectorAll<HTMLButtonElement>(".profile-page button")].filter(b=>b.getAttribute("aria-label")==="PaiCo");
   expect(links).toHaveLength(1);
   await click(links[0]);
   const dialog = document.querySelector(".about-dialog")!;

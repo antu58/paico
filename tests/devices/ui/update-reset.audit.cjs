@@ -132,6 +132,7 @@ async function check(page, platform, theme) {
     await settings.waitFor();
     assert.doesNotMatch(await settings.innerText(),/自动更新|automatic updates/i);
     await shot("settings",settings);
+    await settings.locator('[data-detail="updates"]').click();
     await settings.locator(".updates").waitFor();
     if (desktop) {
       const beta = settings.getByRole("switch",{name:t("接收 Beta 版更新","Receive Beta Updates")});
@@ -147,6 +148,8 @@ async function check(page, platform, theme) {
       await button(settings,install).click();
       assert.deepEqual(await page.evaluate(()=>window.installs),["r12"]);
     } else assert.equal(await button(settings,install).count(),0);
+    await page.keyboard.press("Escape");
+    await settings.locator('[data-detail="updates"]').waitFor();
     await page.keyboard.press("Escape");
     await settings.waitFor({state:"hidden"});
     if (desktop) {

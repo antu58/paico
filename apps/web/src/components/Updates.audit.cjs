@@ -39,7 +39,8 @@ async function run(electron, origin) {
     });
     const dialog=page.locator(".about-dialog");
     const settings=page.locator(".settings-dialog:not(.about-dialog)");
-    const sizes=settings.locator('select[aria-label*="消息"],select[aria-label="Message text size"]');
+    const sizes=settings.getByRole("slider");
+    const appearance=settings.locator('[data-detail="appearance"]');
     const about=async name=>settings.getByRole("button",{name,exact:true}).click();
     const shot=async name=>{
       assert.deepEqual(errors,[]);
@@ -50,15 +51,22 @@ async function run(electron, origin) {
     const click=name=>dialog.getByRole("button",{name,exact:true}).click();
     await page.goto(origin);
     const values=[];
+    await appearance.click();
+    await sizes.press("Home");
     for (const value of ["0.9","1","1.15","1.3"]) {
-      await sizes.selectOption(value);
+      if (values.length) await sizes.press("ArrowRight");
       await page.waitForFunction(v=>document.documentElement.style.getPropertyValue("--message-scale")===v,value);
-      values.push(await settings.locator(".message-sample").evaluate(e=>parseFloat(getComputedStyle(e).fontSize)));
+      const fonts=await settings.locator(".message-sample p").evaluateAll(nodes=>nodes.map(e=>parseFloat(getComputedStyle(e).fontSize)));
+      assert.equal(fonts.length,4);
+      assert.ok(fonts.every(size=>Math.abs(size-15*Number(value))<0.01));
+      values.push(fonts[0]);
     }
     assert.ok(values.every((n,i)=>!i||n>values[i-1]));
     await page.reload();
-    assert.equal(await sizes.inputValue(),"1.3");
+    await appearance.click();
+    assert.equal(await sizes.inputValue(),"3");
     await page.screenshot({path:join(out,(electron?"desktop-":"chrome-")+"size.png"),animations:"disabled",scale:"css"});
+    await settings.getByRole("button",{name:"返回"}).click();
     await about("派派协作");
     await dialog.waitFor();
     const toggle=dialog.locator(".updates").getByRole("switch");

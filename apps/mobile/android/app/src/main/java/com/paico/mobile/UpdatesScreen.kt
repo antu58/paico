@@ -26,12 +26,15 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 internal fun UpdatesEntry(model: AppModel, open: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = open)
-        .testTag("settings-updates").padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
-        BrandIcon(Modifier.size(20.dp))
-        Text(model.t("派派协作", "PaiCo"), Modifier.weight(1f).padding(start = 12.dp),
-            color = linear.ink, style = MaterialTheme.typography.bodyMedium)
-        LinearChevronRight(color = linear.secondary, size = 14.dp)
+    ProfileOption(model.t("派派协作", "PaiCo"), BuildConfig.VERSION_NAME,
+        Modifier.testTag("settings-updates").clickable(onClick = open)) {
+        val tint = linear.secondary
+        Canvas(Modifier.size(20.dp)) {
+            drawCircle(tint, size.width * .42f, style = Stroke(1.5.dp.toPx()))
+            drawCircle(tint, 1.dp.toPx(), center.copy(y = size.height * .32f))
+            drawLine(tint, center.copy(y = size.height * .48f), center.copy(y = size.height * .7f),
+                1.6.dp.toPx(), cap = StrokeCap.Round)
+        }
     }
 }
 
