@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -143,13 +144,18 @@ case "$1" in
  *)
  case "$*" in *'--model gemini-4-neon-high --effort high'*) ;; *) exit 7;; esac
  read -r line
+ case "$line" in *cancel*|*deadline*)
+   echo '{"event":"result","result":{"status":"SUCCESS","response":"{\"tool\":\"tasks.list\",\"args\":{}}","num_turns":1}}'
+   read -r receipt || exit 8
+   echo $$ > "$HOME/agy-pid";;
+ esac
  echo '{"event":"step_update","step_update":{"step_type":"CORTEX_STEP_TYPE_RUN_COMMAND","text_delta":"private"}}'
  echo '{"event":"step_update","step_update":{"step_type":"CORTEX_STEP_TYPE_THINKING","text_delta":"private"}}'
  echo '{"event":"step_update","step_update":{"step_type":"TEXT","tool_name":"read","text_delta":"private"}}'
  echo '{"event":"step_update","step_update":{"text_delta":"private"}}'
  echo '{"event":"step_update","step_update":{"step_type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","text_delta":"首"}}'
- case "$line" in *cancel*) exec /bin/sleep 30;; esac
- echo '{"event":"result","result":{"status":"SUCCESS","response":"首字","usage":{"input_tokens":100,"output_tokens":20,"thinking_tokens":15,"cache_read_tokens":40,"total_tokens":135}}}';;
+ case "$line" in *cancel*|*deadline*) exec /bin/sleep 30;; esac
+ echo '{"event":"result","result":{"status":"SUCCESS","response":"首字","num_turns":1,"usage":{"input_tokens":30,"output_tokens":20,"thinking_tokens":15,"cache_read_tokens":70,"total_tokens":65}}}';;
 esac
 `
 	writeManagedFixture(t, box, "agy", body)
@@ -163,8 +169,31 @@ esac
 	var frames []string
 	var usage protocol.TokenUsage
 	got, err := c.runChat(t.Context(), d, "", &usage, func(s string) { frames = append(frames, s) }, nil)
-	if err != nil || got != "首字" || strings.Join(frames, "/") != "首/首字" || usage != (protocol.TokenUsage{Input: 100, Cached: 40, Output: 35}) {
+	if err != nil || got != "首字" || strings.Join(frames, "/") != "首/首字" || usage != (protocol.TokenUsage{Input: 100, Cached: 70, Output: 35}) {
 		t.Fatalf("chat: %v frames=%v usage=%v", err, frames, usage)
+	}
+	t.Run("isolated snapshots", func(t *testing.T) {
+		input := d
+		input.Resources = []json.RawMessage{[]byte(`{"mime_type":"image/png"}`)}
+		proc, err := c.startChat(engine{}, input, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proc.cancel()
+		<-proc.done
+		if strings.HasPrefix(proc.dir, c.StateDir) {
+			t.Fatal("Agy workspace exposes the host state path")
+		}
+		if _, err := os.Stat(proc.dir); !os.IsNotExist(err) {
+			t.Fatal("Agy workspace not released", err)
+		}
+	})
+	d.AllowedTools = []string{"list_tasks"}
+	tool := func(call protocol.ToolCallPayload) (protocol.ToolResultPayload, error) {
+		if call.Tool != "list_tasks" {
+			t.Fatal("unexpected tool", call.Tool)
+		}
+		return protocol.ToolResultPayload{OK: true}, nil
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -173,10 +202,23 @@ esac
 		if s == "首" {
 			cancel()
 		}
-	}, nil)
+	}, tool)
 	if err == nil || ctx.Err() != context.Canceled {
 		t.Fatalf("cancel: %v %v", err, ctx.Err())
 	}
+	pid := filepath.Join(home, "agy-pid")
+	assertMockExited(t, pid)
+	if err := os.Remove(pid); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 2*time.Second)
+	defer stop()
+	d.Input = []byte(`{"message":"deadline"}`)
+	_, err = c.runChat(ctx, d, "", nil, func(string) {}, tool)
+	if err == nil || ctx.Err() != context.DeadlineExceeded {
+		t.Fatalf("deadline: %v %v", err, ctx.Err())
+	}
+	assertMockExited(t, pid)
 	for _, flag := range []string{"--input-format", "--disable-slash-commands"} {
 		writeManagedFixture(t, box, "agy", strings.Replace(body, flag+" ", "", 1))
 		if p = probe(); p.SupportsChat || !p.Runnable {

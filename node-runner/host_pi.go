@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -189,7 +190,23 @@ func (c config) startChat(e engine, d protocol.TurnStartPayload, pooled bool) (*
 	}
 	var dir string
 	var release func()
-	if runtime.GOOS == "windows" {
+	if d.Engine == "agy" && slices.ContainsFunc(d.Resources, func(raw json.RawMessage) bool {
+		var r struct {
+			MIME string `json:"mime_type"`
+		}
+		return json.Unmarshal(raw, &r) == nil && strings.HasPrefix(r.MIME, "image/")
+	}) {
+		// Agy advertises its workspace to read_file. Keep snapshot paths
+		// independent of the host state, session and original upload names.
+		if temp != nil {
+			temp.Close()
+		}
+		dir, err = os.MkdirTemp("", "pai-images-")
+		if err != nil {
+			return nil, err
+		}
+		release = func() { os.RemoveAll(dir) }
+	} else if runtime.GOOS == "windows" {
 		if temp != nil {
 			temp.Close()
 		}

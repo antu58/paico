@@ -9,7 +9,7 @@ import (
 )
 
 func TestOwnerCanvasRevision(t *testing.T) {
-	for _, mode := range []string{"edit", "sensitive", "text", "other-topic"} {
+	for _, mode := range []string{"html", "md", "txt", "svg", "sensitive", "other-topic"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			rf := resourceFixture{collaborationFixture: f}
@@ -21,8 +21,8 @@ func TestOwnerCanvasRevision(t *testing.T) {
 			}
 			body := "<button id='paperboat-flax'>" + strings.Repeat("云", 4100) + "</button>"
 			args := map[string]any{"name": "card.html", "content": body}
-			if mode == "text" {
-				args["name"] = "card.txt"
+			if mode == "md" || mode == "txt" || mode == "svg" {
+				args["name"] = "card." + mode
 			}
 			key := rf.action("artifact", args, 200)
 			if mode == "sensitive" {
@@ -45,7 +45,7 @@ func TestOwnerCanvasRevision(t *testing.T) {
 				if strings.Contains(string(m.Payload), "paperboat-flax") {
 					t.Fatal("source included without an explicit read")
 				}
-				if mode != "edit" || i == 3 {
+				if mode == "svg" || mode == "sensitive" || mode == "other-topic" || i == 3 {
 					if strings.Contains(string(grant.Input), key) {
 						t.Fatal("unexpected reference")
 					}

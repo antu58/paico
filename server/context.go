@@ -78,7 +78,7 @@ func (a *app) contextText(mask sourceMask, text string) string {
 
 var pasteFilename = regexp.MustCompile(`(?i)^Paste-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt$`)
 
-// Only a completed direct exchange can lend its current HTML to the next
+// Only a completed direct exchange can lend its current text artifact to the next
 // owner turn. Recheck the same binding on each read, including every page.
 const previousCanvases = ` FROM session_messages origin
  JOIN session_messages m ON m.session_id=origin.session_id AND m.queue_input->>'activity_turn_id'=origin.turn_id
@@ -91,7 +91,8 @@ const previousCanvases = ` FROM session_messages origin
  AND m.role='assistant' AND m.status='sent' AND NOT m.interrupted AND m.history_audience='owner_workbench'
  AND NOT (m.queue_input ?| array['source','failed_source','sensitive'] OR origin.queue_input ? 'failed_source')
  AND m.queue_input#>>'{resource_card,kind}'='artifact'
- AND m.queue_input#>>'{resource_card,versions,-1,mime_type}'='text/html'`
+ AND m.queue_input#>>'{resource_card,versions,-1,status}' IS DISTINCT FROM 'cleared'
+ AND m.queue_input#>>'{resource_card,versions,-1,mime_type}' IN ('text/html','text/markdown','text/plain')`
 
 func (a *app) readContext(ctx context.Context, c callContext, i input) map[string]any {
 	result := map[string]any{}
@@ -134,6 +135,7 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 	if previous.Card.ID != "" {
 		// Never wait for a device with the user's admission lock held.
 		body := a.readArtifact(ctx, c.Actor, previous, len(previous.Card.Versions))
+		require(len(body) <= protocol.ResourceChunk && utf8.ValidString(body), 403, "context unavailable")
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, c.Actor.UserID)
 			requireWorkspaceTurn(ctx, t, c)

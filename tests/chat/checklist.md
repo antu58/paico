@@ -91,7 +91,7 @@
 - [自动] #1097 `TestContextPreviewTail`、`TestContextPreparedTail`：软切和硬切都不得把 500 字预览截断的撤回句当成约束。只留缺口与原话地址，完整句在追加和再次换段后可复用，标敏后撤下。后台选完再追加导致近期问答超过 8,192 时改用更近完整切点，含摘要不超过 12,288。
 - [自动] #1097 `TestContextSweetSpot`、`TestContextIdle`：稳定窗口下，只用已结束的历史估算 32 Ki token 日常线；间隔 4 小时后降到 16 Ki。换段保留不超过 8 Ki 近期完整问答，连摘要不超过 12 Ki，随后只追加。核对超长原文的约束及回读、活跃任务版本、失败不提交、临时降窗与未答输入不换段。短会话隔夜不整理。见任务清单的 `TestPeerImageAfterCompaction`。
 
-- [自动] `TestOwnerCanvasRevision` 主人在同一话题连续微调两次。新轮次只有上一轮作品编号和版本，按需分段读取前一版，凭版本原位更新。正文不进历史和搜索，已换版、非 HTML、敏感创作、其他话题、插入其他轮次后的旧编号均不得借此读取。
+- [自动] `TestOwnerCanvasRevision` 主人在同一话题连续微调两次。新轮次只有上一轮作品编号和版本，按需分段读取前一版，凭版本原位更新。正文不进历史和搜索，支持 HTML、Markdown 和纯文本；已换版、图片等非支持类型、敏感创作、其他话题、插入其他轮次后的旧编号均不得借此读取。`host-usage.test.mjs` 核对错误提示、参数纠正和重复拒绝收敛。
 - [自动] `runtime/bot-runtime/host.test.mjs`、`host-pi.test.mjs` 验证宿主仅展示授权契约，零工具轮不带工具字段，Pi 按名补查。Pi 与非 Pi 的 `pais.create` 仅列名，获准后按全名、`create`、`pai` 或「新建派派」查契约，提交确认卡即停；未授权不列名、不可查调。Pi 删派、提议拆题按需发现，仍须主人明确要求和确认。个人设备的工作目录与实际来源、模型声明的思考档位仅对派工可见，不能提示固定的最高档或允许降级；`TestModelContextWindow`、`TestModelChannelPi`、`TestModelCatalogArguments`、`TestHostModelSelection`、`TestHostManagedModelSelection`、`node --test runtime/bot-runtime/pi-rpc.test.mjs`：Pi 与 Codex 仅透传所选模型真实窗口；托管目录按实际解析结果取值，无值兼容旧节点，同名模型不跨渠道借用窗口。
 
 - [自动] #1074 `TestContextQueuedDelivery`、`TestContextQueuedSelection`、`TestContextFrames`。前后台分别阻塞宿主轮次表和连接写入，交替等待后重验原文、轮次和撤权。单线程调度下，分片之间也要让已排队的操作有机会执行。改敏、编辑、删除、停止、取消或切换选句路由都不能收到旧末片。连续提前到达的正文、工具、成功终帧和选句无效，拒绝能打断排队。核对回环实收、草稿、查询结果与最终入库，缺失、过期、提前或格式错误的末片回执无效。

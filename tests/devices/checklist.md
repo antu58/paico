@@ -47,7 +47,7 @@
 - [自动] `tests/devices/api/test_secret_replay.py` 加载脱敏回放样本 `tests/devices/fixtures/secret-masking-replay.json` 验证无合成金丝雀原文回流、响应头含 `no-store` 及删后终态为 `failed`。
 - [自动] `tests/devices/api/verify_nodes.py` 在独立本机栈验证节点上线、能力发现与跨账号隔离。
 - [自动] `TestCodexChatProbeCache` 计数同一安装的版本、帮助、功能进程，冷启动 3 次，热态 0 次。登录与权限仍实时查询，槽切换、文件替换、失权及版本回退拒用旧证明。
-- [自动] `TestAgyChat`、`TestHostAgySelection`：托管 Agy 就绪后可同时选作对话与执行；复核公开 PLANNER_RESPONSE 首字、工具续轮、含缓存用量、叫停与未登录分类，缺启动参数或档位失效不回退。`host-images.test.mjs` 用真机 Codex 回环验证终态前流式首字。
+- [自动] `TestAgyChat`、`TestHostAgySelection`：托管 Agy 就绪后可同时选作对话与执行；复核公开 PLANNER_RESPONSE 首字、工具续轮、含缓存用量、叫停与未登录分类，缺启动参数或档位失效不回退。`host-images.test.mjs` 用真机 Codex 回环验证终态前流式首字，Agy 本地回环验证 1,999 码点和图片像素、无原路径、单轮复用与累计缓存读。`host-usage.test.mjs` 离线核对只续传新结果，取消或超时须回收进程。
 - [自动] `TestAgyProbeNetworkFailureKeepsLocalReadiness` 区分目录读取超时、一般失败和明确要求重新登录。前两者保留本地就绪，要求登录时立即停用，均不影响其他引擎。
 - [自动] `TestRuntimeReconnect`、`TestManagedCLIWindows`、`TestHiddenCommand`（Windows）、`runtime/bot-runtime/host.test.mjs`：含空格路径、重连不重复自检、失败不假报对话能力、后台进程无控制台；无符号链接特权的隔离登录可发起对话。
 - [自动] `TestPiChatProbeCache`、`TestPiHostPool`：托管 Pi 同槽并发与连续聊天只探测一次版本及能力；换槽、替换、失去权限与不合格版本均不得借用旧就绪结果；账号切换销毁热进程。

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -54,9 +54,11 @@ test('missing or linked snapshots and unsupported engines never guess from paths
   for(const mode of ['gemini','missing','linked']){
     if(mode==='missing')rmSync(file);
     if(mode==='linked')symlinkSync(adapter,file);
-    const input=frame(process.execPath,mode==='gemini'?'gemini':'codex');
-    const r=spawnSync(process.execPath,[adapter],{cwd,input,encoding:'utf8',env:{},timeout:5000});
-    assert.match(r.stdout,/当前引擎无法查看图片像素/);
+    for(const engine of mode==='gemini'?['gemini']:['codex','agy']){
+      const input=frame(process.execPath,engine);
+      const r=spawnSync(process.execPath,[adapter],{cwd,input,encoding:'utf8',env:{},timeout:5000});
+      assert.match(r.stdout,/当前引擎无法查看图片像素/);
+    }
   }
 });
 
@@ -132,8 +134,8 @@ async function loopback(t,requests,reply=()=>'ok'){
   t.after(()=>server.close());
   return `http://127.0.0.1:${server.address().port}/v1`;
 }
-async function run(cwd,exe,args,input){
-  const env={PATH:process.env.PATH,HOME:cwd,CODEX_HOME:cwd,PI_CODING_AGENT_DIR:cwd};
+async function run(cwd,exe,args,input,extra={}){
+  const env={PATH:process.env.PATH,HOME:cwd,CODEX_HOME:cwd,PI_CODING_AGENT_DIR:cwd,...extra};
   const p=spawn(exe,args,{cwd,env,timeout:30000,stdio:['pipe','pipe','ignore']});
   const exit=new Promise((resolve,reject)=>p.once('error',reject).once('close',resolve));
   p.stdin.end(input);
@@ -142,7 +144,40 @@ async function run(cwd,exe,args,input){
   return out.trim().split('\n').map(JSON.parse);
 }
 
-const {PAICO_TEST_CODEX:codex,PAICO_TEST_PI:pi}=process.env;
+const {PAICO_TEST_CODEX:codex,PAICO_TEST_PI:pi,PAICO_TEST_AGY:agy}=process.env;
+if(agy)test('real Agy: local Gemini reads the staged PNG and continues with a cached tool result',async t=>{
+  const cwd=realpathSync(fixture(t)),requests=[],note='云'.repeat(1998)+'🌱';
+  // No login, live model or ambient settings: only the loopback Gemini endpoint.
+  const server=createServer(async(req,res)=>{
+    if(req.method!=='POST')return res.writeHead(404).end();
+    const {contents}=JSON.parse(await text(req));
+    requests.push(contents);
+    const part=requests.length===1?{functionCall:{name:'read_file',args:{Path:join(cwd,'image-0.png')}}}:
+      {text:requests.length===2?'{"tool":"tasks.list","args":{}}':'ok '+join(cwd,'image-0.png')};
+    const event={candidates:[{content:{role:'model',parts:[part]},finishReason:'STOP'}],
+      usageMetadata:{promptTokenCount:1031,cachedContentTokenCount:700,candidatesTokenCount:6,totalTokenCount:1037}};
+    res.writeHead(200,{'Content-Type':'text/event-stream'});
+    res.end('data: '+JSON.stringify(event)+'\n\n');
+  });
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  t.after(()=>server.close());
+  const executable=join(cwd,'fixture');
+  writeFileSync(executable,`#!/bin/sh
+exec "$AGY" --settings '{"modelProvider":"gemini"}' --print-timeout 8s "$@"`,{mode:0o700});
+  const input=frame(executable,'agy',{model:'gemini-4-neon-high',input:{message:note},allowed_tools:['list_tasks']})+'{"ok":true,"result":"received"}\n';
+  const rows=await run(cwd,process.execPath,[adapter],input,{AGY:agy,GEMINI_API_KEY:'fixture-only',
+    GOOGLE_GEMINI_BASE_URL:'http://127.0.0.1:'+server.address().port});
+  assert.equal(requests.length,3);
+  const prompt=requests[0][0].parts[0].text;
+  assert.ok(prompt.includes(note)&&prompt.includes('image-0.png')&&prompt.includes('read_file'));
+  assert.ok(!JSON.stringify(requests).includes(image.path)&&!JSON.stringify(rows).includes(cwd));
+  assert.deepEqual(requests[1].at(-1).parts[0].functionResponse.parts[0].inlineData,{mimeType:'image/png',data:red});
+  assert.equal(requests[2][0].parts[0].text,prompt);
+  assert.match(requests[2].at(-1).parts[0].text,/received/);
+  assert.equal(rows.at(-1).type,'finish');
+  assert.equal(rows.at(-1).text.trim(),'ok ./image-0.png');
+  assert.deepEqual(rows.at(-1).usage,{input_tokens:3093,cached_input_tokens:2100,output_tokens:18});
+});
 if(codex)test('real Codex Responses: ephemeral host, native exec and resume carry current pixels',async t=>{
   const cwd=fixture(t), requests=[], base_url=await loopback(t,requests);
   const channel={id:'fixture',base_url};
