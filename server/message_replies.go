@@ -63,12 +63,19 @@ func (a *app) answerQuote(ctx context.Context, t *sql.Tx, j *foregroundJob, deli
  WHERE d.user_id=$1 AND d.id=$2 AND i.status IN `+taskActive+`
  AND NOT EXISTS(SELECT FROM task_cards c WHERE c.user_id=d.user_id AND c.id=d.id AND c.grant_ref IS NOT NULL
    AND NOT EXISTS(SELECT FROM live_ingress g WHERE g.user_id=c.user_id AND g.grant_id=c.grant_ref))`, j.p.UserID, mid), 409, "question no longer pending")
-		a.applyWorkerDecision(ctx, t, j.p, j.session, mid, task, worker, qid, "", j.message)
+		var original string
+		if j.options["full_text"] != nil {
+			original = j.messageID
+		}
+		a.applyWorkerDecision(ctx, t, j.p, j.session, mid, task, worker, qid, "", storedBody, original)
 	case "item-decision":
 		require(j.options["expected_version"] != nil, 400, "expected_version required")
 		require(!exists(ctx, t, `SELECT FROM decisions WHERE user_id=$1 AND task_id=$2 AND id<>$3 AND status='pending'`, j.p.UserID, task, mid), 409, "other decisions pending")
+		if j.options["full_text"] != nil {
+			taskText(a, input{"decision": mustJSON(j.message)}, "decision", 4000)
+		}
 		settleItemDecision(ctx, t, j.p.UserID, task, mid, "done")
-		a.changeTask(ctx, t, j.p, task, "", "done", input{"expected_version": j.options["expected_version"], "decision": mustJSON(j.message)})
+		a.changeTask(ctx, t, j.p, task, "", "done", input{"expected_version": j.options["expected_version"], "decision": mustJSON(storedBody)})
 	default:
 		fail(409, "not a question")
 	}

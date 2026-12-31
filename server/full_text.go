@@ -65,6 +65,30 @@ func (a *app) stageFullText(ctx context.Context, p actor, x *hostTurn, body stri
 	return src
 }
 
+// Both owner chat and public device conclusions compute their final text
+// inside a transaction. Roll it back before writing the original, then
+// revalidate the turn, visibility and final digest in the same commit path.
+func (a *app) commitPublicReply(x *hostTurn, reply *chatModelReply, commit func()) {
+	reply.original = &fullText{}
+	for attempt := 0; ; attempt++ {
+		failure := func() (v any) {
+			defer func() { v = recover() }()
+			commit()
+			return nil
+		}()
+		if failure == nil {
+			return
+		}
+		body, ok := failure.(unstagedText)
+		if !ok || attempt >= 3 {
+			panic(failure)
+		}
+		src := a.stageFullText(context.Background(), x.call.Actor, x, string(body))
+		defer a.retireUnclaimed(x.call.Actor, src)
+		reply.original = &src
+	}
+}
+
 // Admission can lose a race to a duplicate intent, a stop, or a host move.
 // Recheck the reference in case the database committed but the ACK was lost.
 func (a *app) retireUnclaimed(p actor, src fullText) {

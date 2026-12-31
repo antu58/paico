@@ -45,6 +45,7 @@ type nodeConn struct {
 	mu                    sync.Mutex
 	generation            string
 	commandMu             sync.Mutex
+	loadingAnswers        map[string]bool // command IDs, guarded by commandMu
 	registered            bool
 	registrationDone      chan struct{}
 	expiresAt             atomic.Int64

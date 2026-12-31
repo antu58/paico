@@ -420,6 +420,9 @@ func (d *collaborationDispatcher) saveOutcome(j *collaborationJob, reply chatMod
 func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatModelReply, runErr error) (ok bool, committed string) {
 	defer func() {
 		if v := recover(); v != nil {
+			if _, stage := v.(unstagedText); stage {
+				panic(v)
+			}
 			ok = false
 			log.Printf("card outcome persistence: %T", v)
 		}
@@ -549,6 +552,9 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			streamStatus = "failed"
 		}
 		if stored && success {
+			if replyID != "" && reply.original != nil && overlong(summary) {
+				summary = textOpening(summary)
+			}
 			committed = firstConfigured(replyID, j.ID)
 		}
 		if state != "running" {

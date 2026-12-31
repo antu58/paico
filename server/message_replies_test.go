@@ -288,7 +288,7 @@ func TestQuotedLegacyItemVersion(t *testing.T) {
 	var session, question string
 	must(a.db.QueryRow(`SELECT session_id,id FROM decisions WHERE task_id=$1`, key).Scan(&session, &question))
 	api := foregroundTestAPI{t, a, p, bot, session}
-	body := map[string]any{"session_id": session, "message": "blue", "quoted_message_id": question, "client_message_id": id()}
+	body := map[string]any{"session_id": session, "message": strings.Repeat("文", 1997) + "验收尾记", "quoted_message_id": question, "client_message_id": id()}
 	send := func(status int) any {
 		return api.call(a.plainChat, "POST", bot, string(mustJSON(body)), "", status)["message_id"]
 	}
@@ -312,7 +312,22 @@ func TestQuotedLegacyItemVersion(t *testing.T) {
 	}
 	body["client_message_id"] = id()
 	send(409)
-	if !exists(context.Background(), a.db, "SELECT FROM items WHERE id=$1 AND status='done' AND decision='blue'", key) {
+	if !exists(context.Background(), a.db, "SELECT FROM items WHERE id=$1 AND status='done' AND decision=$2", key, textOpening(body["message"].(string))) {
 		t.Fatal("missing item decision")
+	}
+	if strings.Contains(string(mustJSON(api.history())), "验收尾记") {
+		t.Fatal("history exposed the decision")
+	}
+	path := "/api/v1/sessions/" + session + "/messages/" + mid.(string) + "/full-text"
+	res := callPlatformAs(t, a, p.Subject, "GET", path, "readMessageFullText", "", false, 200)
+	var answer struct{ Content string }
+	must(json.Unmarshal(res.Body.Bytes(), &answer))
+	if answer.Content != body["message"] {
+		t.Fatal("wrong original")
+	}
+	callPlatformAs(t, a, p.Subject, "DELETE", "/api/v1/sessions/"+session+"/history?version="+historyVersion(t.Context(), a.db, p.UserID, session), "clearSessionHistory", "", false, 200)
+	callPlatformAs(t, a, p.Subject, "GET", path, "readMessageFullText", "", false, 403)
+	if exists(t.Context(), a.db, "SELECT FROM items WHERE id=$1 AND strpos(decision,'验收尾记')>0", key) {
+		t.Fatal("item retained original")
 	}
 }

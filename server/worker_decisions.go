@@ -254,13 +254,13 @@ func (a *app) answerWorkerDecision(w http.ResponseWriter, r *http.Request) {
 			require(qid == activity, 409, "question changed")
 			a.answerTaskQuestion(ctx, t, p, session, activity, task, option, note)
 		} else {
-			status, summary = a.applyWorkerDecision(ctx, t, p, session, activity, task, worker, qid, option, note)
+			status, summary = a.applyWorkerDecision(ctx, t, p, session, activity, task, worker, qid, option, note, "")
 		}
 	})
 	jsonOut(w, 200, map[string]string{"worker_id": worker, "status": status, "session_id": session, "log_summary": summary})
 }
 
-func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, session, activity, task, worker, qid, option, note string) (string, string) {
+func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, session, activity, task, worker, qid, option, note, answerMessage string) (string, string) {
 	var job workerJob
 	var status, questionID, generation, request string
 	var question, history []byte
@@ -316,7 +316,7 @@ func (a *app) applyWorkerDecision(ctx context.Context, t *sql.Tx, p actor, sessi
 		answer = string(mustJSON(map[string]string{"option_label": label, "custom_input": note}))
 	}
 	settleDecision(ctx, t, p.UserID, session, activity, cardStatus, answer)
-	decision := workerDecision{WorkerDecisionPayload: protocol.WorkerDecisionPayload{QuestionID: qid, OptionID: chosen.ID, OptionLabel: chosen.Label, CustomInput: note}, QuestionTitle: q.Title, QuestionSummary: q.Summary}
+	decision := workerDecision{WorkerDecisionPayload: protocol.WorkerDecisionPayload{QuestionID: qid, OptionID: chosen.ID, OptionLabel: chosen.Label, CustomInput: note}, QuestionTitle: q.Title, QuestionSummary: q.Summary, AnswerMessage: answerMessage}
 	if cancel {
 		a.stopWorkers(ctx, t, p.UserID, "execution_canceled", sameWorkerTask, worker)
 		return "canceled", ""

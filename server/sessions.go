@@ -424,15 +424,8 @@ func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, r
 		if err == nil {
 			break
 		}
-		if body, ok := err.(unstagedText); ok && attempt < 3 {
-			src := a.stageFullText(context.Background(), p, host, string(body))
-			reply.original = &src
-			defer func() {
-				if committed == "" || reply.original != &src {
-					a.retireUnclaimed(p, src)
-				}
-			}()
-			continue
+		if _, ok := err.(unstagedText); ok {
+			panic(err)
 		}
 		log.Printf("foreground persistence session=%s turn=%s attempt=%d error=%T", key, turn, attempt+1, err)
 		if attempt >= 3 {

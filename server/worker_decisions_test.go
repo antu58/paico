@@ -299,16 +299,34 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	var activity string
 	must(db.QueryRow("SELECT id FROM decisions WHERE session_id=$1 AND status='pending'", session).Scan(&activity))
 	key := id()
-	answer := strings.Repeat("蓝", 1365) + "!" // 4096 UTF-8 bytes
+	answer := strings.Repeat("蓝", 1000) + strings.Repeat("a", 1087) + "QAFinal42" // 4096 UTF-8 bytes
 	api.replyTo(activity, key, answer+"!", 400)
 	wait("SELECT FROM decisions WHERE id=$1 AND status='pending' AND NOT EXISTS (SELECT FROM worker_commands WHERE worker_id=$2 AND decision_id=$3)", activity, worker, secondQID)
 	if api.history()[activity]["reply_kind"] != "question" || api.replyTo(activity, key, answer, 202)["message_id"] != api.replyTo(activity, key, answer, 202)["message_id"] {
 		t.Fatal("free-text answer not replayable")
 	}
 	api.replyTo(activity, id(), "another answer", 409)
+	// Drop the first delivery before ACK. Only the bounded command survives;
+	// registration resolves the same original and reuses the command ID.
+	var lost workerCommand
+	must(ws.SetReadDeadline(time.Now().Add(5 * time.Second)))
+	must(ws.ReadJSON(&lost))
+	if lost.Decision == nil || lost.Decision.CustomInput != answer || lost.Decision.AnswerMessage != "" {
+		t.Fatal("first delivery lost the original or exposed its reference")
+	}
+	if strings.Contains(string(mustJSON(api.history())), "QAFinal42") || !exists(ctx, db, `SELECT FROM decisions d JOIN workers w ON d.target_id=w.id JOIN worker_commands c ON c.worker_id=w.id WHERE d.id=$1 AND c.id=$2 AND c.delivered_at IS NULL AND strpos(d.answer_json::text||w.resume_history::text||c.payload::text,'QAFinal42')=0`, activity, lost.CommandID) {
+		t.Fatal("long decision leaked into card, resume history or durable command")
+	}
+	must(ws.Close())
+	wait("SELECT FROM agent_nodes WHERE user_id=$1 AND id='device' AND NOT online", user)
+	ws = connect()
+	defer ws.Close()
 	second := readCommand(protocol.WorkerResume)
+	if second.CommandID != lost.CommandID {
+		t.Fatal("reconnect created a new resume")
+	}
 	if second.Decision.OptionID != "custom" || second.Decision.CustomInput != answer || len(second.Job.ResumeHistory) != 2 || second.Job.ResumeHistory[1].CustomInput != answer || second.Job.ResumeHistory[0].QuestionID != qid || second.Job.ResumeHistory[1].QuestionID != secondQID || second.Job.SessionRef != "engine-session-two" {
-		t.Fatalf("resume history %+v", second.Job)
+		t.Fatal("replayed resume lost answer or history")
 	}
 	for _, prior := range []string{"", resumed.DecisionID} {
 		send(protocol.Message{Type: protocol.WorkerResult, WorkerID: worker, DecisionID: prior, Status: "succeeded", Log: "stale decision"})
@@ -320,6 +338,18 @@ func TestWorkerDecisionConversationLifecycle(t *testing.T) {
 	wait("SELECT 1 FROM bot_sessions s JOIN session_messages m ON m.session_id=s.id WHERE s.id=$1 AND s.status='idle' AND NOT s.needs_you AND (SELECT result_summary FROM task_cards WHERE origin_message_id=m.id)='测试任务完成'", session)
 	wait("SELECT FROM ("+chatCardProjection+") c WHERE reply_to_card_id=$1 AND model='fixture' AND thinking='max'", worker)
 	// The next question arrives during the planning turn, which must stay active.
+	// Finish and clear the previous conversation before opening that turn.
+	wait("SELECT FROM task_cards WHERE reply_to_card_id=$1 AND kind='receipt' AND status IN ('done','failed')", worker)
+	var answerID string
+	must(db.QueryRow("SELECT id FROM session_messages WHERE session_id=$1 AND queue_input->>'quoted_message_id'=$2 AND queue_input ? 'full_text'", session, activity).Scan(&answerID))
+	exec(ctx, db, "UPDATE items SET status='done' WHERE user_id=$1 AND session_id=$2", user, session)
+	a.gatewayIP = "127.0.0.1"
+	callPlatformAs(t, a, subject, "DELETE", "/api/v1/sessions/"+session+"/history?version="+historyVersion(ctx, db, user, session), "clearSessionHistory", "", false, 200)
+	callPlatformAs(t, a, subject, "GET", "/api/v1/sessions/"+session+"/messages/"+answerID+"/full-text", "readMessageFullText", "", false, 403)
+	if exists(ctx, db, `SELECT FROM workers WHERE id=$1 AND resume_history<>'[]' UNION ALL SELECT FROM worker_commands WHERE worker_id=$1 AND command_type='worker_resume'`, worker) {
+		t.Fatal("cleared worker still has a resumable answer")
+	}
+
 	session, turn, worker = dispatch("device")
 	if next := read("dispatch").Job; next.Model != "fixture" || next.Thinking != "high" {
 		t.Fatal("one-shot choice leaked", next)

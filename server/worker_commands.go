@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"log"
+	"time"
 
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -12,6 +13,7 @@ import (
 // The additive JSON fields also work with older runners, which ignore them.
 type workerDecision struct {
 	protocol.WorkerDecisionPayload
+	AnswerMessage   string `json:"answer_message_id,omitempty"` // internal, stripped before delivery
 	QuestionTitle   string `json:"question_title,omitempty"`
 	QuestionSummary string `json:"question_summary,omitempty"`
 }
@@ -157,6 +159,8 @@ func (a *app) pushWorkerCommands(ctx context.Context, user, node string) {
 	}
 }
 
+const currentResume = `c.command_type='worker_resume' AND w.status IN ('queued','running') AND ` + workerEpoch + ` AND c.decision_id=` + branchAttempt
+
 // The command mutex serializes the registration drain and decision handlers.
 // A failed socket write leaves the command pending for the next connection.
 func (a *app) deliverWorkerCommands(ctx context.Context, user, node string, n *nodeConn) bool {
@@ -173,18 +177,22 @@ func (a *app) deliverWorkerCommands(ctx context.Context, user, node string, n *n
 	if !current {
 		return false
 	}
-	rows, err := a.db.QueryContext(ctx, `SELECT c.payload FROM worker_commands c JOIN users u ON u.id=c.user_id AND (u.deleted_at IS NULL OR c.command_type='worker_cancel') JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.worker_id) AND w.node_id=c.node_id
+	rows, err := a.db.QueryContext(ctx, `SELECT c.payload,CASE WHEN jsonb_path_exists(c.payload,'$.job.resume_history[*].answer_message_id') THEN u.subject ELSE '' END FROM worker_commands c JOIN users u ON u.id=c.user_id AND (u.deleted_at IS NULL OR c.command_type='worker_cancel') JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.worker_id) AND w.node_id=c.node_id
         WHERE c.user_id=$1 AND c.node_id=$2 AND c.delivered_at IS NULL AND c.started_at IS NULL
-          AND ((c.command_type='worker_resume' AND NOT $3 AND w.status IN ('queued','running') AND `+workerEpoch+` AND c.decision_id=`+branchAttempt+`) OR (c.command_type='worker_cancel' AND w.status IN ('canceled','failed')))
+          AND ((NOT $3 AND `+currentResume+`) OR (c.command_type='worker_cancel' AND w.status IN ('canceled','failed')))
         ORDER BY c.created_at,c.id`, user, node, n.paused.Load())
 	if err != nil {
 		log.Printf("read pending worker commands: %v", err)
 		return false
 	}
-	var commands []json.RawMessage
+	type pending struct {
+		payload json.RawMessage
+		subject string
+	}
+	var commands []pending
 	for rows.Next() {
-		var cmd json.RawMessage
-		if err = rows.Scan(&cmd); err != nil {
+		var cmd pending
+		if err = rows.Scan(&cmd.payload, &cmd.subject); err != nil {
 			rows.Close()
 			return false
 		}
@@ -196,9 +204,78 @@ func (a *app) deliverWorkerCommands(ctx context.Context, user, node string, n *n
 		return false
 	}
 	for _, cmd := range commands {
-		if err = n.sendControl(cmd); err != nil {
+		if cmd.subject != "" {
+			var resume workerCommand
+			if json.Unmarshal(cmd.payload, &resume) != nil || resume.Job == nil || resume.Decision == nil || len(resume.Job.ResumeHistory) == 0 {
+				return false
+			}
+			if n.loadingAnswers == nil {
+				n.loadingAnswers = map[string]bool{}
+			}
+			if !n.loadingAnswers[resume.CommandID] {
+				n.loadingAnswers[resume.CommandID] = true
+				go a.sendResumeWithAnswers(actor{UserID: user, Subject: cmd.subject}, node, n, resume)
+			}
+			continue
+		}
+		if err = n.sendControl(cmd.payload); err != nil {
 			return false
 		}
 	}
 	return true
+}
+
+// The device can also be the source computer. Let its reader handle the
+// artifact RPC rather than blocking registration or heartbeat on itself.
+// A failed read leaves the same durable command pending, never a partial job.
+func (a *app) sendResumeWithAnswers(p actor, node string, n *nodeConn, cmd workerCommand) {
+	defer func() {
+		n.commandMu.Lock()
+		delete(n.loadingAnswers, cmd.CommandID)
+		n.commandMu.Unlock()
+		if v := recover(); v != nil {
+			log.Printf("worker resume original command=%s error=%T", cmd.CommandID, v)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	valid := func() bool {
+		return !n.paused.Load() && exists(ctx, a.db, `SELECT FROM worker_commands c JOIN workers w ON (w.user_id,w.id,w.node_id)=(c.user_id,c.worker_id,c.node_id)
+ JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id) JOIN users u ON u.id=w.user_id
+ WHERE c.user_id=$1 AND c.node_id=$2 AND c.id=$3 AND c.delivered_at IS NULL AND c.started_at IS NULL AND c.worker_id=$6
+ AND n.connection_id=$4 AND n.online AND n.connection_expires_at>clock_timestamp() AND n.owner_subject=$5 AND u.subject=$5 AND u.deleted_at IS NULL
+ AND `+currentResume, p.UserID, node, cmd.CommandID, n.generation, p.Subject, cmd.WorkerID)
+	}
+	if !valid() {
+		return
+	}
+	a.readWithOriginals(ctx, p, func(t *sql.Tx, reads *textReads) {
+		for i := range cmd.Job.ResumeHistory {
+			d := &cmd.Job.ResumeHistory[i]
+			if d.AnswerMessage == "" {
+				continue
+			}
+			var raw []byte
+			err := t.QueryRowContext(ctx, `SELECT m.queue_input->'full_text' FROM workers w JOIN decisions d ON (d.user_id,d.target_id,d.session_id)=(w.user_id,w.id,w.session_id)
+ JOIN session_messages m ON (m.session_id,m.queue_input->>'quoted_message_id')=(d.session_id,d.id)
+ WHERE w.user_id=$1 AND w.node_id=$2 AND w.id=$3 AND d.kind='worker-decision' AND d.status='accepted'
+ AND d.payload_json#>>'{card,worker_decision,question_id}'=$4 AND m.id=$5 AND m.role='user'
+ AND m.queue_input#>>'{full_text,session_id}'=w.session_id AND m.queue_input#>>'{full_text,bot_id}'=w.bot_id
+ AND NOT m.queue_input ?| array['canceling','sensitive']`, p.UserID, node, cmd.WorkerID, d.QuestionID, d.AnswerMessage).Scan(&raw)
+			mustUnlessNoRows(err)
+			require(err == nil && len(raw) > 0, 403, topicDenied)
+			d.CustomInput = reads.resolve("", raw)
+		}
+	})
+	history := cmd.Job.ResumeHistory
+	for i := range history {
+		history[i].AnswerMessage = ""
+	}
+	cmd.Decision = &history[len(history)-1]
+	if cmd.Decision.QuestionID != cmd.DecisionID {
+		return
+	}
+	if err := n.send(cmd, valid); err != nil && err != context.Canceled && err != errDevicePaused {
+		_ = n.ws.Close()
+	}
 }

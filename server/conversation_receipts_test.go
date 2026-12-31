@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/antu58/paico/packages/protocol"
 	"github.com/antu58/paico/server/eventbus"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -103,6 +104,42 @@ func dispatchPair(t *testing.T, f *collaborationFixture, m hostPacket, next func
 	}
 	d.runJob(f.ctx, j)
 	return next(protocol.TurnStart)
+}
+
+func TestFullTextDeviceReply(t *testing.T) {
+	for _, size := range []int{2000, 2001, 2604} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			f := newCollaborationFixture(t)
+			m, next := f.startOwnerTurn("两台设备检查后，逐项列明结论")
+			r := dispatchPair(t, f, m, next)
+			api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+			body := strings.Repeat("核", size-4) + "核对尾标"
+			must(r.send(hostEnvelope(protocol.TurnStream, r.Message, protocol.TurnStreamPayload{Seq: 1, Delta: &body})))
+			api.waitPartial(r.TurnID, body)
+			must(r.send(hostEnvelope(protocol.TurnFinish, r.Message, protocol.TurnFinishPayload{Seq: 2, Status: "succeeded", Text: &body})))
+			next(protocol.TurnCommitted)
+			var mid, stored string
+			var total int
+			must(f.a.db.QueryRow("SELECT id,content,coalesce((queue_input#>>'{full_text,length}')::int,0) FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' AND NOT interrupted", f.origin, r.TurnID).Scan(&mid, &stored, &total))
+			if size == 2000 {
+				if stored != body || total != 0 {
+					t.Fatal("short conclusion changed")
+				}
+				return
+			}
+			if stored != textOpening(body) || total != size || strings.Contains(string(mustJSON(api.history())), "核对尾标") {
+				t.Fatal("device conclusion was not folded")
+			}
+			f.fact("SELECT FROM task_cards WHERE turn_id=$1 AND kind='receipt' AND status='done' AND strpos(result_summary,'核对尾标')=0", r.TurnID)
+			f.a.gatewayIP = "127.0.0.1"
+			w := callPlatformAs(t, f.a, f.p.Subject, "GET", "/api/v1/sessions/"+f.origin+"/messages/"+mid+"/full-text", "readMessageFullText", "", false, 200)
+			var out struct{ Content string }
+			must(json.Unmarshal(w.Body.Bytes(), &out))
+			if out.Content != body {
+				t.Fatal("device conclusion lost its tail")
+			}
+		})
+	}
 }
 
 func TestParallelDeviceReply(t *testing.T) {

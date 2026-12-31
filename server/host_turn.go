@@ -708,23 +708,20 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 			log.Printf("event=turn_failure turn_id=%s stage=%s elapsed_ms=%d exit_code=%s code=%s cloud=%t diagnostics=%s", m.TurnID, v.Stage, v.ElapsedMS, mustJSON(v.ExitCode), v.Code, n.TrustedCloud, mustJSON(v.Diagnostics))
 			err = turnFailure{modelFailure(strings.ToLower(v.Code)), n.TrustedCloud}
 		}
-		if x.card != nil {
-			if saved, message := a.collaborationDispatcher().commitOutcome(x.card, reply, err); saved {
-				l.mu.Lock()
-				delete(l.turns, m.TurnID)
-				l.mu.Unlock()
-				if ok {
-					result.MessageID = message
-					result.MemoryWrite = message != "" && slices.Contains(x.grant, "remember_fact")
-				}
-				n.commitTurn(m, result)
-			}
-			return
-		}
 		l.mu.Lock()
 		delete(l.turns, m.TurnID)
 		l.mu.Unlock()
 		commit := func() {
+			if x.card != nil {
+				if saved, message := a.collaborationDispatcher().commitOutcome(x.card, reply, err); saved {
+					if ok {
+						result.MessageID = message
+						result.MemoryWrite = message != "" && slices.Contains(x.grant, "remember_fact")
+					}
+					n.commitTurn(m, result)
+				}
+				return
+			}
 			key := foregroundReplyID(m.SessionID, m.TurnID)
 			stored, message := a.persistReply(x, p, m.SessionID, m.TurnID, key, reply, ok, chatFailureReason(err, ""))
 			if ok && !stored {
@@ -756,19 +753,22 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 				a.scheduleContext(x, reply.Text)
 			}
 		}
-		if ok && x.call.pass().direct {
+		if ok && (x.card == nil && x.call.pass().direct || x.call.DeviceReceipt && x.call.RootOrigin == originOwner) {
 			// Even a short reply may gain links or pending reports at settlement.
 			// Keep the socket free to receive storage receipts before TurnCommitted.
 			go func() {
 				defer func() {
 					if e := recover(); e != nil {
 						log.Printf("event=owner_reply_commit_failed turn=%s error=%T", m.TurnID, e)
-						a.finishPlainChat(p, m.SessionID, m.TurnID, "", "", false)
+						if x.card != nil {
+							a.collaborationDispatcher().commitOutcome(x.card, chatModelReply{}, context.Canceled)
+						} else {
+							a.finishPlainChat(p, m.SessionID, m.TurnID, "", "", false)
+						}
 						n.commitTurn(m, protocol.TurnCommittedPayload{Status: "failed"})
 					}
 				}()
-				reply.original = &fullText{}
-				commit()
+				a.commitPublicReply(x, &reply, commit)
 			}()
 		} else {
 			commit()
