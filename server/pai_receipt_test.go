@@ -5,9 +5,73 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/antu58/paico/packages/protocol"
 )
+
+func TestReceiptForegroundDelivery(t *testing.T) {
+	for _, mode := range []string{"covered", "new-result", "late", "failed", "other-task", "device"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newCollaborationFixture(t)
+			task := f.doing(f.sender)
+			d := f.a.collaborationDispatcher()
+			var deliver func()
+			if mode == "device" {
+				w := f.workerOnTask(f.origin, f.bots[0], "worker", "running", task)
+				deliver = func() {
+					exec(f.ctx, f.a.db, "UPDATE workers SET status='succeeded',log_summary='verified' WHERE id=$1", w)
+				}
+			} else {
+				f.send(f.sender, f.bots[1], map[string]any{"task_id": task}, 202)
+				job, _ := f.claim()
+				deliver = func() {
+					if !d.saveOutcome(job, chatModelReply{Text: "verified"}, nil) {
+						t.Fatal("peer result")
+					}
+				}
+			}
+			m, next := f.startOwnerBridge("请交付图文并结项")
+			if mode != "late" {
+				deliver()
+			}
+			if mode == "other-task" {
+				task = f.doing(f.sender)
+			}
+			f.tool(f.sender, "update_task", map[string]any{"task_id": task, "status": "done"}, 200)
+			answer := "结果 ![图](chart.png)"
+			out := protocol.TurnFinishPayload{Status: "succeeded", Seq: 1, Text: &answer}
+			if mode == "failed" {
+				out.Status, out.Code, out.Text = "failed", "MODEL_TIMEOUT", nil
+			}
+			must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, out)))
+			next(protocol.TurnCommitted)
+			if mode == "late" {
+				deliver()
+			}
+			r, _ := f.claim()
+			data, _, finish := f.a.startTestCard(t, r)
+			var in struct {
+				Continuation string
+			}
+			must(json.Unmarshal(data.Input, &in))
+			covered := mode == "covered" || mode == "new-result" || mode == "device"
+			if strings.Contains(in.Continuation, "NO_REPLY") != covered {
+				t.Fatal("wrong delivery evidence")
+			}
+			silent := mode == "covered" || mode == "device"
+			if silent {
+				finish("NO_REPLY")
+			} else {
+				finish("追加核验结果")
+			}
+			d.releaseOutputs(f.ctx, time.Now().Add(time.Minute))
+			f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done'", r.ID)
+			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND content=$2 HAVING count(*)=$3::boolean::int", m.TurnID, answer, mode != "failed")
+			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' HAVING count(*)=$2::boolean::int AND bool_and(content='追加核验结果') IS NOT FALSE", r.Turn, !silent)
+		})
+	}
+}
 
 func TestPaiReceiptOwnerExchange(t *testing.T) {
 	for _, mode := range []string{"direct", "sensitive"} {

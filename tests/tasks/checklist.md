@@ -1,5 +1,9 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
+- [自动] #1119 `TestReceiptForegroundDelivery`：同代任务的旧回执只认结项轮已送达的正式答复；无新增可静默，新增结论照发。失败轮、其他任务和结项后才到的回包不能冒充已交付。
+- [自动] #1119 `TestCollaborationAttentionEnds`、`TestTaskDecisionCleanup`：多跳取消、结算和换代后，发起方与接收方待办和原卡一致，不清旁支决定；结项保留仍在等待的设备，旧代与孤立卡不再挂红点。
+- [自动] #1119 `host-pi.test.mjs`：整理后一次按名查多个动作只占一步，去重、限量且不越权，第 12 步仍可派工。
+
 - [自动] #1108 `TestOwnerAnswerOpenTask`：嵌套答卡续跑给出文字或作品后，任务仍 doing，原话题能读回复、打开和重挂该版。`TestPeerImageAfterCompaction`：两次压缩后按原图 ID 再派，按像素验证，拒绝越权或清理后的引用。`TestReceiptAfterTaskDone`：排队时前台结项，回执启动附本任务最新版本和最近状态事件。
 - [自动] #1108 `TestOwnerAnswerArtifact`、`TestCollaborationActivityFields`：仅工作台主人原卡答复可在同任务同话题新建作品，`TestOwnerAnswerFailure`、`BotView.test.tsx` 验证续跑失败增量刷新原卡且保留已回复；按 pai_id 查本方协作计时、公开进度，拒绝混用分页参数。`host-pi.test.mjs` 核 Pi 常驻说明不超过 1,750 字符。
 

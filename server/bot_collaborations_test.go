@@ -375,6 +375,75 @@ func TestBotCollaborationDepthCycleAndOwnerScope(t *testing.T) {
 	}
 }
 
+func TestCollaborationAttentionEnds(t *testing.T) {
+	for _, mode := range []string{"cancel-root", "cancel-leaf", "completed", "failed", "reopen"} {
+		t.Run(mode, func(t *testing.T) {
+			f := topicFixture(t, "协作")
+			origin := f.startTopic("核对")
+			f.send(f.sender, f.bots[1], nil, 202)
+			parent, b := f.claim()
+			f.send(b, f.bots[2], nil, 202)
+			leaf, c := f.claim()
+			f.a.collaborationDispatcher().saveOutcome(parent, chatModelReply{Text: "等待核对"}, nil)
+			task := f.doing(c)
+			tx(f.ctx, f.a.db, func(txn *sql.Tx) {
+				insertDecision(f.ctx, txn, f.p.UserID, leaf.Session, leaf.Turn, task, id(), "确认", map[string]any{"kind": "workspace-action"}, nil, nil)
+			})
+			f.fact("SELECT FROM bot_sessions WHERE needs_you AND skiff_session_pending(id) HAVING count(*)=3")
+			switch mode {
+			case "cancel-root", "cancel-leaf":
+				key := parent.ID
+				if mode == "cancel-leaf" {
+					key = leaf.ID
+				}
+				f.a.cancelCollaboration(f.ctx, f.p, nil, key)
+				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE status='pending')")
+				f.tool(f.sender, "update_task", map[string]any{"task_id": parent.Task, "status": "done"}, 200)
+				exec(f.ctx, f.a.db, "UPDATE bot_sessions SET active_turn_id=NULL,status='idle' WHERE id=$1", origin)
+				tx(f.ctx, f.a.db, func(txn *sql.Tx) {
+					if !sessionCanClose(f.ctx, txn, f.p.UserID, origin) {
+						t.Error("origin cannot be archived")
+					}
+				})
+			case "reopen":
+				tx(f.ctx, f.a.db, func(txn *sql.Tx) {
+					for _, status := range []string{"done", "reopen"} {
+						f.a.changeTask(f.ctx, txn, f.p, parent.Task, "", status, nil)
+					}
+				})
+				f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", leaf.Session)
+			default:
+				f.direct(c, "reply_collaboration", map[string]any{"collaboration_id": leaf.ID, "status": mode, "summary": "checked"}, 200)
+				f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", leaf.Session)
+			}
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM bot_sessions WHERE needs_you<>skiff_session_pending(id))")
+		})
+	}
+}
+
+func TestTaskDecisionCleanup(t *testing.T) {
+	f := newCollaborationFixture(t)
+	task := f.doing(f.sender)
+	w := f.workerOnTask(f.origin, f.bots[0], "desk", "running", task)
+	q := id()
+	tx(f.ctx, f.a.db, func(txn *sql.Tx) {
+		exec(f.ctx, txn, "UPDATE workers SET status='waiting_user',pending_question_id=$2 WHERE id=$1", w, q)
+		for _, worker := range []string{w, id()} {
+			insertDecision(f.ctx, txn, f.p.UserID, f.origin, "", task, id(), "确认", map[string]any{"kind": "worker-decision", "worker_decision": map[string]string{"worker_id": worker, "question_id": q}}, nil, nil)
+		}
+		syncWorker(f.ctx, txn, f.p.UserID, w)
+		f.a.changeTask(f.ctx, txn, f.p, task, "", "done", nil)
+	})
+	f.fact("SELECT FROM decisions WHERE status='pending' HAVING count(*)=1 AND bool_and(target_id=$1)", w)
+	f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", f.origin)
+	tx(f.ctx, f.a.db, func(txn *sql.Tx) {
+		// A legacy terminal task may still carry an old non-worker proposal.
+		insertDecision(f.ctx, txn, f.p.UserID, f.origin, "", task, id(), "旧卡", map[string]any{"kind": "workspace-action"}, nil, nil)
+		f.a.changeTask(f.ctx, txn, f.p, task, "", "reopen", nil)
+	})
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE status='pending') AND NOT EXISTS(SELECT FROM bot_sessions WHERE needs_you)")
+}
+
 func TestBotCollaborationOptionBAndCascadeCancel(t *testing.T) {
 	f := newCollaborationFixture(t)
 	x := f.send(f.sender, f.bots[1], nil, 202)["collaboration"].(map[string]any)
