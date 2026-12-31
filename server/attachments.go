@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -90,6 +91,15 @@ func safeAttachmentFilename(name string) string {
 
 func attachmentType(content []byte) (string, string) {
 	mimeType, _, _ := mime.ParseMediaType(http.DetectContentType(content))
+	// Sniffing sees only the first 512 bytes. Check the full text both on
+	// upload and when resolving a card, including ordinary page breaks.
+	if strings.HasPrefix(mimeType, "text/") || mimeType == "application/xml" {
+		if !utf8.Valid(content) || bytes.IndexFunc(content, func(r rune) bool {
+			return r < 32 && r != '\t' && r != '\r' && r != '\n' && r != '\f'
+		}) >= 0 {
+			return "application/octet-stream", "file"
+		}
+	}
 	switch mimeType {
 	case "image/png", "image/jpeg", "image/webp", "image/gif":
 		return mimeType, "image"

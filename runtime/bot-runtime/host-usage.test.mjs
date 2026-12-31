@@ -46,7 +46,7 @@ switch('${engine}'){
   });
 }
 
-function agyReplay(t,turn,answers,results){
+function agyReplay(t,turn,answers,results,usage){
   const cwd=mkdtempSync(join(tmpdir(),'host-agy-'));
   t.after(()=>rmSync(cwd,{recursive:true,force:true}));
   const executable=join(cwd,'agent');
@@ -61,7 +61,7 @@ require('readline').createInterface({input:process.stdin}).on('line',line=>{
   fs.appendFileSync('requests',JSON.stringify({pid:process.pid,prompt:message.content})+'\\n');
   const response=answers[n++]??'stop';
   console.log(JSON.stringify({event:'result',result:{status:'SUCCESS',num_turns:n,response,
-    usage:{input_tokens:n*3,cache_read_tokens:n*7,output_tokens:n*2,thinking_tokens:n,total_tokens:n*6}}}));
+    usage:${JSON.stringify(usage)}??{input_tokens:n*3,cache_read_tokens:n*7,output_tokens:n*2,thinking_tokens:n,total_tokens:n*6}}}));
 });`,{mode:0o700});
   const input=[{executable,turn:{engine:'agy',origin:'owner_workbench',allowed_tools:['read_context'],input:{},...turn}},...results]
     .map(r=>JSON.stringify(r)+'\n').join('');
@@ -73,6 +73,11 @@ require('readline').createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(new Set(requests.map(r=>r.pid)).size,1);
   return {frames,prompts:requests.map(r=>r.prompt)};
 }
+
+test('Agy null cache preserves inclusive cached input',t=>{
+  const {frames}=agyReplay(t,{},['ok'],[],{input_tokens:10,cache_read_tokens:null,cached_input_tokens:5,output_tokens:1});
+  assert.deepEqual(frames.at(-1).usage,{input_tokens:10,cached_input_tokens:5,output_tokens:1});
+});
 
 const read=args=>JSON.stringify({tool:'context.read',args});
 test('Agy keeps one private conversation and sends only new results, not previous images or history',t=>{

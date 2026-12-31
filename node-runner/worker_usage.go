@@ -65,9 +65,6 @@ func (u *workerUsage) read(engine string, raw json.RawMessage) {
 	case "gemini":
 		v.Cached = v.GeminiCached
 	case "agy":
-		if v.AgyCached != nil {
-			v.Cached = *v.AgyCached // A subset of input, not additional tokens.
-		}
 		if v.Input != nil {
 			break
 		}
@@ -98,6 +95,11 @@ func (u *workerUsage) read(engine string, raw json.RawMessage) {
 		output = *v.Output
 	default:
 		return
+	}
+	// Agy excludes native cache reads from both input and total.
+	if engine == "agy" && v.AgyCached != nil {
+		v.Cached = *v.AgyCached
+		input += v.Cached
 	}
 	if engine == "opencode" {
 		if v.Reasoning < 0 || v.Reasoning >= 1<<53 || output < 0 {

@@ -429,7 +429,7 @@ async function infer(executable,command,engine,stdin,prompt,images,reply,interac
             const total=u.total_tokens??u.totalTokens??u.totalTokenCount;
             count(input,total==null?u.output_tokens??u.outputTokens??u.candidatesTokenCount:total-input,
               u.cache_read_tokens??u.cached_input_tokens??u.cachedInputTokens??u.cachedReadTokens??u.cachedContentTokenCount??u.cache_read_input_tokens,
-              u.cache_read_tokens,true);
+              u.cache_read_tokens??0,true);
           }
           if(interactive){
             if(typeof r.response==='string'&&r.response.trimStart().startsWith('{')){

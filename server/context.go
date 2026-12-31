@@ -125,12 +125,6 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 			return
 		}
 		result = a.messagePage(ctx, t, c, i, reads, contextSource, []any{c.Session, source, welcomeMessageID(c.Actor.UserID), c.Actor.UserID})
-		if result != nil && mid != "" && i["query"] == nil {
-			if ids := many(ctx, t, `SELECT id AS attachment_id FROM session_attachments
- WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND message_id=$4 AND kind='image' AND NOT deleting ORDER BY created_at,id`, c.Actor.UserID, c.Bot, c.Session, mid); len(ids) > 2 {
-				result["images"] = ids
-			}
-		}
 	})
 	if previous.Card.ID != "" {
 		// Never wait for a device with the user's admission lock held.
@@ -279,6 +273,16 @@ func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input
 		return nil
 	}
 	contextSlice(page, i, role, a.contextText(mask, text))
+	if source == contextSource {
+		if ids := many(ctx, t, `SELECT id AS attachment_id FROM session_attachments
+ WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND message_id=$4 AND kind='image' AND NOT deleting ORDER BY created_at,id`, c.Actor.UserID, c.Bot, c.Session, mid); len(ids) > 2 {
+			page["images"] = ids
+		}
+		if docs := many(ctx, t, `SELECT a.id AS attachment_id,a.filename,a.mime_type,a.size_bytes`+boundDocuments+`
+ AND a.message_id=$4 AND a.mime_type LIKE 'text/%' ORDER BY a.created_at,a.id`, c.Actor.UserID, c.Bot, c.Session, mid); len(docs) > 2 {
+			page["text_attachments"] = mask.json(docs)
+		}
+	}
 	if position > 0 {
 		var prev string
 		err = t.QueryRowContext(ctx, `SELECT m.id`+source+` AND m.position<$5 ORDER BY m.position DESC LIMIT 1`, append(args, position)...).Scan(&prev)

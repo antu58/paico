@@ -40,10 +40,19 @@ func TestWorkerUsage(t *testing.T) {
 }
 
 func TestAgyWorkerUsage(t *testing.T) {
-	s := newWorkerSummary("agy", nil, "")
-	s.event([]byte(`{"event":"result","result":{"usage":{"input_tokens":100,"output_tokens":20,"thinking_tokens":15,"cache_read_tokens":40,"total_tokens":135}}}`))
-	if got := s.usage.snapshot(workerSession{}, 0); got == nil || got.Input != 100 || got.Cached != 40 || got.Output != 35 {
-		t.Fatalf("Agy usage: %+v", got)
+	for _, tc := range []struct {
+		usage                 string
+		input, cached, output int64
+	}{
+		{`{"input_tokens":100,"output_tokens":20,"thinking_tokens":15,"cache_read_tokens":40,"total_tokens":135}`, 140, 40, 35},
+		{`{"input_tokens":662,"cache_read_tokens":1400,"output_tokens":42,"thinking_tokens":30,"total_tokens":704}`, 2062, 1400, 42},
+		{`{"input_tokens":10,"cache_read_tokens":null,"cached_input_tokens":5,"output_tokens":1}`, 10, 5, 1},
+	} {
+		s := newWorkerSummary("agy", nil, "")
+		s.event([]byte(`{"event":"result","result":{"usage":` + tc.usage + `}}`))
+		if got := s.usage.snapshot(workerSession{}, 0); got == nil || got.Input != tc.input || got.Cached != tc.cached || got.Output != tc.output {
+			t.Errorf("Agy usage: %+v", got)
+		}
 	}
 }
 

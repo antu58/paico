@@ -4,10 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"net/http"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -25,14 +23,16 @@ func (d cardDocument) publicRef() json.RawMessage {
 	return mustJSON(map[string]any{"kind": "file", "ref": d.Ref, "display_name": d.Name, "size": d.Size, "document": true, "managed_copy": d.Version != 0})
 }
 
-const boundDocument = ` FROM session_attachments a
+const boundDocuments = ` FROM session_attachments a
  JOIN session_messages origin ON (origin.session_id,origin.id)=(a.session_id,a.message_id)
  JOIN bot_sessions s ON (s.user_id,s.bot_id,s.id)=(a.user_id,a.bot_id,a.session_id)
  JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
- WHERE (a.user_id,a.bot_id,a.session_id,a.id)=($1,$2,$3,$4) AND a.kind='file' AND NOT a.deleting
+ WHERE (a.user_id,a.bot_id,a.session_id)=($1,$2,$3) AND a.kind='file' AND NOT a.deleting
  AND s.deleting_at IS NULL AND b.deleted_at IS NULL AND b.deleting_at IS NULL AND ` + workbenchSession + `
  AND ` + ownerInput + ` AND origin.status IN ('sending','sent') AND origin.history_audience='' AND NOT origin.interrupted
  AND NOT origin.queue_input ?| ARRAY['sensitive','canceling','failed_source','step_source','inline_resource']`
+
+const boundDocument = boundDocuments + ` AND a.id=$4`
 
 func (c callContext) selectDocument(ctx context.Context, t *sql.Tx, ref string) (cardDocument, bool) {
 	var d cardDocument
@@ -100,8 +100,8 @@ func (a *app) documentText(ctx context.Context, p actor, d cardDocument) string 
 		body = string(data)
 	}
 	require(int64(len(body)) == d.Size && (d.Hash == "" || digest(body) == d.Hash), 409, "attachment changed")
-	mime := http.DetectContentType([]byte(body[:min(len(body), 512)]))
-	require((strings.HasPrefix(mime, "text/") || strings.HasPrefix(mime, "application/xml")) && utf8.ValidString(body) && !strings.ContainsFunc(body, func(r rune) bool { return r < 32 && r != '\t' && r != '\r' && r != '\n' }), 400, "UTF-8 text attachment required")
+	mime, _ := attachmentType([]byte(body))
+	require(strings.HasPrefix(mime, "text/") || mime == "application/xml", 400, "UTF-8 text attachment required")
 	d.check(ctx, a.db, p)
 	return a.contextText(a.sourceMask(ctx, a.db, p.UserID), body)
 }

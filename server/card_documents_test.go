@@ -30,6 +30,64 @@ func (f *imageTurn) uploadDocument(name, body string) string {
 	return key
 }
 
+func TestContextTextAttachments(t *testing.T) {
+	f := startImageTurn(t)
+	f.finish()
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	image := api.upload("V.png", string(f.picture))
+	body := strings.Repeat("文", 205) + "\n\f\n" + strings.Repeat("画", 410) + "\n\f\n末页暗纹🌱"
+	doc := api.upload("guide.txt", body)
+	fake := api.upload("fake.md", strings.Repeat("a", 600)+"\x00")
+	mid := api.send("核对附件", "queue", []string{image, doc, fake}, 202)["message_id"]
+	f.packet = f.next(protocol.TurnStart)
+	f.finish()
+	read := map[string]any{"message_id": mid}
+	f.origin = f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "Other")
+	f.packet, f.next = f.startOwnerTurn("不同话题")
+	if f.invoke(digest(id()), "read_context", read).OK {
+		t.Fatal("attachment visible across topics")
+	}
+	f.finish()
+	f.origin = api.session
+	f.packet, f.next = f.startOwnerTurn("转交上一轮附件")
+	other := f.p
+	other.UserID = id()
+	f.action(f.cap(other, f.bots[0], f.origin, f.turn), "context.read", read, 403)
+	page := f.invoke(digest(id()), "read_context", read)
+	var result struct {
+		Images []map[string]string
+		Docs   []map[string]any `json:"text_attachments"`
+	}
+	must(json.Unmarshal(page.Result, &result))
+	if !page.OK || strings.Contains(string(page.Result), "末页暗纹") || len(result.Images) != 1 || result.Images[0]["attachment_id"] != image || len(result.Docs) != 1 {
+		t.Fatal("missing mixed attachment IDs or exposed binary")
+	}
+	d := result.Docs[0]
+	if len(d) != 4 || d["attachment_id"] != doc || d["filename"] != "guide.txt" || d["mime_type"] != "text/plain" || d["size_bytes"] != float64(len(body)) {
+		t.Fatal("unexpected text metadata")
+	}
+	send := map[string]any{"to": "pai:" + f.bots[1], "description": "核对末页", "attachments": []any{image, d["attachment_id"]}}
+	if r := f.invoke(digest(id()), "send_to_bot", send); !r.OK {
+		t.Fatal(r.Code)
+	}
+	f.finish()
+	j, _ := f.claim()
+	_, token, finish := f.a.startTestCard(t, j)
+	args := map[string]any{"task_id": j.Task, "report_id": "attachment-" + doc}
+	f.action(f.cap(f.p, f.bots[2], j.Session, j.Turn), "tasks.read_report", args, 403)
+	if f.action(token, "tasks.read_report", args, 200)["untrusted_pai_output"] != body {
+		t.Fatal("lost page break or last page")
+	}
+	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=queue_input||'{"sensitive":[]}' WHERE id=$1`, mid)
+	f.action(token, "tasks.read_report", args, 403)
+	finish("已撤销")
+	f.packet, f.next = f.startOwnerTurn("再看一次")
+	if f.invoke(digest(id()), "read_context", read).OK || f.invoke(digest(id()), "send_to_bot", send).OK {
+		t.Fatal("sensitive message still visible")
+	}
+	f.finish()
+}
+
 func TestCardDocument(t *testing.T) {
 	for _, kind := range []string{"work", "file", "cross-host"} {
 		t.Run(kind, func(t *testing.T) {
@@ -47,7 +105,7 @@ func TestCardDocument(t *testing.T) {
 				t.Fatal("oversize sent")
 			}
 			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards)")
-			body := strings.Repeat("清单😀\n", 2200) + "末行暗号7"
+			body := strings.Repeat("清单😀\n", 2200) + "\n\f\n末行暗号7"
 			var ref string
 			if kind == "file" {
 				ref = f.uploadDocument("list.txt", body)
@@ -55,6 +113,9 @@ func TestCardDocument(t *testing.T) {
 				ref = f.work("list.md", body)
 			}
 			args["description"], args["attachments"] = "核对清单", []string{ref}
+			if kind == "work" {
+				args["attachments"] = []string{f.source, ref}
+			}
 			op := digest(id())
 			for range 2 {
 				r := f.invoke(op, "send_to_bot", args)
@@ -73,6 +134,9 @@ func TestCardDocument(t *testing.T) {
 			job, _ := f.claim()
 			data, token, finish := a.startTestCard(t, job)
 			f.packet = f.next(protocol.TurnStart)
+			if kind == "work" {
+				f.fact(`SELECT FROM task_cards WHERE id=$1 AND jsonb_array_length(attachments)=2 AND attachments @> '[{"document":true,"managed_copy":true}]'`, job.ID)
+			}
 			var payload struct {
 				Docs []struct {
 					Action string         `json:"action"`
@@ -97,7 +161,11 @@ func TestCardDocument(t *testing.T) {
 				}
 				var page map[string]any
 				must(json.Unmarshal(out.Result, &page))
-				got.WriteString(page["untrusted_pai_output"].(string))
+				part := page["untrusted_pai_output"].(string)
+				if len(part) == 0 || len(part) > 16<<10 {
+					t.Fatal("invalid report page size")
+				}
+				got.WriteString(part)
 				if page["next_offset"] == nil {
 					break
 				}
@@ -156,14 +224,14 @@ func TestCardDocumentClear(t *testing.T) {
 
 func TestDeviceDocument(t *testing.T) {
 	f := startImageTurn(t)
-	body := strings.Repeat("界😀", 5500) + "device-tail"
+	body := strings.Repeat("界😀", 5500) + "\n\f\ndevice-tail"
 	ref := f.work("brief.html", body)
 	args := map[string]any{"to": "device:fixture-host", "description": "核对", "attachments": []string{ref, f.source}}
 	must(f.packet.send(hostEnvelope(protocol.HostToolCall, f.packet.Message, protocol.ToolCallPayload{OperationID: digest(id()), Tool: "dispatch_worker", Args: mustJSON(args)})))
 	job := f.next("dispatch").Job
 	f.next(protocol.HostToolResult)
 	f.finish()
-	if !strings.Contains(job.Task, body) || len(job.Images) != 1 {
+	if !strings.Contains(job.Task, string(mustJSON(body))) || len(job.Images) != 1 {
 		t.Fatal("device missing text or image")
 	}
 	f.fact(`SELECT FROM workers w JOIN task_cards c USING(user_id,id) WHERE w.id=$1 AND w.task='核对' AND c.attachments::text NOT LIKE '%device-tail%' AND jsonb_array_length(c.attachments)=2`, job.ID)
@@ -202,7 +270,7 @@ func TestDeviceDocumentLimits(t *testing.T) {
 		f.fact("SELECT WHERE NOT EXISTS(SELECT FROM workers)")
 		f.finish()
 	})
-	for _, body := range []string{"%PDF-1.7\nnot plain text", strings.Repeat("a", 600) + "\x00", strings.Repeat("a", protocol.ResourceChunk+1)} {
+	for _, body := range []string{"%PDF-1.7\nnot plain text", strings.Repeat("a", 600) + "\x00", strings.Repeat("a", 600) + "\xff", strings.Repeat("a", protocol.ResourceChunk+1)} {
 		f := startImageTurn(t)
 		ref := f.uploadDocument("fake.txt", body)
 		if f.invoke(digest(id()), "dispatch_worker", map[string]any{"to": "device:fixture-host", "description": "check", "attachments": []string{ref}}).OK {
@@ -248,7 +316,8 @@ func TestTemporaryPaiDelegation(t *testing.T) {
 
 func TestCardDocumentScope(t *testing.T) {
 	f := startImageTurn(t)
-	ref := f.work("source.txt", "private document")
+	const body = "private document\n\f\n末页"
+	ref := f.work("guide.txt", body)
 	f.finish()
 	source := f.origin
 	f.origin = f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "Other")
@@ -281,10 +350,18 @@ func TestCardDocumentScope(t *testing.T) {
 	}
 	_, token, finish = f.a.startTestCard(t, relay)
 	f.next(protocol.TurnStart)
-	if out := f.action(token, "tasks.read_report", map[string]any{"task_id": relay.Task, "report_id": "attachment-" + ref}, 200); out["untrusted_pai_output"] != "private document" {
+	if out := f.action(token, "tasks.read_report", map[string]any{"task_id": relay.Task, "report_id": "attachment-" + ref}, 200); out["untrusted_pai_output"] != body {
 		t.Fatal("relay missing original")
 	}
-	finish("done")
+	if got := f.action(token, "cards.send", map[string]any{"to": "device:fixture-host", "description": "check", "attachments": []string{ref}}, 202); got["question_id"] == nil {
+		t.Fatal("device relay without consent")
+	}
+	finish("等待确认")
+	f.next(protocol.TurnCommitted)
+	f.allow(relay.Session)
+	if job := f.next("dispatch").Job; !strings.Contains(job.Task, string(mustJSON(body))) {
+		t.Fatal("device relay lost the last page")
+	}
 }
 
 func TestDeviceDocumentCrossHost(t *testing.T) {
