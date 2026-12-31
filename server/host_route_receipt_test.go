@@ -216,7 +216,7 @@ func TestReceiptAfterTaskDone(t *testing.T) {
 }
 
 func TestHostReceiptTask(t *testing.T) {
-	for _, when := range []string{"receipt", "followup", "choice"} {
+	for _, when := range []string{"receipt", "followup", "idle", "choice"} {
 		t.Run(when, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			m, next := f.startOwnerTurn("核对后让我选，再结项")
@@ -250,11 +250,19 @@ func TestHostReceiptTask(t *testing.T) {
 				m = next(protocol.TurnStart)
 				version = 4 // needs-you → doing → done
 			}
-			if when == "followup" {
+			if when == "followup" || when == "idle" {
 				auditHost(t, m, next, "")
 				f.a.recoverDispatchTasks(f.ctx)
 				f.fact("SELECT FROM items WHERE id=$1 AND status='doing' AND version=1", j.Task)
+				if when == "idle" {
+					topicTest{f}.longExchanges()
+					topicTest{f}.longExchanges()
+					exec(f.ctx, f.a.db, "UPDATE session_messages SET created_at=now()-interval '5 hours' WHERE session_id=$1", f.origin)
+				}
 				m, next = f.startOwnerTurn("close this task")
+				if when == "idle" && !bytes.Contains(m.Payload, []byte(`"role":"summary"`)) {
+					t.Fatal("missing idle compaction")
+				}
 				source = `input.receipt_tasks?.length===1 && input.receipt_tasks[0]`
 			}
 			auditHost(t, m, next, `const task=`+source+`;

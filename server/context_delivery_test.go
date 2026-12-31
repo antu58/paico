@@ -84,6 +84,8 @@ func TestContextQueuedDelivery(t *testing.T) {
  SELECT md5($1||n::text),$1,'user',repeat('字',1600),'{"owner_workbench":true}' FROM generate_series(1,44) n`, f.origin)
 			const marker = "only in the queued body"
 			mid := f.contextMessage(f.origin, marker)
+			// Leave the last question unanswered to exercise multi-frame delivery.
+			exec(f.ctx, f.a.db, "UPDATE session_messages SET turn_id=$1 WHERE id=$2", id(), mid)
 			next := f.queuedPeer()
 			n := f.a.hosts(f.ctx, f.a.db, f.p)["fixture-host"].conn
 			// Keep the next turn authorization blocked until we own the

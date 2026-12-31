@@ -546,8 +546,10 @@ func TestContextTransport(t *testing.T) {
 		t.Run(fmt.Sprint(tc.count), func(t *testing.T) {
 			f := topicTest{newCollaborationFixture(t)}
 			f.contextModel("window", tc.window)
-			exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input)
-  SELECT md5($1||n::text),$1,'user',repeat('字',1600)||CASE WHEN $2=64 THEN '' ELSE '-'||n END,'{"owner_workbench":true}' FROM generate_series(1,$2::int)n ORDER BY n`, f.origin, tc.count)
+			// An unfinished input keeps the large, temporary view. Completed
+			// history of this size is deliberately covered by TestContextSweetSpot.
+			exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input,turn_id)
+  SELECT md5($1||n::text),$1,'user',repeat('字',1600)||CASE WHEN $2=64 THEN '' ELSE '-'||n END,'{"owner_workbench":true}',CASE WHEN n=$2 THEN $3 END FROM generate_series(1,$2::int)n ORDER BY n`, f.origin, tc.count, id())
 			next := f.contextPeer(protocol.MaxContextBytes)
 			api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
 			start := time.Now()
