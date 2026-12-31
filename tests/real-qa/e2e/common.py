@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / p) for p in ('scripts/check', 'tests', 'tests/scenarios/e2e')]
+sys.path[:0] = [str(ROOT / p) for p in ('scripts/check', 'tests')]
 import runs
 
 
