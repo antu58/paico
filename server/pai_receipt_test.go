@@ -17,6 +17,7 @@ func TestReceiptForegroundDelivery(t *testing.T) {
 			task := f.doing(f.sender)
 			d := f.a.collaborationDispatcher()
 			var deliver func()
+			var markdown string
 			if mode == "device" {
 				w := f.workerOnTask(f.origin, f.bots[0], "worker", "running", task)
 				deliver = func() {
@@ -26,15 +27,22 @@ func TestReceiptForegroundDelivery(t *testing.T) {
 				f.send(f.sender, f.bots[1], map[string]any{"task_id": task}, 202)
 				job, _ := f.claim()
 				deliver = func() {
+					if mode == "new-work" {
+						_, token, finish := f.a.startTestCard(t, job)
+						work := f.action(token, "resources.artifact", map[string]any{"name": "check.html", "content": "<p>check</p>"}, 200)
+						markdown = work["markdown"].(string)
+						finish("verified")
+						return
+					}
 					if !d.saveOutcome(job, chatModelReply{Text: "verified"}, nil) {
 						t.Fatal("peer result")
 					}
 				}
 			}
-			m, next := f.startOwnerBridge("请交付图文并结项")
 			if mode != "late" {
 				deliver()
 			}
+			m, next := f.startOwnerBridge("请交付图文并结项")
 			if mode == "other-task" {
 				task = f.doing(f.sender)
 			}
@@ -50,7 +58,7 @@ func TestReceiptForegroundDelivery(t *testing.T) {
 				deliver()
 			}
 			r, _ := f.claim()
-			data, token, finish := f.a.startTestCard(t, r)
+			data, _, finish := f.a.startTestCard(t, r)
 			var in struct {
 				Continuation string
 			}
@@ -60,15 +68,10 @@ func TestReceiptForegroundDelivery(t *testing.T) {
 				t.Fatal("wrong delivery evidence")
 			}
 			want := "追加核验结果"
-			switch mode {
-			case "new-work":
-				work := f.action(token, "resources.artifact", map[string]any{"name": "check.html", "content": "<p>check</p>"}, 200)
-				want = work["markdown"].(string)
+			if mode == "covered" || mode == "device" || mode == "new-work" {
+				want = markdown
 				finish("NO_REPLY")
-			case "covered", "device":
-				want = ""
-				finish("NO_REPLY")
-			default:
+			} else {
 				finish(want)
 			}
 			d.releaseOutputs(f.ctx, time.Now().Add(time.Minute))
