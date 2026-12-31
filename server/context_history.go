@@ -252,7 +252,7 @@ func (a *app) historyFrom(ctx context.Context, t *sql.Tx, x *hostTurn, mask sour
 	}
 	var recent []contextRow
 	used, size := 0, 0
-	keep, compact, pinned := 0, 0, 0
+	keep, compact, prepare, pinned := 0, 0, 0, 0
 	open := map[string]bool{}
 	pin := true
 	a.contextRows(ctx, t, c, mask, prior.position, 0, func(r contextRow) bool {
@@ -286,6 +286,10 @@ func (a *app) historyFrom(ctx context.Context, t *sql.Tx, x *hostTurn, mask sour
 			if used <= recentHistory || keep <= pinned {
 				compact = keep
 			}
+			// Reserve space for two more exchanges before adoption.
+			if used <= recentHistory/4 || keep <= pinned {
+				prepare = keep
+			}
 		}
 		return used <= budget && size <= wire
 	})
@@ -294,9 +298,9 @@ func (a *app) historyFrom(ctx context.Context, t *sql.Tx, x *hostTurn, mask sour
 	lighten := !x.temporary && compact < len(recent) && (full >= dailyHistory || recent[0].idle && full >= idleHistory)
 	if fits && !lighten {
 		// Soft cuts use the local extractor; don't buy extra background calls.
-		if budget <= dailyHistory && keep < len(recent) && keep >= pinned && !x.temporary && x.maxContextBytes > 0 {
-			boundary := recent[keep]
-			x.prepare = &contextPreparation{base: prior.through, point: contextPoint{through: boundary.id, position: boundary.position, count: len(recent) - keep}, history: full, budget: budget}
+		if budget <= dailyHistory && keep < len(recent) && prepare >= pinned && !x.temporary && x.maxContextBytes > 0 {
+			boundary := recent[prepare]
+			x.prepare = &contextPreparation{base: prior.through, point: contextPoint{through: boundary.id, position: boundary.position, count: len(recent) - prepare}, history: full, budget: budget}
 		}
 		return historyView(summary, recent)
 	}
@@ -310,7 +314,9 @@ func (a *app) historyFrom(ctx context.Context, t *sql.Tx, x *hostTurn, mask sour
 		budget = min(budget, compactHistory)
 		if plan := a.preparedContext(c.Session, prior.through); plan != nil && plan.matches(x) {
 			cut := slices.IndexFunc(recent, func(r contextRow) bool { return r.id == plan.point.through && r.position == plan.point.position })
-			if cut >= pinned && contextSources(ctx, t, c.Actor.UserID) == plan.sources && contextRevision(ctx, t, c, plan.point.position) == plan.revision {
+			// A once-valid tail may have grown while the selector ran.
+			if cut >= pinned && fitsContext(nil, recent[:cut], recentHistory, wire) &&
+				contextSources(ctx, t, c.Actor.UserID) == plan.sources && contextRevision(ctx, t, c, plan.point.position) == plan.revision {
 				selected, missing := a.resolveQuotes(ctx, t, c, mask, plan.point)
 				head := contextSummary(selected, missing, plan.point.through)
 				if len(selected) == len(plan.point.snapshot.Refs) && fitsContext(head, recent[:cut], budget, wire) {
@@ -340,6 +346,7 @@ func (a *app) historyFrom(ctx context.Context, t *sql.Tx, x *hostTurn, mask sour
 	}
 	a.contextRows(ctx, t, c, mask, prior.position, point.position, func(r contextRow) bool {
 		point.count++
+		local.gap = local.gap || r.length.Valid
 		r.sentences(local.add)
 		return true
 	})

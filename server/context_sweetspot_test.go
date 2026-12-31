@@ -68,6 +68,16 @@ func TestContextSweetSpot(t *testing.T) {
 }
 
 func TestContextPreviewTail(t *testing.T) {
+	// A final period at the boundary may still be inside a number.
+	for _, ending := range []string{"必须支付1.", "决定先发", "禁止提交。"} {
+		r := contextRow{id: id(), role: "user", text: strings.Repeat("甲", 500-len([]rune(ending))) + ending}
+		r.length.Valid = true
+		var got []contextQuote
+		r.sentences(func(q contextQuote) { got = append(got, q) })
+		if len(got) != 1 || got[0].LocationOnly == strings.HasSuffix(ending, "。") {
+			t.Fatal("preview boundary lost", ending)
+		}
+	}
 	for _, window := range []int{200000, 32000} {
 		t.Run(fmt.Sprint(window), func(t *testing.T) {
 			f := topicTest{newCollaborationFixture(t)}.replay(window)
@@ -102,7 +112,7 @@ func TestContextPreviewTail(t *testing.T) {
 					t.Fatal("unexpected checkpoint change", i)
 				}
 				last = head
-				must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{Tool: "read_context", OperationID: id(), Args: mustJSON(map[string]string{"message_id": first.MessageID})})))
+				must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{Tool: "read_context", OperationID: digest(id()), Args: mustJSON(map[string]string{"message_id": first.MessageID})})))
 				if !bytes.Contains(f.next(protocol.HostToolResult).Payload, []byte(revoked)) {
 					t.Fatal("withdrawal unavailable")
 				}
@@ -142,6 +152,11 @@ func TestContextPreparedTail(t *testing.T) {
 			queueEventually(t, func() bool { return f.a.preparedContext(f.origin, "") != nil })
 			m, _, _ = f.start("续")
 			f.finish(m, strings.Repeat("答", tc.extra))
+			if tc.window == 48000 {
+				// A completed exchange arrived after selection, even consuming
+				// the space reserved for foreground growth.
+				f.contextExchange(strings.Repeat("问", 3400), strings.Repeat("答", 3400))
+			}
 			m, d, _ := f.start("续")
 			t.Logf("total=%d recent=%d", historySize(d.History), historySize(d.History[1:]))
 			if !bytes.Contains(d.History[0], []byte(rule)) || historySize(d.History) > 12<<10 || historySize(d.History[1:]) > 8<<10 || !bytes.Contains(d.History[1], []byte(`"role":"user"`)) {

@@ -106,9 +106,17 @@ func (a *app) selectContext(ctx context.Context, c callContext, p *contextPrepar
 	mask := a.sourceMask(ctx, t, c.Actor.UserID)
 	prior, gap := a.resolveQuotes(ctx, t, c, mask, base)
 	var quotes []contextQuote
+	var locations []contextRef
 	left, wire := p.budget, p.capacity
 	add := func(q contextQuote) {
 		if q.SupersededBy != "" {
+			return
+		}
+		if q.LocationOnly {
+			if len(locations) < quoteBudget {
+				locations = append(locations, q.contextRef)
+			}
+			gap = true
 			return
 		}
 		encoded := mustJSON(q.text)
@@ -126,9 +134,10 @@ func (a *app) selectContext(ctx context.Context, c callContext, p *contextPrepar
 		add(q)
 	}
 	a.contextRows(ctx, t, c, mask, base.position, p.point.position, func(r contextRow) bool {
+		gap = gap || r.length.Valid
 		last := ""
 		r.sentences(func(q contextQuote) {
-			if q.text != last {
+			if q.LocationOnly || q.text != last {
 				add(q)
 			}
 			last = q.text
@@ -185,7 +194,8 @@ func (a *app) selectContext(ctx context.Context, c callContext, p *contextPrepar
 	}
 	var ok bool
 	p.point.snapshot, ok = selectedSnapshot([]byte(*result.Text), quotes, gap)
-	if ok && ctx.Err() == nil {
+	if ok && ctx.Err() == nil && len(p.point.snapshot.Refs)+len(locations) <= quoteBudget {
+		p.point.snapshot.Refs = append(p.point.snapshot.Refs, locations...)
 		p.ready.Store(true)
 	}
 }
