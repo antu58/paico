@@ -381,6 +381,16 @@ func (a *app) startHost(j *foregroundJob) {
 				if x.card.From == "owner" {
 					receipt = x.card.Parent
 				}
+				// Re-read at host start: the foreground may have closed the task
+				// while this review was queued. Never take state from peer text.
+				if receipt != "" {
+					payload["receipt_tasks"] = many(ctx, t, `SELECT i.id AS task_id,i.code AS task_code,i.status,i.version,
+ (SELECT jsonb_agg(recent) FROM (SELECT e.event_type AS event,e.actor_kind AS actor,e.created_at
+   FROM task_events e WHERE (e.user_id,e.task_id,e.epoch)=(i.user_id,i.id,i.epoch)
+   AND e.event_type LIKE 'task.%' ORDER BY e.seq DESC LIMIT 3) recent) AS recent
+ FROM task_cards r JOIN items i ON (i.user_id,i.id,i.epoch)=(r.user_id,r.task_id,r.task_epoch)
+ WHERE (i.user_id,i.bot_id,i.session_id,r.id,i.id)=($1,$2,$3,$4,$5)`, p.UserID, j.bot, j.session, receipt, x.call.TaskID)
+				}
 				var request string
 				err := t.QueryRowContext(ctx, `SELECT origin.content
  FROM task_cards r JOIN task_cards c ON (c.user_id,c.id,c.task_id,c.task_epoch)=(r.user_id,r.reply_to_card_id,r.task_id,r.task_epoch)
@@ -999,7 +1009,7 @@ func (a *app) loseHost(ctx context.Context, t *sql.Tx, p actor, n *nodeConn) {
 		if card := turnCollaboration(ctx, t, p.UserID, j.ID, j.Turn); card != "" {
 			settleCard(ctx, t, p.UserID, card, "failed", "PAI_HOST_OFFLINE", false)
 		}
-		finishPlainChatMessageTx(ctx, t, p, j.ID, j.Turn, "", chatModelReply{}, false)
+		a.finishPlainChatMessageTx(ctx, t, p, j.ID, j.Turn, "", chatModelReply{}, false)
 		onTransactionCommit(t, func() {
 			a.chatStreams.finish(p.UserID, j.ID, j.Turn, "failed", "")
 			a.revokeTurnCalls(p.UserID, j.ID, j.Turn)

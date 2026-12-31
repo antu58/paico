@@ -1,5 +1,6 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
+- [自动] #1108 `TestOwnerAnswerOpenTask`：嵌套答卡续跑给出文字或作品后，任务仍 doing，原话题能读回复、打开和重挂该版。`TestPeerImageAfterCompaction`：两次压缩后按原图 ID 再派，按像素验证，拒绝越权或清理后的引用。`TestReceiptAfterTaskDone`：排队时前台结项，回执启动附本任务最新版本和最近状态事件。
 - [自动] #1108 `TestOwnerAnswerArtifact`、`TestCollaborationActivityFields`：仅工作台主人原卡答复可在同任务同话题新建作品，`TestOwnerAnswerFailure`、`BotView.test.tsx` 验证续跑失败增量刷新原卡且保留已回复；按 pai_id 查本方协作计时、公开进度，拒绝混用分页参数。`host-pi.test.mjs` 核 Pi 常驻说明不超过 1,750 字符。
 
 - [自动] #1084 `go test -race -count=1 ./server -run '^TestDispatchTaskReceipt$'` 按[回执样本](../fixtures/chat/dispatch-receipt.json)经真实设备连接回放。显式建单、自动建单都由创建任务的派派显式 `tasks.update(done)` 结项。否决、部分修复、统计对象错误、复合委托未完成、完整交付和复述数值均只确认通信。`part_only`、`partial_fix`、`unrelated_number`、`unfinished_fix` 与正常回包均核两枚通信绿点，重复提交和恢复后仍 `doing`，无待办、系统结项或重要提醒。显式更新后只产生一次派派结项事件。整理超时或中断保留原回包，调度提示只追加一次。`TestReferenceReceiptProjection` 核对隐藏原回包不附加公开提示，设备名称为空时只展示通用设备名。
@@ -79,7 +80,7 @@
 - [自动] `TestHostReceiptTask`：同伴唯一回执保留主人的原始提问，回执头与同话题主人续聊可见关联任务 task_id、task_code、status、version；回执及口头结论不自动关单，凭上下文 ID 与版本显式 tasks.update 才落 done，版本递增。
 - [自动] `TestAudit866HostHandoff`：真实 host.mjs stdio → Kernel → Core 完成任务创建/更新、原卡提问、定向委派、显式回复及定时规则增查改删；重放不重复委派，终态只回原会话一次，不关闭父任务。交接失败可从脱敏步骤、断言位置、期望与实际状态、相对耗时和调度条件定位。
 - [自动] `TestAudit866HostHandoff`：回执轮在原观察者依次核对同一授权的 `turn.start` 和 `turn.committed`，提交载荷须能解码且状态为 `succeeded`，会话释放后才切换主人轮。即使提交帧在读取后延迟 100ms，下一轮首帧仍为自己的开始帧；错序、错轮、坏载荷或失败状态立即报错。
-- [自动] `TestToolPolicyHostProjection`、`node --test runtime/bot-runtime/host.test.mjs runtime/bot-runtime/host-pi.test.mjs`：逐项核对策略授权、公开动作目录与实际 Host 投影，含同后端多动作及卡片分目标；目录漏标不能静默吞掉已授权的动作。完整与精简契约仅在设备路由显示可选 cwd，不能要求先获目录授权。
+- [自动] `TestToolPolicyHostProjection`、`node --test runtime/bot-runtime/host.test.mjs runtime/bot-runtime/host-pi.test.mjs`：逐项核对策略授权、公开动作目录与实际 Host 投影，含同后端多动作及卡片分目标；目录漏标不能静默吞掉已授权的动作。卡片按授权目标列出字段，保留同源路由、无编号建任务与云端思考档位规则，不把答卡说成一律禁止写作品。完整与精简契约仅在设备路由显示可选 cwd，不能要求先获目录授权。
 - [自动] `TestAudit866HostToolParity`、`node --test runtime/bot-runtime/host.test.mjs`：按签发动作与目标裁剪闭合目录；受限入站、只读协作、回执轮不可见未授权动作，伪造回调、跨账号、错目标与过期授权无副作用；仅透传安全错误码。
 - [自动] `TestDurableTaskLifecycle`、`TestTaskReopenSSE` 与 `TestWorkerControl`、`TestWorkerSteer` 验证重开保留永久编号 `T-001`、主人在原会话查、停、引导。定向改稿和超时只可停原分支已绑定的本派派设备活动，跨账号、跨派派、无关任务和新版拒绝。
 - [自动] `TestDeviceHandoffReceiptHistory`、`TestOwnerDeviceBranches` 与 `Test671FailureReceipt` 验证嵌套回执仅末支给一次最终结论、速败不追加过时等待文字、权限错误不降级。

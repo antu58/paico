@@ -106,6 +106,12 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 			return
 		}
 		result = a.messagePage(ctx, t, c, i, reads, contextSource, []any{c.Session, source, welcomeMessageID(c.Actor.UserID), c.Actor.UserID})
+		if result != nil && mid != "" && i["query"] == nil {
+			if ids := many(ctx, t, `SELECT id AS attachment_id FROM session_attachments
+ WHERE user_id=$1 AND bot_id=$2 AND session_id=$3 AND message_id=$4 AND kind='image' AND NOT deleting ORDER BY created_at,id`, c.Actor.UserID, c.Bot, c.Session, mid); len(ids) > 2 {
+				result["images"] = ids
+			}
+		}
 	})
 	if previous.Card.ID != "" {
 		// Never wait for a device with the user's admission lock held.

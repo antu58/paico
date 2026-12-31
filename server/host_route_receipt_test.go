@@ -186,6 +186,35 @@ func TestDelegateReturnsQuestionsUpstream(t *testing.T) {
 	finish("Which file?")
 }
 
+func TestReceiptAfterTaskDone(t *testing.T) {
+	f := newCollaborationFixture(t)
+	f.send(f.sender, f.bots[1], nil, 202)
+	req, _ := f.claim()
+	f.a.collaborationDispatcher().saveOutcome(req, chatModelReply{Text: "reviewed"}, nil)
+	f.fact("SELECT FROM task_cards WHERE task_id=$1 AND kind='receipt' AND status='pending'", req.Task)
+	f.tool(f.sender, "update_task", map[string]any{"task_id": req.Task, "expected_version": 1, "status": "done"}, 200)
+	f.idle()
+	r, _ := f.claim()
+	data, _, finish := f.a.startTestCard(t, r)
+	defer finish("ok")
+	var input struct {
+		Tasks []struct {
+			ID      string `json:"task_id"`
+			Status  string
+			Version int
+			Recent  []struct{ Event, Actor string }
+		} `json:"receipt_tasks"`
+	}
+	must(json.Unmarshal(data.Input, &input))
+	if len(input.Tasks) != 1 {
+		t.Fatal("missing current task at wake")
+	}
+	task := input.Tasks[0]
+	if task.ID != req.Task || task.Status != "done" || task.Version != 2 || len(task.Recent) == 0 || task.Recent[0].Event != "task.done" || task.Recent[0].Actor != "pai" {
+		t.Fatal("missing foreground close evidence", task)
+	}
+}
+
 func TestHostReceiptTask(t *testing.T) {
 	for _, when := range []string{"receipt", "followup", "choice"} {
 		t.Run(when, func(t *testing.T) {

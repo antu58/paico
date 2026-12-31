@@ -8,13 +8,6 @@ import { fileURLToPath } from 'node:url';
 import { botKernel } from './bot-context.mjs';
 import catalog from './actions/catalog.json' with {type:'json'};
 
-test('memory write contracts describe the host limits', () => {
-  for(const name of ['memory.remember','memory.forget']){
-    const contract = JSON.stringify(catalog[name]);
-    for(const rule of [/8192/,/bytes/i,/multi.line|multiline/i,/credential/i,/non-empty/i])assert.match(contract,rule);
-  }
-});
-
 const adapter = fileURLToPath(new URL('host.mjs', import.meta.url));
 test('ordinary Windows Codex login works without symlink privileges in a private chat profile', t=>{
   const cwd=mkdtempSync(join(tmpdir(),'PaiCo Windows 测试 '));
@@ -172,7 +165,9 @@ function hostProbe(t) {
   writeFileSync(executable,`#!${process.execPath}
 const {tools,contracts,results}=JSON.parse(require('fs').readFileSync(0,'utf8').trim().split('\\n').at(-1));
 const call=JSON.parse(require('fs').readFileSync('call'));
-console.log(JSON.stringify({result:results.length?'ok':call.tool?JSON.stringify(call):JSON.stringify({tools,contracts})}));
+if(results[0]?.['pais.create']?.description.includes('confirmation card'))
+  console.log(JSON.stringify({result:JSON.stringify({tool:'pais.create',args:{name:'QA',summary:'QA',persona:'QA'}})}));
+else console.log(JSON.stringify({result:results.length?'ok':call.tool?JSON.stringify(call):JSON.stringify({tools,contracts})}));
 `,{mode:0o700});
   return function run(allowed_tools,tool,args){
     writeFileSync(join(cwd,'call'),JSON.stringify({tool,args}));
@@ -182,6 +177,16 @@ console.log(JSON.stringify({result:results.length?'ok':call.tool?JSON.stringify(
     return JSON.parse(result.stdout.split('\n')[0]);
   };
 }
+
+test('memory hints keep usage, not validation internals', {skip}, t=>{
+  const {contracts}=JSON.parse(hostProbe(t)(['read_memory_index','remember_fact','forget_fact']).text);
+  assert.doesNotMatch(JSON.stringify(contracts),/pattern|8192|NUL|trim/);
+  assert.match(contracts.memory.description,/\{\}.*first lines.*entry_id.*query.*all.*space.*path/i);
+  assert.match(contracts['memory.remember'].description,/one complete fact.*status.*staged.*duplicate.*entry_id.*bytes.*tier.*before reporting.*credentials/i);
+  assert.match(contracts['memory.forget'].description,/known entry_id.*withdraw.*replacement/i);
+  for(const name of ['memory','memory.forget'])
+    assert.ok(catalog[name].properties.entry_id.pattern);
+});
 
 test('resource grants project together and dispatch to their own backends', {skip}, t=>{
   const run=hostProbe(t);
@@ -208,7 +213,11 @@ test('resource grants project together and dispatch to their own backends', {ski
 test('Audit866HostToolParity: public closed actions are clipped by backend and target', {skip}, t => {
   const run=hostProbe(t);
   const grants=Object.values(catalog).flatMap(op=>op.targets?Object.values(op.targets).map(r=>r.backend):op.backend);
-  assert.deepEqual(Object.keys(JSON.parse(run(grants).text).contracts).sort(),Object.keys(catalog).sort());
+  const {find_actions,...resident}=JSON.parse(run(grants).text).contracts;
+  assert.match(find_actions,/pais\.create/);
+  assert.deepEqual(Object.keys(resident).sort(),Object.keys(catalog).filter(k=>k!=='pais.create').sort());
+  assert.equal(run(['create_pai'],'find_actions',{query:'新建派派'}).tool,'create_pai');
+  assert.equal(run(['list_tasks'],'find_actions',{query:'新建派派'}).code,'CLI_INVALID_TOOL');
   assert.deepEqual(JSON.parse(run([]).text),{});
   for(const [name,backend] of [['tasks.wait_once','wait_once'],['context.read','read_context'],['pais.update_profile','update_self_profile'],['pais.delete','delete_pai']]){
     const {tools,contracts}=JSON.parse(run([backend]).text);
@@ -229,7 +238,10 @@ test('Audit866HostToolParity: public closed actions are clipped by backend and t
     assert.equal(card.additionalProperties,false);
     assert.ok(card.description.includes(catalog['cards.send'].targets[to.split(':')[0]].pattern+' → '+Object.keys(card.properties).filter(k=>k!=='to'&&k!=='description').sort().join(', ')));
     if(to==='pai:visual')assert.match(card.description,/your own task_id.*source_task_id.*read-only/i);
-    if(to==='owner')assert.match(card.description,/options.*strings.*recommended.*zero-based/);
+    assert.doesNotMatch(JSON.stringify(card),/never authorize resource writes|zero-based|distinct nonblank/);
+    if(to==='owner')assert.match(card.description,/options.*recommended/);
+    if(to==='pai:visual')assert.match(card.description,/Main.*Main.*origin.*creates a task/);
+    if(to==='device:desk')assert.match(card.description,/only owner-requested thinking/);
     assert.equal(!!contracts['cards.send'].properties.recommended,to==='owner');
     assert.ok(!contracts['cards.send'].properties.lease_id);
     for(const key of ['engine','provider','model','thinking'])

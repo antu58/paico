@@ -97,6 +97,7 @@ type imageTurn struct {
 func startImageTurn(t *testing.T, local ...bool) *imageTurn {
 	t.Helper()
 	f := newCollaborationFixture(t)
+	topicTest{f}.contextModel("sonnet", 32<<10)
 	ctx, a := f.ctx, f.a
 	peer := &imagePeer{state: t.TempDir(), user: f.p.UserID, receivers: map[string]*filerecv.Receiver{}}
 	imagePeers.Store(a, peer)
@@ -162,6 +163,55 @@ func (f *imageTurn) verifyJob(job *protocol.Job) {
 		f.t.Fatal("missing execution image")
 	}
 }
+func TestPeerImageAfterCompaction(t *testing.T) {
+	f := startImageTurn(t)
+	f.finish()
+	topic := topicTest{f.collaborationFixture}
+	for range 2 {
+		topic.longExchanges()
+		topic.longExchanges()
+		f.packet, f.next = f.startOwnerTurn("continue")
+		f.finish()
+	}
+	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_compaction' HAVING count(*)=2`, f.origin)
+	original := f.origin
+	f.origin = f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "other")
+	f.packet, f.next = f.startOwnerTurn("different topic")
+	args := map[string]any{"to": "pai:" + f.bots[2], "description": "核对原图", "attachments": []string{f.source}}
+	if f.invoke(digest(id()), "send_to_bot", args).OK {
+		t.Fatal("forwarded across topics")
+	}
+	f.finish()
+	f.origin = original
+	f.packet, f.next = f.startOwnerTurn("review the original image")
+	var mid string
+	must(f.a.db.QueryRow("SELECT message_id FROM session_attachments WHERE id=$1", f.source).Scan(&mid))
+	read := f.invoke(digest(id()), "read_context", map[string]any{"message_id": mid})
+	if !read.OK || !bytes.Contains(read.Result, []byte(f.source)) {
+		t.Error("original image ID missing from context")
+	}
+	if f.invoke(digest(id()), "dispatch_worker", map[string]any{"to": "device:fixture-host", "description": "review", "attachments": []string{f.source}}).OK {
+		t.Fatal("history became a worker grant")
+	}
+	exec(f.ctx, f.a.db, "UPDATE session_attachments SET deleting=true WHERE id=$1", f.source)
+	if f.invoke(digest(id()), "send_to_bot", args).OK {
+		t.Fatal("forwarded deleted image")
+	}
+	exec(f.ctx, f.a.db, "UPDATE session_attachments SET deleting=false WHERE id=$1", f.source)
+	if r := f.invoke(digest(id()), "send_to_bot", args); !r.OK {
+		t.Fatal("old image rejected", r.Code)
+	}
+	f.finish()
+	j, _ := f.claim()
+	data, _, finish := f.a.startTestCard(t, j)
+	data.BotID, data.SessionID = j.Bot, j.Session
+	images, err := f.peer.store("fixture-host").TurnImages(data)
+	if err != nil || len(images) != 1 || !bytes.Equal(images[0].Data, f.picture) {
+		t.Fatal("missing original bytes", err)
+	}
+	finish("reviewed")
+}
+
 func TestPeerOriginalImage(t *testing.T) {
 	f := startImageTurn(t)
 	op := digest(id())

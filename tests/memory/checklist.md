@@ -16,7 +16,7 @@
 - [自动] #1024 `TestMemoryQueryTerms` 用空格分隔的多个关键词查同一条事实或同一行笔记，核对词序、大小写、跨记录误拼、零命中和逐字 ID。dev 另开新话题盲问随机偏好，须看到检索、原值和未变的提交时间。
 - [自动] `TestContextAnchors`、`TestWorkspaceProfileProjectionAndNotice` 压缩续聊、跨引擎和宿主重建均只投射一份最新固定规则与身份。宿主收到完整独立简介，缺省身份已含的简介不再传入模型。记忆不自动进入请求，摘要不能授予工具，用量仍准确。
 - [自动] `TestP1Memory`、`TestHostMemoryNet`、`TestHostLegacyMemory`：更正后拒绝迁入的旧指纹、旧快照、新 ID、后台改写与日志回填旧指纹；主人可按原 ID 恢复，同轮往返净零，显式遗忘阻止全部历史版本复活，包括标点后多空格或制表符变体。
-- [自动] `TestHostMemoryFiles`、`runtime/bot-runtime/{host-pi,pi-rpc}.test.mjs`：新建、同步、重开覆盖空白或被改写的 AGENTS.md 与 CLAUDE.md，同源模板不超过 8 行。只提示必要时用协作工具找其他派派，不常驻名单。Host 首轮精简契约不超过 1750 字符，Pi 内核不超过 190 字节，记忆与设备发现响应不超过 2400 字节，合计估算不超过 825。保留主动维护、只读目录、禁止明文密钥及仅主会话长线议题或明确要求才提议拆分；拒绝不重复，外部来信不提议。
+- [自动] `TestHostMemoryFiles`、`runtime/bot-runtime/{host-pi,pi-rpc}.test.mjs`：新建、同步、重开覆盖空白或被改写的 AGENTS.md 与 CLAUDE.md，同源模板不超过 8 行。只提示必要时用协作工具找其他派派，不常驻名单。Host 首轮精简契约不超过 1750 字符，记忆保留查、记、改撤和回执字段，ID 格式与正文上限由宿主校验，不注入正则和字节限制。Pi 内核不超过 190 字节，记忆与设备发现响应不超过 2400 字节，合计估算不超过 825。保留主动维护、只读目录、禁止明文密钥及仅主会话长线议题或明确要求才提议拆分；拒绝不重复，外部来信不提议。
 - [自动] `TestActionBridgeReplay` 实收目录与跨运行时调用键一致，三记忆动作仅由宿主执行，Core 直接调用拒绝。Pi 供应商工具名中的点映射为下划线，授权列表不漏两项写入。
 - [自动] `TestHostMemoryTools`、`runtime/bot-runtime/host.test.mjs` 与 `runtime/bot-runtime/host-pi.test.mjs`：可写轮次仅查搜、记住、更正或撤回三工具常驻，无需发现；只读仅查、禁读无记忆工具，拒绝自由文件改写及运行时夹带变更。凌晨整理只用同一套工具，保护锁定事实与撤回指纹。
 - [自动] `TestHostMemoryNet`、`TestMemoryUpdateHistory`：提交成功按条目批净计数，更正不拆增删、重复与同轮抵消不计，版本冲突、失败、无变化、后台整理无会话提示。
