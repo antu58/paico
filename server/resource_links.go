@@ -261,12 +261,18 @@ const liveResults = resultSources + `
          WHERE g.accepting_work AND (g.user_id,g.bot_id,g.session_id)=($1,s.bot_id,r.session_id)
            AND (g.node_id,g.stamp,g.cache_id)=(src->>'node_id',src->>'stamp',src->>'cache_id')))`
 
+// The acknowledgment covers the versions actually linked in that answer,
+// not future work added to the same anchor. Apply the same delta at release.
+const unreportedResults = `CROSS JOIN LATERAL jsonb_each(origin.queue_input->'result_refs') ref
+ LEFT JOIN session_messages sent ON (sent.session_id,sent.id)=(origin.session_id,origin.queue_input->>'reported_by')
+ WHERE sent.queue_input->'resource_refs'->ref.key IS DISTINCT FROM ref.value`
+
 func selectedResults(ctx context.Context, t *sql.Tx, user, session, turn string, reported []string) []resourceCard {
 	var raw []byte
 	must(t.QueryRowContext(ctx, `WITH authorized AS (
        SELECT jsonb_object_agg(ref.key,ref.value) AS refs FROM session_messages origin
-       CROSS JOIN LATERAL jsonb_each(origin.queue_input->'result_refs') ref
-       WHERE origin.queue_input ? 'result_refs' AND (
+       `+unreportedResults+`
+       AND origin.queue_input ? 'result_refs' AND (
         (origin.session_id=$2 AND origin.turn_id=$3 AND `+ownerInput+`) OR origin.id IN (
            SELECT c.origin_message_id FROM `+deliveryCards+` c
            WHERE c.user_id=$1 AND c.delivery_session_id=$2 AND c.origin='owner_workbench' AND c.grant_ref IS NULL

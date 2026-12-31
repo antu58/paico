@@ -626,7 +626,7 @@ async function run({executable,script,turn,memory,codex}){
     }
   }else delete core['pais.create'];
   if(tools.some(name=>core[name]!==contracts[name])){
-    core.find_actions='query: exact action name for full contract. Also available: '+tools.filter(name=>!core[name]).join(', ');
+    core.find_actions='query: 1-4 comma-separated action names. More: '+tools.filter(name=>!core[name]).join(', ');
     tools.push('find_actions');
   }
   const context={contracts:tools.length?core:undefined,soul:turn.soul,private_memory:turn.origin==='memory_upkeep'?memory:undefined,
@@ -689,12 +689,18 @@ async function run({executable,script,turn,memory,codex}){
     if(call.tool==='find_actions'){
       const query=call.args?.query;
       if(typeof query!=='string')throw new Failure('CLI_INVALID_TOOL');
-      const keyword=query.trim().toLowerCase();
-      const name=Object.keys(contracts).find(k=>k===keyword||catalog[k].keywords?.includes(keyword));
-      if(!name)throw new Failure('CLI_INVALID_TOOL');
+      const keywords=query.toLowerCase().split(',');
+      if(keywords.length>4)throw new Failure('CLI_INVALID_TOOL');
+      const found={};
+      for(const part of keywords){
+        const keyword=part.trim();
+        const name=Object.keys(contracts).find(k=>k===keyword||catalog[k].keywords?.includes(keyword));
+        if(!name)throw new Failure('CLI_INVALID_TOOL');
+        found[name]=contracts[name];
+      }
       flushProgress(true);
       if(turn.origin==='owner_workbench')write({type:'discovery',operation_id:step});
-      results.push({[name]:contracts[name]});
+      results.push(found);
       continue;
     }
     if(pi&&call.tool==='use_action'){

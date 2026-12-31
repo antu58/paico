@@ -167,27 +167,33 @@ func (a *app) expireWorkerPermissions(ctx context.Context) {
 	for _, d := range due {
 		tx(ctx, a.db, func(t *sql.Tx) {
 			userLock(ctx, t, d.User)
-			var session, question string
-			var j workerJob
-			j.UserID = d.User
-			err := t.QueryRowContext(ctx, `SELECT w.id,w.node_id,w.local_path,w.session_id,w.pending_question_id
-                FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
-                WHERE w.user_id=$1 AND d.id=$2 AND w.status='waiting_user' AND d.expires_at<=now()
-                FOR UPDATE OF w,d`, d.User, d.Activity).Scan(&j.ID, &j.NodeID, &j.Path, &session, &question)
-			if err == sql.ErrNoRows {
-				return
-			}
-			must(err)
-			settleDecision(ctx, t, d.User, session, d.Activity, "expired", nil)
-			failure := protocol.ExecutionFailure("approval_expired", 0, userLanguage(ctx, t, d.User) == region.English).WithDiagnostics(protocol.WorkerDiagnostics{Stage: "cancel"})
-			changed(ctx, t, `UPDATE workers SET status='failed',pending_question_id=NULL,failure=$3,log_summary=$4,
-                updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, d.User, j.ID, storedFailure(failure, "dispatch"), failure.Reason)
-			syncWorker(ctx, t, d.User, j.ID)
-			a.stopWorkers(ctx, t, d.User, "upstream_timeout", sameWorkerTask, j.ID)
-			storeWorkerCommand(ctx, t, j, protocol.WorkerCancel, question, nil)
-			onTransactionCommit(t, func() { a.workerCanceled(ctx, j.UserID, j.NodeID) })
+			a.expireWorkerPermission(ctx, t, d.User, d.Activity)
 		})
 	}
+}
+
+// Both the sweeper and task closure hold the account lock. Expire the
+// exact live question and stop its generation once, in the same transaction.
+func (a *app) expireWorkerPermission(ctx context.Context, t *sql.Tx, user, activity string) {
+	var session, question string
+	var j workerJob
+	j.UserID = user
+	err := t.QueryRowContext(ctx, `SELECT w.id,w.node_id,w.local_path,w.session_id,w.pending_question_id
+                FROM workers w JOIN decisions d ON `+pendingWorkerDecision+`
+                WHERE w.user_id=$1 AND d.id=$2 AND w.status='waiting_user' AND d.expires_at<=clock_timestamp()
+                FOR UPDATE OF w,d`, user, activity).Scan(&j.ID, &j.NodeID, &j.Path, &session, &question)
+	if err == sql.ErrNoRows {
+		return
+	}
+	must(err)
+	settleDecision(ctx, t, user, session, activity, "expired", nil)
+	failure := protocol.ExecutionFailure("approval_expired", 0, userLanguage(ctx, t, user) == region.English).WithDiagnostics(protocol.WorkerDiagnostics{Stage: "cancel"})
+	changed(ctx, t, `UPDATE workers SET status='failed',pending_question_id=NULL,failure=$3,log_summary=$4,
+                updated_at=clock_timestamp() WHERE user_id=$1 AND id=$2`, user, j.ID, storedFailure(failure, "dispatch"), failure.Reason)
+	syncWorker(ctx, t, user, j.ID)
+	a.stopWorkers(ctx, t, user, "upstream_timeout", sameWorkerTask, j.ID)
+	storeWorkerCommand(ctx, t, j, protocol.WorkerCancel, question, nil)
+	onTransactionCommit(t, func() { a.workerCanceled(ctx, j.UserID, j.NodeID) })
 }
 
 // Only translate built-in device prompts. Model and owner text stays verbatim.

@@ -56,6 +56,7 @@ type hostTurn struct {
 	mask            sourceMask
 	cancelTool      context.CancelFunc // guarded by hostLink.mu
 	gap             bool
+	previewPrefix   string
 	contextWindow   int
 	normalBudget    int
 	maxContextBytes int
@@ -324,15 +325,17 @@ func (a *app) startHost(j *foregroundJob) {
 			x.call.Collaboration = x.card.Schedule == "" && x.call.Scheduled
 		}
 		admitWorkspaceOrigin(ctx, t, &x.call)
+		mask = a.sourceMask(ctx, t, p.UserID)
 		if x.n.chatUploads && x.call.IngressID == "" {
 			data.CacheID = sessionDirectory(ctx, t, p.UserID, j.bot, j.session, l.node)
 		}
 		pass := x.call.pass()
 		data.Origin = x.call.origin()
-		mask = a.sourceMask(ctx, t, p.UserID)
 		message := a.searchRedact(mask.text(j.message))
 		if pass.direct {
 			x.call.sourceGuard = &sourceGuard{original: j.message}
+		}
+		if pass.direct || x.foregroundReceipt() {
 			stamp = contextSources(ctx, t, p.UserID)
 		}
 		hints := map[string]any{}
@@ -565,7 +568,11 @@ func (a *app) startHost(j *foregroundJob) {
 			failure = hostInputTooLarge
 			return
 		}
-		started = x.sendPiece(frame, true)
+		if x.foregroundReceipt() {
+			started = a.sendReceipt(ctx, x, data, payload, mask, stamp)
+		} else {
+			started = x.sendPiece(frame, true)
+		}
 		return
 	}
 	select {

@@ -485,14 +485,30 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 		}
 		a.stopWorkers(ctx, t, user, cause, `w.task_id=$2 AND EXISTS(SELECT FROM items i WHERE i.user_id=$1 AND i.id=$2 AND (i.status='canceled' OR w.task_epoch<i.epoch))`, key)
 	}
-	if status == "done" || status == "canceled" || (current == "needs-you" || current == "blocked") && status != "" && status != "needs-you" {
-		var pending []struct{ ID, Session string }
-		must(json.Unmarshal(many(ctx, t, `SELECT id,session_id AS session FROM decisions WHERE user_id=$1 AND task_id=$2 AND status='pending'
-         AND (kind IN ('task-question','item-decision') OR ($3 AND kind<>'worker-decision'))`, user, key, status == "done" || status == "canceled"), &pending))
+	if reopen {
+		refreshEndedCards(ctx, t, user, "task_id=$2 AND status='canceled' AND task_epoch=(SELECT epoch-1 FROM items WHERE user_id=$1 AND id=$2)", key)
+	}
+	closing := status == "done" || status == "canceled"
+	if closing || reopen || (current == "needs-you" || current == "blocked") && status != "" && status != "needs-you" {
+		// Closing does not stop a device. Only its exact live question survives;
+		// an orphan or a superseded generation cannot accept an answer.
+		var pending []struct {
+			ID, Session string
+			Expired     bool
+		}
+		must(json.Unmarshal(many(ctx, t, `SELECT d.id,d.session_id AS session,w.id IS NOT NULL AS expired
+ FROM decisions d JOIN items i ON (i.user_id,i.id)=(d.user_id,d.task_id)
+ LEFT JOIN workers w ON w.status='waiting_user' AND w.task_epoch=i.epoch AND `+pendingWorkerDecision+`
+ WHERE d.user_id=$1 AND d.task_id=$2 AND d.status='pending'
+ AND (d.kind IN ('task-question','item-decision') OR $3 AND (w.id IS NULL OR d.expires_at<=clock_timestamp()))`, user, key, closing || reopen), &pending))
 		for _, d := range pending {
+			if d.Expired {
+				a.expireWorkerPermission(ctx, t, user, d.ID)
+				continue
+			}
 			settleDecision(ctx, t, user, d.Session, d.ID, "revoked", nil)
 		}
-		if status == "done" || status == "canceled" {
+		if closing {
 			onTransactionCommit(t, a.collaborationDispatcher().signal)
 			withdrawQueuedSchedules(ctx, t, user, key, "")
 			closeTaskAdmissions(ctx, t, user, key, grant)

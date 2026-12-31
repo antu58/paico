@@ -215,6 +215,35 @@ test('Pi exposes the optional cwd only for device dispatch',t=>{
   }
 });
 
+test('Pi batch discovery leaves step twelve for dispatch',t=>{
+  const allowed=['list_tasks','read_topic','read_context','send_to_bot'];
+  const opts=fixture(t,`
+const {results:r,contracts:c}=prompt;
+const call=(tool,args)=>end(JSON.stringify({tool,args}));
+if(!r.length)call('find_actions',{query:'topics.read, tasks.list, topics.read, cards.send'});
+else if(r.length===1&&(!c.find_actions.includes('comma')||c.find_actions.split('More: ')[0].length>'query: exact action name for full contract. Also available: '.length))process.exit(2);
+else if(Object.keys(r[0]).length!==3||!r[0]['topics.read']?.properties||!r[0]['tasks.list']?.properties||!r[0]['cards.send']?.properties)process.exit(3);
+else if(r.length<11)call('topics.read',{session_id:'a'.repeat(32),offset:(r.length-1)*4096});
+else if(r.length===11)call('cards.send',{to:'pai:B',description:'核对'});
+else if(!c)end('OK');`,allowed);
+  const req=JSON.parse(opts.input);
+  req.turn.origin='owner_workbench';
+  req.turn.history=[{role:'assistant',content:'压缩摘要'}];
+  const r=spawnSync(process.execPath,[adapter],{...opts,input:JSON.stringify(req)+'\n'+'{"ok":true}\n'.repeat(11)});
+  assert.equal(r.status,0,r.stdout);
+  const frames=r.stdout.trim().split('\n').map(JSON.parse);
+  assert.equal(frames.filter(f=>f.type==='discovery').length,1);
+  const calls=frames.filter(f=>f.type==='tool');
+  assert.equal(calls.length,11);
+  assert.equal(calls.at(-1).tool,'send_to_bot');
+  assert.equal(frames.at(-1).text,'OK');
+  for(const query of ['topics.read, secrets.save','topics.read,,tasks.list','topics.read,topics.read,topics.read,topics.read,topics.read']){
+    const opts=fixture(t,`end(JSON.stringify({tool:'find_actions',args:{query:'${query}'}}))`,allowed);
+    const r=spawnSync(process.execPath,[adapter],opts);
+    assert.equal(JSON.parse(r.stdout).code,'CLI_INVALID_TOOL');
+  }
+});
+
 test('Pi scoped core and exact discovery → use_action pass^3',t=>{
   const allowed=['ask_task','list_tasks','read_memory_index','read_topic','publish_artifact','suggest_topic_split'];
   for(let k=0;k<3;k++)for(const direct of [true,false]){

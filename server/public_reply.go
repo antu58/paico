@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/antu58/paico/packages/protocol"
 )
@@ -46,6 +47,14 @@ func (s *liveChatStream) hasPrefix() bool {
 
 // Public transitions may be prose or links, never raw objects or local paths.
 var privateStep = regexp.MustCompile(`(?i)\{\s*"|(?:^|[^:/a-z0-9])(?:[a-z]:[\\/]|/[\w.-]+/)`)
+
+const silenceMarker = "NO_REPLY"
+
+func silentReply(body string) bool {
+	return strings.TrimRightFunc(strings.TrimSpace(body), func(r rune) bool {
+		return unicode.IsPunct(r) || unicode.IsSpace(r)
+	}) == silenceMarker
+}
 
 // Partial frames are ephemeral. Only the active host can publish and only a
 // complete replacement can recover from a missing delta. Reject unknown
@@ -91,6 +100,8 @@ func (a *app) publicFrame(ctx context.Context, x *hostTurn, raw json.RawMessage)
 	var body string
 	if v.Text != nil {
 		body = *v.Text
+	} else if x.previewPrefix != "" {
+		body = x.previewPrefix + *v.Delta
 	} else {
 		stream.mu.Lock()
 		body = string(stream.current) + *v.Delta
@@ -100,15 +111,21 @@ func (a *app) publicFrame(ctx context.Context, x *hostTurn, raw json.RawMessage)
 		len(x.receipts) > 0 && strings.HasPrefix(strings.TrimSpace(body), "{") {
 		return
 	}
+	// Hold ambiguous prefixes across deltas without exposing them to live
+	// subscribers, reconnect snapshots or interrupted-message persistence.
+	if strings.HasPrefix(silenceMarker, strings.TrimSpace(body)) || silentReply(body) {
+		x.previewPrefix, x.seq, x.gap = body, v.Seq, false
+		return
+	}
 	safe := a.searchRedact(x.mask.text(body))
-	if v.Delta != nil && safe == body {
+	if v.Delta != nil && x.previewPrefix == "" && safe == body {
 		stream.append(*v.Delta, false)
 	} else {
 		stream.append(safe, true)
 	}
 	// A redacted prefix cannot safely receive a suffix of the original
 	// text. Wait for a fresh complete frame or the filtered terminal answer.
-	x.seq, x.gap = v.Seq, safe != body
+	x.previewPrefix, x.seq, x.gap = "", v.Seq, safe != body
 }
 
 // The card takes over the live slot. Never promote a draft to a message.

@@ -112,6 +112,9 @@ func settleDecision(ctx context.Context, t *sql.Tx, user, session, activity, sta
 	must(err)
 	require(n == 1, 409, "decision no longer active")
 	decisionChanged(ctx, t, user, session, activity)
+	if outcome == "revoked" || outcome == "expired" {
+		refreshEndedCards(ctx, t, user, "id=$2 AND need_callback", activity)
+	}
 }
 
 func decisionChanged(ctx context.Context, t *sql.Tx, user, session, activity string) {

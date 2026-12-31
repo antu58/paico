@@ -201,6 +201,7 @@ func (a *app) settleIngress(ctx context.Context) {
 				status, reply = "revoked", ""
 				a.expireGrantDecisions(ctx, t, r.User, task, grant)
 				exec(ctx, t, "UPDATE task_cards SET status='canceled' WHERE user_id=$1 AND grant_ref=$2 AND to_kind='pai' AND status IN ('pending','running')", r.User, grant)
+				refreshEndedCards(ctx, t, r.User, "grant_ref=$2 AND status='canceled'", grant)
 				exec(ctx, t, `UPDATE session_messages SET status='failed',error='Request expired' WHERE session_id=$1 AND status='queued' AND queue_input#>>'{source,grant}'=$2`, session, grant)
 			}
 			exec(ctx, t, `UPDATE items i SET status=CASE WHEN $3 THEN 'canceled' ELSE 'done' END FROM admissions g

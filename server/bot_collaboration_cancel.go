@@ -64,6 +64,7 @@ func (stops *collaborationStops) cancelBranch(ctx context.Context, t *sql.Tx, p 
 		switch c.Target {
 		case "pai":
 			exec(ctx, t, `UPDATE task_cards SET status='canceled' WHERE user_id=$1 AND id=$2 AND status IN ('pending','running')`, p.UserID, c.ID)
+			refreshEndedCards(ctx, t, p.UserID, "id=$2", c.ID)
 			if c.Schedule != "" {
 				settleScheduledCard(ctx, t, p.UserID, c.Schedule, "canceled", "", false)
 			}

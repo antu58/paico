@@ -1,5 +1,12 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
+- [自动] #1119 `TestReceiptForegroundDelivery`、`TestReceiptDeliveryScope`：只按前台明确点名的回执 ID 抑制普通正文，仍补发可打开的新作品版本。未点名的同代回执能看到结项状态和实际答复；批次号、小数、占位文件、配图、原文或加粗都不触发自动抑制。无答复、失败轮、其他任务和重开不借用答复。
+- [自动] #1119 `TestReceiptForegroundFence`：等宿主写锁后复核结项来源、可见性、脱敏和原件授权。编辑、删除、标敏感或原宿主暂停/离线时，不带失效答复和预览，合法补报仅送一次；任务重开不再启动原回执。
+- [自动] #1119 `TestReceiptSilentStream`：无论是否已汇报，静默标记及带标点变体不进入实时流、待发、聊天历史和未读；分片不能提前漏字，普通正文仍能显示。
+- [自动] #1119 `TestTaskDecisionExpiry`：清扫前结项即处理已过期的设备确认，红点、终态和取消命令与清扫一致，不重复执行。
+- [自动] #1119 `TestCollaborationAttentionEnds`、`TestTaskDecisionCleanup`：多跳取消、结算和换代后，发起方与接收方待办和原卡一致，不清旁支决定；结项保留仍在等待的设备，旧代与孤立卡不再挂红点。
+- [自动] #1119 `host-pi.test.mjs`：整理后一次按名查多个动作只占一步，去重、限量且不越权，第 12 步仍可派工。
+
 - [自动] #1108 `TestOwnerAnswerOpenTask`：嵌套答卡续跑给出文字或作品后，任务仍 doing，原话题能读回复、打开和重挂该版。`TestPeerImageAfterCompaction`：两次压缩后按原图 ID 再派，按像素验证，拒绝越权或清理后的引用。`TestReceiptAfterTaskDone`：排队时前台结项，回执启动附本任务最新版本和最近状态事件。
 - [自动] #1108 `TestOwnerAnswerArtifact`、`TestCollaborationActivityFields`：仅工作台主人原卡答复可在同任务同话题新建作品，`TestOwnerAnswerFailure`、`BotView.test.tsx` 验证续跑失败增量刷新原卡且保留已回复；按 pai_id 查本方协作计时、公开进度，拒绝混用分页参数。`host-pi.test.mjs` 核 Pi 常驻说明不超过 1,750 字符。
 

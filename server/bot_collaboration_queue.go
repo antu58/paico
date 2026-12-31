@@ -439,6 +439,10 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			}
 		}
 		reply.background = j.Kind == "wait_once" || j.Kind == "receipt" || j.Schedule != ""
+		silent := reply.background && silentReply(reply.Text)
+		if silent {
+			reply.Text = ""
+		}
 		if j.Kind == "wait_once" {
 			// Wake completion releases the session, not the source activity.
 			if runErr != nil || !j.hostJob.host.call.workspaceLive(ctx, t) {
@@ -465,6 +469,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
  AND NOT EXISTS(SELECT FROM items i WHERE i.user_id=c.user_id AND i.id=c.task_id AND i.epoch<>c.task_epoch)
  AND (grant_ref IS NULL OR EXISTS(SELECT FROM live_ingress g WHERE g.user_id=c.user_id AND g.grant_id=c.grant_ref))`, j.User, j.ID) {
 			changed(ctx, t, "UPDATE task_cards SET status='canceled' WHERE user_id=$1 AND id=$2 AND status='running'", j.User, j.ID)
+			refreshEndedCards(ctx, t, j.User, "id=$2", j.ID)
 			state = "canceled"
 			if j.Schedule != "" {
 				settleScheduledCard(ctx, t, j.User, j.Schedule, state, "", false)
@@ -481,7 +486,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 				reply.Text, runErr = "", turnFailure{modelFailure: "cli_invalid_tool"}
 			} else if j.periodic && (runErr == nil || errors.Is(runErr, modelEmpty)) {
 				switch strings.TrimSuffix(strings.TrimSuffix(text, "。"), ".") {
-				case "", "NO_REPLY", "无新动态", "无新精选", "无新精选、不打扰", "无新精选，不打扰":
+				case "", "无新动态", "无新精选", "无新精选、不打扰", "无新精选，不打扰":
 					reply.Text, runErr = "", nil
 				}
 			}
@@ -505,7 +510,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			runErr = nil
 		}
 		empty := strings.TrimSpace(reply.Text) == ""
-		if runErr == nil && state == "running" && empty && !j.periodic && !blocked && !committedCard(ctx, t, j.Session, j.Turn) {
+		if runErr == nil && state == "running" && empty && !j.periodic && !silent && !blocked && !committedCard(ctx, t, j.Session, j.Turn) {
 			runErr = modelEmpty
 		}
 		category := failureClass(runErr)

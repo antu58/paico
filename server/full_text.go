@@ -114,7 +114,7 @@ func retireFullText(ctx context.Context, t *sql.Tx, user, bot, session, message 
  ON CONFLICT DO NOTHING`, user, bot, session, message)
 }
 
-func (a *app) loadFullText(ctx context.Context, p actor, src fullText) string {
+func (a *app) fullTextHost(ctx context.Context, p actor, src fullText) *nodeConn {
 	requireDeviceWork(ctx, a.db, p.UserID, src.Node)
 	var generation string
 	var online bool
@@ -123,6 +123,14 @@ func (a *app) loadFullText(ctx context.Context, p actor, src fullText) string {
 	require(err == nil, 403, topicDenied)
 	n := a.connectedResource(p.UserID, src.Node, generation, online)
 	require(n.sessionArtifacts && n.host != nil && n.host.actor.UserID == p.UserID && n.host.node == src.Node, 409, "UNSUPPORTED: host update required")
+	return n
+}
+
+func (a *app) loadFullText(ctx context.Context, p actor, src fullText) string {
+	return src.read(ctx, p, a.fullTextHost(ctx, p, src))
+}
+
+func (src fullText) read(ctx context.Context, p actor, n *nodeConn) string {
 	body := string(src.request(ctx, p, n, "read_artifact", nil))
 	require(digest(body) == src.Hash, 409, "FILE_CHANGED: original changed")
 	return body
