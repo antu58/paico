@@ -700,6 +700,12 @@ func (k *Kernel) run(ctx context.Context, t *localTurn, d protocol.TurnStartPayl
 			status := "failed"
 			if err == nil && out.OK {
 				status = "succeeded"
+				if v.Tool == "remember_fact" || v.Tool == "forget_fact" {
+					var receipt struct{ Status string }
+					if json.Unmarshal(out.Result, &receipt) == nil {
+						status = receipt.Status
+					}
+				}
 			}
 			activity(v.OperationID, v.Tool, status)
 		}()

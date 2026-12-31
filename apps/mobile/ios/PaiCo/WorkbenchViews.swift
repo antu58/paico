@@ -1581,7 +1581,7 @@ struct SidebarSessionLabel: View {
                 Text(conversation.displayTitle(chinese: p.chinese))
                     .font(.subheadline.weight(selected ? .semibold : conversation.unread ? .medium : .regular))
                     .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.inkMuted)
-                if conversation.collaboration_id != nil || conversation.messages.last?.task_card != nil,
+                if conversation.collaboration_id != nil || conversation.handoff_preview == true || conversation.messages.last?.task_card != nil,
                    let summary = conversation.topicPreview(p) {
                     Text(summary).font(.caption).foregroundStyle(SkiffTheme.muted)
                 }

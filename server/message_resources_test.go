@@ -353,6 +353,9 @@ func TestMessageResourcePolicy(t *testing.T) {
 		payload := map[string]any{}
 		c.issueTools(payload)
 		tools := payload["allowed_tools"].([]string)
+		if slices.Contains(tools, "relink_resource") != (tc.kind == "owner") {
+			t.Fatal(tc.kind, "wrong reuse grant")
+		}
 		if slices.Contains(tools, "publish_canvas") {
 			t.Fatal(tc.kind, "canvas grant")
 		}
@@ -594,6 +597,117 @@ func TestMessageResourceMarkdown(t *testing.T) {
 	if read(reply) != text {
 		t.Fatal("revision rewrote earlier reply")
 	}
+}
+
+func TestMessageResourceRelink(t *testing.T) {
+	f := syntheticResources(t)
+	key := f.artifact()
+	c := f.a.calls[f.sender]
+	picture := id()
+	exec(f.ctx, f.a.db, `INSERT INTO session_attachments(id,user_id,bot_id,session_id,message_id,file_object_id,file_batch_id,file_upload_id,filename,mime_type,size_bytes,kind)
+	VALUES($1,$2,$3,$4,$5,$1,$1,$1,'chart.png','image/png',20,'image')`, picture, f.p.UserID, c.Bot, c.Session, c.SourceMessageID)
+	work := map[string]any{"message_id": key, "version": 2}
+	image := map[string]any{"attachment_id": picture}
+	f.action("relink", work, 404) // not delivered yet
+	f.finishReply("published")
+	foreign := actor{Subject: id(), Expires: f.p.Expires}
+	foreign.UserID = f.a.testOwner(t, foreign.Subject)
+	var foreignBot string
+	must(f.a.db.QueryRow("SELECT id FROM bots WHERE user_id=$1", foreign.UserID).Scan(&foreignBot))
+	for _, other := range []callContext{testOwnerToolTurn(f.ctx, f.a, f.p, c.Bot), testOwnerToolTurn(f.ctx, f.a, foreign, foreignBot)} {
+		other.SourceMessageID = id()
+		exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content,queue_input) VALUES($1,$2,'user',$3,'another','{"owner_workbench":true}')`, other.SourceMessageID, other.Session, other.Turn)
+		f.a.calls[f.sender] = other
+		f.action("relink", work, 404)
+		f.action("relink", image, 404)
+	}
+	f.turn = id()
+	c.Turn, c.SourceMessageID = f.turn, id()
+	f.a.calls[f.sender] = c
+	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1`, c.Session, c.Turn)
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content,queue_input) VALUES($1,$2,'user',$3,'summarize','{"owner_workbench":true}')`, c.SourceMessageID, c.Session, c.Turn)
+	f.action("relink", map[string]any{"message_id": key, "version": 1}, 404)
+	f.action("relink", map[string]any{"message_id": key, "version": 3}, 404)
+	f.action("relink", map[string]any{"attachment_id": picture, "message_id": key, "version": 2}, 400)
+	got := f.collaborationFixture.action(f.sender, "resources.relink", image, 200)
+	if got["markdown"] != "![chart.png](/api/v1/attachments/"+picture+"/content)" {
+		t.Fatal("not a canonical attachment link")
+	}
+	exec(f.ctx, f.a.db, "UPDATE session_attachments SET deleting=true WHERE id=$1", picture)
+	f.action("relink", image, 404)
+	f.action("relink", map[string]any{"name": "design.html"}, 400)
+	f.action("relink", map[string]any{"path": "/api/v1/attachments/" + picture + "/content"}, 400)
+	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{resource_card,versions,1,status}','"cleared"') WHERE id=$1`, key)
+	f.action("relink", work, 404)
+	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=queue_input#-'{resource_card,versions,1,status}' WHERE id=$1`, key)
+	exec(f.ctx, f.a.db, `UPDATE session_intent_receipts SET result_id='retired-'||result_id WHERE session_id=$1 AND scope='session-cache'`, c.Session)
+	f.action("relink", work, 403)
+	exec(f.ctx, f.a.db, `UPDATE session_intent_receipts SET result_id=substr(result_id,9) WHERE session_id=$1 AND scope='session-cache'`, c.Session)
+	if f.action("relink", work, 200) != key {
+		t.Fatal("new work instead of original version")
+	}
+	reply := f.finishReply("summary")
+	f.fact(`SELECT FROM (`+projectedMessages+` WHERE m.id=$2) r WHERE resource_links->0->>'id'=$3 AND resource_links->0->>'rev'='2' AND content LIKE '%/versions/2)%'`, f.p.UserID, reply, key)
+}
+
+func TestOwnerAnswerArtifact(t *testing.T) {
+	f := newCollaborationFixture(t)
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	task := f.doing(f.sender)
+	f.tool(f.sender, "ask_task", map[string]any{"task_id": task, "question": "Which?"}, 200)
+	var q string
+	must(f.a.db.QueryRow("SELECT id FROM decisions WHERE task_id=$1", task).Scan(&q))
+	api.replyTo(q, id(), "Create a draft", 202)
+	f.idle()
+	j, _ := f.claim()
+	data, token, finish := f.a.startTestCard(t, j)
+	if !slices.Contains(data.AllowedTools, "publish_artifact") {
+		t.Error("missing answer grant")
+	}
+	for _, field := range []string{"task", "session", "source"} {
+		c := f.a.calls[token]
+		switch field {
+		case "task":
+			c.TaskID = id()
+		case "session":
+			c.Session = id()
+		case "source":
+			c.SourceMessageID = id()
+		}
+		payload := map[string]any{}
+		c.issueTools(payload)
+		if slices.Contains(payload["allowed_tools"].([]string), "publish_artifact") {
+			t.Fatal("grant escaped", field)
+		}
+	}
+	for _, name := range []string{"reference_files", "read_context", "relink_resource", "propose_transfer"} {
+		if slices.Contains(data.AllowedTools, name) {
+			t.Fatal("unexpected grant", name)
+		}
+	}
+	args := map[string]any{"name": "draft.html", "content": "<p>draft</p>"}
+	key := f.action(token, "resources.artifact", args, 200)["message_id"].(string)
+	args["message_id"], args["expected_version"] = key, 1
+	f.action(token, "resources.artifact", args, 403)
+	finish("created")
+	f.a.collaborationDispatcher().releaseOutputs(f.ctx, time.Now().Add(time.Minute))
+	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input->'resource_refs' ? $2`, f.origin, key)
+}
+
+func TestOwnerAnswerFailure(t *testing.T) {
+	f := newCollaborationFixture(t)
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	task := f.doing(f.sender)
+	f.tool(f.sender, "ask_task", map[string]any{"task_id": task, "question": "Which?"}, 200)
+	var q string
+	must(f.a.db.QueryRow("SELECT id FROM decisions WHERE task_id=$1", task).Scan(&q))
+	api.replyTo(q, id(), "ok", 202)
+	f.idle()
+	j, _ := f.claim()
+	f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{}, turnFailure{modelFailure: "cli_invalid_tool"})
+	f.fact(`SELECT FROM (`+projectedMessages+` WHERE m.id=$2) msg WHERE card_status='confirmed' AND question_card @> '{"receipt_failed":true}'`, f.p.UserID, q)
+	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input#>>'{receipt_feedback,reply_to_message_id}'=$2 AND queue_input#>>'{receipt_feedback,activity_id}'=$3`, f.origin, q, j.ID)
+	f.fact(`SELECT FROM (`+taskActivities+`) a WHERE id=$2 AND channel_status='receipt_error' AND message_id=$3 AND session_id=$4`, f.p.UserID, j.ID, q, f.origin)
 }
 
 func TestMessageResourceRelay(t *testing.T) {

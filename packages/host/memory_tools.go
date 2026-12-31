@@ -251,6 +251,7 @@ func (a *memoryTurn) apply(call protocol.ToolCallPayload) (any, error) {
 	if id != "" {
 		c.Revision = d.meta.Entries[id].Revision
 	}
+	skipped := d.meta.skipped
 	if err := d.apply(p, a.operation, len(a.changes), c); err != nil {
 		return nil, err
 	}
@@ -261,7 +262,30 @@ func (a *memoryTurn) apply(call protocol.ToolCallPayload) (any, error) {
 	}
 	a.changes = append(a.changes, c)
 	a.draft = d
-	return map[string]bool{"staged": true}, nil
+	state := "staged"
+	if d.meta.skipped != skipped {
+		state = "duplicate"
+	}
+	result := map[string]any{"status": state}
+	if !c.Forget && !c.Journal {
+		key, size := factKey(normalizeLF.Replace(c.Body)), 0
+		if id == "" {
+			id = memoryEntryID(a.operation, len(a.changes)-1)
+		}
+		for _, f := range d.facts {
+			_, archived := f.layout(&size)
+			if f.id != id && factKey(f.body) != key {
+				continue
+			}
+			tier := "hot"
+			if archived {
+				tier = "cold"
+			}
+			result["entry_id"], result["bytes"], result["tier"] = f.id, len(f.body), tier
+			break
+		}
+	}
+	return result, nil
 }
 
 func (a *memoryTurn) content(name string) (string, error) {

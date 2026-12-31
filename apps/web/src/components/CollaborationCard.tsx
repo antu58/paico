@@ -41,7 +41,7 @@ export function handoffPeer(card:HandoffCard,lang:Lang,bots:readonly Bot[],curre
 export function SessionPreview({session, bots, lang, compact}: {session:Session; bots: readonly Bot[]; lang: Lang; compact?:boolean}) {
   const last = session.messages.at(-1);
   const card = !last?.content.trim() && last?.task_card;
-  const summary = (!compact || session.collaboration_id || card) && markdownSummary(session.last_message_preview);
+  const summary = (!compact || session.collaboration_id || session.handoff_preview) && markdownSummary(session.last_message_preview);
   let label: string;
   if (card) {
     label = handoffPeer(card,lang,bots,session.bot_id).heading;

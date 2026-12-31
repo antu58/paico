@@ -137,6 +137,7 @@ export type Session = ChatDefaults & {
   needs_you: boolean;
   last_message_at: string;
   last_message_preview: string;
+  handoff_preview?: boolean;
   last_read_at?: string | null;
   messages: Message[];
   history_pending?: boolean;
@@ -266,7 +267,7 @@ export type WorkerDecisionCard = {
 };
 export type WorkspaceAction = {proposal_id:string; action:"update_skill"|"delete_skill"|"disable_device_agent"|"trigger_update"; target_id:string; affected_members?:string[]|null};
 export type DecisionRef = { task_id?:string; activity_id?:string };
-export type QuestionCard = DecisionRef & { device?:string; bot_id?:string|null; target_kind?:string; target_id?:string; revision?:number; decision_id?:string; decision_only?:boolean; version?:number; decision?:string; approval_id?:string; expires_at?:string; action_label?:string; action_label_en?:string; engine_name?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; description?: string; fields?: QuestionField[]; worker_decision?:WorkerDecisionCard };
+export type QuestionCard = DecisionRef & { receipt_failed?:boolean; device?:string; bot_id?:string|null; target_kind?:string; target_id?:string; revision?:number; decision_id?:string; decision_only?:boolean; version?:number; decision?:string; approval_id?:string; expires_at?:string; action_label?:string; action_label_en?:string; engine_name?:string; operation?:string; target?:string; workspace_action?:WorkspaceAction; kind: string; collaboration?: Collaboration; title?: string; description?: string; fields?: QuestionField[]; worker_decision?:WorkerDecisionCard };
 export type ExecutionRoute = DecisionRef & {status:"ready"|"select_node"|"agent_unavailable"|"node_offline"|"device_paused"|"update_required"|"updating";node_id?:string;node_name?:string;engine?:string;model?:string;thinking?:string;message:string;candidates?: {engine: string; name: string}[];options?:{id:string;name:string;online:boolean;engines:string[];recommended?:boolean}[]};
 export type WorkerSummary = DecisionRef & {id:string;status:"queued"|"running"|"waiting_user"|"succeeded"|"failed"|"canceled"|"cancelled";summary?:string;error?:string;updated_at?:string};
 export type Worker = {

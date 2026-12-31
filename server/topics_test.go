@@ -337,6 +337,9 @@ func TestCollaborationTopicPreview(t *testing.T) {
 		if len(rows) != 1 || rows[0].(map[string]any)["id"] != target || rows[0].(map[string]any)["title"] != "布局复核" {
 			t.Fatal("expected a single matching peer topic")
 		}
+		if rows[0].(map[string]any)["handoff_preview"] != (want != "下一条") {
+			t.Error("wrong handoff marker")
+		}
 		if got := rows[0].(map[string]any)["last_message_preview"]; got != want {
 			t.Errorf("topic preview = %q, want %q", got, want)
 		}

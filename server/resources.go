@@ -171,6 +171,17 @@ func (a *app) deleteBotRows(ctx context.Context, t *sql.Tx, user, bot string) {
 		// ordinary history and never rewind the global task number sequence.
 		exec(ctx, t, "DELETE FROM items WHERE user_id=$1 AND bot_id=$2 AND status IN ('done','canceled')", user, bot)
 	}
+	// A root cascades through both parent and reply edges. Keep the entire
+	// chain while any participant, anchor or outside reference survives.
+	exec(ctx, t, `DELETE FROM task_cards root WHERE root.user_id=$1 AND root.id=root.root_id
+	  AND EXISTS (SELECT FROM task_cards c WHERE c.user_id=$1 AND c.root_id=root.id AND $2 IN (c.from_bot_id,c.to_bot_id))
+	  AND NOT EXISTS (SELECT FROM task_cards c WHERE c.user_id=$1 AND c.root_id=root.id AND (
+	    c.status IN `+cardActive+` OR c.task_id IS NOT NULL OR c.origin_session_id IS NOT NULL OR c.target_session_id IS NOT NULL
+	    OR EXISTS (SELECT FROM bots WHERE user_id=$1 AND id IN (c.from_bot_id,c.to_bot_id))
+	    OR EXISTS (SELECT FROM items WHERE user_id=$1 AND id=c.target_task_id)
+	    OR EXISTS (SELECT FROM bot_sessions WHERE user_id=$1 AND collaboration_id=c.id)
+	    OR EXISTS (SELECT FROM workers WHERE user_id=$1 AND (collaboration_id=c.id OR id=c.target_worker_id))
+	    OR EXISTS (SELECT FROM task_cards x WHERE x.user_id=$1 AND x.root_id<>root.id AND c.id IN (x.depends_on_id,x.parent_id,x.reply_to_card_id))))`, user, bot)
 }
 
 func checkMemberActivity(ctx context.Context, q querier, user, key string) {

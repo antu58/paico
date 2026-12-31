@@ -2147,6 +2147,7 @@ struct Conversation: Codable, Identifiable, Equatable {
     var last_read_at: String?
     var last_message_at: String?
     var last_message_preview: String?
+    var handoff_preview: Bool?
     var chatEngine: String? = nil
     var chat_model: String? = nil
     var chat_thinking: String? = nil
@@ -2244,7 +2245,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         created_at = Self.now(); updated_at = created_at
     }
     enum CodingKeys: String, CodingKey {
-        case revision, history_cleared_through, turn_revision, is_main, topic_status, id, user_id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, created_at, updated_at, messages, draft_attachments, next_before_cursor, changed_message_ids, history_pending
+        case revision, history_cleared_through, turn_revision, is_main, topic_status, id, user_id, bot_id, title, status, connector_id, external_chat_id, connector_kind, closed_at, deleting_at, active_turn_id, runtime_activity, source_bot_id, collaboration_id, unread_count, needs_you, last_read_at, last_message_at, last_message_preview, handoff_preview, created_at, updated_at, messages, draft_attachments, next_before_cursor, changed_message_ids, history_pending
         case chat_model, chat_thinking
         case chatEngine = "chat_engine"
     }
@@ -2274,6 +2275,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         last_read_at = try c.decodeIfPresent(String.self, forKey: .last_read_at)
         last_message_at = try c.decodeIfPresent(String.self, forKey: .last_message_at)
         last_message_preview = try c.decodeIfPresent(String.self, forKey: .last_message_preview)
+        handoff_preview = try c.decodeIfPresent(Bool.self, forKey: .handoff_preview)
         chat_model = try c.decodeIfPresent(String.self, forKey: .chat_model)
         chat_thinking = try c.decodeIfPresent(String.self, forKey: .chat_thinking)
         chatEngine = try c.decodeIfPresent(String.self, forKey: .chatEngine)

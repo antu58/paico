@@ -74,8 +74,18 @@ func (a *app) toolActivity(ctx context.Context, x *hostTurn, v protocol.TurnStre
 		}
 		label, en := toolLabel(v.Tool)
 		steps = append(steps, toolStep{key, label, en, v.Status})
-	case "succeeded", "failed":
+	case "staged", "duplicate", "succeeded", "failed":
 		if n == 0 || steps[n-1].ID != key || steps[n-1].Status != "running" {
+			return
+		}
+		if v.Status != "failed" && (v.Tool == "remember_fact" || v.Tool == "forget_fact") {
+			if v.Status == "duplicate" {
+				steps[n-1].Label, steps[n-1].English = "记忆已存在", "Memory already exists"
+			} else {
+				steps[n-1].Label, steps[n-1].English = "记忆已暂存", "Memory staged"
+			}
+			v.Status = "succeeded"
+		} else if v.Status == "staged" || v.Status == "duplicate" {
 			return
 		}
 		steps[n-1].Status = v.Status

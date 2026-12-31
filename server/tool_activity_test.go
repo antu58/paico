@@ -83,6 +83,17 @@ func TestToolActivityReplay(t *testing.T) {
 	}
 	f.fact("SELECT FROM event_outbox WHERE resource_id=$1 AND type='message.created' AND payload->>'role'='system' AND NOT payload ? 'args' HAVING count(*)=6", stable)
 	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM notification_intents WHERE visible_session_id=$1)", f.origin)
+	for _, state := range []string{"staged", "duplicate"} {
+		op := digest(id())
+		for _, status := range []string{"running", state} {
+			seq++
+			send(map[string]any{"seq": seq, "step_id": op, "tool": "remember_fact", "status": status})
+		}
+	}
+	queueEventually(t, func() bool {
+		raw := history()
+		return strings.Contains(raw, "记忆已暂存") && strings.Contains(raw, "记忆已存在")
+	})
 	before := history()
 	if strings.Contains(before, "先查一下。") || strings.Contains(before, "现在看看设备。") {
 		t.Fatal("transition persisted")

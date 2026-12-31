@@ -127,6 +127,10 @@ func (a *app) handleTool(w http.ResponseWriter, r *http.Request, call callContex
 	}
 
 	switch tool {
+	case "relink_resource":
+		require(modelAction, 403, "use_action required")
+		jsonOut(w, 200, a.relinkResource(ctx, call, i))
+		return
 	case "reference_files", "publish_artifact", "propose_transfer":
 		require(modelAction, 403, "use_action required")
 		jsonOut(w, 200, a.createResource(ctx, call, tool, i))

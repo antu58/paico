@@ -37,7 +37,7 @@ const sessionLocale = `(SELECT lower(split_part(coalesce(preferred_locale,'zh'),
 
 // Look up only the newest message, never an older card behind a normal reply.
 // Identity determines direction on both anchors. Never quote an outcome.
-var sessionPreview = `coalesce((
+var handoffPreview = `(
  SELECT concat_ws(' · ', CASE ` + receiptSource + `
    WHEN 'dispatch' THEN CASE WHEN zh THEN '来自 调度系统 · ' ELSE 'From Dispatch · ' END
    WHEN 'unknown' THEN CASE WHEN zh THEN '收到 反馈 · ' ELSE 'Received Feedback · ' END
@@ -56,8 +56,11 @@ var sessionPreview = `coalesce((
  CROSS JOIN LATERAL (SELECT coalesce(b.name,nullif(n.alias,''),n.name,'') AS name) peer
  CROSS JOIN LATERAL ` + sessionLocale + ` locale
  WHERE m.role='assistant' AND m.content='' AND c.from_kind IN ('device','pai')
- LIMIT 1),CASE WHEN collaboration_id IS NOT NULL THEN ` + plainPreviewSQL("last_message_preview") + `
-               ELSE last_message_preview END) AS last_message_preview`
+ LIMIT 1)`
+
+var previewFallback = `CASE WHEN collaboration_id IS NOT NULL THEN ` + plainPreviewSQL("last_message_preview") + `
+               ELSE last_message_preview END`
+var sessionPreview = "coalesce(" + handoffPreview + "," + previewFallback + ") AS last_message_preview"
 
 var sessionTitleSQL = `CASE WHEN bot_sessions.collaboration_id IS NULL THEN bot_sessions.title
     ELSE coalesce(nullif(` + plainPreviewSQL("bot_sessions.title") + `,''),
@@ -69,10 +72,11 @@ var chatSessionColumns = `id,user_id,bot_id,revision,turn_revision,` + sessionTi
       AND d.session_id=bot_sessions.id AND d.scope='history-clear' AND d.intent_key='latest') AS history_cleared_through,
     ` + eventbus.SessionStatusSQL + ` AS status,chat_engine,chat_provider,chat_model,chat_thinking,
     CASE chat_speed WHEN 'priority' THEN 'fast' WHEN 'default' THEN 'standard' WHEN 'normal' THEN 'standard' ELSE chat_speed END AS chat_speed,active_turn_id,deleting_at,unread_count,needs_you,last_read_at,last_message_at,
-    ` + sessionPreview + `,created_at,updated_at,live.runtime_activity,
+    handoff.heading IS NOT NULL AS handoff_preview,coalesce(handoff.heading,` + previewFallback + `) AS last_message_preview,created_at,updated_at,live.runtime_activity,
     ` + sessionDraftAttachments
 
-const chatSessionFrom = eventbus.SessionFromSQL
+var chatSessionFrom = eventbus.SessionFromSQL + "CROSS JOIN LATERAL (SELECT " + handoffPreview + " AS heading OFFSET 0) handoff "
+
 const deliveryCards = eventbus.DeliveryCardsSQL
 
 var chatSessionSelect = "SELECT " + chatSessionColumns + chatSessionFrom
@@ -96,7 +100,9 @@ var publicSessionMessageColumns = `m.id,m.session_id,m.position,m.role,m.content
     CASE WHEN m.role='assistant' THEN (` + resourceProjection + `)->'resource_card' END AS resource_card,
     CASE WHEN m.role='assistant' AND m.queue_input ? 'resource_refs' THEN (` + resultCards + `m.queue_input->'resource_refs'` + resultSources + `) END AS resource_links,
     ` + publicTopicSplit + ` AS topic_split,m.queue_input->'topic_context' AS topic_context,m.queue_input->'topic_message' AS topic_message,
-    '' AS thinking,m.queue_input->'thinking_ms' AS thinking_ms,` + publicQuestion + ` AS question_card,d.payload_json->'route' AS execution_route,m.created_at,
+    '' AS thinking,m.queue_input->'thinking_ms' AS thinking_ms,` + publicQuestion + ` || CASE WHEN d.kind='task-question' AND EXISTS (
+        SELECT FROM task_cards receipt WHERE (receipt.user_id,receipt.id)=(d.user_id,d.result_ref)
+        AND receipt.from_kind='owner' AND receipt.status='failed') THEN '{"receipt_failed":true}'::jsonb ELSE '{}'::jsonb END AS question_card,d.payload_json->'route' AS execution_route,m.created_at,
     ` + publicCardStatus + ` AS card_status,m.status,m.error,m.turn_id,
     (m.status='queued' AND m.queue_input ? 'awaiting_claim') AS awaiting_claim,
     m.queue_input->'canvas_ack' AS canvas_ack,

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -154,25 +155,27 @@ var taskActivities = `SELECT c.id,c.created_at,c.created_seq,` + receiptSource +
     CASE WHEN c.kind='receipt' THEN c.progress_note
          ELSE coalesce(nullif(CASE WHEN c.from_kind='schedule' THEN c.result_summary ELSE ` + resultPreview + ` END,''),nullif(` + cardProgress + `,''),nullif(c.title,''),left(c.description,160)) END AS summary,
     c.node_id,n.name AS node_name,n.alias AS node_alias,c.to_bot_id AS target_bot_id,b.name AS target_bot_name,
-    c.updated_at,CASE WHEN c.to_kind='device' THEN coalesce(w.message_id,c.origin_message_id) ELSE c.origin_message_id END AS message_id,c.title AS action_title,CASE WHEN c.kind='request' THEN w.failure END AS failure
+    c.started_at,CASE WHEN ` + peerRequest + ` THEN ` + cardElapsed + ` END AS elapsed_seconds,
+    CASE WHEN ` + peerRequest + ` THEN c.progress_note END AS progress_note,
+    c.updated_at,CASE WHEN c.from_kind='owner' THEN c.reply_to_card_id WHEN c.to_kind='device' THEN coalesce(w.message_id,c.origin_message_id) ELSE c.origin_message_id END AS message_id,c.title AS action_title,CASE WHEN c.kind='request' THEN w.failure END AS failure
     FROM ` + deliveryCards + ` c LEFT JOIN task_cards original ON (original.user_id,original.id)=(c.user_id,c.reply_to_card_id)
     LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,coalesce(c.reply_to_card_id,c.id))
     LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(c.user_id,c.node_id)
     LEFT JOIN bots b ON (b.user_id,b.id)=(c.user_id,c.to_bot_id)
     LEFT JOIN bots sender ON (sender.user_id,sender.id)=(c.user_id,c.from_bot_id)
-    WHERE c.user_id=$1 AND (c.kind='request' OR (` + referenceCard + `))`
+    WHERE c.user_id=$1 AND (c.kind='request' OR (` + referenceCard + `) OR (c.kind='receipt' AND c.from_kind='owner' AND c.status='failed'))`
 
 var taskSelect = `SELECT i.id,i.code,(SELECT id FROM scheduled_tasks st WHERE st.user_id=i.user_id AND st.task_id=i.id) AS schedule_id,
 	i.bot_id,coalesce(b.name,'') AS bot_name,i.session_id,coalesce(s.title,'') AS session_title,
 	i.title,i.description,i.summary,i.status,i.version,i.epoch,i.done_means,i.completion_note,i.cancel_reason,i.last_activity_at,i.created_at,i.updated_at,i.closed_at,
 	coalesce((SELECT json_agg(a ORDER BY a.created_at DESC,a.created_seq DESC,a.id) FROM (SELECT * FROM (
-	 SELECT id,id AS activity_id,task_id,task_epoch,reply_to_card_id,source_bot_id,source_bot_name,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,message_id,action_title,failure,created_at,created_seq,receipt_source,channel_status,
+	 SELECT id,id AS activity_id,task_id,task_epoch,reply_to_card_id,source_bot_id,source_bot_name,activity_type,status,summary,node_id,node_name,node_alias,target_bot_id,target_bot_name,updated_at,bot_id,session_id,message_id,action_title,failure,created_at,created_seq,receipt_source,channel_status,started_at,elapsed_seconds,progress_note,
         NULL::text AS approval_id,NULL::text AS expires_at,NULL::text AS decision_kind,NULL::bigint AS revision,NULL::text AS decision_id
 	 FROM (` + taskActivities + `) a WHERE a.task_id=i.id
 	 UNION ALL SELECT d.id,d.id,i.id,d.task_epoch,NULL,NULL,NULL,'needs_you',
         CASE WHEN d.status='pending' AND (d.expires_at<=now() OR d.task_epoch<>i.epoch OR d.kind<>'worker-decision' AND i.status NOT IN ` + taskActive + `) THEN 'expired' ELSE coalesce(` + publicCardStatus + `,'needs-you') END,
         coalesce(d.payload_json#>>'{card,description}',d.payload_json#>>'{card,title}',$2::text),
-        NULL,NULL,NULL,NULL,NULL,d.updated_at,owner.bot_id,d.session_id,d.id,NULL,NULL,d.created_at,NULL,NULL,NULL,
+        NULL,NULL,NULL,NULL,NULL,d.updated_at,owner.bot_id,d.session_id,d.id,NULL,NULL,d.created_at,NULL,NULL,NULL,NULL,NULL,NULL,
         d.payload_json#>>'{card,approval_id}',d.payload_json#>>'{card,expires_at}',d.payload_json#>>'{card,kind}',d.revision,d.id
      FROM decisions d JOIN bot_sessions owner ON (owner.user_id,owner.id)=(d.user_id,d.session_id)
      WHERE d.user_id=i.user_id AND d.task_id=i.id
@@ -270,11 +273,22 @@ func (a *app) taskList(ctx context.Context, user, bot, session, status string, i
 func (a *app) listTasksTool(ctx context.Context, call callContext, i input) map[string]any {
 	pass := call.pass()
 	require(pass.workspace, 403, "task read access denied")
+	if v, ok := i["pai_id"]; ok {
+		argument(i["bot_id"] == nil, 400, argInvalidField, "use only pai_id")
+		i["bot_id"] = v
+		delete(i, "pai_id")
+	}
 	overview := scheduleBool(i, "overview", false)
+	fields := []string{"overview", "pai_id", "session_id", "current_session_only"}
 	if overview {
-		scheduleFields(i, "overview", "cursor", "limit", "bot_id", "session_id", "current_session_only")
+		fields = append(fields, "cursor", "limit")
 	} else {
-		scheduleFields(i, "bot_id", "status", "session_id", "current_session_only", "task_id", "task_code", "overview")
+		fields = append(fields, "status", "task_id", "task_code")
+	}
+	for k := range i {
+		if k != "bot_id" && !slices.Contains(fields, k) {
+			argument(false, 400, argUnknownField, "Allowed fields: "+strings.Join(fields, ", "))
+		}
 	}
 	var bot, status, session string
 	scheduleString(i, "bot_id", &bot)

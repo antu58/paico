@@ -14,10 +14,12 @@ import (
 const cardActive = "('pending','running')"
 const collaborationActive = "('queued','running','waiting_user')"
 
+const cardElapsed = `greatest(0, floor(extract(epoch from coalesce(c.completed_at,clock_timestamp())-coalesce(c.started_at,c.created_at))))::bigint`
+
 const collaborationSelect = `SELECT c.id,c.purpose AS kind,c.from_bot_id,f.name AS from_bot_name,coalesce(c.origin_session_id,'') AS origin_session_id,c.origin_message_id,
 	c.to_bot_id,b.name AS to_bot_name,coalesce(c.target_session_id,'') AS target_session_id,c.depends_on_id,c.parent_id,c.root_id,c.depth,c.origin AS root_origin,
 	CASE c.status WHEN 'pending' THEN 'queued' WHEN 'done' THEN 'completed' ELSE c.status END AS status,c.title,c.description AS request_body,c.progress_note,left(c.result_summary,1200) AS result_summary,CASE WHEN c.status='failed' THEN left(c.result_summary,1200) ELSE '' END AS error_message,c.created_at,c.started_at,c.updated_at,c.completed_at,c.task_id,c.need_callback AS expect_reply,
-	greatest(0, floor(extract(epoch from coalesce(c.completed_at,clock_timestamp())-coalesce(c.started_at,c.created_at))))::bigint AS elapsed_seconds,
+	` + cardElapsed + ` AS elapsed_seconds,
 	CASE WHEN c.status='pending' AND d.status IN ` + cardActive + ` THEN 'dependency'
 	     WHEN skiff_session_pending(c.target_session_id) THEN 'waiting_user' ELSE '' END AS blocked_reason
 	FROM task_cards c JOIN bots f ON (f.user_id,f.id)=(c.user_id,c.from_bot_id)

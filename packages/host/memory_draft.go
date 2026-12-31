@@ -57,6 +57,8 @@ func (p *primary) prepare(night *checkpoint) (*memoryDraft, error) {
 	return d, nil
 }
 
+func memoryEntryID(op string, i int) string { return "m_" + checksum(fmt.Sprintf("%s:%d", op, i))[:12] }
+
 func (d *memoryDraft) apply(p *primary, op string, i int, c Change) error {
 	if !workerID.MatchString(c.Evidence) {
 		return memoryDenied("missing active memory evidence")
@@ -84,7 +86,7 @@ func (d *memoryDraft) apply(p *primary, op string, i int, c Change) error {
 		if c.Revision != 0 || c.Forget {
 			return os.ErrInvalid
 		}
-		c.Entry = "m_" + checksum(fmt.Sprintf("%s:%d", op, i))[:12]
+		c.Entry = memoryEntryID(op, i)
 		if d.copies[key] > 0 || d.meta.Entries[c.Entry].Revision > 0 {
 			d.meta.skipped++
 			return nil

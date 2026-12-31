@@ -118,6 +118,43 @@ const resultSources = `) ref JOIN session_messages r ON r.id=ref.key
  AND (card->>'kind'='files' OR card->>'kind'='artifact' AND card->'versions'->(ref.value::int-1) IS NOT NULL)
  AND ` + workbenchSession
 
+// An explicit reference may reuse a delivered version, not an unpublished
+// draft or another topic's result. Image links carry no file or worker grant.
+func (a *app) relinkResource(ctx context.Context, c callContext, i input) map[string]any {
+	user := c.Actor.UserID
+	var out map[string]any
+	tx(ctx, a.db, func(t *sql.Tx) {
+		userLock(ctx, t, user)
+		mid, _ := c.directInput(ctx, t)
+		require(mid != "", 403, "owner input expired")
+		if key := i.str("attachment_id"); key != "" {
+			argument(len(i) == 1, 400, argInvalidCombination, "use attachment_id alone")
+			var name string
+			err := t.QueryRowContext(ctx, `SELECT a.filename FROM session_attachments a JOIN `+visibleMessages+` origin
+			  ON (origin.session_id,origin.id)=(a.session_id,a.message_id)
+			  WHERE a.user_id=$1 AND a.session_id=$2 AND a.id=$3 AND a.kind='image' AND NOT a.deleting AND `+ownerHistorySource, user, c.Session, key).Scan(&name)
+			require(err != sql.ErrNoRows, 404, "image not found")
+			must(err)
+			out = map[string]any{"attachment_id": key, "markdown": resourceLink{name, "/api/v1/attachments/" + key + "/content", true}.markdown()}
+			return
+		}
+		key, v := i.str("message_id"), int(i.integer("version"))
+		rec := loadResource(ctx, t, c.Actor, key)
+		card := rec.Card
+		require(rec.Session == c.Session && card.Kind == "artifact" && v <= len(card.Versions) && card.Versions[v-1].Status != "cleared" &&
+			exists(ctx, t, `SELECT FROM `+visibleMessages+` m WHERE session_id=$1 AND role='assistant' AND status='sent' AND NOT interrupted
+			AND queue_input->'resource_refs' @> jsonb_build_object($2::text,$3::int)`, c.Session, key, v), 404, "artifact version not found")
+		if src, ok := rec.Artifacts[v]; ok {
+			a.artifactHost(ctx, t, c.Actor, src)
+		}
+		card.Versions = card.Versions[:v]
+		changed(ctx, t, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{result_refs}',
+			  coalesce(queue_input->'result_refs','{}')||jsonb_build_object($2::text,$3::int)) WHERE id=$1`, mid, key, v)
+		out = map[string]any{"message_id": key, "rev": v, "markdown": linkedReply("", []resourceCard{card})}
+	})
+	return out
+}
+
 type resultRefs map[string]int
 
 func selectedResults(ctx context.Context, t *sql.Tx, user, session, turn string, reported []string) []resourceCard {
@@ -131,7 +168,7 @@ func selectedResults(ctx context.Context, t *sql.Tx, user, session, turn string,
            WHERE c.user_id=$1 AND c.delivery_session_id=$2 AND c.origin='owner_workbench' AND c.grant_ref IS NULL
            AND (c.turn_id=$3 OR c.origin_message_id=ANY($4::text[]) AND c.kind='receipt' AND c.status='pending')
         )))
-       `+resultCards+`(SELECT refs FROM authorized)`+resultSources, user, session, turn, pq.Array(reported)).Scan(&raw))
+       `+resultCards+`(SELECT refs FROM authorized)`+resultSources+` AND card->'versions'->(ref.value::int-1)->>'status' IS DISTINCT FROM 'cleared'`, user, session, turn, pq.Array(reported)).Scan(&raw))
 	var cards []resourceCard
 	if raw != nil {
 		must(json.Unmarshal(raw, &cards))

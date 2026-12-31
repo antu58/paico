@@ -418,7 +418,7 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, wide:
                         wide -> FontWeight.SemiBold
                         else -> FontWeight.Medium
                     }, color = if (emphasized) linear.ink else linear.secondary)
-                if (session.collaborationId != null || session.messages.lastOrNull()?.task_card != null) {
+                if (session.collaborationId != null || session.handoffPreview || session.messages.lastOrNull()?.task_card != null) {
                     val preview = session.topicPreview(model)
                     if (preview.isNotEmpty()) Text(preview, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.labelSmall, color = linear.secondary)

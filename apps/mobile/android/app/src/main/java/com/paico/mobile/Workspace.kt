@@ -821,7 +821,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
                         val status: String = "idle", val unreadCount: Int = 0, val needsYou: Boolean = false,
                         val lastMessageAt: String = "", val updatedAt: String = Instant.now().toString(), val preview: String = "",
                         val draft_attachments: List<Attachment> = emptyList(), val activeTurnId: String? = null, val chatEngine: String? = null, val chat_model:String = "", val chat_thinking:String = "",
-                        val sourceBotId: String? = null, val collaborationId: String? = null,
+                        val sourceBotId: String? = null, val collaborationId: String? = null, val handoffPreview: Boolean = false,
                         val connectorKind: String = "", val closedAt: String = "",
                         val connectorId: String = "", val externalChatId: String = "", val deletingAt: String = "",
                         val runtimeActivity: RuntimeActivity? = null,
@@ -867,7 +867,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
         "user_id" to userId, "is_main" to isMain, "topic_status" to topicStatus,
         "revision" to revision, "turn_revision" to turnRevision, "created_at" to createdAt, "history_cleared_through" to historyClearedThrough,
         "unread_count" to unreadCount, "needs_you" to needsYou, "last_message_at" to lastMessageAt,
-        "updated_at" to updatedAt, "next_before_cursor" to beforeCursor, "last_message_preview" to preview, "messages" to messages.map { message ->
+        "updated_at" to updatedAt, "next_before_cursor" to beforeCursor, "last_message_preview" to preview, "handoff_preview" to handoffPreview, "messages" to messages.map { message ->
             message.wire().apply { if (message.hasSystemPill || message.toolSteps != null || message.position != null) addProperty("session_id", id) }
         },
         "draft_attachments" to draft_attachments, "active_turn_id" to activeTurnId, "chat_engine" to chatEngine, "chat_model" to chat_model, "chat_thinking" to chat_thinking,
@@ -885,7 +885,7 @@ data class Conversation(val id: String = UUID.randomUUID().toString(), val botId
             beforeCursor = row.str("next_before_cursor").takeIf { row.has("next_before_cursor") && !row.get("next_before_cursor").isJsonNull }, messages = row.sessionMessages("messages", row.str("id")).uniqueMessages(),
             status = row.str("status", "idle"), unreadCount = row.str("unread_count").toIntOrNull() ?: 0,
             needsYou = row.str("needs_you") == "true", lastMessageAt = row.str("last_message_at"),
-            updatedAt = row.str("updated_at"), preview = row.str("last_message_preview"),
+            updatedAt = row.str("updated_at"), preview = row.str("last_message_preview"), handoffPreview = row.str("handoff_preview") == "true",
             draft_attachments = row.rows("draft_attachments").map { it.decode<Attachment>() },
             chat_model = row.str("chat_model"), chat_thinking = row.str("chat_thinking"),
             activeTurnId = row.str("active_turn_id").ifBlank { null }, chatEngine = row.str("chat_engine").ifBlank { null },

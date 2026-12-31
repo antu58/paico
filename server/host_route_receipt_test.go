@@ -25,6 +25,24 @@ func TestHostTurnVersionConflict(t *testing.T) {
 	}
 }
 
+func TestHostTaskModes(t *testing.T) {
+	f := newCollaborationFixture(t)
+	m, next := f.startOwnerTurn("tasks")
+	for _, tc := range []struct{ args, want, deny string }{
+		{`{"limit":1}`, "task_id", "cursor"},
+		{`{"overview":true,"status":"doing"}`, "cursor", "task_id"},
+		{`{"pai_id":"` + f.bots[0] + `"}`, "", ""},
+	} {
+		must(m.send(hostEnvelope(protocol.HostToolCall, m.Message, protocol.ToolCallPayload{Tool: "list_tasks", OperationID: digest(id()), Args: json.RawMessage(tc.args)})))
+		var out protocol.ToolResultPayload
+		must(json.Unmarshal(next(protocol.HostToolResult).Payload, &out))
+		raw := string(out.Result)
+		if out.OK != (tc.want == "") || !out.OK && (out.Code != "invalid_arguments" || !strings.Contains(raw, tc.want) || !strings.Contains(raw, "pai_id") || strings.Contains(raw, tc.deny)) {
+			t.Fatal("incorrect task mode guidance", out.Code)
+		}
+	}
+}
+
 func TestHostDispatchConflict(t *testing.T) {
 	f := newCollaborationFixture(t)
 	ctx, db, bot := f.ctx, f.a.db, f.bots[0]

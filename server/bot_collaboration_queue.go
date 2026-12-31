@@ -602,7 +602,7 @@ func settleCard(ctx context.Context, t *sql.Tx, user, key, status, summary strin
 	}
 }
 
-// The device's anchor still opens its unmodified report. The failed receipt
+// Keep the original report or answer intact. The failed receipt
 // owns a separate, display-only notice, not another card or model turn.
 func receiptFeedback(ctx context.Context, t *sql.Tx, user, key, session string, timeout bool) {
 	lang := userLanguage(ctx, t, user)
@@ -615,16 +615,17 @@ func receiptFeedback(ctx context.Context, t *sql.Tx, user, key, session string, 
  SELECT $4,m.session_id,'assistant','',c.updated_at,jsonb_build_object('receipt_feedback',jsonb_build_object(
    'id',$4::text,'activity_id',c.id,'kind','receipt','receipt_source','dispatch','reply_to_message_id',m.id,
    'task_id',c.task_id,'task_code',i.code,'created_at',c.updated_at,'created_seq',c.created_seq,
-   'from_kind',c.from_kind,'from_name',coalesce(nullif(n.alias,''),nullif(n.name,''),$8::text),'to_kind',c.to_kind,'to_bot_id',c.to_bot_id,
-   'status',c.status,'need_callback',false,'title',$5::text,'description',$6::text))
- FROM task_cards c JOIN `+visibleMessages+` m ON (m.session_id,m.id)=($3,c.origin_message_id)
- JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.reply_to_card_id)
+   'from_kind',c.from_kind,'from_name',CASE WHEN c.from_kind='owner' THEN $9 ELSE coalesce(nullif(n.alias,''),nullif(n.name,''),$8::text) END,'to_kind',c.to_kind,'to_bot_id',c.to_bot_id,
+   'status',c.status,'need_callback',false,'title',$5::text,'description',CASE WHEN c.from_kind='owner' THEN $10 ELSE $6::text END))
+ FROM task_cards c JOIN `+visibleMessages+` m ON (m.session_id,m.id)=($3,CASE WHEN c.from_kind='owner' THEN c.reply_to_card_id ELSE c.origin_message_id END)
+ LEFT JOIN workers w ON (w.user_id,w.id)=(c.user_id,c.reply_to_card_id)
  JOIN items i ON (i.user_id,i.id,i.epoch)=(c.user_id,c.task_id,c.task_epoch)
  LEFT JOIN agent_nodes n ON (n.user_id,n.id)=(w.user_id,w.node_id)
- WHERE c.user_id=$1 AND c.id=$2 AND c.from_kind='device' AND c.origin='owner_workbench'
- AND c.grant_ref IS NULL AND `+workerReceiptSource+`='reply'
+ WHERE c.user_id=$1 AND c.id=$2 AND c.origin='owner_workbench'
+ AND c.grant_ref IS NULL AND (c.from_kind='owner' OR c.from_kind='device' AND `+workerReceiptSource+`='reply')
  RETURNING concat_ws(' · ',$7::text,queue_input#>>'{receipt_feedback,from_name}',$5)`, user, key, session, id(),
-		localized(lang, "回执整理", "Reply processing"), text, localized(lang, "来自 调度系统", "From Dispatch"), localized(lang, "设备", "Device")).Scan(&preview)
+		localized(lang, "回执整理", "Reply processing"), text, localized(lang, "来自 调度系统", "From Dispatch"), localized(lang, "设备", "Device"),
+		localized(lang, "主人", "Owner"), localized(lang, "已收到你的答复，后续处理时中断。", "Your answer was received. Follow-up processing was interrupted.")).Scan(&preview)
 	mustUnlessNoRows(err)
 	if err == nil {
 		changed(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,last_message_at=clock_timestamp(),

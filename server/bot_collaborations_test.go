@@ -189,6 +189,66 @@ func (f *collaborationFixture) workerOnTask(session, bot, node, status, task str
 	return w
 }
 
+func TestCollaborationActivityFields(t *testing.T) {
+	f := newCollaborationFixture(t)
+	f.send(f.sender, f.bots[1], nil, 202)
+	j, receiver := f.claim()
+	f.direct(receiver, "update_collaboration_progress", map[string]any{"collaboration_id": j.ID, "progress_note": "reviewing"}, 200)
+	result := f.tool(f.sender, "list_tasks", map[string]any{"pai_id": f.bots[0], "task_id": j.Task}, 200)
+	row := result["tasks"].([]any)[0].(map[string]any)["activities"].([]any)[0].(map[string]any)
+	if row["progress_note"] != "reviewing" || row["started_at"] == nil || row["elapsed_seconds"] == nil {
+		t.Fatal("missing public progress")
+	}
+	f.tool(f.sender, "list_tasks", map[string]any{"pai_id": f.bots[0], "overview": true, "limit": 1}, 200)
+	for _, bad := range []map[string]any{{"limit": 1}, {"overview": true, "task_id": j.Task}, {"pai_id": f.bots[0], "bot_id": f.bots[1]}} {
+		f.tool(f.sender, "list_tasks", bad, 400)
+	}
+}
+
+func TestDeleteOrphanChain(t *testing.T) {
+	f := newCollaborationFixture(t)
+	f.send(f.sender, f.bots[1], nil, 202)
+	j, _ := f.claim()
+	d := f.a.collaborationDispatcher()
+	d.saveOutcome(j, chatModelReply{Text: "reviewed"}, nil)
+	f.idle()
+	r, _ := f.claim()
+	d.saveOutcome(r, chatModelReply{Text: "received"}, nil)
+	exec(f.ctx, f.a.db, "UPDATE items SET status='done' WHERE id=$1", j.Task)
+	exec(f.ctx, f.a.db, "UPDATE bots SET setup_hash=$1 WHERE id=$2", temporarySetup+id(), f.bots[0])
+	// Same account, disjoint roots. Unrelated old orphans must not be swept.
+	add := func(from, to, state string, dep any) string {
+		key := id()
+		exec(f.ctx, f.a.db, `INSERT INTO task_cards(user_id,id,root_id,from_bot_id,to_bot_id,status,description,need_callback,depends_on_id)
+		VALUES($1,$2,$2,$3,$4,$5,'',false,$6)`, f.p.UserID, key, from, to, state, dep)
+		return key
+	}
+	other := add(id(), id(), "canceled", nil)
+	protected := add(f.bots[0], f.bots[1], "canceled", nil)
+	add(f.bots[2], f.bots[3], "canceled", protected)
+	active := id()
+	exec(f.ctx, f.a.db, `INSERT INTO task_cards(user_id,id,root_id,from_bot_id,to_bot_id,target_session_id,status,description,need_callback)
+		VALUES($1,$2,$2,$3,$4,$5,'pending','',false)`, f.p.UserID, active, f.bots[1], f.bots[0], f.origin)
+	for i, bot := range f.bots[:2] {
+		tx(f.ctx, f.a.db, func(t *sql.Tx) { f.a.deleteBotRows(f.ctx, t, f.p.UserID, bot) })
+		f.fact("SELECT FROM task_cards WHERE root_id=$1 HAVING count(*)=$2", j.ID, 2-2*i)
+		s := newWorkspaceSelection()
+		s.add("collaborations")
+		snapshot := map[string]any{}
+		tx(f.ctx, f.a.db, func(t *sql.Tx) { f.a.readWorkspaceDomains(f.ctx, t, f.p, s, snapshot) })
+		var rows []struct{ ID string }
+		must(json.Unmarshal(mustJSON(snapshot["collaborations"]), &rows))
+		seen := map[string]bool{}
+		for _, r := range rows {
+			seen[r.ID] = true
+		}
+		if seen[other] || seen[j.ID] != (i == 0) || seen[protected] != (i == 0) {
+			t.Fatal("wrong orphan projection")
+		}
+		f.fact("SELECT FROM task_cards WHERE id IN ($1,$2,$3) HAVING count(*)=3", other, protected, active)
+	}
+}
+
 func TestBotCollaborationDispatchDependencyAndReceipts(t *testing.T) {
 	f := newCollaborationFixture(t)
 	d := f.a.collaborationDispatcher()

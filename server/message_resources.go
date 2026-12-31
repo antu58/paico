@@ -133,6 +133,10 @@ func (a *app) createResource(ctx context.Context, c callContext, tool string, i 
 		if c.pass().direct {
 			mid, _ := c.directInput(ctx, t)
 			require(mid != "", 403, "owner input expired")
+		} else if tool == "publish_artifact" && c.host != nil && c.host.card != nil && c.host.card.From == "owner" {
+			require(exists(ctx, t, `SELECT FROM decisions d JOIN items i ON (i.user_id,i.id,i.epoch)=(d.user_id,d.task_id,d.task_epoch)
+			  WHERE d.user_id=$1 AND i.bot_id=$2 AND i.session_id=$3 AND d.session_id=$3 AND d.task_id=$4 AND d.result_ref=$5
+			  AND d.kind='task-question' AND d.status='accepted' AND d.decided_by='owner:'||$1 AND i.status IN `+taskActive, user, c.Bot, c.Session, c.SourceTaskID, c.SourceMessageID), 403, "answer scope expired")
 		}
 		if saved := receipt.lookup(ctx, t); saved != "" {
 			rec = loadResource(ctx, t, c.Actor, saved)

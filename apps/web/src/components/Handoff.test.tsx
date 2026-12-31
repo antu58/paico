@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HandoffCard } from "../api/models";
+import { SessionPreview } from "./CollaborationCard";
+import { mergeMessageChanges } from "../api/workspaceSync";
 import { AllSessions } from "./SessionList";
 import { emptySession } from "../api/sessions";
 import { previewSeed } from "../api/seed";
@@ -85,6 +87,26 @@ it("shows the latest empty anchor in topics, without echoing results on a folded
   expect(taskCards).not.toHaveBeenCalled();
   await toggle();
   expect(host.textContent).toContain("全文末尾");
+});
+
+it("keeps peer handoffs through a cold snapshot, delta and open without showing normal text",()=>{
+  const session={...emptySession("topic","B"),source_bot_id:"A",collaboration_id:null,history_pending:true,
+    handoff_preview:true,last_message_preview:"发给 A · 主题"};
+  const render=(s:ReturnType<typeof emptySession>)=>{
+    act(()=>root.render(<SessionPreview compact session={s} bots={[]} lang="zh"/>));
+    return host.textContent;
+  };
+  expect(render(session)).toBe("发给 A · 主题");
+  const receipt={...card,kind:"receipt" as const,from_kind:"pai" as const,from_bot_id:"B",to_kind:"pai" as const,to_bot_id:"A",to_name:"A",title:"主题"};
+  const delta=mergeMessageChanges(session,{...session,messages:[{message_id:"r",role:"assistant",content:"",created_at:card.created_at,task_card:receipt}]},["r"]);
+  expect(render(delta)).toBe("发给 A · 主题");
+  const opened=mergeMessageChanges(delta,{...delta,history_pending:false});
+  expect(render(opened)).toBe("发给 A · 主题");
+  const body="发给 A · 普通正文";
+  const normal=mergeMessageChanges(opened,{...opened,handoff_preview:false,last_message_preview:body,
+    messages:[{message_id:"n",role:"assistant",content:body,created_at:card.created_at}]},["n"]);
+  expect(render(normal)).toBe("");
+  expect(render({...normal,history_pending:true,messages:[]})).toBe("");
 });
 
 it("never copies an unfiltered request into a folded card and simplifies cached topic links",async()=>{

@@ -37,11 +37,14 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 	// have their own device-bound decision path.
 	device := p.internal && c.DeviceReceipt && c.RootOrigin == originOwner
 	delegate := p.internal && c.RootOrigin == originOwner && c.host != nil && c.host.card != nil && c.host.card.From == "pai" && c.host.card.Kind == "request"
+	answer := p.mode == "continuation" && c.RootOrigin == originOwner && c.host != nil && c.host.card != nil &&
+		c.host.card.From == "owner" && c.host.card.Kind == "receipt" && c.SourceTaskID != "" && c.SourceTaskID == c.host.card.Task &&
+		c.TaskID == c.SourceTaskID && c.Session == c.host.card.Session && c.SourceMessageID == c.host.card.ID
 	ask := !c.Collaboration || c.SourceTaskID != "" && c.host != nil && c.host.card != nil && c.host.card.Kind == "receipt" && (c.host.card.Parent == "" || c.host.card.From == "owner")
 	return []toolRule{
 		memory, skills, cancel,
 		{p.internal && f.pi, false, []string{"web_search", "fetch_content"}},
-		{p.direct, false, []string{"save_secret", "read_context"}},
+		{p.direct, false, []string{"save_secret", "read_context", "relink_resource"}},
 		{p.direct && f.topics, false, []string{"list_topics", "read_topic", "send_topic", "manage_topics"}},
 		{p.direct && f.main, false, []string{"suggest_topic_split"}},
 		{p.internal && c.RootOrigin == originOwner, false, []string{"list_secrets"}},
@@ -59,7 +62,7 @@ func policyMatrix(c callContext, f toolFacts) []toolRule {
 		{p.direct, true, []string{"create_pai", "delete_pai", "update_self_profile", "create_schedule", "update_schedule", "delete_schedule"}},
 		{p.direct, false, []string{"list_workers", "inspect_worker_progress", "steer_worker", "search_workspace", "trigger_update"}},
 		{p.direct || device, false, []string{"reference_files"}},
-		{p.direct || device || delegate, false, []string{"publish_artifact"}},
+		{p.direct || device || delegate || answer, false, []string{"publish_artifact"}},
 		{p.direct || device && (c.host == nil || c.host.card != nil && c.host.card.Parent == ""), false, []string{"propose_transfer"}},
 	}
 }

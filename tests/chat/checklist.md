@@ -1,5 +1,7 @@
 # 会话对话、排队打断、引用待答、附件与画布 · 共通清单
 
+- [自动] #1108 `TestMessageResourceRelink`：按本话题已发布作品版本和可见图片 ID 重挂，拒绝跨账号、跨话题、未发布、已清理和撤权对象，不从 Markdown 获权。
+
 - [自动] `ResourceFile.test.tsx` 核对交互宿主不可用时网页仍显示无脚本的静态预览，能从「更多」菜单下载原件。用 `message-resource.audit.cjs chrome light artifact/download` 和 `files/batch` 核对选中旧版的原始字节与批量下载的部分失败提示。
 - [实拍复核] #1094d `topics.audit.cjs` 仅同步运行清单时显示设备工作数，未收到收发事件不得合成聊天行。
 

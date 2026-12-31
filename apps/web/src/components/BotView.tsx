@@ -1041,9 +1041,10 @@ export function BotView({
               ) : (
                 <div key={m.message_id} id={"message-" + m.message_id} tabIndex={-1} data-message-id={m.message_id} data-message-status={m.status} className="assistant-message" role="group" aria-label={author}>
                   <div className="message-content">
-                    {(question && m.card_status==="confirmed" || m.interrupted) && <div className="message-author">
+                    {(question && m.card_status==="confirmed" || m.interrupted || m.question_card?.receipt_failed) && <div className="message-author">
                       {question && m.card_status==="confirmed" && <button type="button" className="reply-status" disabled={!answer}
                         onClick={()=>answer && jumpToMessage?.(answer)}>{zh?"已回复":"Replied"}</button>}
+                      {m.question_card?.receipt_failed && <small role="status">{zh?"答复后续处理已中断":"Follow-up interrupted"}</small>}
                       {m.interrupted&&<small className="stopped-turn"><Square size={10} fill="currentColor"/>{lang==="zh"?"已停止":"Stopped"}</small>}
                     </div>}
                     <MessageAttachments zh={zh} attachments={m.attachments} api={attachmentApi} onError={attachmentError}/>

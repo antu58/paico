@@ -223,6 +223,68 @@ func requireForgotten(t *testing.T, p *primary, id string) {
 	}
 }
 
+func TestMemoryStagingReceipt(t *testing.T) {
+	long := strings.Repeat("x", 3198)
+	for _, facts := range [][]string{{long, "short"}, {"short", long}, {"short"}} {
+		p, err := openPrimary(t.TempDir(), nonce(), 1, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer p.close()
+		a := testMemoryTurn(t, p)
+		save := func(body string) protocol.ToolResultPayload {
+			return a.tool(protocol.ToolCallPayload{Tool: "remember_fact", Args: marshal(map[string]string{"fact": body})})
+		}
+		for _, body := range facts {
+			var first string
+			for _, state := range []string{"staged", "duplicate"} {
+				v := save(" \r\n" + body + " ")
+				var got struct {
+					Status, Tier string
+					Bytes        int
+					ID           string `json:"entry_id"`
+				}
+				if !v.OK || json.Unmarshal(v.Result, &got) != nil || got.Status != state || got.Bytes != len(body) || got.Tier != map[bool]string{true: "cold", false: "hot"}[body == long] || !entryID.MatchString(got.ID) || first != "" && first != got.ID {
+					t.Fatalf("expected %s, got %s", state, v.Result)
+				}
+				first = got.ID
+			}
+		}
+		if v := save(strings.Repeat("x", 8193)); v.OK || v.Code != "INVALID_ARGUMENT" {
+			t.Fatal("oversize accepted")
+		}
+		net, err := p.commit(t.Context(), a.operation, a.changes, nil)
+		if err != nil || net == nil || net.Added != len(facts) {
+			t.Fatal(net, err)
+		}
+		page, _ := p.load(hot)
+		archive, _ := p.load(cold)
+		if !strings.Contains(page, "short") || strings.Contains(page, long) || strings.Count(archive, long) != len(facts)-1 {
+			t.Fatal("wrong hot/cold layout")
+		}
+	}
+}
+
+func TestMemorySameEntryReceipt(t *testing.T) {
+	p, err := openPrimary(t.TempDir(), nonce(), 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.close()
+	a := testMemoryTurn(t, p)
+	if _, err = p.commit(t.Context(), a.operation, []Change{{Evidence: nonce(), Body: "original"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	v := a.tool(protocol.ToolCallPayload{Tool: "remember_fact", Args: marshal(map[string]string{"fact": "changed"})})
+	var got struct {
+		Status string
+		ID     string `json:"entry_id"`
+		Bytes  int
+	}
+	if !v.OK || json.Unmarshal(v.Result, &got) != nil || got.Status != "duplicate" || got.ID != memoryEntryID(a.operation, 0) || got.Bytes != 8 {
+		t.Fatal("operation replay not identified")
+	}
+}
 func TestHostMemoryMultiline(t *testing.T) {
 	p, err := openPrimary(t.TempDir(), nonce(), 1, true)
 	if err != nil {
