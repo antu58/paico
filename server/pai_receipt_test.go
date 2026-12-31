@@ -32,7 +32,7 @@ func checkForeground(t *testing.T, data protocol.TurnStartPayload, task, answer 
 }
 
 func TestReceiptForegroundDelivery(t *testing.T) {
-	for _, mode := range []string{"unmarked", "repeat", "new-work", "reported-peer", "late", "failed", "other-task", "device", "reopen", "no-reply", "before-answer"} {
+	for _, mode := range []string{"unmarked", "repeat", "new-work", "reported-peer", "late", "failed", "other-task", "device", "reopen", "no-reply", "before-answer", "long", "sensitive"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			task := f.doing(f.sender)
@@ -74,6 +74,9 @@ func TestReceiptForegroundDelivery(t *testing.T) {
 				deliver()
 			}
 			answer := "结果 ![图](chart.png)"
+			if mode == "long" {
+				answer = strings.Repeat("完整统计。", 450) + "尾部结论"
+			}
 			text := answer
 			if mode == "reported-peer" {
 				text = reportFirst(t, m, answer, 1)
@@ -94,6 +97,9 @@ func TestReceiptForegroundDelivery(t *testing.T) {
 				must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, out)))
 				next(protocol.TurnCommitted)
 			}
+			if mode == "sensitive" {
+				changed(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=queue_input||'{"sensitive":[]}'::jsonb WHERE turn_id=$1 AND role='user'`, m.TurnID)
+			}
 			if mode == "reopen" {
 				tx(f.ctx, f.a.db, func(txn *sql.Tx) {
 					f.a.changeTask(f.ctx, txn, f.p, task, "", "reopen", nil)
@@ -108,7 +114,7 @@ func TestReceiptForegroundDelivery(t *testing.T) {
 			data, _, finish := f.a.startTestCard(t, r)
 			if mode != "reported-peer" {
 				front := answer
-				if mode == "failed" || mode == "other-task" || mode == "reopen" || mode == "no-reply" {
+				if mode == "failed" || mode == "other-task" || mode == "reopen" || mode == "no-reply" || mode == "sensitive" {
 					front = ""
 				}
 				checkForeground(t, data, r.Task, front)
@@ -129,6 +135,9 @@ func TestReceiptForegroundDelivery(t *testing.T) {
 			}
 			d.releaseOutputs(f.ctx, time.Now().Add(time.Minute))
 			f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done'", r.ID)
+			if mode == "long" {
+				answer = textOpening(answer)
+			}
 			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' AND content=$2 AND content<>'' HAVING count(*)=$3::boolean::int", m.TurnID, answer, mode != "failed" && mode != "no-reply")
 			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' AND content<>'' HAVING count(*)=($2<>'')::int AND coalesce(max(content),'')=$2", r.Turn, want)
 		})
@@ -150,7 +159,7 @@ func reportFirst(t *testing.T, m hostPacket, answer string, count int) string {
 }
 
 func TestReceiptDeliveryScope(t *testing.T) {
-	for _, mode := range []string{"reported-repeat", "reported-no-image", "reported-contradiction", "reported-work", "reported-work-text", "reported-partial", "batch", "percent", "todo", "image", "equal", "bold", "empty-list", "invalid-id"} {
+	for _, mode := range []string{"reported-repeat", "reported-no-image", "reported-contradiction", "reported-work", "reported-work-text", "reported-partial", "new-work", "batch", "percent", "todo", "image", "equal", "bold", "empty-list", "invalid-id"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			ctx, db, user := f.ctx, f.a.db, f.p.UserID
@@ -219,7 +228,7 @@ func TestReceiptDeliveryScope(t *testing.T) {
 					body = answer
 				case "reported-contradiction":
 					body = "尚未收到结果，无法结项。"
-				case "reported-work", "reported-work-text":
+				case "reported-work", "reported-work-text", "new-work":
 					work := f.action(token, "resources.artifact", map[string]any{"name": "extra.html", "content": "<p>跨月明细</p>"}, 200)
 					key, want = work["message_id"].(string), work["markdown"].(string)
 					body = "NO_REPLY。"
@@ -264,15 +273,17 @@ func TestReceiptDeliveryScope(t *testing.T) {
 }
 
 func TestReceiptSilentStream(t *testing.T) {
-	for _, mode := range []string{"NO_REPLY", "NO_REPLY。", "NO_REPLY.", "split", "normal", "reported"} {
+	for _, mode := range []string{"NO_REPLY", "NO_REPLY。", "NO_REPLY.", "split", "normal", "reported", "open"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			ctx, db := f.ctx, f.a.db
 			task := f.doing(f.sender)
 			w := f.workerOnTask(f.origin, f.bots[0], "worker", "running", task)
-			changed(ctx, db, "UPDATE workers SET status='succeeded',log_summary='37' WHERE id=$1", w)
+			changed(ctx, db, "UPDATE workers SET status='succeeded',log_summary='本批共有 37 项通过。' WHERE id=$1", w)
 			m, next := f.startOwnerBridge("核实后结项")
-			f.tool(f.sender, "update_task", map[string]any{"task_id": task, "status": "done"}, 200)
+			if mode != "open" {
+				f.tool(f.sender, "update_task", map[string]any{"task_id": task, "status": "done"}, 200)
+			}
 			answer := "本批共有 **37** 项通过。"
 			if mode == "reported" {
 				answer = reportFirst(t, m, answer, 1)
@@ -292,7 +303,11 @@ func TestReceiptSilentStream(t *testing.T) {
 			var seq int64
 			check := func(part string, want string) {
 				seq++
-				must(p.send(hostEnvelope(protocol.TurnStream, p.Message, protocol.TurnStreamPayload{Seq: seq, Delta: &part})))
+				frame := protocol.TurnStreamPayload{Seq: seq, Delta: &part}
+				if mode == "NO_REPLY。" || mode == "reported" {
+					frame.Text, frame.Delta = &part, nil
+				}
+				must(p.send(hostEnvelope(protocol.TurnStream, p.Message, frame)))
 				// The next tool frame fences the preceding stream frame.
 				must(p.send(hostEnvelope(protocol.HostToolCall, p.Message, protocol.ToolCallPayload{OperationID: digest(id()), Tool: "list_tasks", Args: mustJSON(map[string]string{})})))
 				next(protocol.HostToolResult)
@@ -316,7 +331,7 @@ func TestReceiptSilentStream(t *testing.T) {
 				check("REPLY", "")
 				check("。", "")
 				body = " NO_REPLY。"
-			case "reported":
+			case "reported", "open":
 				body = "NO_REPLY。"
 				check(body, "")
 			default:

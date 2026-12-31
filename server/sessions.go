@@ -560,6 +560,9 @@ func (a *app) finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, 
 	if exists(ctx, t, proposedInTurn, key, turn) || exists(ctx, t, supersededProgress, key, turn, p.UserID) {
 		content = ""
 	} else if direct {
+		if silentReply(reply.Text) {
+			reply.Text, thinking, reply.reported = "", "", nil
+		}
 		reply.linkResults(ctx, t, p.UserID, key, turn)
 		content = reply.Text
 	}
@@ -624,7 +627,11 @@ func (a *app) finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, 
 		if strings.TrimSpace(content) != "" {
 			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,reply_to_message_id,turn_id,created_at,history_audience,important,queue_input) VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),$5,clock_timestamp(),$6,$7,jsonb_strip_nulls(jsonb_build_object('thinking_ms',$8::bigint,'resource_refs',$9::jsonb,'full_text',$10::jsonb)))`, replyID, key, content, thinking, turn, reply.historyAudience, important, reply.thinkingMS, string(mustJSON(reply.resources)), original)
 			if direct {
-				reply.acknowledgeReceipts(ctx, t, p.UserID, key, turn, replyID)
+				// Only IDs explicitly selected from this turn's offered receipts.
+				for _, anchor := range reply.reported {
+					exec(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('reported_by',$3::text)
+ WHERE session_id=$1 AND id=$2 AND NOT queue_input ? 'reported_by'`, key, anchor, replyID)
+				}
 			}
 		} else {
 			replyID = ""
