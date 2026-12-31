@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -130,6 +131,22 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 	return result
 }
 
+// SQL is only a necessary condition for Go's Unicode match. Use a literal
+// run whose case is stable across database locales: even ASCII i, j and k
+// can differ (Turkish I, Lithuanian J, dotted İ and the Kelvin sign).
+// If no run is safe, page by position alone.
+var historyLiteral = regexp.MustCompile(`[a-hl-z0-9\p{Han}]+`)
+
+func historyNeedle(query string) string {
+	var best string
+	for _, part := range historyLiteral.FindAllString(query, -1) {
+		if utf8.RuneCountInString(part) > utf8.RuneCountInString(best) {
+			best = part
+		}
+	}
+	return best
+}
+
 // The caller supplies an already authorized source. Anchors and neighbors
 // resolve inside exactly that source, including after a visibility change.
 func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input, reads *textReads, source string, args []any) map[string]any {
@@ -142,11 +159,12 @@ func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input
 	if i["query"] != nil {
 		query := strings.ToLower(i.str("query"))
 		require(query != "" && !strings.ContainsRune(query, 0), 400, "invalid query")
-		var before int64
+		upper := int64(math.MaxInt64)
 		if i["before_message_id"] != nil {
-			err := t.QueryRowContext(ctx, `SELECT m.position`+source+` AND m.id=$5`, append(args, i.str("before_message_id"))...).Scan(&before)
+			err := t.QueryRowContext(ctx, `SELECT m.position`+source+` AND m.id=$5`, append(args, i.str("before_message_id"))...).Scan(&upper)
 			mustUnlessNoRows(err)
 			require(err == nil, 403, denied)
+			upper--
 		}
 		if source == contextSource && reads.offline == nil {
 			reads.offline = make(map[[2]string]bool)
@@ -158,15 +176,25 @@ func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input
 		// A stored opening cannot rule out a match in the original. Let
 		// PostgreSQL combine the body and sparse original indexes, newest
 		// first. A batch of raw hits may all disappear after redaction.
-		const batch = 64
+		needle := historyNeedle(query)
+		base := `SELECT m.id,m.role,m.content,m.queue_input->'full_text',m.position` + source + ` AND m.position<=$5`
+		batch := 64
 		for len(matches)+len(reads.pending) < 8 {
-			rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content,m.queue_input->'full_text',m.position`+source+`
-			 AND ($5::bigint=0 OR m.position<$5)
-			 AND (m.id=ANY($6) OR (($7::bigint=0 OR m.position<$7)
-			       AND (lower(m.content) LIKE $8 OR m.queue_input ? 'full_text')))
-			 ORDER BY m.position DESC LIMIT $9`, append(args, before, pq.Array(recheck), reads.before, searchPattern(query), batch)...)
+			// Reauthorize just the saved IDs after device I/O. An OR with
+			// these IDs prevents a deep page from seeking to its cursor.
+			if len(recheck) == 0 && reads.before > 0 {
+				upper = min(upper, reads.before-1)
+			}
+			stmt, params := base, append(args, upper, batch)
+			if len(recheck) != 0 {
+				stmt += ` AND m.id=ANY($7)`
+				params = append(params, pq.Array(recheck))
+			} else if needle != "" {
+				stmt += ` AND (lower(m.content) LIKE $7 OR m.queue_input ? 'full_text')`
+				params = append(params, searchPattern(needle))
+			}
+			rows, err := t.QueryContext(ctx, stmt+` ORDER BY m.position DESC LIMIT $6`, params...)
 			must(err)
-			recheck = nil
 			n := 0
 			for len(matches)+len(reads.pending) < 8 && rows.Next() {
 				var mid, role, text string
@@ -196,8 +224,12 @@ func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input
 			}
 			must(rows.Close())
 			must(rows.Err())
-			if n < batch {
+			if len(recheck) != 0 {
+				recheck = nil
+			} else if n < batch {
 				break
+			} else {
+				batch = 512 // amortize round trips past a dense run of redacted hits
 			}
 		}
 		reads.loaded = keep

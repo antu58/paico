@@ -222,6 +222,53 @@ func TestContextSearch(t *testing.T) {
 	f.tool(f.cap(other, f.bots[0], f.origin, f.turn), "use_action", map[string]any{"action": "context.read", "input": query}, 403)
 }
 
+func TestContextSearchCase(t *testing.T) {
+	f := topicTest{newCollaborationFixture(t)}
+	for _, body := range []string{"Über", "INVOICE", "方案Ⓐ", "雪松迁移", "İstanbul", "Kit", "方案B", "Σίγμα"} {
+		f.contextMessage(f.origin, body)
+	}
+	_, finish := f.contextTurn("lookup")
+	defer finish()
+	for _, query := range []string{"Über", "über", "INVOICE", "invoice", "方案Ⓐ", "方案ⓐ", "雪松迁移", "istanbul", "kit", "σίγμα", "ⓐ"} {
+		for _, action := range []string{"context.read", "topics.read"} {
+			args := map[string]any{"query": query}
+			if action == "topics.read" {
+				args["session_id"] = f.origin
+			}
+			if hits := f.action(action, args, 200)["matches"].([]any); len(hits) != 1 {
+				t.Errorf("%s %q: want one match, got %d", action, query, len(hits))
+			}
+		}
+	}
+}
+
+func TestContextSearchProgress(t *testing.T) {
+	f := topicTest{newCollaborationFixture(t)}
+	oldest := f.contextMessage(f.origin, "批量核验")
+	const count = 2048
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,content,queue_input)
+		SELECT md5(n::text),$1,'user','password=批量核验','{"owner_workbench":true}' FROM generate_series(1,$2) n`, f.origin, count)
+	source := f.contextMessage(f.origin, "lookup")
+	exec(f.ctx, f.a.db, "ANALYZE session_messages")
+	c := f.a.calls[f.sender]
+	c.SourceMessageID = source
+	tx(f.ctx, f.a.db, func(db *sql.Tx) {
+		page := f.a.messagePage(f.ctx, db, c, input{"query": mustJSON("批量核验")}, &textReads{}, contextSource, contextArgs(c))
+		hits := page["matches"].([]map[string]any)
+		if len(hits) != 1 || hits[0]["message_id"] != oldest {
+			t.Fatal("redacted candidates hid the oldest match")
+		}
+		// Count actual visits (including origin checks), not wall time or
+		// a planner-specific node name. Starting each page at the top is quadratic.
+		var visits int64
+		must(db.QueryRow(`SELECT seq_tup_read+idx_tup_fetch FROM pg_stat_xact_user_tables
+			WHERE relid='session_messages'::regclass`).Scan(&visits))
+		if visits < count || visits > 8*count {
+			t.Errorf("unexpected message visits for %d candidates: %d", count, visits)
+		}
+	})
+}
+
 func TestContextSoft(t *testing.T) {
 	f := topicTest{newCollaborationFixture(t)}
 	f.contextModel("sonnet", 32<<10)
