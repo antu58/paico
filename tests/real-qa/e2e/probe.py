@@ -419,7 +419,8 @@ def render(root, metrics, human):
 
 def isolated(owner=None):
     home = Path(os.environ['PAICO_QA_HOME'])
-    if (os.environ.get('PAICO_DEV_ACCOUNT') != 'fg-admin' or not home.is_absolute()
+    if (os.environ.get('PAICO_DEV_ACCOUNT') not in ('fg-admin', 'fg-admin@feitianchengzi.com')
+            or not home.is_absolute()
             or ROOT in home.parents or home == ROOT or home in ROOT.parents
             or Path.home()/'.codex' in home.parents or home == Path.home()/'.codex'):
         raise ValueError('dev isolation')

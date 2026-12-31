@@ -182,6 +182,16 @@ class ProbeTest(Fixture):
                 probe.observe(self.root, self.root, False)
             self.assertEqual(auth.call_count, 1)
 
+    def test_isolated_account(self):
+        with patch.dict(os.environ, PAICO_QA_HOME=str(self.root.resolve())):
+            for account in ('fg-admin', 'fg-admin@feitianchengzi.com'):
+                os.environ['PAICO_DEV_ACCOUNT'] = account
+                probe.isolated()
+            for account in ('antu0_0', 'fg-admin@example.org', 'fg-admin@feitianchengzi.com.extra', ''):
+                with self.subTest(account=account), self.assertRaises(ValueError):
+                    os.environ['PAICO_DEV_ACCOUNT'] = account
+                    probe.isolated()
+
     def test_managed_home(self):
         owner = 'a'*32
         gateway = 'https://fixture.invalid'
