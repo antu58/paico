@@ -90,23 +90,32 @@ func (a *app) upkeepMessages(ctx context.Context, t *sql.Tx, reads *textReads, u
 		}
 		must(err)
 	}
-	rows, err := t.QueryContext(ctx, `SELECT origin.id,`+upkeepAt+`,origin.content,origin.queue_input->'full_text',to_char(origin.created_at AT TIME ZONE $6,'YYYY-MM-DD')
+	rows, err := t.QueryContext(ctx, `SELECT origin.id,`+upkeepAt+`,origin.content,origin.queue_input->'full_text',
+ coalesce((origin.queue_input#>>'{full_text,length}')::int,0),to_char(origin.created_at AT TIME ZONE $6,'YYYY-MM-DD')
  FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id
  WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerHistorySource+` AND `+ownerExchangeComplete+`
+ AND (NOT (origin.queue_input ? 'full_text') OR (origin.queue_input#>>'{full_text,bot_id}',origin.queue_input#>>'{full_text,session_id}')=(s.bot_id,s.id))
  AND NOT (origin.queue_input ? 'failed_source') AND (`+upkeepAt+`,origin.id)>($3,$4)
  ORDER BY 2,origin.id LIMIT $5`, user, bot, req.AfterMessageAt, req.AfterMessage, req.Limit, out.Timezone)
 	must(err)
 	defer rows.Close()
+	// Bound originals before RPC, independently of the escaped output budget.
+	runesLeft := 2 << 20
 	left, filtered, clipped := 128<<10, 0, 0
 	for rows.Next() {
 		var id, body, day string
 		var at time.Time
 		var original []byte
-		must(rows.Scan(&id, &at, &body, &original, &day))
+		var length int
+		must(rows.Scan(&id, &at, &body, &original, &length, &day))
+		runesLeft -= length
+		if runesLeft < 0 {
+			break
+		}
 		body = reads.resolve(body, original)
 		if len(reads.pending) != 0 {
-			// Resolve outside the lock; retry the page from its original cursor.
-			return
+			// Collect one bounded batch; recheck the whole page after RPC.
+			continue
 		}
 		body = a.upkeepEvidence(mask, body)
 		if body == "" {

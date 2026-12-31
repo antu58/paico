@@ -174,6 +174,8 @@ func memoryOpenFailure(bot, turn string, err error) {
 		reason = "invalid"
 	case errors.Is(err, os.ErrExist):
 		reason = "exists"
+	case errors.Is(err, errPrimaryLocked):
+		reason = "locked"
 	case errors.Is(err, errConflict):
 		reason = "conflict"
 	case errors.Is(err, errSensitiveMemory):

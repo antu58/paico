@@ -121,7 +121,7 @@ func openPrimary(root, bot string, epoch int64, prepare bool) (*primary, error) 
 		return nil, os.ErrPermission
 	}
 	if ok, e := p.lock.TryLock(); e != nil || !ok {
-		return nil, errors.New("memory primary locked")
+		return nil, errPrimaryLocked
 	}
 	if err = fs.Chmod(".", 0700); err != nil {
 		return nil, err
@@ -451,6 +451,7 @@ func (p *primary) safe(s string) bool {
 
 var normalizeLF = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 
+var errPrimaryLocked = errors.New("memory primary locked")
 var errConflict = errors.New("memory changed; read again before editing")
 var errForgotten = errors.New("forgotten memory")
 
