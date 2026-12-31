@@ -41,6 +41,7 @@
 - [自动] #1093 `TestSessionHistory`、`TestSessionCacheDraft`、`TestSessionAttachmentsPostgres`、`TestTopicSplitDevice` 校验本人确认、过期确认、越权与忙碌拒绝。清空保留主会话和归档状态，删除消息、压缩游标、附件、作品、待发与对应归档，保留长期记忆。多次离线清空后以最新位置补清，重试不伤新消息。
 - [自动] #1093 `TestSessionCache`、`TestSessionCacheArtifact`、`TestSessionCacheChatProcess`、`TestSessionCacheWorkerTemp`、`TestP2PTransferEndToEnd`、`TestChatUploadCleanup`、`TestSessionCacheDirectory`。两台电脑同一话题，桌面仅清已认证本机受管目录的上传、截图和临时设计稿，保留文字、历史库作品、另一台副本、项目同名文件、个人目录、外部链接目标和下载。拒绝冒用设备、重复凭证及旧代号。离线清理重试到确认，目录未确认前不得显示 0 B，另用 `SKIFF_TEST_P2P_HEADLESS=1` 验无头节点。
 - [实拍复核] #1093 `session-cache.audit.cjs`、`SessionCacheTests`、`SessionCacheUiTest`。网页仅管理聊天记录，无自建媒体缓存或清理标记。桌面与手机从本机设备详情进入存储与缓存，清理后旧图只在点按时加载，新图可见才取。按派派、主会话或话题核对全端清空和删除确认。大 PDF 和视频按需分段，关闭立即释放，更多菜单主动下载。
+- [自动] #1115 `host-pi.test.mjs`、`host-images.test.mjs`：纯 TXT、与未选 PDF 混发、改名为 .md/.txt 的 PDF、二进制及图片只向模型传资源 ID、显示名和 MIME 类型，不含宿主保存路径、摘要或其他内部字段；图片像素仍可用。
 - [自动] `TestChatUploadLifecycle` 回放设备托管图片进入宿主并校验像素、裸路径拒绝、取消排队与过期草稿回收，保留已发副本。
 - [自动] `TestQuotaTransfer` 云空间不足保留专用错误码，释放空间后可重试。
 - [自动] `TestFastDeviceReceipt` 与 `TestParallelDeviceReply` 以真实 WebSocket 连接两台隔离设备，同轮同任务只在最后一份结果就绪时续答一次。原卡顺序、错误取消、隐藏字段、过期轮次和重复回执隔离。

@@ -21,6 +21,20 @@ ${body}`,{mode:0o700});
   return {cwd,env:{PI_CODING_AGENT_DIR:cwd},timeout:4000,encoding:'utf8',input:JSON.stringify({executable,turn,memory:''})+'\n'};
 }
 
+for(const [name,mime] of [['',''],['slip.pdf','application/pdf'],['slip.md','application/pdf'],['slip.txt','application/pdf'],['data.bin','application/octet-stream']]){
+  test('Pi exposes only upload metadata: list.txt'+(name?' + '+name:''),t=>{
+    const visible=[{id:'a'.repeat(32),filename:'list.txt',mime_type:'text/plain'}];
+    if(name)visible.push({id:'b'.repeat(32),filename:name,mime_type:mime});
+    const opts=fixture(t,`end(require('node:util').isDeepStrictEqual(prompt.resources,${JSON.stringify(visible)})?'clean':'unexpected')`,['send_to_bot']);
+    const request=JSON.parse(opts.input);
+    request.turn.input.message='只转交 list.txt';
+    request.turn.resources=visible.map(r=>({...r,path:'/qa/host/'+r.filename,sha256:'f'.repeat(64),size_bytes:'128'}));
+    const r=spawnSync(process.execPath,[adapter],{...opts,input:JSON.stringify(request)+'\n'});
+    assert.equal(r.status,0);
+    assert.equal(JSON.parse(r.stdout.trim().split('\n').at(-1)).text,'clean');
+  });
+}
+
 test("Pi rejects an oversized card, then sends an artifact and a short card",t=>{
   const opts=fixture(t,`
 const {results}=prompt;

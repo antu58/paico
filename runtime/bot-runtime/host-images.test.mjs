@@ -84,10 +84,11 @@ const emit=r=>console.log(JSON.stringify(r));
 const fs=require('node:fs');
 if(!process.argv.includes('rpc')||!process.argv.includes('--no-tools'))process.exit(1);
 require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
-  const {id,type,images}=JSON.parse(line);
+  const {id,type,images,message}=JSON.parse(line);
   const model={input:${mode==='text'?"['text']":"['text','image']"}};
   emit({type:'response',id,command:type,success:true,data:{model,disposition:'started',cancelled:false}});
   if(type!=='prompt')return;
+  if(message.includes('/not/a/cli/argument'))process.exit(2);
   fs.appendFileSync('requests',JSON.stringify(images??[])+'\\n');
   if(images){
     const message={role:'user',content:images};
