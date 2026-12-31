@@ -15,8 +15,47 @@ type stoppedChatTurn struct {
 	canceledWorkers int
 }
 
+// Snapshot the visible prefix at the stop request. Storing it must not
+// wait on the host while holding the account or attachment deletion lock.
+type stopPrefix struct {
+	turn, text string
+	original   *fullText
+}
+
+func (prefix *stopPrefix) cleanup(a *app, p actor) {
+	if prefix != nil && prefix.original != nil {
+		a.retireUnclaimed(p, *prefix.original)
+	}
+}
+
+func (a *app) prepareStop(ctx context.Context, p actor, session, turn string) *stopPrefix {
+	stream := a.chatStreams.get(p.UserID, session, turn)
+	if stream == nil {
+		return nil
+	}
+	stream.mu.Lock()
+	text := string(stream.current)
+	stream.mu.Unlock()
+	prefix := &stopPrefix{turn: turn, text: text}
+	if !overlong(text) || strings.TrimSpace(text) == "" {
+		return prefix
+	}
+	for _, n := range a.userHosts(p) {
+		n.host.mu.Lock()
+		x := n.host.turns[turn]
+		n.host.mu.Unlock()
+		if x != nil && x.frame.SessionID == session && x.call.Actor.Subject == p.Subject {
+			src := a.stageFullText(ctx, p, x, text)
+			prefix.original = &src
+			prefix.text = textOpening(text)
+			return prefix
+		}
+	}
+	return nil // A racing finish removed the live turn.
+}
+
 // Caller holds the account and session locks. Fence only this turn and its work.
-func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session string, target ...string) (stopped stoppedChatTurn) {
+func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session string, prefix *stopPrefix, target ...string) (stopped stoppedChatTurn) {
 	must(t.QueryRowContext(ctx, `SELECT coalesce(active_turn_id,''),coalesce(active_turn_generation,0) FROM bot_sessions WHERE user_id=$1 AND id=$2 FOR UPDATE`, p.UserID, session).Scan(&stopped.turn, &stopped.generation))
 	require(len(target) == 0 || stopped.turn == target[0], 409, "TURN_CHANGED: 当前轮次已变化")
 	if stopped.turn == "" {
@@ -30,13 +69,22 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 	}
 	partial := ""
 	var thinkingMS *int64
+	var original any
 	if stream := a.chatStreams.get(p.UserID, session, stopped.turn); stream != nil {
 		partial = stream.freeze()
+		onTransactionRollback(t, stream.unfreeze)
+		if prefix != nil && prefix.turn == stopped.turn && (prefix.original != nil || overlong(partial)) {
+			partial = prefix.text
+			if prefix.original != nil {
+				original = string(mustJSON(prefix.original))
+			}
+		} else {
+			require(!overlong(partial), 409, "TURN_CHANGED: 当前轮次已变化")
+		}
 		if strings.TrimSpace(partial) != "" {
 			ms := stream.markBody()
 			thinkingMS = &ms
 		}
-		onTransactionRollback(t, stream.unfreeze)
 	}
 	expireApprovals(ctx, t, session, stopped.turn)
 	expireTopicSplit(ctx, t, p.UserID, session, stopped.turn)
@@ -44,7 +92,7 @@ func (a *app) stopChatTurnTx(ctx context.Context, t *sql.Tx, p actor, session st
 	if strings.TrimSpace(partial) != "" {
 		stopped.replyID = id()
 		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,turn_id,reply_to_message_id,interrupted,created_at,queue_input)
-			VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$4 LIMIT 1),true,clock_timestamp(),jsonb_strip_nulls(jsonb_build_object('thinking_ms',$5::bigint)))`, stopped.replyID, session, partial, stopped.turn, thinkingMS)
+			VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$4 LIMIT 1),true,clock_timestamp(),jsonb_strip_nulls(jsonb_build_object('thinking_ms',$5::bigint,'full_text',$6::jsonb)))`, stopped.replyID, session, partial, stopped.turn, thinkingMS, original)
 	}
 
 	if card := turnCollaboration(ctx, t, p.UserID, session, stopped.turn); card != "" {
@@ -160,6 +208,13 @@ func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 	if all || cancelQueued {
 		defer a.cleanupUploads(ctx, p.UserID, "")
 	}
+	a.requireWritableChat(ctx, a.db, p, session)
+	turn := expectedTurn
+	if turn == "" {
+		must(a.db.QueryRowContext(ctx, "SELECT coalesce(active_turn_id,'') FROM bot_sessions WHERE user_id=$1 AND id=$2", p.UserID, session).Scan(&turn))
+	}
+	prefix := a.prepareStop(ctx, p, session, turn)
+	defer prefix.cleanup(a, p)
 	conn, release := a.attachmentDeletionConn(ctx, p.UserID)
 	defer release()
 	var stopped stoppedChatTurn
@@ -176,7 +231,7 @@ func (a *app) stopChatSession(w http.ResponseWriter, r *http.Request) {
 			require(a.owner(ctx, t, p), 403, "owner required")
 			nodes, canceledWorkers = stopSessionWork(ctx, t, p, session, &stops)
 		}
-		stopped = a.stopChatTurnTx(ctx, t, p, session)
+		stopped = a.stopChatTurnTx(ctx, t, p, session, prefix)
 		if all || cancelQueued {
 			rows, err := t.QueryContext(ctx, `SELECT id FROM session_messages m WHERE session_id=$1 AND role='user' AND status='queued' AND `+foregroundOwned+` ORDER BY created_at,id FOR UPDATE`, session)
 			must(err)

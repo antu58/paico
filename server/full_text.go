@@ -99,36 +99,36 @@ func (a *app) loadFullText(ctx context.Context, p actor, src fullText) string {
 
 // Authorize with the existing context/topic query on both sides of the RPC.
 // Never hold the account lock while waiting for the source computer.
-type textReads map[fullText]string
+type textReads struct {
+	loaded  map[fullText]string
+	pending []fullText
+}
 
-func (reads textReads) resolve(preview string, raw []byte) string {
+func (reads *textReads) resolve(preview string, raw []byte) string {
 	if len(raw) == 0 {
 		return preview
 	}
 	var src fullText
 	must(json.Unmarshal(raw, &src))
-	if body := reads[src]; body != "" {
+	if body := reads.loaded[src]; body != "" {
 		return body
 	}
-	reads[src] = ""
+	reads.pending = append(reads.pending, src)
 	return ""
 }
 
-func (a *app) readWithOriginals(ctx context.Context, p actor, fn func(*sql.Tx, textReads)) {
-	reads := textReads{}
-	tx(ctx, a.db, func(t *sql.Tx) { fn(t, reads) })
-	if len(reads) == 0 {
-		return
-	}
-	for src := range reads {
-		reads[src] = a.loadFullText(ctx, p, src)
-	}
-	tx(ctx, a.db, func(t *sql.Tx) {
-		fn(t, reads)
-		for _, body := range reads {
-			require(body != "", 409, "history changed")
+func (a *app) readWithOriginals(ctx context.Context, p actor, fn func(*sql.Tx, *textReads)) {
+	reads := &textReads{loaded: make(map[fullText]string)}
+	for {
+		reads.pending = nil
+		tx(ctx, a.db, func(t *sql.Tx) { fn(t, reads) })
+		if len(reads.pending) == 0 {
+			return
 		}
-	})
+		for _, src := range reads.pending {
+			reads.loaded[src] = a.loadFullText(ctx, p, src)
+		}
+	}
 }
 
 func (a *app) messageFullText(w http.ResponseWriter, r *http.Request) {

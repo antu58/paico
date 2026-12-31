@@ -13,6 +13,96 @@ import (
 	"github.com/antu58/paico/packages/protocol"
 )
 
+func TestFullTextSearch(t *testing.T) {
+	f := topicTest{newCollaborationFixture(t)}
+	a, p, ctx := f.a, f.p, f.ctx
+	old := a.hosts(ctx, a.db, p)["fixture-host"].conn
+	prev, next := f.startOwnerTurn(strings.Repeat("旧", 2400) + "旧稿")
+	finish := func(m hostPacket, n func(string) hostPacket) {
+		reply := "done"
+		must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Seq: 1, Text: &reply, Status: "succeeded"})))
+		n(protocol.TurnCommitted)
+	}
+	finish(prev, next)
+	a.connectTestHostID(t, p, "second-host")
+	exec(ctx, a.db, "UPDATE bots SET host_node_id='second-host',host_epoch=host_epoch+1 WHERE id=$1", f.bots[0])
+	a.syncHosts(p)
+	queueEventually(t, func() bool {
+		return a.hosts(ctx, a.db, p)["second-host"].storage(f.bots[0], prev.HostEpoch+1) == "ready"
+	})
+	var mid string
+	for i := 0; i < 8; i++ {
+		msg, n := f.startOwnerTurn(strings.Repeat("新", 2400) + "合成检索词")
+		var d protocol.TurnStartPayload
+		must(json.Unmarshal(msg.Payload, &d))
+		mid = d.MessageID
+		finish(msg, n)
+	}
+	frame, n := f.startOwnerTurn("查询合成项目")
+	defer finish(frame, n)
+	h := a.hosts(ctx, a.db, p)["second-host"].conn.host
+	h.mu.Lock()
+	cc := h.turns[frame.TurnID].call
+	h.mu.Unlock()
+	a.callsMu.Lock()
+	a.calls[f.sender] = cc
+	a.callsMu.Unlock()
+	query := func() {
+		matches := f.action("context.read", map[string]any{"query": "合成检索词"}, 200)["matches"].([]any)
+		if len(matches) != 8 {
+			t.Fatalf("matched %d", len(matches))
+		}
+	}
+	query()
+	must(old.ws.Close())
+	queueEventually(t, func() bool {
+		return exists(ctx, a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='fixture-host' AND NOT online", p.UserID)
+	})
+	got := f.action("context.read", map[string]any{"message_id": mid}, 200)["content"].(string)
+	if !strings.HasSuffix(got, "合成检索词") {
+		t.Fatal("target unavailable")
+	}
+	query()
+	f.action("context.read", map[string]any{"query": "旧稿"}, 409)
+	matches := f.action("topics.read", map[string]any{"session_id": f.origin, "query": "合成检索词"}, 200)["matches"].([]any)
+	if len(matches) != 8 {
+		t.Fatal("topic missed page")
+	}
+}
+
+func TestFullTextStop(t *testing.T) {
+	f := newCollaborationFixture(t)
+	api := foregroundTestAPI{t, f.a, f.p, f.bots[0], f.origin}
+	m, _ := f.startOwnerBridge("review")
+	body := strings.Repeat("段", 2200) + "中断尾记"
+	must(m.send(hostEnvelope(protocol.TurnStream, m.Message, protocol.TurnStreamPayload{Seq: 1, Delta: &body})))
+	queueEventually(t, func() bool {
+		s := f.a.chatStreams.get(f.p.UserID, f.origin, m.TurnID)
+		if s == nil {
+			return false
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return string(s.current) == body
+	})
+	mid := api.call(f.a.stopChatSession, "POST", f.origin, "{}", "", 200)["interrupted_message_id"]
+	var n, total int
+	must(f.a.db.QueryRow("SELECT length(content),coalesce((queue_input#>>'{full_text,length}')::int,0) FROM session_messages WHERE id=$1 AND interrupted", mid).Scan(&n, &total))
+	if n > 500 || total != 2204 {
+		t.Errorf("stored=%d meta=%d", n, total)
+	}
+	f.a.gatewayIP = "127.0.0.1"
+	path := "/api/v1/sessions/" + f.origin + "/messages/" + mid.(string) + "/full-text"
+	w := callPlatformAs(t, f.a, f.p.Subject, "GET", path, "readMessageFullText", "", false, 200)
+	var out struct{ Content string }
+	must(json.Unmarshal(w.Body.Bytes(), &out))
+	if out.Content != body {
+		t.Fatal("lost partial")
+	}
+	callPlatformAs(t, f.a, f.p.Subject, "DELETE", "/api/v1/sessions/"+f.origin+"/history?version="+historyVersion(f.ctx, f.a.db, f.p.UserID, f.origin), "clearSessionHistory", "", false, 200)
+	callPlatformAs(t, f.a, f.p.Subject, "GET", path, "readMessageFullText", "", false, 403)
+}
+
 func TestFullTextLifecycle(t *testing.T) {
 	// One disconnected source held originals from three independent operations.
 	f := topicFixture(t, "owner")

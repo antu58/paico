@@ -175,6 +175,11 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		storedBody = textOpening(message)
 		j.options["full_text"] = mustJSON(src)
 	}
+	var prefix *stopPrefix
+	if delivery == "interrupt" && preflight.code == "" {
+		prefix = a.prepareStop(ctx, p, j.session, target)
+		defer prefix.cleanup(a, p)
+	}
 	refresh := false
 	admit := func(t *sql.Tx) {
 		userLock(ctx, t, p.UserID)
@@ -278,7 +283,7 @@ func (a *app) plainChat(w http.ResponseWriter, r *http.Request) {
 		}
 		if !queued {
 			if delivery == "interrupt" {
-				stopped = a.stopChatTurnTx(ctx, t, p, j.session, target)
+				stopped = a.stopChatTurnTx(ctx, t, p, j.session, prefix, target)
 			}
 			a.activateHost(ctx, t, j)
 			launch = true

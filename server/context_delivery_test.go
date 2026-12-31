@@ -162,7 +162,7 @@ func TestContextQueuedDelivery(t *testing.T) {
 					var stopped stoppedChatTurn
 					tx(f.ctx, f.a.db, func(db *sql.Tx) {
 						userLock(f.ctx, db, f.p.UserID)
-						stopped = f.a.stopChatTurnTx(f.ctx, db, f.p, f.origin, m.TurnID)
+						stopped = f.a.stopChatTurnTx(f.ctx, db, f.p, f.origin, nil, m.TurnID)
 					})
 					f.a.finishStoppedChat(f.p, f.origin, stopped)
 					go f.a.cancelHost(f.p, m.TurnID)

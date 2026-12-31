@@ -65,7 +65,7 @@ const topicPage = ` FROM bot_sessions s JOIN LATERAL (SELECT m.id,m.role,m.conte
  AND ($2='' OR m.position<(SELECT position FROM session_messages WHERE session_id=$1 AND id=$2))) m ON true
  WHERE s.id=$1 AND s.bot_id=$3 AND s.user_id=$4`
 
-func (a *app) readTopic(ctx context.Context, t *sql.Tx, c callContext, i input, reads textReads, session, source, bot string) map[string]any {
+func (a *app) readTopic(ctx context.Context, t *sql.Tx, c callContext, i input, reads *textReads, session, source, bot string) map[string]any {
 	if c.Session != session {
 		source = ""
 	}
@@ -116,7 +116,7 @@ func (a *app) topicTool(ctx context.Context, c callContext, tool string, i input
 	receipt := toolIntent(ctx)
 	message := i.str("message")
 	require(i["ask"] == nil, 400, "unsupported topic option")
-	a.readWithOriginals(ctx, p, func(t *sql.Tx, reads textReads) {
+	a.readWithOriginals(ctx, p, func(t *sql.Tx, reads *textReads) {
 		userLock(ctx, t, p.UserID)
 		source := requireTopicTurn(ctx, t, c)
 		if tool == "suggest_topic_split" {

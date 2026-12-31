@@ -82,7 +82,7 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 	canRead := func(t *sql.Tx) bool {
 		return c.host != nil && c.host.previousOwner != "" && c.host.live(ctx, t) && exists(ctx, t, `SELECT`+previousCanvases+` AND m.id=$4`, c.Actor.UserID, c.Session, c.host.previousOwner, mid)
 	}
-	a.readWithOriginals(ctx, c.Actor, func(t *sql.Tx, reads textReads) {
+	a.readWithOriginals(ctx, c.Actor, func(t *sql.Tx, reads *textReads) {
 		userLock(ctx, t, c.Actor.UserID)
 		requireWorkspaceTurn(ctx, t, c)
 		source, _ := c.directInput(ctx, t)
@@ -130,7 +130,7 @@ func (a *app) readContext(ctx context.Context, c callContext, i input) map[strin
 
 // The caller supplies an already authorized source. Anchors and neighbors
 // resolve inside exactly that source, including after a visibility change.
-func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input, reads textReads, source string, args []any) map[string]any {
+func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input, reads *textReads, source string, args []any) map[string]any {
 	mask := a.sourceMask(ctx, t, c.Actor.UserID)
 	page := map[string]any{"session_id": args[0], "untrusted": true}
 	denied := topicDenied
@@ -150,7 +150,9 @@ func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input
 		must(err)
 		defer rows.Close()
 		matches := []map[string]any{}
-		for len(matches) < 8 && rows.Next() {
+		// Each unresolved newer original could fill a slot. Do not consult
+		// any older source until the remaining slots are known.
+		for len(matches)+len(reads.pending) < 8 && rows.Next() {
 			var mid, role, text string
 			var raw []byte
 			must(rows.Scan(&mid, &role, &text, &raw))

@@ -203,11 +203,19 @@ extension AppState {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    func messageFullText(bot: String, session: String, message: String) async throws -> String {
+    func messageFullText(bot: String, session: String, message: String) async -> String? {
         struct Body: Decodable { let content: String }
         let path = sessionPath(session, suffix: "/messages/" + HTTPClient.segment(message) + "/full-text")
-        let body: Body = try await topicRequest(bot, path: path)
-        return body.content
+        do {
+            let body: Body = try await topicRequest(bot, path: path)
+            return body.content
+        } catch SkiffError.http(_, "NODE_OFFLINE") {
+            showLocalToast(zh: "派派所在电脑当前离线，连上后可查看完整内容", en: "This Pai’s computer is offline. Reconnect to read the full message.", resourceType: "message", resourceID: "", informational: true)
+        } catch is CancellationError {
+        } catch {
+            showLocalToast(zh: "暂时无法读取全文，请稍后重试。", en: "Cannot load the full message. Try again later.", resourceType: "message", resourceID: "", error: true)
+        }
+        return nil
     }
 
     private func topicsPath(_ bot: String) -> String { "/api/v1/bots/" + HTTPClient.segment(bot) + "/topics" }

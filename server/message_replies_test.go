@@ -166,8 +166,14 @@ func TestQuotedQuestionsAtomicContinuation(t *testing.T) {
 	}
 	f.fact(`SELECT FROM items i JOIN bot_sessions s ON s.id=i.session_id WHERE i.id=$1 AND i.status='needs-you' AND s.needs_you`, task)
 	f.tool(f.sender, "update_task", map[string]any{"task_id": task, "status": "done"}, 409)
-	long := strings.Repeat("蓝", 1800) + "tail"
-	api.replyTo(first, id(), long, 202)
+	long := strings.Repeat("文", 1997) + "待答尾记"
+	longKey := id()
+	original := api.replyTo(first, longKey, long, 202)["message_id"].(string)
+	if api.replyTo(first, longKey, long, 202)["message_id"] != original || strings.Contains(string(mustJSON(api.history())), "待答尾记") {
+		t.Fatal("duplicate or unabridged answer")
+	}
+	f.fact(`SELECT FROM decisions d JOIN task_cards c ON c.id=d.result_ref JOIN session_messages m ON m.id=c.origin_message_id
+	WHERE d.id=$1 AND m.id=$2 AND m.content=d.answer_json->>'custom_input' AND length(m.content)=500 AND m.queue_input#>>'{full_text,length}'='2001' AND btrim(c.description)=m.content`, first, original)
 	f.fact(`SELECT FROM items i JOIN bot_sessions s ON s.id=i.session_id WHERE i.id=$1 AND i.status='doing' AND NOT s.needs_you`, task)
 	f.fact(`SELECT FROM event_outbox WHERE resource_id=$1 AND type='question.updated' AND payload->>'status'='confirmed' HAVING count(*)=2`, api.session)
 	f.fact(`SELECT FROM task_cards WHERE task_id=$1 AND from_kind='owner' AND kind='receipt' AND status='pending' HAVING count(*)=2`, task)
@@ -196,6 +202,17 @@ func TestQuotedQuestionsAtomicContinuation(t *testing.T) {
 	if api.replyTo(second, key, "large", 202)["message_id"] != mid || f.a.collaborationDispatcher().claim(f.ctx) != nil {
 		t.Fatal("terminal replay restarted work")
 	}
+	exec(f.ctx, f.a.db, "UPDATE items SET status='done' WHERE user_id=$1 AND id=$2", f.p.UserID, task)
+	f.a.gatewayIP = "127.0.0.1"
+	path := "/api/v1/sessions/" + api.session + "/messages/" + original + "/full-text"
+	w = callPlatformAs(t, f.a, f.p.Subject, "GET", path, "readMessageFullText", "", false, 200)
+	var out struct{ Content string }
+	must(json.Unmarshal(w.Body.Bytes(), &out))
+	if out.Content != long {
+		t.Fatal("missing original answer")
+	}
+	callPlatformAs(t, f.a, f.p.Subject, "DELETE", "/api/v1/sessions/"+api.session+"/history?version="+historyVersion(f.ctx, f.a.db, f.p.UserID, api.session), "clearSessionHistory", "", false, 200)
+	callPlatformAs(t, f.a, f.p.Subject, "GET", path, "readMessageFullText", "", false, 403)
 }
 
 func TestQuotedQuestionRaceAndApprovalFence(t *testing.T) {

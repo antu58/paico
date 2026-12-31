@@ -49,7 +49,7 @@ func (a *app) answerQuote(ctx context.Context, t *sql.Tx, j *foregroundJob, deli
 
 	switch kind {
 	case "task-question":
-		a.answerTaskQuestion(ctx, t, j.p, j.session, mid, task, "", j.message)
+		a.answerTaskQuestion(ctx, t, j.p, j.session, mid, task, "", storedBody)
 		// The decision trigger has already made the durable continuation and
 		// its timeline anchor. Use that row instead of starting a second turn.
 		err = t.QueryRowContext(ctx, `UPDATE session_messages m SET role='user',content=$4,queue_input=$5

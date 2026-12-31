@@ -616,7 +616,8 @@ struct BotChat: View {
             .frame(maxWidth: .infinity)
         }
         .onChange(of: selected) { streamed = VisibleReplies(); photo = nil; resource = nil; document = nil }
-        .onChange(of: state.draftGeneration) { photo = nil; resource = nil; document = nil }
+        .onChange(of: state.draftGeneration) { streamed = VisibleReplies(); photo = nil; resource = nil; document = nil }
+        .onChange(of: current?.history_cleared_through) { streamed = VisibleReplies() }
         .sheet(item: $runningTask) { task in
             // The chat already lives inside the selected tab's navigation stack.
             // Keep this detail independent of changes to that tab's selection.
@@ -721,7 +722,10 @@ struct BotChat: View {
             visible = false
             if let selected {
                 let preserve = camera || showPhotos || importing || detailsSheet || workbenchDetails?.wrappedValue != nil
-                if !preserve { state.invalidateUpload(sessionID: selected) }
+                if !preserve {
+                    streamed = VisibleReplies()
+                    state.invalidateUpload(sessionID: selected)
+                }
                 state.cancelDraftFocus(for: selected)
                 state.leaveConversation(selected, owner: activationOwner, preserveComposer: preserve)
             }
@@ -1064,12 +1068,21 @@ struct BotChat: View {
                         } else if let text {
                             if message.full_text_length != nil && liveText == nil {
                                 UserMessageBody(content: text, total: message.full_text_length, load: {
-                                    try await state.messageFullText(bot: bot.id, session: session.id, message: message.id)
+                                    await state.messageFullText(bot: bot.id, session: session.id, message: message.id)
                                 })
                             } else if message.user && message.source == nil {
                                 UserMessageBody(content: text)
                             } else {
                                 MarkdownText(content: text, reply: message.role == "assistant")
+                                    .task(id: message.id) {
+                                        guard let shown = liveText, let total = message.full_text_length,
+                                              !shown.hasPrefix(message.content) || shown.unicodeScalars.count != total else { return }
+                                        let page = streamed
+                                        let full = await state.messageFullText(bot: bot.id, session: session.id, message: message.id)
+                                        guard !Task.isCancelled, page === streamed else { return }
+                                        page.final[message.id] = full ?? ""
+                                        if let turn = message.turn_id { page.texts[turn] = nil }
+                                    }
                                     .environment(\.chatResults, message.resource_links.map { _ in
                                         ChatResults(links: message.results, images: message.resultImages, session: session.id,
                                                     owner: state.draftGeneration, reply: message.id, reveal: { id in
@@ -3667,11 +3680,12 @@ final class StreamingBlocks {
     }
 }
 
-private final class VisibleReplies {
-    var texts: [String: String] = [:]
+@Observable private final class VisibleReplies {
+    @ObservationIgnored var texts: [String: String] = [:]
+    var final: [String: String] = [:]
     func body(_ message: ChatMessage) -> String? {
-        guard message.role == "assistant", let length = message.full_text_length, let turn = message.turn_id,
-              let value = texts[turn], value.hasPrefix(message.content), value.unicodeScalars.count == length else { return nil }
+        guard message.role == "assistant", message.full_text_length != nil, let turn = message.turn_id,
+              let value = final[message.id] ?? texts[turn], !value.isEmpty else { return nil }
         return value
     }
 }
@@ -3687,7 +3701,7 @@ private struct StreamText: View {
         if let entry = state.liveChatStreams.entries[sessionID], entry.signal === signal {
             MarkdownText(content: entry.stream.text, reply: true, streaming: !entry.ended, parser: parser)
                 .onChange(of: entry.stream.text, initial: true) { _, value in
-                    if value.utf8.count > 2000 { streamed.texts[entry.stream.turn_id] = value }
+                    if !value.isEmpty { streamed.texts[entry.stream.turn_id] = value }
                 }
         }
     }
@@ -4217,7 +4231,7 @@ struct UserMessageBody: View {
     @State private var reading = false
     let content: String
     var total: Int? = nil
-    var load: (() async throws -> String)? = nil
+    var load: (() async -> String?)? = nil
     @State private var original: String?
     @State private var loading = false
 
@@ -4226,14 +4240,9 @@ struct UserMessageBody: View {
         loading = true
         Task {
             defer { loading = false }
-            do {
-                original = try await load()
+            if let value = await load() {
+                original = value
                 reading = true
-            } catch SkiffError.http(_, "NODE_OFFLINE") {
-                state.showLocalToast(zh: "派派所在电脑当前离线，连上后可查看完整内容", en: "This Pai’s computer is offline. Reconnect to read the full message.", resourceType: "message", resourceID: "", informational: true)
-            } catch is CancellationError {
-            } catch {
-                state.showLocalToast(zh: "暂时无法读取全文，请稍后重试。", en: "Cannot load the full message. Try again later.", resourceType: "message", resourceID: "", error: true)
             }
         }
     }

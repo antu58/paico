@@ -94,7 +94,7 @@ func TestReceiptBindingPreservesUntrustedText(t *testing.T) {
 			case "stop":
 				tx(ctx, db, func(t *sql.Tx) {
 					userLock(ctx, t, f.p.UserID)
-					f.a.stopChatTurnTx(ctx, t, f.p, j.Session)
+					f.a.stopChatTurnTx(ctx, t, f.p, j.Session, nil)
 				})
 			case "recovery":
 				f.a.recoverCollaborationTurns(ctx)

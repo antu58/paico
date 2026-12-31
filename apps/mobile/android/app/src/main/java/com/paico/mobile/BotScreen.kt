@@ -573,7 +573,7 @@ private fun Chat(
         }
     }
     val result = remember(conversation?.id, model.filePreviewEpoch, model.activeRepository, model.media.generation) { mutableStateOf<Pair<ChatResult, MediaPlayhead?>?>(null) }
-    val visibleReplies = remember(conversation?.id, model.activeRepository, model.media.generation) { mutableMapOf<String, String>() }
+    val visibleReplies = remember(conversation?.id, conversation?.historyClearedThrough, model.activeRepository, model.media.generation) { mutableMapOf<String, String>() }
     val window = conversation?.window
     val slot = conversation?.takeIf { window == null }?.let { chat ->
         model.streamRow(chat.id)?.takeIf { model.liveChatStreams.entryFor(chat) != null }
@@ -741,12 +741,21 @@ private fun Chat(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
-                                    val liveText = message.turnId?.let(visibleReplies::get)?.takeIf {
-                                        it.startsWith(message.text) && it.codePointCount(0, it.length) == message.fullTextLength
+                                    val turn = message.turnId
+                                    var liveText by remember(visibleReplies, message.id, message.fullTextLength) {
+                                        mutableStateOf(if (message.fullTextLength != null && turn != null) visibleReplies[turn] else null)
+                                    }
+                                    val provisional = liveText?.let {
+                                        !it.startsWith(message.text) || it.codePointCount(0, it.length) != message.fullTextLength
+                                    } == true
+                                    if (provisional && turn != null) LaunchedEffect(visibleReplies, message.id) {
+                                        val full = model.loadOriginal(conversation.id, message.id)
+                                        if (full == null) visibleReplies.remove(turn) else visibleReplies[turn] = full
+                                        liveText = full
                                     }
                                     val text = liveText ?: message.transcriptText
                                     AssistantMessageContent(model, message, Modifier.weight(1f),
-                                        copyText = text.takeIf { (message.fullTextLength == null || liveText != null) && message.id != live?.id && message.id != waiting?.id && message.isSettled }) {
+                                        copyText = text.takeIf { (message.fullTextLength == null || liveText != null && !provisional) && message.id != live?.id && message.id != waiting?.id && message.isSettled }) {
                                         if (message.isQuestion && message.card_status == "confirmed") ReplyBadge(model, message, answers[message.id])
                                         if (message.question_card?.receipt_failed == true)
                                             Text(model.t("答复后续处理已中断", "Follow-up interrupted"), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
@@ -926,7 +935,7 @@ private fun ReplyBadge(model: AppModel, message: Message, answer: String?, reply
 @Composable
 private fun LiveReply(model: AppModel, row: AppModel.StreamRow, visible: MutableMap<String, String>) {
     val text = row.text
-    SideEffect { if (text.length > 2000) visible[row.turn] = text }
+    SideEffect { if (text.isNotEmpty()) visible[row.turn] = text }
     MessageTypography(model) { SharedMarkdown(model, row.text, streaming = !row.ended, reply = true) }
 }
 
@@ -1119,6 +1128,20 @@ private fun MessageTypography(model: AppModel, body: @Composable () -> Unit) {
         density.density, density.fontScale * model.messageSize / 100f), content = body)
 }
 
+private suspend fun AppModel.loadOriginal(session: String, message: String): String? {
+    val repo = activeRepository ?: return null
+    return try {
+        repo.messageFullText(session, message).takeIf { repo === activeRepository }
+    } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
+    catch (e: Exception) {
+        if (repo !== activeRepository) return null
+        if (e is ApiFailure && e.body.str("code") == "NODE_OFFLINE")
+            showOperationToast("派派所在电脑当前离线，连上后可查看完整内容", "This Pai’s computer is offline. Reconnect to read the full message.")
+        else showOperationToast("暂时无法读取全文，请稍后重试。", "Cannot load the full message. Try again later.", error = true)
+        null
+    }
+}
+
 @Composable
 private fun MessageBody(model: AppModel, session: String, message: Message, content: String) {
     val total = message.fullTextLength
@@ -1131,15 +1154,8 @@ private fun MessageBody(model: AppModel, session: String, message: Message, cont
         if (loading || repo == null) return
         loading = true
         scope.launch {
-            try {
-                val body = repo.messageFullText(session, message.id)
-                if (repo === model.activeRepository) original = body
-            } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
-            catch (e: Exception) {
-                if (e is ApiFailure && e.body.str("code") == "NODE_OFFLINE")
-                    model.showOperationToast("派派所在电脑当前离线，连上后可查看完整内容", "This Pai’s computer is offline. Reconnect to read the full message.")
-                else model.showOperationToast("暂时无法读取全文，请稍后重试。", "Cannot load the full message. Try again later.", error = true)
-            } finally { loading = false }
+            try { original = model.loadOriginal(session, message.id) }
+            finally { loading = false }
         }
     }
     val blocks = remember(content) { messageBlocks(content) }

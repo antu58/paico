@@ -45,7 +45,7 @@ func TestCollaborationExpectReplyTerminal(t *testing.T) {
 				dependent = f.send(f.sender, f.bots[2], map[string]any{"expect_reply": false, "depends_on_id": key}, 202)["collaboration"].(map[string]any)["id"]
 			}
 			// Interruption is a path that persists sessionInactiveStatus.
-			tx(f.ctx, f.a.db, func(tx *sql.Tx) { f.a.stopChatTurnTx(f.ctx, tx, f.p, f.origin) })
+			tx(f.ctx, f.a.db, func(tx *sql.Tx) { f.a.stopChatTurnTx(f.ctx, tx, f.p, f.origin, nil) })
 			wantStatus := "idle"
 			if scenario.reply {
 				wantStatus = "running"

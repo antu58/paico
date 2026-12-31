@@ -181,6 +181,12 @@ function MessageTimestamp({value, lang, text, sending, reply, question}: {value?
   </div>;
 }
 
+function fullTextError(error:unknown,zh:boolean){
+  return error instanceof RemoteRequestError && error.code==="NODE_OFFLINE"
+    ?zh?"派派所在电脑当前离线，连上后可查看完整内容":"This Pai’s computer is offline. Reconnect to read the full message."
+    :zh?"暂时无法读取全文，请稍后重试。":"Cannot load the full message. Try again later.";
+}
+
 function MessageBody({content,lang,cache,total,load,assistant}:{
   content:string;lang:"zh"|"en";cache:ReturnType<typeof chatMarkdownCache>;
   total?:number; load:()=>Promise<string>;assistant:boolean;
@@ -210,9 +216,7 @@ function MessageBody({content,lang,cache,total,load,assistant}:{
     setBusy(true);
     try {setReader(await load());}
     catch(error){
-      show(error instanceof RemoteRequestError && error.code==="NODE_OFFLINE"
-        ?zh?"派派所在电脑当前离线，连上后可查看完整内容":"This Pai’s computer is offline. Reconnect to read the full message."
-        :zh?"暂时无法读取全文，请稍后重试。":"Cannot load the full message. Try again later.");
+      show(fullTextError(error,zh));
     } finally {setBusy(false);}
   }
   return <>
@@ -398,9 +402,14 @@ function nearTail(view:HTMLElement) {
   return view.scrollHeight - view.scrollTop - view.clientHeight < 96;
 }
 
-function StreamMarkdown({body,ended,lang,visible,turn}:{visible:Map<string,string>;turn:string;lang:"zh"|"en";body:ReturnType<LiveChatStore["body"]>;ended:boolean}) {
+type VisibleReply = {text:string; pending?:Promise<string>; final?:boolean};
+function readyReply(m:Message,reply?:VisibleReply){
+  return reply && (reply.final || reply.text.startsWith(m.content) && Array.from(reply.text).length===m.full_text_length);
+}
+
+function StreamMarkdown({body,ended,lang,visible,turn}:{visible:Map<string,VisibleReply>;turn:string;lang:"zh"|"en";body:ReturnType<LiveChatStore["body"]>;ended:boolean}) {
   const content=useSyncExternalStore(body.subscribe,body.read);
-  useLayoutEffect(()=>{ if(content.length>2000)visible.set(turn,content); },[content,visible,turn]);
+  useLayoutEffect(()=>{ if(content)visible.set(turn,{text:content}); },[content,visible,turn]);
   return <Markdown reply lang={lang} content={content} streaming={!ended}/>;
 }
 
@@ -888,7 +897,32 @@ export function BotView({
       : await send(content, "", false, attachments, delivery);}
     finally {settleFiles?.(ok);}
   }
-  const visible=useMemo(()=>new Map<string,string>(),[state.account?.user_id,session?.session_id,session?.history_cleared_through]);
+  const visible=useMemo(()=>new Map<string,VisibleReply>(),[state.account?.user_id,session?.session_id,session?.history_cleared_through]);
+  const [,refreshReply]=useState(0);
+  useEffect(()=>{
+    if(!session||!visible.size)return;
+    let current=true;
+    for(const m of session.messages){
+      const turn=m.turn_id;
+      if(!turn||!m.full_text_length||m.role!=="assistant")continue;
+      const shown=visible.get(turn);
+      if(!shown||readyReply(m,shown))continue;
+      // Keep the live bubble in place until the authoritative tail and any
+      // appended reports arrive. An old page may not populate a new one.
+      shown.pending??=attachmentApi.messageFullText!(session,m.message_id);
+      void shown.pending.then(full=>{
+        if(!current)return;
+        visible.set(turn,{text:full,final:true});
+        refreshReply(n=>n+1);
+      },error=>{
+        if(!current)return;
+        visible.delete(turn);
+        refreshReply(n=>n+1);
+        showToast(fullTextError(error,zh));
+      });
+    }
+    return ()=>{current=false;};
+  },[session,visible]);
   const liveBody=useMemo(()=>activeTurn&&session ? streamStore?.body(session.session_id,activeTurn) : undefined,
     [streamStore,session?.session_id,activeTurn]);
   const author=memberDisplayName(bot,lang);
@@ -1017,9 +1051,8 @@ export function BotView({
                 }}>{zh ? "重试" : "Retry"}</button>}
               </div>;
               const streamed=m.full_text_length&&m.role==="assistant"&&m.turn_id ? visible.get(m.turn_id) : undefined;
-              const current=streamed?.startsWith(m.content)&&Array.from(streamed).length===m.full_text_length ? streamed : undefined;
-              const total=current?undefined:m.full_text_length;
-              const body = current??(question ? replyText(m) : m.role === "user" ? m.content : executionCardContent(m,state.nodes,lang));
+              const total=streamed?undefined:m.full_text_length;
+              const body = streamed?.text??(question ? replyText(m) : m.role === "user" ? m.content : executionCardContent(m,state.nodes,lang));
               const trimmed=body.trim();
               const cardOnly = m.role === "assistant" && (topic || workspace || m.task_card || proposal || approval || collaboration ||
                 !question && trimmed === m.question_card?.worker_decision?.summary);
@@ -1038,7 +1071,7 @@ export function BotView({
               const local=localRows.get(m.message_id);
               const settled = !local && !m.interrupted && (!m.status || m.status === "sent" || m.status === "completed");
               const target = settled && !topic && !readOnly ? replyTarget(m) : undefined;
-              const timestamp = !m.task_card && !collaboration && <MessageTimestamp value={m.created_at} lang={lang} text={settled && !total ? text : undefined}
+              const timestamp = !m.task_card && !collaboration && <MessageTimestamp value={m.created_at} lang={lang} text={settled && (!m.full_text_length || readyReply(m,streamed)) ? text : undefined}
                 reply={target ? ()=>selectReply(m) : undefined} question={target?.kind==="question"}
                 sending={m.status === "queued" || local?.failed === false}/>;
               const rowKey=m.role==="user"&&m.client_message_id?"intent:"+m.client_message_id:m.message_id;

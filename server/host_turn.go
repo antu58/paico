@@ -197,6 +197,11 @@ func (a *app) claimHost(ctx context.Context, j *foregroundJob, target *string) b
 		mode = "interrupt"
 	}
 	err := a.offerHost(ctx, j, mode)
+	var prefix *stopPrefix
+	if interrupt && err.code == "" {
+		prefix = a.prepareStop(ctx, j.p, j.session, *target)
+		defer prefix.cleanup(a, j.p)
+	}
 	var stopped stoppedChatTurn
 	claimed, refresh := false, false
 	claim := func(t *sql.Tx) {
@@ -222,7 +227,7 @@ func (a *app) claimHost(ctx context.Context, j *foregroundJob, target *string) b
 			return
 		}
 		if interrupt {
-			stopped = a.stopChatTurnTx(ctx, t, j.p, j.session, *target)
+			stopped = a.stopChatTurnTx(ctx, t, j.p, j.session, prefix, *target)
 		} else if !exists(ctx, t, "SELECT"+a.foregroundReady()+foregroundAccountFree+" AND s.user_id=$1 AND m.id=$2", j.p.UserID, j.messageID) {
 			return
 		}

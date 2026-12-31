@@ -32,6 +32,7 @@ func (d *collaborationDispatcher) signal() {
 
 type collaborationJob struct {
 	ownerMentions                                           []string
+	ownerAnswer                                             string
 	cancelable                                              map[string]string
 	hostJob                                                 *foregroundJob
 	peers                                                   []map[string]any
@@ -122,11 +123,20 @@ func (a *app) scheduleSlots() string {
 const noEarlierForeground = ` AND NOT EXISTS(SELECT FROM session_messages m WHERE m.session_id=q.delivery_session_id AND ` + foregroundRunnable + ` AND (m.created_at,m.id)<(q.created_at,q.id))`
 const oldestReadyTurn = " ORDER BY q.created_at,q.created_seq LIMIT 1"
 
+// An owner receipt points at the very message created by the decision
+// trigger. Never search for a later reply by text or task alone.
+const receiptOriginal = `CASE WHEN q.kind='receipt' AND q.from_kind='owner' THEN
+ (SELECT m.queue_input->'full_text' FROM session_messages m
+ WHERE (m.session_id,m.id)=(q.delivery_session_id,q.origin_message_id)
+ AND m.role='user' AND m.queue_input->>'quoted_message_id'=q.reply_to_card_id
+ AND NOT m.queue_input ? 'sensitive') END`
+
 func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 	var user, session, bot, subject, card string
 	var scheduled bool
+	var original []byte
 	collaborationReady := runnableCollaborationTurns + d.app.scheduleSlots() + noEarlierForeground
-	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.delivery_session_id,q.origin='schedule',s.bot_id,u.subject,q.id"+collaborationReady+oldestReadyTurn).Scan(&user, &session, &scheduled, &bot, &subject, &card)
+	err := d.app.db.QueryRowContext(ctx, "SELECT q.user_id,q.delivery_session_id,q.origin='schedule',s.bot_id,u.subject,q.id,"+receiptOriginal+collaborationReady+oldestReadyTurn).Scan(&user, &session, &scheduled, &bot, &subject, &card, &original)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d.claimWait(ctx)
 	}
@@ -134,6 +144,31 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 	var job *collaborationJob
 	candidate := &foregroundJob{bot: bot, session: session, turn: id(), messageID: card, p: actor{UserID: user, Subject: subject, Expires: time.Now().Add(11 * time.Minute)}}
 	preflight := d.app.offerHost(ctx, candidate, "internal")
+	var answer string
+	if preflight.code == "" && len(original) > 0 {
+		var src fullText
+		must(json.Unmarshal(original, &src))
+		require(src.Session == session && src.Bot == bot, 403, topicDenied)
+		// Resolve outside the admission lock; an unreadable original must
+		// fail the receipt, never continue with a truncated answer.
+		func() {
+			defer func() {
+				switch e := recover().(type) {
+				case nil:
+				case devicePaused:
+					preflight.code = devicePausedCode
+				case apiError:
+					preflight.code = "ORIGINAL_UNAVAILABLE"
+					if strings.HasPrefix(e.message, "NODE_OFFLINE:") {
+						preflight.code = "PAI_HOST_OFFLINE"
+					}
+				default:
+					panic(e)
+				}
+			}()
+			answer = d.app.loadFullText(ctx, candidate.p, src)
+		}()
+	}
 	tx(ctx, d.app.db, func(t *sql.Tx) {
 		userLock(ctx, t, user)
 		// Serialize the global count and claim across dispatcher instances.
@@ -143,7 +178,8 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
 		// Recheck under the same account lock used by foreground admission.
 		// Only runnable entries compete for the oldest slot in this session.
 		j := &collaborationJob{User: user, Turn: candidate.turn, Actor: candidate.p}
-		err := t.QueryRowContext(ctx, `SELECT q.id,coalesce(q.reply_to_card_id,q.id),q.kind,
+		var current []byte
+		err := t.QueryRowContext(ctx, `SELECT `+receiptOriginal+`,q.id,coalesce(q.reply_to_card_id,q.id),q.kind,
        CASE WHEN q.kind='receipt' AND q.from_kind='pai' THEN coalesce((SELECT nullif(original.result_summary,'') FROM task_cards original
           WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),q.description) ELSE q.description END,q.delivery_session_id,s.bot_id,u.subject,
        coalesce(q.target_task_id,''),
@@ -151,13 +187,13 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
        EXISTS(SELECT FROM scheduled_tasks r WHERE (r.user_id,r.id)=(q.user_id,q.schedule_id) AND r.schedule_kind<>'once'),q.from_kind,coalesce(q.parent_id,''),coalesce(q.task_id,''),q.attachments::text,
        coalesce((SELECT status FROM task_cards original WHERE original.user_id=q.user_id AND original.id=q.reply_to_card_id),'')
        `+collaborationReady+" AND q.user_id=$1 AND q.delivery_session_id=$2 AND (q.origin='schedule')=$3"+oldestReadyTurn+" FOR UPDATE OF s,q", user, session, scheduled).
-			Scan(&j.ID, &j.Collaboration, &j.Kind, &j.Body, &j.Session, &j.Bot, &j.Actor.Subject, &j.TargetTask, &j.WorkerID, &j.Attempts, &j.Schedule, &j.periodic, &j.From, &j.Parent, &j.Task, &j.Attachments, &j.ResultStatus)
+			Scan(&current, &j.ID, &j.Collaboration, &j.Kind, &j.Body, &j.Session, &j.Bot, &j.Actor.Subject, &j.TargetTask, &j.WorkerID, &j.Attempts, &j.Schedule, &j.periodic, &j.From, &j.Parent, &j.Task, &j.Attachments, &j.ResultStatus)
 		if err == sql.ErrNoRows {
 			return
 		}
 		must(err)
 
-		if j.ID != card || j.Bot != bot {
+		if j.ID != card || j.Bot != bot || j.Actor.Subject != subject || string(current) != string(original) {
 			return
 		}
 		if preflight.code == "" {
@@ -219,6 +255,7 @@ func (d *collaborationDispatcher) claim(ctx context.Context) *collaborationJob {
  AND anchor.to_kind='device' AND anchor.status IN ('pending','running') AND target.status IN `+taskActive+`
  AND n.created_seq>greatest(anchor.created_seq,d.created_seq) AND n.created_at>=w.updated_at)`, j.ID)
 		}
+		j.ownerAnswer = answer
 		j.Prompt = d.prompt(ctx, t, j)
 		job = j
 	})
@@ -312,6 +349,9 @@ func (d *collaborationDispatcher) prompt(ctx context.Context, t *sql.Tx, j *coll
              JOIN task_cards c ON (c.user_id,c.reply_to_card_id)=(d.user_id,d.id)
 			 WHERE d.user_id=$1 AND d.session_id=$2 AND d.task_id=$3 AND d.id=$4 AND c.id=$5
              AND d.kind='task-question' AND d.status='accepted' AND d.result_ref=$5`, j.User, j.Session, j.Task, j.Collaboration, j.ID).Scan(&question, &choice, &option, &answer))
+			if j.ownerAnswer != "" {
+				answer = j.ownerAnswer
+			}
 			prompt := string(header) + "\n" + string(mustJSON(map[string]string{
 				"question":     d.app.receiptSafeText(mask.text(question)),
 				"option_id":    option,
