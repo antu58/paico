@@ -220,11 +220,10 @@ test('Pi batch discovery leaves step twelve for dispatch',t=>{
   const opts=fixture(t,`
 const {results:r,contracts:c}=prompt;
 const call=(tool,args)=>end(JSON.stringify({tool,args}));
-if(!r.length){
-  if(!c.find_actions.includes('comma')||c.find_actions.length>'query: exact action name for full contract. Also available: '.length+c.find_actions.split('More: ').at(-1).length)process.exit(2);
-  call('find_actions',{query:'topics.read, tasks.list, topics.read, cards.send'});
-}else if(Object.keys(r[0]).length!==3||!r[0]['topics.read']?.properties||!r[0]['tasks.list']?.properties||!r[0]['cards.send']?.properties)process.exit(3);
-else if(r.length<11)call('topics.read',{topic:'a'});
+if(!r.length)call('find_actions',{query:'topics.read, tasks.list, topics.read, cards.send'});
+else if(r.length===1&&(!c.find_actions.includes('comma')||c.find_actions.split('More: ')[0].length>'query: exact action name for full contract. Also available: '.length))process.exit(2);
+else if(Object.keys(r[0]).length!==3||!r[0]['topics.read']?.properties||!r[0]['tasks.list']?.properties||!r[0]['cards.send']?.properties)process.exit(3);
+else if(r.length<11)call('topics.read',{session_id:'a'.repeat(32),offset:(r.length-1)*4096});
 else if(r.length===11)call('cards.send',{to:'pai:B',description:'核对'});
 else if(!c)end('OK');`,allowed);
   const req=JSON.parse(opts.input);
@@ -238,7 +237,7 @@ else if(!c)end('OK');`,allowed);
   assert.equal(calls.length,11);
   assert.equal(calls.at(-1).tool,'send_to_bot');
   assert.equal(frames.at(-1).text,'OK');
-  for(const query of ['topics.read, secrets.save','topics.read,,tasks.list','a,b,c,d,e']){
+  for(const query of ['topics.read, secrets.save','topics.read,,tasks.list','topics.read,topics.read,topics.read,topics.read,topics.read']){
     const opts=fixture(t,`end(JSON.stringify({tool:'find_actions',args:{query:'${query}'}}))`,allowed);
     const r=spawnSync(process.execPath,[adapter],opts);
     assert.equal(JSON.parse(r.stdout).code,'CLI_INVALID_TOOL');

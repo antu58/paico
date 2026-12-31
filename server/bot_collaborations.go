@@ -328,14 +328,14 @@ func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, su
 		status = "done"
 	}
 	var task string
-	var paired bool
+	var callback, paired bool
 	err := t.QueryRowContext(ctx, `UPDATE task_cards SET status=$3,result_summary=$4
  WHERE user_id=$1 AND id=$2 AND status='running' AND to_kind='pai'
- RETURNING coalesce(task_id,''),need_callback AND from_kind='pai' AND origin='owner_workbench' AND grant_ref IS NULL`,
-		user, key, status, summary).Scan(&task, &paired)
+ RETURNING coalesce(task_id,''),need_callback,from_kind='pai' AND origin='owner_workbench' AND grant_ref IS NULL`,
+		user, key, status, summary).Scan(&task, &callback, &paired)
 	mustUnlessNoRows(err)
-	if err == nil {
-		refreshEndedCards(ctx, t, user, "id=$2 AND need_callback", key)
+	if callback {
+		refreshEndedCards(ctx, t, user, "id=$2", key)
 	}
 	if err == nil && status == "done" {
 		returnResults(ctx, t, user, key)
@@ -345,7 +345,7 @@ func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, su
 		exec(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('receipt_source',$3::text)
  WHERE id=$2 AND queue_input->>'card_id'=$2 AND session_id=(SELECT target_session_id FROM task_cards WHERE user_id=$1 AND id=$2)`, user, key, source)
 	}
-	if paired && (status == "done" || source == "reply") {
+	if callback && paired && (status == "done" || source == "reply") {
 		// The return already exists. Anchor that same edge in its sender's
 		// private topic without a second delivery, model turn or notification.
 		exec(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,created_at,queue_input)

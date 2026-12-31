@@ -376,7 +376,7 @@ func TestBotCollaborationDepthCycleAndOwnerScope(t *testing.T) {
 }
 
 func TestCollaborationAttentionEnds(t *testing.T) {
-	for _, mode := range []string{"cancel-root", "cancel-leaf", "completed", "failed", "reopen"} {
+	for _, mode := range []string{"cancel-root", "cancel-leaf", "sibling", "completed", "failed", "reopen"} {
 		t.Run(mode, func(t *testing.T) {
 			f := topicFixture(t, "协作")
 			origin := f.startTopic("核对")
@@ -405,6 +405,11 @@ func TestCollaborationAttentionEnds(t *testing.T) {
 						t.Error("origin cannot be archived")
 					}
 				})
+			case "sibling":
+				f.attention(origin, true)
+				f.a.cancelCollaboration(f.ctx, f.p, nil, parent.ID)
+				f.fact("SELECT FROM bot_sessions WHERE id=$1 AND needs_you", origin)
+				f.attention(origin, false)
 			case "reopen":
 				tx(f.ctx, f.a.db, func(txn *sql.Tx) {
 					for _, status := range []string{"done", "reopen"} {

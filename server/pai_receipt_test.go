@@ -11,7 +11,7 @@ import (
 )
 
 func TestReceiptForegroundDelivery(t *testing.T) {
-	for _, mode := range []string{"covered", "new-result", "late", "failed", "other-task", "device"} {
+	for _, mode := range []string{"covered", "new-result", "new-work", "late", "failed", "other-task", "device"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			task := f.doing(f.sender)
@@ -50,25 +50,31 @@ func TestReceiptForegroundDelivery(t *testing.T) {
 				deliver()
 			}
 			r, _ := f.claim()
-			data, _, finish := f.a.startTestCard(t, r)
+			data, token, finish := f.a.startTestCard(t, r)
 			var in struct {
 				Continuation string
 			}
 			must(json.Unmarshal(data.Input, &in))
-			covered := mode == "covered" || mode == "new-result" || mode == "device"
+			covered := mode == "covered" || mode == "new-result" || mode == "new-work" || mode == "device"
 			if strings.Contains(in.Continuation, "NO_REPLY") != covered {
 				t.Fatal("wrong delivery evidence")
 			}
-			silent := mode == "covered" || mode == "device"
-			if silent {
+			want := "追加核验结果"
+			switch mode {
+			case "new-work":
+				work := f.action(token, "resources.artifact", map[string]any{"name": "check.html", "content": "<p>check</p>"}, 200)
+				want = work["markdown"].(string)
 				finish("NO_REPLY")
-			} else {
-				finish("追加核验结果")
+			case "covered", "device":
+				want = ""
+				finish("NO_REPLY")
+			default:
+				finish(want)
 			}
 			d.releaseOutputs(f.ctx, time.Now().Add(time.Minute))
 			f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done'", r.ID)
 			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND content=$2 HAVING count(*)=$3::boolean::int", m.TurnID, answer, mode != "failed")
-			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' HAVING count(*)=$2::boolean::int AND bool_and(content='追加核验结果') IS NOT FALSE", r.Turn, !silent)
+			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' AND content<>'' HAVING count(*)=($2<>'')::int AND coalesce(max(content),'')=$2", r.Turn, want)
 		})
 	}
 }
