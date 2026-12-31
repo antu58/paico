@@ -45,13 +45,16 @@ func takeOutputs(ctx context.Context, t *sql.Tx, user, session string) (key, tur
 	var raw []byte
 	err := t.QueryRowContext(ctx, `WITH batch AS (DELETE FROM pending_outputs WHERE user_id=$1 AND session_id=$2 RETURNING *)
  SELECT (array_agg(id ORDER BY created_at,id))[1],(array_agg(turn_id ORDER BY created_at,id))[1],
- string_agg(body,E'\n\n' ORDER BY created_at,id),
- (SELECT jsonb_object_agg(ref.key,ref.value ORDER BY o.created_at,o.id) FROM batch o
+ coalesce(string_agg(nullif(body,''),E'\n\n' ORDER BY created_at,id),''),
+ (`+resultCards+`(SELECT jsonb_object_agg(ref.key,ref.value ORDER BY o.created_at,o.id) FROM batch o
  JOIN `+deliveryCards+` c ON c.user_id=o.user_id AND c.delivery_session_id=o.session_id AND c.turn_id=o.turn_id
- JOIN session_messages anchor ON anchor.id=c.origin_message_id CROSS JOIN LATERAL jsonb_each(anchor.queue_input->'result_refs') ref)
+ JOIN session_messages anchor ON anchor.id=c.origin_message_id CROSS JOIN LATERAL jsonb_each(anchor.queue_input->'result_refs') ref
+ WHERE c.origin='owner_workbench' AND c.grant_ref IS NULL)`+liveResults+`)
  FROM batch HAVING count(*)>0`, user, session).Scan(&key, &turn, &body, &raw)
 	if raw != nil {
-		must(json.Unmarshal(raw, &refs))
+		var cards []resourceCard
+		must(json.Unmarshal(raw, &cards))
+		body, refs = linkedReply(body, cards), cardRefs(cards)
 	}
 	mustUnlessNoRows(err)
 	return
@@ -73,6 +76,9 @@ func (d *collaborationDispatcher) releaseOutputs(ctx context.Context, now time.T
 				return
 			}
 			key, turn, body, refs := takeOutputs(ctx, t, r.User, r.Session)
+			if body == "" {
+				return
+			}
 			body, refs = d.app.linkPublished(ctx, t, r.User, r.Session, body, refs)
 			changed(ctx, t, `INSERT INTO session_messages(id,session_id,turn_id,role,content,created_at,queue_input) VALUES($1,$2,$3,'assistant',$4,clock_timestamp(),jsonb_strip_nulls(jsonb_build_object('resource_refs',$5::jsonb)))`, key, r.Session, turn, body, string(mustJSON(refs)))
 			changed(ctx, t, `UPDATE bot_sessions SET unread_count=unread_count+1,last_message_preview=$2,last_message_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`, r.Session, textPreview(body, 160))

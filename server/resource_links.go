@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/lib/pq"
 	"github.com/yuin/goldmark"
@@ -178,8 +177,14 @@ func replyReferences(body string) (map[destination]bool, resultRefs) {
 			case *ast.CodeSpan:
 				return ast.WalkSkipChildren, nil
 			case *ast.Text:
-				for _, word := range strings.FieldsFunc(string(v.Segment.Value(raw)), func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("，。；：、（）,;()", r) }) {
-					add(word)
+				for _, word := range strings.Fields(string(v.Segment.Value(raw))) {
+					if strings.ContainsAny(word, `/\`) {
+						add(word) // Only a canonical URL may match the whole path.
+						continue
+					}
+					for _, part := range strings.FieldsFunc(word, func(r rune) bool { return strings.ContainsRune("，。；：、（）,;()", r) }) {
+						add(part)
+					}
 				}
 			}
 		}
@@ -255,6 +260,14 @@ func (a *app) publishedArtifact(ctx context.Context, t *sql.Tx, p actor, session
 	return card
 }
 
+// A returned work keeps its source topic's grant, even across a peer relay.
+const liveResults = resultSources + `
+       AND card->'versions'->(ref.value::int-1)->>'status' IS DISTINCT FROM 'cleared'
+       AND (src IS NULL OR EXISTS (
+         SELECT FROM ` + artifactGrants + ` g JOIN users u ON (u.id,u.subject)=(g.user_id,g.owner_subject)
+         WHERE g.accepting_work AND (g.user_id,g.bot_id,g.session_id)=($1,s.bot_id,r.session_id)
+           AND (g.node_id,g.stamp,g.cache_id)=(src->>'node_id',src->>'stamp',src->>'cache_id')))`
+
 func selectedResults(ctx context.Context, t *sql.Tx, user, session, turn string, reported []string) []resourceCard {
 	var raw []byte
 	must(t.QueryRowContext(ctx, `WITH authorized AS (
@@ -266,12 +279,7 @@ func selectedResults(ctx context.Context, t *sql.Tx, user, session, turn string,
            WHERE c.user_id=$1 AND c.delivery_session_id=$2 AND c.origin='owner_workbench' AND c.grant_ref IS NULL
            AND (c.turn_id=$3 OR c.origin_message_id=ANY($4::text[]) AND c.kind='receipt' AND c.status='pending')
         )))
-       `+resultCards+`(SELECT refs FROM authorized)`+resultSources+`
-       AND card->'versions'->(ref.value::int-1)->>'status' IS DISTINCT FROM 'cleared'
-       AND (src IS NULL OR r.session_id<>$2 OR r.queue_input->>'activity_turn_id'=$3 OR EXISTS (
-         SELECT FROM `+artifactGrants+` g JOIN users u ON (u.id,u.subject)=(g.user_id,g.owner_subject)
-         WHERE g.accepting_work AND (g.user_id,g.bot_id,g.session_id)=($1,s.bot_id,$2)
-           AND (g.node_id,g.stamp,g.cache_id)=(src->>'node_id',src->>'stamp',src->>'cache_id')))`, user, session, turn, pq.Array(reported)).Scan(&raw))
+       `+resultCards+`(SELECT refs FROM authorized)`+liveResults, user, session, turn, pq.Array(reported)).Scan(&raw))
 	var cards []resourceCard
 	if raw != nil {
 		must(json.Unmarshal(raw, &cards))
@@ -284,11 +292,17 @@ func (reply *chatModelReply) linkResults(ctx context.Context, t *sql.Tx, user, s
 	if len(cards) == 0 {
 		return
 	}
-	reply.resources = resultRefs{}
-	for _, c := range cards {
-		reply.resources[c.ID] = c.Rev
-	}
+	reply.resources = cardRefs(cards)
+	reply.beforeLinks = reply.Text
 	reply.Text = linkedReply(reply.Text, cards)
+}
+
+func cardRefs(cards []resourceCard) resultRefs {
+	refs := resultRefs{}
+	for _, c := range cards {
+		refs[c.ID] = c.Rev
+	}
+	return refs
 }
 
 // Return only the files selected by this completed assignment. A nested

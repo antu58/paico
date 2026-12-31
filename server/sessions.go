@@ -567,6 +567,10 @@ func (a *app) finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, 
  AND NOT EXISTS(SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2 AND (grant_ref IS NOT NULL OR origin NOT IN ('owner_workbench','schedule')))`, key, turn) {
 			if !exists(ctx, t, `SELECT FROM `+deliveryCards+` c JOIN session_messages m ON m.id=c.origin_message_id
  WHERE c.user_id=$1 AND c.delivery_session_id=$2 AND c.turn_id=$3 AND c.kind='receipt' AND m.queue_input ? 'reported_by'`, p.UserID, key, turn) {
+				// Only queue prose; rebuild generated links under the delivery lock.
+				if len(reply.resources) > 0 {
+					content = reply.beforeLinks
+				}
 				changed(ctx, t, "INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,$5)", p.UserID, key, replyID, turn, content)
 			}
 			content = ""

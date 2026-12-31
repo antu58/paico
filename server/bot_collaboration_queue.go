@@ -469,7 +469,9 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 		// Keep the sanitized source intact. Activity lists and chat previews
 		// have their own bounds; they must never become continuation input.
 		if j.From == "device" {
-			reply.Text = d.app.searchRedact(d.app.sourceMask(ctx, t, j.User).text(reply.Text))
+			mask := d.app.sourceMask(ctx, t, j.User)
+			reply.Text = d.app.searchRedact(mask.text(reply.Text))
+			reply.beforeLinks = d.app.searchRedact(mask.text(reply.beforeLinks))
 		}
 		summary := d.app.receiptSafeText(reply.Text)
 		if j.periodic {

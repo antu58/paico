@@ -618,14 +618,27 @@ func TestMessageResourceAutoLink(t *testing.T) {
 		t.Helper()
 		f.startSummary(c)
 		reply := f.finishReply(body)
-		got := exists(f.ctx, f.a.db, `SELECT FROM (`+projectedMessages+` WHERE m.id=$2) r WHERE resource_links->0->>'id'=$3
-			AND resource_links->0->>'rev'='2' AND strpos(content,$4)>0`, f.p.UserID, reply, key, url)
-		if got != want {
-			t.Errorf("automatic reference: want %t, got %t", want, got)
+		if want {
+			f.fact(`SELECT FROM (`+projectedMessages+` WHERE m.id=$2) r WHERE resource_links->0->>'id'=$3
+				AND resource_links->0->>'rev'='2' AND strpos(content,$4)>0`, f.p.UserID, reply, key, url)
+		} else {
+			f.fact(`SELECT FROM session_messages WHERE id=$1 AND content=$2 AND NOT queue_input ? 'resource_refs'`, reply, body)
 		}
 	}
 	check(link, true)
-	check("作品 ID："+key, true)
+	check("原稿："+key+"。", true)
+	check(url, true)
+	for name, body := range map[string]string{
+		"filePath":     "/tmp/brief(" + key + ").html",
+		"externalURL":  "https://example.org/documents(" + key + ")",
+		"externalList": "https://example.org/list?ids=123," + key,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.t = t
+			check(body, false)
+		})
+		f.t = t
+	}
 	// A background review publishes only when the queued output is released.
 	pending := id()
 	exec(f.ctx, f.a.db, "INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,$5)", f.p.UserID, c.Session, pending, id(), link)
@@ -721,7 +734,7 @@ func TestMessageResourceRelink(t *testing.T) {
 }
 
 func TestOwnerAnswerOpenTask(t *testing.T) {
-	for _, mode := range []string{"text", "artifact", "both"} {
+	for _, mode := range []string{"text", "artifact", "both", "pause", "cache", "join", "mixed"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			d := f.a.collaborationDispatcher()
@@ -746,16 +759,45 @@ func TestOwnerAnswerOpenTask(t *testing.T) {
 			if mode != "text" {
 				key = f.action(token, "resources.artifact", map[string]any{"name": "draft.html", "content": "<p>draft</p>"}, 200)["message_id"].(string)
 			}
+			var cleared string
+			if mode == "mixed" {
+				cleared = f.action(token, "resources.artifact", map[string]any{"name": "old.html", "content": "<p>old</p>"}, 200)["message_id"].(string)
+			}
+			if mode == "cache" {
+				text += " [manual](" + resourceAPI + key + "/versions/1)"
+			}
 			if mode == "artifact" {
 				text = ""
 				d.saveOutcome(j, chatModelReply{}, modelEmpty)
 			} else {
 				finish(text)
 			}
-			d.releaseOutputs(f.ctx, time.Now().Add(time.Minute))
 			f.fact("SELECT FROM items WHERE id=$1 AND status='doing'", req.Task)
+			f.fact("SELECT FROM pending_outputs WHERE session_id=$1 AND turn_id=$2", f.origin, j.Turn)
+			switch mode {
+			case "mixed":
+				changed(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{resource_card,versions,0,status}','"cleared"') WHERE id=$1`, cleared)
+			case "pause":
+				deviceWorkRequest(t, f.a, f.p, "PUT", "/nodes/fixture-host/accepting-work", "setDeviceWork", `{"accepting_work":false}`, 200)
+			case "cache", "join":
+				changed(f.ctx, f.a.db, `UPDATE session_intent_receipts SET result_id='retired-'||result_id WHERE session_id=$1 AND scope='session-cache' AND intent_key='fixture-host'`, f.origin)
+			}
+			turn := j.Turn
+			if mode == "join" {
+				rf := &resourceFixture{collaborationFixture: f}
+				rf.startSummary(f.a.calls[f.sender])
+				rf.finishReply("foreground")
+				turn, text = f.turn, "foreground\n\n"+text
+			} else {
+				d.releaseOutputs(f.ctx, time.Now().Add(time.Minute))
+			}
+			if mode == "pause" || mode == "cache" || mode == "join" {
+				f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND turn_id=$2 AND role='assistant' AND content=$3 AND NOT queue_input ? 'resource_refs'`, f.origin, turn, text)
+				return
+			}
 			f.fact(`SELECT FROM (`+projectedMessages+` WHERE m.session_id=$2 AND m.turn_id=$3) r WHERE strpos(content,$4)>0
-				AND ($5='' OR resource_links->0->>'id'=$5 AND strpos(content,$5)>0)`, f.p.UserID, f.origin, j.Turn, text, key)
+				AND ($5='' OR jsonb_array_length(resource_links)=1 AND resource_links->0->>'id'=$5 AND strpos(content,$5)>0)
+				AND ($6='' OR strpos(content,$6)=0)`, f.p.UserID, f.origin, j.Turn, text, key, cleared)
 			if key != "" {
 				(&resourceFixture{collaborationFixture: f}).startSummary(f.a.calls[f.sender])
 				f.action(f.sender, "resources.relink", map[string]any{"message_id": key, "version": 1}, 200)
