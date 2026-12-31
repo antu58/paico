@@ -110,6 +110,7 @@ func (k *Kernel) applyNight(m protocol.Message, p *primary) {
 	night := &checkpoint{pending.day, out.Next}
 	a, page, e := p.beginMemory(m.RequestID, m.RequestID, night)
 	if e != nil {
+		memoryOpenFailure(m.BotID, m.RequestID, e)
 		k.stopNight(m.BotID)
 		return
 	}

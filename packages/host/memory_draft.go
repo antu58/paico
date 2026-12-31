@@ -228,7 +228,11 @@ func (p *primary) plan(op string, changes []Change, night *checkpoint) (map[stri
 		})
 	}
 	m, files := d.meta, d.files
-	for _, f := range d.facts {
+	for i, f := range d.facts {
+		// Preserve exact relative order when pages splits same-day facts.
+		v := m.Entries[f.id]
+		v.Order = len(d.facts) - i
+		m.Entries[f.id] = v
 		if prior, ok := d.before[f.id]; !ok {
 			m.net.Added++
 		} else if prior != f.body {

@@ -163,6 +163,25 @@ func (k *Kernel) reply(m protocol.Message, kind string, v any) error {
 func sameTurn(x, y protocol.Message) bool {
 	return x.BotID == y.BotID && x.HostEpoch == y.HostEpoch && x.SessionID == y.SessionID && x.TurnID == y.TurnID && x.RequestID == y.RequestID
 }
+func memoryOpenFailure(bot, turn string, err error) {
+	reason := "storage"
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		reason = "missing"
+	case errors.Is(err, os.ErrPermission):
+		reason = "permission"
+	case errors.Is(err, os.ErrInvalid):
+		reason = "invalid"
+	case errors.Is(err, os.ErrExist):
+		reason = "exists"
+	case errors.Is(err, errConflict):
+		reason = "conflict"
+	case errors.Is(err, errSensitiveMemory):
+		reason = "sensitive"
+	}
+	log.Printf("event=memory_open_failed bot_id=%s turn_id=%s reason=%s error=%T", bot, turn, reason, err)
+}
+
 func (k *Kernel) sync(m protocol.Message) {
 	var cfg protocol.HostSyncPayload
 	if json.Unmarshal(m.Payload, &cfg) != nil || cfg.Bots == nil {
@@ -185,9 +204,13 @@ func (k *Kernel) sync(m protocol.Message) {
 			delete(k.prepared, b.ID)
 		}
 		if p == nil {
-			p, _ = openPrimary(k.root, b.ID, b.HostEpoch, false)
-			if p == nil && workerID.MatchString(b.SetupAttempt) {
-				p, _ = openPrimary(k.root, b.ID, b.HostEpoch, true)
+			var err error
+			p, err = openPrimary(k.root, b.ID, b.HostEpoch, false)
+			if err != nil && workerID.MatchString(b.SetupAttempt) {
+				p, err = openPrimary(k.root, b.ID, b.HostEpoch, true)
+			}
+			if err != nil {
+				memoryOpenFailure(b.ID, "", err)
 			}
 		}
 		status := "storage_unavailable"
@@ -304,7 +327,9 @@ func (k *Kernel) Handle(m protocol.Message) bool {
 	if m.Type == protocol.PaiPrepare {
 		ready := protocol.PaiPreparedPayload{Code: protocol.CodeHostStorageUnavailable}
 		if m.HostEpoch == 1 && k.runtime.Ready(protocol.TurnEngine{}) {
-			if p, err := openPrimary(k.root, m.BotID, 1, true); err == nil {
+			if p, err := openPrimary(k.root, m.BotID, 1, true); err != nil {
+				memoryOpenFailure(m.BotID, "", err)
+			} else {
 				k.prepared[m.BotID] = p
 				ready = protocol.PaiPreparedPayload{OK: true}
 				time.AfterFunc(30*time.Second, func() {
@@ -552,6 +577,7 @@ func (k *Kernel) startRuntime(t *localTurn, p *primary, data protocol.TurnStartP
 		// Retain the local privacy guard and edit fence. Conversation prompts pull facts through memory.
 		t.memory, _, err = p.beginMemory(m.TurnID, data.MessageID, nil)
 		if err != nil {
+			memoryOpenFailure(m.BotID, m.TurnID, err)
 			t.cancel()
 			delete(k.turns, m.TurnID)
 			k.finish(m, protocol.TurnFinishPayload{Seq: 1, Status: "failed", Code: protocol.CodeHostStorageUnavailable, Stage: "setup"}, "")

@@ -1,7 +1,9 @@
 package host
 
 import (
+	"cmp"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/antu58/paico/packages/protocol"
@@ -13,7 +15,7 @@ type memoryView struct {
 	base                   memoryFiles
 	meta                   metadata
 	facts                  []fact
-	hotCount               int
+	hotIDs                 map[string]bool
 	page, archive, deleted string
 	index                  memoryIndex
 }
@@ -97,8 +99,19 @@ func (p *primary) loadView() (*memoryView, error) {
 	if err != nil {
 		return nil, err
 	}
-	v.hotCount = len(hotFacts)
+	v.hotIDs = make(map[string]bool, len(hotFacts))
+	for _, f := range hotFacts {
+		v.hotIDs[f.id] = true
+	}
 	v.facts = append(hotFacts, coldFacts...)
+	if len(coldFacts) != 0 {
+		slices.SortStableFunc(v.facts, func(a, b fact) int {
+			if c := cmp.Compare(m.Entries[b.id].Order, m.Entries[a.id].Order); c != 0 {
+				return c
+			}
+			return strings.Compare(b.date, a.date) // legacy files only have day precision
+		})
+	}
 	seen := make(map[string]bool, len(v.facts))
 	for line := range strings.Lines(v.deleted) {
 		id, _, _ := strings.Cut(line, " ")
@@ -138,9 +151,12 @@ func factIndex(facts []fact, entries map[string]version, limit int) memoryIndex 
 			if entries[f.id].Locked != locked {
 				continue
 			}
-			head, _, _ := strings.Cut(f.body, "\n")
+			head, _, more := strings.Cut(f.body, "\n")
 			if r := []rune(head); len(r) > 256 {
 				head = string(r[:256]) + "…"
+			}
+			if more {
+				head += "（有续行，按 ID 读全文）"
 			}
 			line := fact{f.id, f.date, head}.line()
 			if len(line) > limit {
@@ -154,7 +170,7 @@ func factIndex(facts []fact, entries map[string]version, limit int) memoryIndex 
 					index.private = append(index.private, s)
 				}
 			}
-			if head != f.body && strings.HasSuffix(head, "…") {
+			if head != f.body {
 				index.private = append(index.private, head)
 			}
 		}

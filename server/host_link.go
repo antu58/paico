@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"log"
 	"reflect"
 	"runtime"
 	"strconv"
@@ -378,7 +379,9 @@ func (a *app) hostFrame(ctx context.Context, n *nodeConn, m protocol.Message) bo
 		})
 	case protocol.UpkeepContext:
 		if !n.paused.Load() && a.hostOwns(ctx, a.db, n, m) {
-			a.hostUpkeep(ctx, n, m)
+			// An original may be on this same socket; leave the reader free for its receipt.
+			n.host.upkeep.Store(m.BotID, &m)
+			go a.hostUpkeep(ctx, n, &m)
 		}
 	default:
 		a.hostTurnFrame(ctx, n, m)
@@ -440,18 +443,29 @@ func (a *app) hostOwns(ctx context.Context, q querier, n *nodeConn, m protocol.M
 	l := n.host
 	return exists(ctx, q, `SELECT FROM bots b JOIN agent_nodes n ON (n.user_id,n.id)=(b.user_id,b.host_node_id) JOIN users u ON u.id=b.user_id WHERE u.id=$1 AND u.subject=$2 AND u.deleted_at IS NULL AND b.id=$3 AND b.host_epoch=$4 AND b.deleted_at IS NULL AND b.deleting_at IS NULL AND n.id=$5 AND n.connection_id=$6 AND n.online AND n.connection_expires_at>clock_timestamp()`, l.actor.UserID, l.actor.Subject, m.BotID, m.HostEpoch, l.node, n.generation)
 }
-func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m protocol.Message) {
-	var req protocol.UpkeepContextPayload
-	if m.SessionID != "" || m.TurnID != "" || json.Unmarshal(m.Payload, &req) != nil || req.Limit < 1 || req.Limit > 64 ||
-		req.AfterMessage != "" && !validID.MatchString(req.AfterMessage) {
+func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m *protocol.Message) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	defer func() {
+		if err := recover(); err != nil {
+			log.Printf("event=memory_upkeep_failed bot_id=%s error=%T", m.BotID, err)
+			n.sendHost(hostEnvelope(protocol.UpkeepResult, *m, protocol.UpkeepResultPayload{}))
+		}
+		n.host.upkeep.CompareAndDelete(m.BotID, m)
+	}()
+	var start protocol.UpkeepContextPayload
+	if m.SessionID != "" || m.TurnID != "" || json.Unmarshal(m.Payload, &start) != nil || start.Limit < 1 || start.Limit > 64 ||
+		start.AfterMessage != "" && !validID.MatchString(start.AfterMessage) {
 		return
 	}
 	user := n.host.actor.UserID
-	out := protocol.UpkeepResultPayload{Messages: []json.RawMessage{}, Closures: []json.RawMessage{}, Timezone: userZone(ctx, a.db, user).String()}
-	tx(ctx, a.db, func(t *sql.Tx) {
+	var out protocol.UpkeepResultPayload
+	a.readWithOriginals(ctx, n.host.actor, func(t *sql.Tx, reads *textReads) {
 		userLock(ctx, t, user)
-		n.host.upkeep.Delete(m.BotID) // A newer request supersedes even an unanswered run.
-		if n.paused.Load() || !memoryUpkeepConfig().enabled || !a.hostOwns(ctx, t, n, m) || !exists(ctx, t, `SELECT FROM users WHERE id=$1 AND memory_upkeep_enabled AND NOT EXISTS(SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND active_turn_id IS NOT NULL)`, user, m.BotID) {
+		req := start
+		out = protocol.UpkeepResultPayload{Messages: []json.RawMessage{}, Closures: []json.RawMessage{}, Timezone: userZone(ctx, t, user).String()}
+		current, _ := n.host.upkeep.Load(m.BotID)
+		if current != m || n.paused.Load() || !memoryUpkeepConfig().enabled || !a.hostOwns(ctx, t, n, *m) || !exists(ctx, t, `SELECT FROM users WHERE id=$1 AND memory_upkeep_enabled AND NOT EXISTS(SELECT FROM bot_sessions WHERE user_id=$1 AND bot_id=$2 AND active_turn_id IS NOT NULL)`, user, m.BotID) {
 			return
 		}
 		h := a.hosts(ctx, t, n.host.actor, n.host.node)[n.host.node]
@@ -465,16 +479,27 @@ func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m protocol.Message) {
 		out.Chat = &protocol.TurnEngine{Engine: chat.Engine, Provider: chat.Provider, Model: chat.Model, Thinking: chat.Thinking, Speed: chat.Speed, MessageID: m.RequestID}
 		out.Enabled = true
 		mask := a.sourceMask(ctx, t, user)
-		a.upkeepMessages(ctx, t, user, m.BotID, &req, &out, mask)
+		a.upkeepMessages(ctx, t, reads, user, m.BotID, &req, &out, mask)
+		if len(reads.pending) != 0 {
+			return
+		}
 		after, _ := strconv.ParseInt(req.AfterActivity, 10, 64)
 		out.Closures, after = a.upkeepClosures(ctx, t, user, m.BotID, after, mask)
 		req.AfterActivity = strconv.FormatInt(after, 10)
 		out.Next = mustJSON(req)
-		if len(out.Messages)+len(out.Closures) != 0 {
-			n.host.upkeep.Store(m.BotID, m.RequestID)
-		}
 	})
-	if !n.sendHost(hostEnvelope(protocol.UpkeepResult, m, out)) {
+	// Invalidation or a newer request can revoke the read while the RPC is in flight.
+	var ticket any = m
+	if len(out.Messages)+len(out.Closures) != 0 {
+		if !n.host.upkeep.CompareAndSwap(m.BotID, m, m.RequestID) {
+			return
+		}
+		ticket = m.RequestID
+	}
+	if !n.sendHost(hostEnvelope(protocol.UpkeepResult, *m, out), func() bool {
+		current, _ := n.host.upkeep.Load(m.BotID)
+		return current == ticket
+	}) {
 		n.host.upkeep.CompareAndDelete(m.BotID, m.RequestID)
 	}
 }

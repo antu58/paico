@@ -69,34 +69,45 @@ func (a *app) upkeepEvidence(mask sourceMask, body string) string {
 	return strings.TrimSpace(body)
 }
 
-func (a *app) upkeepMessages(ctx context.Context, t *sql.Tx, user, bot string, req *protocol.UpkeepContextPayload, out *protocol.UpkeepResultPayload, mask sourceMask) {
+// persistReply and upkeep hold the same account lock. Only newly settled
+// inputs acquire a new key: re-dating historical replies would replay them
+// across existing creation-time cursors. The evidence date stays unchanged.
+const upkeepAt = `coalesce((origin.queue_input->>'upkeep_at')::timestamptz,origin.created_at)`
+
+func (a *app) upkeepMessages(ctx context.Context, t *sql.Tx, reads *textReads, user, bot string, req *protocol.UpkeepContextPayload, out *protocol.UpkeepResultPayload, mask sourceMask) {
 	// Upgrade a v1 ID-only cursor even when no new evidence is available.
 	if req.AfterMessage != "" && req.AfterMessageAt.IsZero() {
-		err := t.QueryRowContext(ctx, `SELECT x.created_at FROM session_messages x JOIN bot_sessions s ON s.id=x.session_id
- WHERE s.user_id=$1 AND s.bot_id=$2 AND x.id=$3`, user, bot, req.AfterMessage).Scan(&req.AfterMessageAt)
+		err := t.QueryRowContext(ctx, `SELECT `+upkeepAt+` FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id
+ WHERE s.user_id=$1 AND s.bot_id=$2 AND origin.id=$3`, user, bot, req.AfterMessage).Scan(&req.AfterMessageAt)
 		if err == sql.ErrNoRows {
 			// No timestamp can be recovered. Re-anchor once, never replay the entire bot.
 			req.AfterMessage = ""
-			mustUnlessNoRows(t.QueryRowContext(ctx, `SELECT origin.id,origin.created_at FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id
+			mustUnlessNoRows(t.QueryRowContext(ctx, `SELECT origin.id,`+upkeepAt+` FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id
  WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerHistorySource+`
- ORDER BY origin.created_at DESC,origin.id DESC LIMIT 1`, user, bot).Scan(&req.AfterMessage, &req.AfterMessageAt))
+ ORDER BY 2 DESC,origin.id DESC LIMIT 1`, user, bot).Scan(&req.AfterMessage, &req.AfterMessageAt))
 			log.Print("event=memory_upkeep_skip reason=missing_legacy_anchor")
 			return
 		}
 		must(err)
 	}
-	rows, err := t.QueryContext(ctx, `SELECT origin.id,origin.created_at,origin.content,to_char(origin.created_at AT TIME ZONE $6,'YYYY-MM-DD')
+	rows, err := t.QueryContext(ctx, `SELECT origin.id,`+upkeepAt+`,origin.content,origin.queue_input->'full_text',to_char(origin.created_at AT TIME ZONE $6,'YYYY-MM-DD')
  FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id
  WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerHistorySource+` AND `+ownerExchangeComplete+`
- AND NOT (origin.queue_input ? 'failed_source') AND (origin.created_at,origin.id)>($3,$4)
- ORDER BY origin.created_at,origin.id LIMIT $5`, user, bot, req.AfterMessageAt, req.AfterMessage, req.Limit, out.Timezone)
+ AND NOT (origin.queue_input ? 'failed_source') AND (`+upkeepAt+`,origin.id)>($3,$4)
+ ORDER BY 2,origin.id LIMIT $5`, user, bot, req.AfterMessageAt, req.AfterMessage, req.Limit, out.Timezone)
 	must(err)
 	defer rows.Close()
 	left, filtered, clipped := 128<<10, 0, 0
 	for rows.Next() {
 		var id, body, day string
 		var at time.Time
-		must(rows.Scan(&id, &at, &body, &day))
+		var original []byte
+		must(rows.Scan(&id, &at, &body, &original, &day))
+		body = reads.resolve(body, original)
+		if len(reads.pending) != 0 {
+			// Resolve outside the lock; retry the page from its original cursor.
+			return
+		}
 		body = a.upkeepEvidence(mask, body)
 		if body == "" {
 			filtered++

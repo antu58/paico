@@ -70,6 +70,7 @@ type metadata struct {
 
 type version struct {
 	Revision int      `json:"revision"`
+	Order    int      `json:"order,omitempty"`
 	Locked   bool     `json:"locked,omitempty"`
 	Hashes   []string `json:"hashes"`
 }
