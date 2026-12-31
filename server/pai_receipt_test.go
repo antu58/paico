@@ -145,7 +145,7 @@ func TestReceiptForegroundDelivery(t *testing.T) {
 }
 
 func TestReceiptForegroundFence(t *testing.T) {
-	for _, mode := range []string{"input", "answer", "edit-input", "edit-answer", "delete", "redaction", "reopen", "long-ok", "long-pause", "long-offline", "long-before-pause", "long-before-offline", "long-missing"} {
+	for _, mode := range []string{"input", "answer", "edit-input", "edit-answer", "delete", "redaction", "lost-close", "reopen", "long-ok", "long-pause", "long-offline", "long-before-pause", "long-before-offline", "long-missing"} {
 		t.Run(mode, func(t *testing.T) {
 			f := topicTest{newCollaborationFixture(t)}
 			ctx, a, p := f.ctx, f.a, f.p
@@ -187,6 +187,8 @@ func TestReceiptForegroundFence(t *testing.T) {
 					changed(ctx, a.db, "UPDATE session_messages SET content='已修改' WHERE id=$1", key)
 				case "delete":
 					changed(ctx, a.db, "DELETE FROM session_messages WHERE id=$1", mid)
+				case "lost-close":
+					changed(ctx, a.db, "UPDATE task_events SET evidence_ref='' WHERE task_id=$1 AND event_type='task.done'", task)
 				case "reopen":
 					tx(ctx, a.db, func(txn *sql.Tx) { userLock(ctx, txn, p.UserID); a.changeTask(ctx, txn, p, task, "", "reopen", nil) })
 				case "long-pause", "long-before-pause":
@@ -225,8 +227,10 @@ func TestReceiptForegroundFence(t *testing.T) {
 			}
 			if mode == "reopen" {
 				f.fact("SELECT FROM task_cards WHERE id=$1 AND status='canceled'", r.ID)
-				if !r.hostJob.host.pendingDelivery {
-					t.Fatal("sent a superseded turn")
+				// A pong fences prior frames on the same socket.
+				frames, _ := hostObservers.Load(a)
+				if !n.drainReplies() || len(frames.(chan hostPacket)) != 0 {
+					t.Fatal("unexpected host delivery after reopen")
 				}
 				return
 			}
