@@ -92,7 +92,7 @@ case "$1" in
  *memory_upkeep*friday*T-123*|*memory_upkeep*T-123*friday*)
  case "$input" in *'SOUL.md'*'MEMORY.md'*'"contracts":{"memory":'*'"memory.remember":'*'"memory.forget":'*) ;; *) exit 43;; esac
  case "$input" in
- *'"staged":true'*) echo '{"result":"done"}';;
+ *'"status":"staged"'*) echo '{"result":"done"}';;
  *) echo '{"result":"{\"tool\":\"memory.remember\",\"args\":{\"fact\":\"Friday digest\"}}"}';;
  esac
  exit 0;;

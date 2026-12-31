@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -20,7 +21,15 @@ func TestHostEncodedAnswer(t *testing.T) {
 	end.Payload = payload
 	must(m.send(end))
 	next(protocol.TurnCommitted)
-	f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' AND content=$2", m.TurnID, text)
+	f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' AND content=$2 AND queue_input#>>'{full_text,length}'='80000'", m.TurnID, text[:500])
+	f.a.gatewayIP = "127.0.0.1"
+	path := "/api/v1/sessions/" + f.origin + "/messages/" + foregroundReplyID(f.origin, m.TurnID) + "/full-text"
+	w := callPlatformAs(t, f.a, f.p.Subject, "GET", path, "readMessageFullText", "", false, 200)
+	var out struct{ Content string }
+	must(json.Unmarshal(w.Body.Bytes(), &out))
+	if out.Content != text {
+		t.Fatal("encoded answer was not restored across chunks")
+	}
 }
 
 func TestHostTurnFailure(t *testing.T) {

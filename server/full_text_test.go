@@ -5,12 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-
-	"github.com/antu58/paico/packages/host"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/antu58/paico/packages/host"
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -79,9 +78,10 @@ func TestFullTextQueue(t *testing.T) {
 	if !strings.Contains(string(frame.Payload), "排队尾文") || job.message != body {
 		t.Fatal("queue lost tail")
 	}
-	done := "ok"
+	done := strings.Repeat("😀", 2000)
 	must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &done})))
 	next(protocol.TurnCommitted)
+	f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' AND content=$2 AND NOT queue_input ? 'full_text'", frame.TurnID, done)
 }
 
 func TestFullText(t *testing.T) {
@@ -110,6 +110,7 @@ func TestFullText(t *testing.T) {
 	reply := strings.Repeat("答", 2100) + "结尾"
 	must(frame.send(hostEnvelope(protocol.TurnFinish, frame.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &reply})))
 	next(protocol.TurnCommitted)
+	f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' AND length(content)=500 AND queue_input#>>'{full_text,length}'='2102' AND queue_input::text NOT LIKE '%结尾%'", frame.TurnID)
 	read := func(session, mid string, status int) string {
 		w := callPlatformAs(t, a, p.Subject, "GET", "/api/v1/sessions/"+session+"/messages/"+mid+"/full-text", "readMessageFullText", "", false, status)
 		var out struct{ Content string }
@@ -137,7 +138,9 @@ func TestFullText(t *testing.T) {
 	finish()
 	exec(ctx, a.db, "UPDATE agent_nodes SET online=false WHERE user_id=$1 AND id='fixture-host'", p.UserID)
 	w := callPlatformAs(t, a, p.Subject, "GET", "/api/v1/sessions/"+f.origin+"/messages/"+d.MessageID+"/full-text", "readMessageFullText", "", false, 409)
-	if !strings.Contains(w.Body.String(), "NODE_OFFLINE") {
+	var offline struct{ Code string }
+	must(json.Unmarshal(w.Body.Bytes(), &offline))
+	if offline.Code != "NODE_OFFLINE" {
 		t.Fatal("offline hint unavailable", w.Body.String())
 	}
 	f.fact("SELECT FROM ("+projectedMessages+") r WHERE id=$2 AND content=$3 AND full_text_length=$4", p.UserID, d.MessageID, prefix, utf8.RuneCountInString(body))

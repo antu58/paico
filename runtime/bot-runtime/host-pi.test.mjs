@@ -40,6 +40,15 @@ else end('OK');`,['ask_task','publish_artifact']);
   assert.equal(calls[1].args.description,'请看作品');
 });
 
+test("Pi cannot dispatch an oversized card even after exhausting the tool budget",t=>{
+  const opts=fixture(t,`end(JSON.stringify({tool:"cards.send",args:{to:"owner",description:"字".repeat(2001)}}))`,["ask_task"]);
+  const r=spawnSync(process.execPath,[adapter],{...opts,timeout:15000});
+  assert.equal(r.status,0);
+  const frames=r.stdout.trim().split("\n").map(JSON.parse);
+  assert.equal(frames.some(row=>row.type==="tool"),false);
+  assert.match(frames.at(-1).text,/未执行/);
+});
+
 test('Pi streams a long final answer once without correction',t=>{
  const opts=fixture(t,`if(fs.existsSync("called"))throw Error();fs.writeFileSync("called","");end("😀".repeat(2001))`,['publish_artifact']);
  const r=spawnSync(process.execPath,[adapter],opts);
