@@ -156,7 +156,7 @@ func TestCardDocumentClear(t *testing.T) {
 
 func TestDeviceDocument(t *testing.T) {
 	f := startImageTurn(t)
-	body := strings.Repeat("a", 2190) + "device-tail"
+	body := strings.Repeat("界😀", 5500) + "device-tail"
 	ref := f.work("brief.html", body)
 	args := map[string]any{"to": "device:fixture-host", "description": "核对", "attachments": []string{ref, f.source}}
 	must(f.packet.send(hostEnvelope(protocol.HostToolCall, f.packet.Message, protocol.ToolCallPayload{OperationID: digest(id()), Tool: "dispatch_worker", Args: mustJSON(args)})))

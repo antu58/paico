@@ -109,13 +109,13 @@
 - [人工必核] dev 轻载体 11：测试机只读计时 18 秒，首个进度出现后在原话题追问“现在干到哪一步了”。核对 `executions.list` / `executions.inspect` 返回的执行 ID、时间与设备实报阶段，须在终态前据实回报；追问不引导、不暂停、不取消、不重派，原 Worker 连续运行至一次正常回执。
 
 - [人工必核] 合成首中尾标记跨派交接、设备派工、报告分片、回执与续轮，校验摘要和末尾跨三个短帧查询、拒绝越权、重连幂等、取消清理与旧内联。
-- [自动] `TestLongDeviceContinuation` 正常跨派交接后向设备派发超 32 KiB 说明，核验断线、并发恢复、取消、完整回执分页、失败聚合及续轮；`TestWorkerDocument` 核对只读文件权限、尾部与清理。
-- [自动] `TestLongPaiReport` 跨派请求与回执超过 32 KiB 时以原卡只读视图分页，校验首中尾和摘要、错任务、错摘要与上一轮引用拒绝。
+- [自动] `TestLongDeviceContinuation` 新卡拒收超长说明，回放旧版超 32 KiB 委派和设备任务，核验断线、并发恢复、取消、完整回执分页、失败聚合及续轮；`TestWorkerDocument` 核对只读文件权限、尾部与清理。
+- [自动] `TestHostLongPaiReport` 在宿主工具循环中回放拒发、生成作品、附短卡重放、接收方读尾页并提交核验结果；`TestLongPaiReport` 旧跨派请求与回执超过 32 KiB 时以原卡只读视图分页，校验首中尾和摘要、错任务、错摘要与上一轮引用拒绝。
 - [自动] `TestHostLongPaiReport` 仅脚本化推理端，真实宿主适配器读取跨派引用最后一页，核对回执携带末尾证据。
 
 ## 协作话题
 
-- [自动] #1115 `TestCardDocument`、`TestDeviceDocument` 和 Pi 委派回放：2,197 字原卡拒发无副作用；本轮作品 message_id 或会话附件 ID 随短卡发送，接收轮从实际输入发现读取参数，按 Unicode 游标读到末行。改版不换原文，错任务、过期轮、撤销及跨话题不得读取。跨机或再转交确认一次；设备交付与续办保留完整有界文本，数据库不存第二份，二进制或超限不派发，混合图片仍可用。
+- [自动] #1115 `TestCardDocument`、`TestDeviceDocument` 和 Pi 委派回放：2,197 字原卡拒发无副作用；本轮作品 message_id 或会话附件 ID 随短卡发送，接收轮从实际输入发现读取参数，按 Unicode 游标读到末行。改版不换原文，错任务、过期轮、撤销及跨话题不得读取。跨机或再转交确认一次；设备交付与续办保留完整有界文本，数据库不存第二份，二进制或超限不派发，混合图片仍可用。清空双方历史后来源目录归零；`TestCollaborationPreviewPrivacy` 验证 2,001 字不发卡、2,000 字卡片隐私和详情脱敏。
 
 - [自动] #1063 `TestCollaborationTopicPreview`、`TestWorkspaceDeltaCollaborationAttention` 真实派工、接单、万字回执，主对主零建题，同源话题回读双端预览和空正文锚点，会话与搜索摘要均无行首箭头，进度增量刷新双方，普通消息接管后不再引用旧卡。`TestCollaborationPreviewPrivacy`、Web `Handoff.test.tsx`、Android `MarkdownSummaryTest`、Apple `PaiCoTests` 核对委托脱敏、无安全摘要的旧卡、文件链接跨截断边界和按需展开。`TestCollaborationTopicLinks` 同源派工沿用原话题标题，旧协作话题回放仍核对列表与搜索不残留路径、文件名，纯链接有本地化标题；Android `TopicsTest.emptyCollaborationTitle` 回放同页旧协作空标题。
 - [实拍复核] #1063 `first-person-cards.audit.cjs`、`testFirstPersonCards`、`deviceAndPeerReferences` 与四端深浅色（含 iPad 竖屏收起侧栏）：协作话题在对话栏和话题列表显示单行预览，草稿优先；收起时只显示方向、对方和短标题，展开仍可查原文和任务。

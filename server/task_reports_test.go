@@ -299,10 +299,26 @@ func TestReportFencingAndReservation(t *testing.T) {
 	}
 }
 
+// New cards must stay short, but older stored requests still have to page
+// through the original read-only report path.
+func (f *collaborationFixture) legacyRequest(body string) {
+	f.t.Helper()
+	f.send(f.sender, f.bots[1], map[string]any{"body": body}, 400)
+	ctx, user := f.ctx, f.p.UserID
+	tx(ctx, f.a.db, func(t *sql.Tx) {
+		key, message := id(), id()
+		task := f.a.insertTask(ctx, t, user, f.bots[0], f.origin, "doing", input{"title": mustJSON("legacy")})
+		target := f.a.collaborationTarget(ctx, t, f.a.calls[f.sender], f.bots[1])
+		exec(ctx, t, "INSERT INTO session_messages(id,session_id,role,content) VALUES($1,$2,'assistant',''),($3,$4,'assistant','')", message, f.origin, key, target)
+		exec(ctx, t, `INSERT INTO task_cards(user_id,id,root_id,from_bot_id,origin_session_id,origin_message_id,to_bot_id,target_session_id,task_id,description)
+		 VALUES($1,$2,$2,$3,$4,$5,$6,$7,$8,$9)`, user, key, f.bots[0], f.origin, message, f.bots[1], target, task, body)
+	})
+}
+
 func TestLongPaiReport(t *testing.T) {
 	f := newCollaborationFixture(t)
 	body := "HEAD\n" + strings.Repeat("界", 6000) + "\r\nMID\n" + strings.Repeat("😀", 5000) + "\nTAIL"
-	f.send(f.sender, f.bots[1], map[string]any{"body": body}, 202)
+	f.legacyRequest(body)
 	var previous string
 	for _, expected := range []string{body, body + "-reply"} {
 		j, token := f.claim()

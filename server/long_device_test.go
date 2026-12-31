@@ -26,7 +26,7 @@ func TestLongDeviceContinuation(t *testing.T) {
 			ws := connect("device")
 			exec(ctx, a.db, "UPDATE agent_nodes SET default_worker_engine='codex' WHERE user_id=$1 AND id='device'", f.p.UserID)
 			body := "HEAD\r\n" + strings.Repeat("界😀", 5500) + "\nTAIL"
-			f.send(f.sender, f.bots[1], map[string]any{"body": body}, 202)
+			f.legacyRequest(body)
 			read := func(j *collaborationJob, token, field string) string {
 				t.Helper()
 				var meta struct {
@@ -56,11 +56,15 @@ func TestLongDeviceContinuation(t *testing.T) {
 			if input != body {
 				t.Fatal("handoff mismatch")
 			}
-			f.tool(token, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "device:device", "description": input}}, 202)
+			f.tool(token, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "device:device", "description": input}}, 400)
+			f.fact("SELECT WHERE NOT EXISTS(SELECT FROM workers)")
+			f.tool(token, "use_action", map[string]any{"action": "cards.send", "input": map[string]string{"to": "device:device", "description": "verify"}}, 202)
 			job := readSharedDispatch(t, ws).Job
-			if job.Task != body {
+			if job.Task != "verify" {
 				t.Fatal("dispatch mismatch")
 			}
+			// Simulate a pre-limit job awaiting an owner decision.
+			changed(ctx, a.db, "UPDATE workers SET task=$2 WHERE id=$1", job.ID, input)
 			d := a.collaborationDispatcher()
 			if !d.saveOutcome(j, chatModelReply{}, modelEmpty) {
 				t.Fatal("handoff failed")

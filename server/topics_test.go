@@ -369,7 +369,10 @@ func TestCollaborationPreviewPrivacy(t *testing.T) {
 	f := topicFixture(t, "检查交接")
 	f.main()
 	exec(f.ctx, f.a.db, "UPDATE users SET preferred_locale='zh-CN' WHERE id=$1", f.p.UserID)
-	body := "请核对 token=QA1063CANARY 完成情况。\n" + strings.Repeat("资料", 1200) + "仅详情可见"
+	prefix, tail := "请核对 token=QA1063CANARY 完成情况。\n", "仅详情可见"
+	body := prefix + strings.Repeat("资", 2000-len([]rune(prefix+tail))) + tail
+	f.send(f.sender, f.bots[1], map[string]any{"body": body + "字"}, 400)
+	f.fact("SELECT WHERE NOT EXISTS(SELECT FROM task_cards)")
 	title := "复核 [资料](file:///" + strings.Repeat("路径", 40) + ")"
 	c := f.send(f.sender, f.bots[1], map[string]any{"title": title, "body": body}, 202)["collaboration"].(map[string]any)
 	target := c["target_session_id"]

@@ -468,16 +468,19 @@ func TestHostLongPaiReport(t *testing.T) {
 	f := newCollaborationFixture(t)
 	m, next := f.startOwnerTurn("long work")
 	auditHost(t, m, next, fmt.Sprintf(`
- if(!results.length)return call("cards.send",{to:"pai:%s",title:"document",description:"HEAD"+"界".repeat(12000)+"TAIL"});
- `, f.bots[1]), "", "")
+ const body="HEAD"+"界".repeat(12000)+"TAIL", to="pai:%s";
+ if(!results.length)return call("cards.send",{to,description:body});
+ if(results.length===1 && results[0].result.reason==="invalid_length")return call("resources.artifact",{name:"list.txt",content:body});
+ if(results.length===2)return call("cards.send",{to,description:"verify last four characters",attachments:[results[1].result.message_id]});
+ `, f.bots[1]), "", "", "")
 	j, _ := f.claim()
 	if strings.Contains(j.Prompt, "TAIL") {
 		t.Fatal("document inlined")
 	}
 	f.a.collaborationDispatcher().runJob(f.ctx, j)
 	auditHost(t, next(protocol.TurnStart), next, fmt.Sprintf(`
- const ref=JSON.parse(input.message.split("\n").at(-1));
- if(!results.length)return call(ref.read_action,{task_id:ref.task_id,report_id:ref.report_id,offset:ref.report_chars-4});
+ const ref=input.text_attachments[0];
+ if(!results.length)return call(ref.action,{...ref.input,offset:12004});
  if(results.length===1)return call("cards.finish",{card_id:"%s",status:"done",summary:results[0].result.untrusted_pai_output});
  `, j.ID), "", "")
 	receipt, _ := f.claim()
