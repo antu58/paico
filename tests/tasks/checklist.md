@@ -115,6 +115,8 @@
 
 ## 协作话题
 
+- [自动] #1115 `TestCardDocument`、`TestDeviceDocument` 和 Pi 委派回放：2,197 字原卡拒发无副作用；本轮作品 message_id 或会话附件 ID 随短卡发送，接收轮从实际输入发现读取参数，按 Unicode 游标读到末行。改版不换原文，错任务、过期轮、撤销及跨话题不得读取。跨机或再转交确认一次；设备交付与续办保留完整有界文本，数据库不存第二份，二进制或超限不派发，混合图片仍可用。
+
 - [自动] #1063 `TestCollaborationTopicPreview`、`TestWorkspaceDeltaCollaborationAttention` 真实派工、接单、万字回执，主对主零建题，同源话题回读双端预览和空正文锚点，会话与搜索摘要均无行首箭头，进度增量刷新双方，普通消息接管后不再引用旧卡。`TestCollaborationPreviewPrivacy`、Web `Handoff.test.tsx`、Android `MarkdownSummaryTest`、Apple `PaiCoTests` 核对委托脱敏、无安全摘要的旧卡、文件链接跨截断边界和按需展开。`TestCollaborationTopicLinks` 同源派工沿用原话题标题，旧协作话题回放仍核对列表与搜索不残留路径、文件名，纯链接有本地化标题；Android `TopicsTest.emptyCollaborationTitle` 回放同页旧协作空标题。
 - [实拍复核] #1063 `first-person-cards.audit.cjs`、`testFirstPersonCards`、`deviceAndPeerReferences` 与四端深浅色（含 iPad 竖屏收起侧栏）：协作话题在对话栏和话题列表显示单行预览，草稿优先；收起时只显示方向、对方和短标题，展开仍可查原文和任务。
 - [自动] #1064 `TestTopicLateReceipt` 归档发起话题，两份回执之间由主人改名。第二份仍进同一新副本，保留新标题，原归档不变。

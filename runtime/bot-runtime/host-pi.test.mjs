@@ -40,6 +40,24 @@ else end('OK');`,['ask_task','publish_artifact']);
   assert.equal(calls[1].args.description,'请看作品');
 });
 
+test("Pi retries an oversized delegation with the returned work ID, not a path",t=>{
+  const mid="a".repeat(32);
+  const opts=fixture(t,`
+const {results}=prompt;
+const send=(description,attachments)=>end(JSON.stringify({tool:'cards.send',args:{to:'pai:B',description,attachments}}));
+if(!results.length)send('文'.repeat(2197));
+else if(results.length===1)end(JSON.stringify({tool:'resources.artifact',args:{name:'list.txt',content:'文'.repeat(2197)}}));
+else if(results.length===2){
+  if(!prompt.contracts['cards.send'].attachments.includes("message_id"))process.exit(3);
+  send('核对末行',[results[1].result.message_id]);
+}else end('OK');`,["send_to_bot","publish_artifact"]);
+  const r=spawnSync(process.execPath,[adapter],{...opts,input:opts.input+JSON.stringify({ok:true,result:{message_id:mid}})+'\n{"ok":true}\n'});
+  assert.equal(r.status,0);
+  const calls=r.stdout.trim().split('\n').map(JSON.parse).filter(row=>row.type==="tool");
+  assert.deepEqual(calls.map(row=>row.tool),['publish_artifact','send_to_bot']);
+  assert.deepEqual(calls[1].args.attachments,[mid]);
+});
+
 test("Pi cannot dispatch an oversized card even after exhausting the tool budget",t=>{
   const opts=fixture(t,`end(JSON.stringify({tool:"cards.send",args:{to:"owner",description:"字".repeat(2001)}}))`,["ask_task"]);
   const r=spawnSync(process.execPath,[adapter],{...opts,timeout:15000});
