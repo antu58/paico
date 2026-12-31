@@ -11,6 +11,7 @@ import { AgentApproval } from "./AgentApproval";
 import { previewSeed } from "../api/seed";
 import { createPreviewApi } from "../api/preview";
 import { emptySession } from "../api/sessions";
+import { mergeMessageChanges } from "../api/workspaceSync";
 import type { Message } from "../api/models";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -324,6 +325,15 @@ it.each([true,false])("renders topic cards with safe fallback and locks archives
     attachmentApi={createPreviewApi({getItem:()=>null,setItem:noop},0)} attachmentDrafts={[]} draftSessionIds={[]}
     uploadFiles={async()=>{}} removeAttachment={noop} attachmentError={noop} openList={noop} openNode={noop}
     panel={false} panelLayout="inline" requestDeleteMember={noop} setPanel={noop}/>));
+  const answered=message("answered",{reply_kind:"question",card_status:"confirmed",question_card:{kind:"worker-decision"}});
+  const open={...main,messages:[answered]};
+  await render(open);
+  const original=()=>host.querySelector('[data-message-id="answered"]')!;
+  expect(original().textContent).not.toContain("答复后续处理已中断");
+  const failed={...answered,question_card:{...answered.question_card!,receipt_failed:true}};
+  await render(mergeMessageChanges(open,{...open,messages:[failed]},["answered"]));
+  expect(original().querySelector(".reply-status")?.textContent).toBe("已回复");
+  expect(original().textContent).toContain("答复后续处理已中断");
   await render(main);
   expect(host.querySelector(".session-select, [aria-label=新建会话]")).toBeNull();
   expect(host.querySelector(".topic-split")?.textContent).toContain("拆为话题");

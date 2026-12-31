@@ -926,6 +926,10 @@ struct BotChat: View {
                         } else if let reply = local?.reply {
                             quoteLine(reply.quote(in: session), session: session)
                         }
+                        if message.question_card?.receipt_failed == true {
+                            Text(p.text("答复后续处理已中断", "Follow-up interrupted"))
+                                .font(.caption).foregroundStyle(SkiffTheme.muted)
+                        }
                         if message.activity_turn_id == nil, message.question_card == nil, message.task_card == nil, let ms = message.thinking_ms, let duration = ChatThinking.elapsed(.milliseconds(ms), chinese: p.chinese, complete: true) {
                             Text(duration).font(.caption.monospacedDigit()).foregroundStyle(SkiffTheme.muted)
                         }

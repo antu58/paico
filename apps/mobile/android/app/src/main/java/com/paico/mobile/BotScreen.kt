@@ -744,6 +744,8 @@ private fun Chat(
                                     AssistantMessageContent(model, message, Modifier.weight(1f),
                                         copyText = text.takeIf { message.id != live?.id && message.id != waiting?.id && message.isSettled }) {
                                         if (message.isQuestion && message.card_status == "confirmed") ReplyBadge(model, message, answers[message.id])
+                                        if (message.question_card?.receipt_failed == true)
+                                            Text(model.t("答复后续处理已中断", "Follow-up interrupted"), color = linear.secondary, style = MaterialTheme.typography.labelSmall)
                                         message.task_card?.let { card ->
                                             HandoffRow(model, card, conversation.id, model::locateMessage)
                                             return@AssistantMessageContent

@@ -1208,6 +1208,7 @@ extension Conversation {
     }
 }
 struct QuestionCard: Codable, Equatable {
+    var receipt_failed: Bool?
     var kind: String; var title: String; var name: String; var description: String
     var fields: [QuestionField]
     var version: Int?
@@ -1250,6 +1251,7 @@ struct QuestionCard: Codable, Equatable {
         revision = try? c.decode(Int.self, forKey: .revision)
         device = try? c.decode(String.self, forKey: .device)
         bot_id = try? c.decode(String.self, forKey: .bot_id)
+        receipt_failed = try c.decodeIfPresent(Bool.self, forKey: .receipt_failed)
         // Never route malformed workspace requests through a different card handler.
         if kind == "workspace-action" {
             workspace_action = try? c.decode(WorkspaceAction.self, forKey: .workspace_action)

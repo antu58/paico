@@ -36,14 +36,18 @@ func newArtifactSource(ctx context.Context, t *sql.Tx, c callContext, receipt in
 	return src
 }
 
+// The exact node generation and topic cache must still be owned at delivery and at read time.
+const artifactGrants = `(SELECT n.user_id,n.owner_subject,n.id AS node_id,extract(epoch FROM n.created_at)::text AS stamp,
+	n.connection_id,n.online,n.accepting_work,d.bot_id,d.session_id,d.result_id AS cache_id
+	FROM agent_nodes n JOIN session_intent_receipts d ON (d.user_id,d.intent_key)=(n.user_id,n.id)
+	WHERE d.scope='session-cache')`
+
 func (a *app) artifactHost(ctx context.Context, q querier, p actor, src artifactSource) *nodeConn {
 	requireDeviceWork(ctx, q, p.UserID, src.Node)
 	var generation string
 	var online bool
-	err := q.QueryRowContext(ctx, `SELECT coalesce(n.connection_id,''),n.online FROM agent_nodes n
-		JOIN session_intent_receipts d ON (d.user_id,d.intent_key)=(n.user_id,n.id)
-		WHERE n.user_id=$1 AND n.owner_subject=$2 AND n.id=$3 AND extract(epoch FROM n.created_at)::text=$4
-		AND d.scope='session-cache' AND d.bot_id=$5 AND d.session_id=$6 AND d.result_id=$7`, p.UserID, p.Subject, src.Node, src.Stamp, src.Bot, src.Session, src.Cache).Scan(&generation, &online)
+	err := q.QueryRowContext(ctx, `SELECT coalesce(connection_id,''),online FROM `+artifactGrants+` g
+		WHERE (user_id,owner_subject,node_id,stamp,bot_id,session_id,cache_id)=($1,$2,$3,$4,$5,$6,$7)`, p.UserID, p.Subject, src.Node, src.Stamp, src.Bot, src.Session, src.Cache).Scan(&generation, &online)
 	require(err != sql.ErrNoRows, 403, "ACCESS_REVOKED: artifact source")
 	must(err)
 	n := a.connectedResource(p.UserID, src.Node, generation, online)

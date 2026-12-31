@@ -599,6 +599,38 @@ func TestMessageResourceMarkdown(t *testing.T) {
 	}
 }
 
+func (f *resourceFixture) startSummary(c callContext) {
+	f.turn = id()
+	c.Turn, c.SourceMessageID = f.turn, id()
+	f.a.calls[f.sender] = c
+	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1`, c.Session, c.Turn)
+	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content,queue_input) VALUES($1,$2,'user',$3,'summarize','{"owner_workbench":true}')`, c.SourceMessageID, c.Session, c.Turn)
+}
+
+func TestMessageResourceRelinkRevoked(t *testing.T) {
+	for _, revoke := range []string{"pause", "delete"} {
+		t.Run(revoke, func(t *testing.T) {
+			f := syntheticResources(t)
+			c := f.a.calls[f.sender]
+			exec(f.ctx, f.a.db, "UPDATE bots SET host_node_id='source' WHERE id=$1", c.Bot)
+			key := f.artifact()
+			f.finishReply("published")
+			exec(f.ctx, f.a.db, "UPDATE bots SET host_node_id='target' WHERE id=$1", c.Bot)
+			f.startSummary(c)
+			f.action("relink", map[string]any{"message_id": key, "version": 2}, 200)
+			keep := f.artifact()
+			if revoke == "delete" {
+				callPlatform(t, f.a, "DELETE", "/api/v1/nodes/source", "deleteNode", "", false, 204)
+			} else {
+				deviceWorkRequest(t, f.a, f.p, "PUT", "/nodes/source/accepting-work", "setDeviceWork", `{"accepting_work":false}`, 200)
+			}
+			reply := f.finishReply("summary")
+			f.fact(`SELECT FROM (`+projectedMessages+` WHERE m.id=$2) r WHERE jsonb_array_length(resource_links)=1
+				AND resource_links->0->>'id'=$3 AND strpos(content,$3)>0 AND strpos(content,$4)=0`, f.p.UserID, reply, keep, key)
+		})
+	}
+}
+
 func TestMessageResourceRelink(t *testing.T) {
 	f := syntheticResources(t)
 	key := f.artifact()
@@ -621,11 +653,7 @@ func TestMessageResourceRelink(t *testing.T) {
 		f.action("relink", work, 404)
 		f.action("relink", image, 404)
 	}
-	f.turn = id()
-	c.Turn, c.SourceMessageID = f.turn, id()
-	f.a.calls[f.sender] = c
-	exec(f.ctx, f.a.db, `UPDATE bot_sessions SET active_turn_id=$2,status='running' WHERE id=$1`, c.Session, c.Turn)
-	exec(f.ctx, f.a.db, `INSERT INTO session_messages(id,session_id,role,turn_id,content,queue_input) VALUES($1,$2,'user',$3,'summarize','{"owner_workbench":true}')`, c.SourceMessageID, c.Session, c.Turn)
+	f.startSummary(c)
 	f.action("relink", map[string]any{"message_id": key, "version": 1}, 404)
 	f.action("relink", map[string]any{"message_id": key, "version": 3}, 404)
 	f.action("relink", map[string]any{"attachment_id": picture, "message_id": key, "version": 2}, 400)
@@ -704,7 +732,27 @@ func TestOwnerAnswerFailure(t *testing.T) {
 	api.replyTo(q, id(), "ok", 202)
 	f.idle()
 	j, _ := f.claim()
+	get := hostRead(t, f.a)
+	var before struct{ Cursor string }
+	must(json.Unmarshal(get(f.p, "workspace?message_limit=30&history_id="+f.origin, 200), &before))
 	f.a.collaborationDispatcher().saveOutcome(j, chatModelReply{}, turnFailure{modelFailure: "cli_invalid_tool"})
+	var delta struct {
+		Sessions []struct {
+			ID       string
+			Changed  []string `json:"changed_message_ids"`
+			Messages []input
+		}
+	}
+	must(json.Unmarshal(get(f.p, "workspace/delta?message_limit=30&session_ids="+f.origin+"&since="+before.Cursor, 200), &delta))
+	if len(delta.Sessions) != 1 || delta.Sessions[0].ID != f.origin || !slices.Contains(delta.Sessions[0].Changed, q) {
+		t.Fatal("open question missing from changed message IDs")
+	}
+	if !slices.ContainsFunc(delta.Sessions[0].Messages, func(m input) bool {
+		var card input
+		return m.str("id") == q && m.str("card_status") == "confirmed" && json.Unmarshal(m["question_card"], &card) == nil && card.yes("receipt_failed")
+	}) {
+		t.Fatal("failure delta lost the confirmed answer or interruption")
+	}
 	f.fact(`SELECT FROM (`+projectedMessages+` WHERE m.id=$2) msg WHERE card_status='confirmed' AND question_card @> '{"receipt_failed":true}'`, f.p.UserID, q)
 	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input#>>'{receipt_feedback,reply_to_message_id}'=$2 AND queue_input#>>'{receipt_feedback,activity_id}'=$3`, f.origin, q, j.ID)
 	f.fact(`SELECT FROM (`+taskActivities+`) a WHERE id=$2 AND channel_status='receipt_error' AND message_id=$3 AND session_id=$4`, f.p.UserID, j.ID, q, f.origin)

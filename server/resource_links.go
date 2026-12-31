@@ -112,7 +112,7 @@ const resultCards = `SELECT jsonb_agg(CASE WHEN card->>'kind'='artifact' THEN
  FROM jsonb_each_text(`
 const resultSources = `) ref JOIN session_messages r ON r.id=ref.key
  JOIN bot_sessions s ON s.id=r.session_id JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)
- CROSS JOIN LATERAL (SELECT r.queue_input->'resource_card' AS card) data
+ CROSS JOIN LATERAL (SELECT r.queue_input->'resource_card' AS card,r.queue_input->'artifact_sources'->ref.value AS src) data
  WHERE s.user_id=$1 AND s.activated_at IS NOT NULL AND s.deleting_at IS NULL AND b.deleting_at IS NULL AND b.deleted_at IS NULL
  AND r.role='assistant' AND r.status='sent' AND NOT r.interrupted AND card->>'status' IS DISTINCT FROM 'cleared'
  AND (card->>'kind'='files' OR card->>'kind'='artifact' AND card->'versions'->(ref.value::int-1) IS NOT NULL)
@@ -168,7 +168,12 @@ func selectedResults(ctx context.Context, t *sql.Tx, user, session, turn string,
            WHERE c.user_id=$1 AND c.delivery_session_id=$2 AND c.origin='owner_workbench' AND c.grant_ref IS NULL
            AND (c.turn_id=$3 OR c.origin_message_id=ANY($4::text[]) AND c.kind='receipt' AND c.status='pending')
         )))
-       `+resultCards+`(SELECT refs FROM authorized)`+resultSources+` AND card->'versions'->(ref.value::int-1)->>'status' IS DISTINCT FROM 'cleared'`, user, session, turn, pq.Array(reported)).Scan(&raw))
+       `+resultCards+`(SELECT refs FROM authorized)`+resultSources+`
+       AND card->'versions'->(ref.value::int-1)->>'status' IS DISTINCT FROM 'cleared'
+       AND (src IS NULL OR r.session_id<>$2 OR r.queue_input->>'activity_turn_id'=$3 OR EXISTS (
+         SELECT FROM `+artifactGrants+` g JOIN users u ON (u.id,u.subject)=(g.user_id,g.owner_subject)
+         WHERE g.accepting_work AND (g.user_id,g.bot_id,g.session_id)=($1,s.bot_id,$2)
+           AND (g.node_id,g.stamp,g.cache_id)=(src->>'node_id',src->>'stamp',src->>'cache_id')))`, user, session, turn, pq.Array(reported)).Scan(&raw))
 	var cards []resourceCard
 	if raw != nil {
 		must(json.Unmarshal(raw, &cards))
