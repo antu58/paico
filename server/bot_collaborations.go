@@ -334,6 +334,9 @@ func completeCollaboration(ctx context.Context, t *sql.Tx, user, key, status, su
  RETURNING coalesce(task_id,''),need_callback AND from_kind='pai' AND origin='owner_workbench' AND grant_ref IS NULL`,
 		user, key, status, summary).Scan(&task, &paired)
 	mustUnlessNoRows(err)
+	if err == nil {
+		refreshEndedCards(ctx, t, user, "id=$2 AND need_callback", key)
+	}
 	if err == nil && status == "done" {
 		returnResults(ctx, t, user, key)
 	} else if err == nil && status == "failed" {

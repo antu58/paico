@@ -15,6 +15,17 @@ func refreshSessionNeedsYou(ctx context.Context, t *sql.Tx, user, session string
  WHERE user_id=$1 AND id IN (SELECT id FROM affected) AND needs_you<>skiff_session_pending(id)`, user, session)
 }
 
+// A terminal card no longer appears in the live reverse graph. The last
+// child can also cancel parked parents in card_result. Follow their original
+// IDs, not historical links to other orders in the same conversation.
+func refreshEndedCards(ctx context.Context, t *sql.Tx, user, predicate, key string) {
+	exec(ctx, t, `WITH RECURSIVE chain AS (
+ SELECT id,parent_id,origin_session_id FROM task_cards WHERE user_id=$1 AND `+predicate+`
+ UNION SELECT p.id,p.parent_id,p.origin_session_id FROM task_cards p JOIN chain c ON p.user_id=$1 AND p.id=c.parent_id)
+ UPDATE bot_sessions SET needs_you=false,updated_at=clock_timestamp()
+ WHERE user_id=$1 AND needs_you AND id IN (SELECT origin_session_id FROM chain) AND NOT skiff_session_pending(id)`, user, key)
+}
+
 func releaseOrderSession(ctx context.Context, t *sql.Tx, user, session string) bool {
 	res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET status='idle',updated_at=clock_timestamp()
 	 WHERE user_id=$1 AND id=$2 AND status='running' AND active_turn_id IS NULL AND (`+sessionInactiveStatus+`)='idle'`, user, session)
@@ -40,6 +51,7 @@ func syncWorkerActivity(ctx context.Context, t *sql.Tx, user, worker, session, s
 		}
 		exec(ctx, t, `DELETE FROM worker_commands WHERE user_id=$1 AND worker_id=$2 AND (delivered_at IS NOT NULL OR command_type='worker_resume')`, user, worker)
 		if status == "canceled" {
+			refreshEndedCards(ctx, t, user, "id=$2", worker)
 			cancelDispatchTask(ctx, t, user, task)
 		}
 	}

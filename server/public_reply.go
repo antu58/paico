@@ -33,7 +33,7 @@ func (x *hostTurn) publicSource(ctx context.Context, q querier) bool {
             AND EXISTS(SELECT FROM session_messages origin WHERE origin.session_id=$3 AND origin.turn_id=$4
                 AND origin.id=$10 AND `+ownerHistorySource+`)`, append(x.leaseArgs(), c.SourceMessageID)...)
 	}
-	return c.DeviceReceipt && c.RootOrigin == originOwner && x.live(ctx, q) && exists(ctx, q, ownerReceiptConclusion+`
+	return c.DeviceReceipt && !x.card.delivered && c.RootOrigin == originOwner && x.live(ctx, q) && exists(ctx, q, ownerReceiptConclusion+`
         AND NOT EXISTS(SELECT FROM session_messages m WHERE m.session_id=$3 AND m.id IN
           (SELECT origin_message_id FROM chain) AND m.queue_input ? 'reported_by')`, append(c.liveArgs(), c.SourceMessageID)...)
 }

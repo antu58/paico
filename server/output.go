@@ -20,6 +20,20 @@ const pendingReceipts = `SELECT m.id,c.from_kind AS source,i.code AS task,c.desc
  AND btrim(i.done_means)='' AND c.description=src.result_summary AND btrim(c.description)<>''
  AND length(c.description)<=320 AND NOT (m.queue_input ? 'reported_by') ORDER BY c.created_seq LIMIT 8`
 
+// A close is not a delivery. Match the current epoch, the actual closing
+// Pai turn and its durable private answer. Later results still need review.
+const deliveredBeforeWake = `SELECT FROM task_cards c
+ JOIN items i ON (i.user_id,i.id,i.epoch)=(c.user_id,c.task_id,c.task_epoch)
+ JOIN task_events e ON (e.user_id,e.task_id,e.epoch)=(i.user_id,i.id,i.epoch)
+ JOIN session_messages origin ON origin.session_id=i.session_id AND e.evidence_ref='turn:'||origin.turn_id
+ WHERE (c.user_id,c.id,i.bot_id,i.session_id)=($1,$2,$3,$4)
+ AND c.kind='receipt' AND c.origin='owner_workbench' AND c.grant_ref IS NULL AND c.parent_id IS NULL
+ AND i.status='done' AND e.event_type='task.done' AND e.actor_kind='pai' AND e.actor_id=i.bot_id
+ AND EXISTS(SELECT FROM task_events q WHERE (q.user_id,q.task_id,q.epoch,q.activity_id)=(c.user_id,c.task_id,c.task_epoch,c.id)
+     AND q.event_type='receipt.pending' AND q.seq<e.seq)
+ AND ` + ownerHistorySource + ` AND EXISTS(` + ownerReply + `
+     AND NOT (r.queue_input ?| array['sensitive','device_handoff']) AND btrim(r.content)<>'')`
+
 const importantTask = `(btrim(i.done_means)<>'' OR EXISTS(SELECT FROM scheduled_tasks r
  WHERE r.user_id=i.user_id AND r.task_id=i.id AND r.schedule_kind='once'))`
 

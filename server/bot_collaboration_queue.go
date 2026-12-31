@@ -42,7 +42,7 @@ type collaborationJob struct {
 
 	WorkerID, Schedule, From, Parent, Task, Attachments, ResultStatus string
 	Attempts                                                          int
-	periodic                                                          bool
+	periodic, delivered                                               bool
 }
 
 // The leader owns startup recovery. Never replay a possible mutation. A
@@ -465,6 +465,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
  AND NOT EXISTS(SELECT FROM items i WHERE i.user_id=c.user_id AND i.id=c.task_id AND i.epoch<>c.task_epoch)
  AND (grant_ref IS NULL OR EXISTS(SELECT FROM live_ingress g WHERE g.user_id=c.user_id AND g.grant_id=c.grant_ref))`, j.User, j.ID) {
 			changed(ctx, t, "UPDATE task_cards SET status='canceled' WHERE user_id=$1 AND id=$2 AND status='running'", j.User, j.ID)
+			refreshEndedCards(ctx, t, j.User, "id=$2", j.ID)
 			state = "canceled"
 			if j.Schedule != "" {
 				settleScheduledCard(ctx, t, j.User, j.Schedule, state, "", false)
@@ -494,6 +495,10 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			d.app.stopWorkers(ctx, t, j.User, cause, turnWorkers, j.Session, j.Turn)
 		}
 		blocked := collaborationBlocked(ctx, t, j.User, j.ID, j.Session)
+		silent := j.delivered && strings.TrimSpace(reply.Text) == "NO_REPLY"
+		if silent {
+			reply.Text = ""
+		}
 		if state == "running" && !blocked && j.Schedule == "" && (runErr == nil || errors.Is(runErr, modelEmpty)) {
 			reply.linkResults(ctx, t, j.User, j.Session, j.Turn)
 			if len(reply.resources) != 0 {
@@ -505,7 +510,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			runErr = nil
 		}
 		empty := strings.TrimSpace(reply.Text) == ""
-		if runErr == nil && state == "running" && empty && !j.periodic && !blocked && !committedCard(ctx, t, j.Session, j.Turn) {
+		if runErr == nil && state == "running" && empty && !j.periodic && !silent && !blocked && !committedCard(ctx, t, j.Session, j.Turn) {
 			runErr = modelEmpty
 		}
 		category := failureClass(runErr)
