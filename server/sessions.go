@@ -566,24 +566,25 @@ func (a *app) finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, 
 	important := false
 	if strings.TrimSpace(content) != "" && reply.historyAudience == "" {
 		important = exists(ctx, t, importantOutput, key, turn, p.UserID)
-		if reply.background && !reply.streamed && !important && exists(ctx, t, `SELECT FROM bot_sessions s WHERE s.id=$1 AND s.deleting_at IS NULL AND `+workbenchSession+`
+		if reply.background && !important && exists(ctx, t, `SELECT FROM `+deliveryCards+` c JOIN session_messages m ON m.id=c.origin_message_id
+ WHERE c.user_id=$1 AND c.delivery_session_id=$2 AND c.turn_id=$3 AND c.kind='receipt' AND m.queue_input ? 'reported_by'`, p.UserID, key, turn) {
+			// Never replay covered prose, including in the immediate publication
+			// path. Only newly selected versions can produce a supplemental message.
+			content, thinking, reply.beforeLinks = "", "", ""
+			if len(reply.resources) > 0 {
+				content = linkedReply("", selectedResults(ctx, t, p.UserID, key, turn, nil))
+			}
+		}
+		if content != "" && reply.background && !reply.streamed && !important && exists(ctx, t, `SELECT FROM bot_sessions s WHERE s.id=$1 AND s.deleting_at IS NULL AND `+workbenchSession+`
  AND NOT EXISTS(SELECT FROM decisions WHERE session_id=$1 AND turn_id=$2 AND status='pending')
  AND NOT EXISTS(SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2 AND (grant_ref IS NOT NULL OR origin NOT IN ('owner_workbench','schedule')))`, key, turn) {
-			if !exists(ctx, t, `SELECT FROM `+deliveryCards+` c JOIN session_messages m ON m.id=c.origin_message_id
- WHERE c.user_id=$1 AND c.delivery_session_id=$2 AND c.turn_id=$3 AND c.kind='receipt' AND m.queue_input ? 'reported_by'`, p.UserID, key, turn) {
-				// Only queue prose; rebuild generated links under the delivery lock.
-				if len(reply.resources) > 0 {
-					content = reply.beforeLinks
-				}
-				changed(ctx, t, "INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,$5)", p.UserID, key, replyID, turn, content)
+			// Only queue prose; rebuild generated links under the delivery lock.
+			if len(reply.resources) > 0 {
+				content = reply.beforeLinks
 			}
+			changed(ctx, t, "INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,$5)", p.UserID, key, replyID, turn, content)
 			content = ""
 		} else if direct {
-			// Acknowledgement covers chat delivery only. Keep the original continuation and any L2 result.
-			for _, anchor := range reply.reported {
-				exec(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('reported_by',$3::text)
- WHERE session_id=$1 AND id=$2`, key, anchor, replyID)
-			}
 			if _, _, body, refs := takeOutputs(ctx, t, p.UserID, key, content); body != "" {
 				if reply.resources == nil {
 					reply.resources = refs
@@ -622,6 +623,9 @@ func (a *app) finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, 
 		exec(ctx, t, `UPDATE session_messages SET status='sent',error='',history_audience=$3,queue_input=queue_input||$4::jsonb WHERE session_id=$1 AND turn_id=$2 AND role='user' AND status IN ('sent','sending')`, key, turn, reply.historyAudience, state)
 		if strings.TrimSpace(content) != "" {
 			changed(ctx, t, `INSERT INTO session_messages(id,session_id,role,content,thinking,reply_to_message_id,turn_id,created_at,history_audience,important,queue_input) VALUES($1,$2,'assistant',$3,$4,(SELECT id FROM session_messages WHERE session_id=$2 AND role='user' AND turn_id=$5),$5,clock_timestamp(),$6,$7,jsonb_strip_nulls(jsonb_build_object('thinking_ms',$8::bigint,'resource_refs',$9::jsonb,'full_text',$10::jsonb)))`, replyID, key, content, thinking, turn, reply.historyAudience, important, reply.thinkingMS, string(mustJSON(reply.resources)), original)
+			if direct {
+				reply.acknowledgeReceipts(ctx, t, p.UserID, key, turn, replyID)
+			}
 		} else {
 			replyID = ""
 		}

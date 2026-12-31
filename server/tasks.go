@@ -492,12 +492,20 @@ func (a *app) changeTaskWithGrant(ctx context.Context, t *sql.Tx, p actor, key, 
 	if closing || reopen || (current == "needs-you" || current == "blocked") && status != "" && status != "needs-you" {
 		// Closing does not stop a device. Only its exact live question survives;
 		// an orphan or a superseded generation cannot accept an answer.
-		var pending []struct{ ID, Session string }
-		must(json.Unmarshal(many(ctx, t, `SELECT d.id,d.session_id AS session FROM decisions d WHERE d.user_id=$1 AND d.task_id=$2 AND d.status='pending'
-         AND (d.kind IN ('task-question','item-decision') OR $3 AND NOT EXISTS(
-           SELECT FROM workers w JOIN items i ON (i.user_id,i.id,i.epoch)=(w.user_id,w.task_id,w.task_epoch)
-           WHERE w.status='waiting_user' AND `+pendingWorkerDecision+`))`, user, key, closing || reopen), &pending))
+		var pending []struct {
+			ID, Session string
+			Expired     bool
+		}
+		must(json.Unmarshal(many(ctx, t, `SELECT d.id,d.session_id AS session,w.id IS NOT NULL AS expired
+ FROM decisions d JOIN items i ON (i.user_id,i.id)=(d.user_id,d.task_id)
+ LEFT JOIN workers w ON w.status='waiting_user' AND w.task_epoch=i.epoch AND `+pendingWorkerDecision+`
+ WHERE d.user_id=$1 AND d.task_id=$2 AND d.status='pending'
+ AND (d.kind IN ('task-question','item-decision') OR $3 AND (w.id IS NULL OR d.expires_at<=clock_timestamp()))`, user, key, closing || reopen), &pending))
 		for _, d := range pending {
+			if d.Expired {
+				a.expireWorkerPermission(ctx, t, user, d.ID)
+				continue
+			}
 			settleDecision(ctx, t, user, d.Session, d.ID, "revoked", nil)
 		}
 		if closing {

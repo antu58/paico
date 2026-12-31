@@ -437,7 +437,7 @@ func (a *app) startHost(j *foregroundJob) {
 		if c := x.card; c != nil && c.Kind == "receipt" && c.Parent == "" && (c.From == "pai" || c.From == "device") && x.call.RootOrigin == originOwner {
 			c.delivered = exists(ctx, t, deliveredBeforeWake, p.UserID, c.ID, j.bot, j.session)
 			if c.delivered {
-				payload["continuation"] = "本回执排队后，派派已在前台结项并答复主人。仅补充新增成果或状态变化，无新增回复 NO_REPLY。"
+				payload["continuation"] = "本回执已在前台结项并交付。"
 			}
 		}
 		data.Profile = one(ctx, t, `SELECT `+botMCP+`,id,name,CASE WHEN persona='' OR strpos(summary,btrim(persona,E' \n\r\t'))=0 THEN summary ELSE '' END AS summary,profile_seq FROM bots x WHERE user_id=$1 AND id=$2`, p.UserID, j.bot)
@@ -699,6 +699,7 @@ func (a *app) hostTurnFrame(ctx context.Context, n *nodeConn, m protocol.Message
 				}
 				if json.Unmarshal([]byte(reply.Text), &report) == nil && report.IDs != nil && strings.TrimSpace(report.Answer) != "" {
 					reply.Text = report.Answer
+					reply.reported = []string{}
 					for _, r := range x.receipts {
 						if slices.Contains(report.IDs, r.ID) {
 							reply.reported = append(reply.reported, r.ID)

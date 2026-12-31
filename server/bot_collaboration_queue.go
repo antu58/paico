@@ -495,7 +495,7 @@ func (d *collaborationDispatcher) commitOutcome(j *collaborationJob, reply chatM
 			d.app.stopWorkers(ctx, t, j.User, cause, turnWorkers, j.Session, j.Turn)
 		}
 		blocked := collaborationBlocked(ctx, t, j.User, j.ID, j.Session)
-		silent := j.delivered && strings.TrimSpace(reply.Text) == "NO_REPLY"
+		silent := j.delivered && strings.TrimRight(strings.TrimSpace(reply.Text), "。.") == "NO_REPLY"
 		if silent {
 			reply.Text = ""
 		}
