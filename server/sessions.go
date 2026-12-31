@@ -413,7 +413,7 @@ func (a *app) persistReply(host *hostTurn, p actor, key, turn, replyID string, r
 				} else if host != nil {
 					reply.Text = a.searchRedact(a.sourceMask(ctx, t, p.UserID).text(reply.Text))
 				}
-				stored, committed = finishPlainChatMessageTx(ctx, t, p, key, turn, replyID, reply, succeeded, failureReason...)
+				stored, committed = a.finishPlainChatMessageTx(ctx, t, p, key, turn, replyID, reply, succeeded, failureReason...)
 				if stored && committed != "" && succeeded && host != nil && host.compaction != nil {
 					recordContext(ctx, t, host.call, host.compaction)
 				}
@@ -531,7 +531,7 @@ func committedCard(ctx context.Context, q querier, session, turn string) bool {
  WHERE c.target_session_id=$1 AND c.turn_id=$2 AND i.status='done' AND a.outcome='succeeded'`, session, turn)
 }
 
-func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) (bool, string) {
+func (a *app) finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn, replyID string, reply chatModelReply, succeeded bool, failureReason ...string) (bool, string) {
 	content, thinking := reply.Text, reply.Thinking
 	var generation int64
 	err := t.QueryRowContext(ctx, `SELECT coalesce(active_turn_generation,engine_generation) FROM bot_sessions WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4 AND (NOT $5 OR active_turn_expires_at IS NULL OR active_turn_expires_at>clock_timestamp()) FOR UPDATE`, p.UserID, p.Subject, key, turn, succeeded).Scan(&generation)
@@ -567,6 +567,10 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
  AND NOT EXISTS(SELECT FROM task_cards WHERE target_session_id=$1 AND turn_id=$2 AND (grant_ref IS NOT NULL OR origin NOT IN ('owner_workbench','schedule')))`, key, turn) {
 			if !exists(ctx, t, `SELECT FROM `+deliveryCards+` c JOIN session_messages m ON m.id=c.origin_message_id
  WHERE c.user_id=$1 AND c.delivery_session_id=$2 AND c.turn_id=$3 AND c.kind='receipt' AND m.queue_input ? 'reported_by'`, p.UserID, key, turn) {
+				// Only queue prose; rebuild generated links under the delivery lock.
+				if len(reply.resources) > 0 {
+					content = reply.beforeLinks
+				}
 				changed(ctx, t, "INSERT INTO pending_outputs(user_id,session_id,id,turn_id,body) VALUES($1,$2,$3,$4,$5)", p.UserID, key, replyID, turn, content)
 			}
 			content = ""
@@ -576,14 +580,17 @@ func finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, key, turn
 				exec(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('reported_by',$3::text)
  WHERE session_id=$1 AND id=$2`, key, anchor, replyID)
 			}
-			if _, _, body, refs := takeOutputs(ctx, t, p.UserID, key); body != "" {
+			if _, _, body, refs := takeOutputs(ctx, t, p.UserID, key, content); body != "" {
 				if reply.resources == nil {
 					reply.resources = refs
 				} else {
 					maps.Copy(reply.resources, refs)
 				}
-				content += "\n\n" + body
+				content = body
 			}
+		}
+		if content != "" && (direct || reply.background) {
+			content, reply.resources = a.linkPublished(ctx, t, p.UserID, key, content, reply.resources)
 		}
 	}
 	res, err := t.ExecContext(ctx, `UPDATE bot_sessions SET engine_handoff=NULL,status=CASE WHEN EXISTS(SELECT 1 FROM workers w WHERE w.user_id=bot_sessions.user_id AND w.session_id=bot_sessions.id AND w.status IN ('queued','running')) THEN 'running' ELSE 'idle' END,active_turn_id=NULL,active_turn_expires_at=NULL,needs_you=skiff_session_pending(id),unread_count=unread_count+($5<>'')::int,last_message_at=CASE WHEN $5<>'' THEN now() ELSE last_message_at END,last_message_preview=coalesce(nullif($5,''),last_message_preview),updated_at=now() WHERE `+chatSessionOwner+` AND id=$3 AND active_turn_id=$4`, p.UserID, p.Subject, key, turn, textPreview(content, 160))

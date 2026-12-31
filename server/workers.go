@@ -1066,7 +1066,7 @@ func (a *app) dispatch(ctx context.Context, p actor, bot string, i input, permis
 			if i["attachments"] == nil && pass.direct {
 				images = call.host.images
 			} else {
-				images = call.selectedImages(i, true)
+				images = call.selectedImages(ctx, t, i, true)
 			}
 			if len(images) > 0 {
 				imageDelivery{Bot: bot, Session: sourceSession, Message: call.SourceMessageID, Source: job.NodeID, Cache: call.host.imageCache, Images: images}.check(ctx, t, p.UserID)

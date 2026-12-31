@@ -98,7 +98,7 @@ func (a *app) proposePai(ctx context.Context, x *hostTurn, v protocol.ToolCallPa
 		step := digest(mid + ":" + v.Tool + ":" + v.OperationID)[:32]
 		exec(ctx, t, `DELETE FROM session_messages WHERE id=$1 AND role='system' AND queue_input#>>'{tool_steps,-1,id}'=$2 AND jsonb_array_length(queue_input->'tool_steps')=1`, mid, step)
 		exec(ctx, t, `UPDATE session_messages SET queue_input=queue_input #- '{tool_steps,-1}' WHERE id=$1 AND role='system' AND queue_input#>>'{tool_steps,-1,id}'=$2`, mid, step)
-		ok, _ := finishPlainChatMessageTx(ctx, t, p, c.Session, c.Turn, "", chatModelReply{}, true)
+		ok, _ := a.finishPlainChatMessageTx(ctx, t, p, c.Session, c.Turn, "", chatModelReply{}, true)
 		require(ok, 409, "turn expired")
 	})
 	return protocol.ToolResultPayload{OK: true, Result: mustJSON(map[string]string{"status": "pending_confirmation", "activity_id": activity}), Committed: &protocol.TurnCommittedPayload{Status: "succeeded", MessageID: activity, MemoryWrite: slices.Contains(x.grant, "remember_fact")}}

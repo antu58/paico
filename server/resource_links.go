@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/lib/pq"
 	"github.com/yuin/goldmark"
@@ -50,29 +52,19 @@ func (c resourceCard) links() []resourceLink {
 }
 
 // Only real Markdown destinations can stand in for selected results.
-// Code examples, external images and guessed IDs never add a grant.
 func linkedReply(body string, cards []resourceCard) string {
+	seen, _ := replyReferences(body)
+	return appendLinks(body, cards, seen)
+}
+
+type destination struct {
+	url   string
+	image bool
+}
+
+func appendLinks(body string, cards []resourceCard, seen map[destination]bool) string {
 	if len(cards) == 0 {
 		return body
-	}
-	type destination struct {
-		url   string
-		image bool
-	}
-	seen := map[destination]bool{}
-	if strings.Contains(body, resourceAPI) {
-		doc := goldmark.DefaultParser().Parse(text.NewReader([]byte(body)))
-		must(ast.Walk(doc, func(node ast.Node, enter bool) (ast.WalkStatus, error) {
-			if enter {
-				switch v := node.(type) {
-				case *ast.Link:
-					seen[destination{string(v.Destination), false}] = true
-				case *ast.Image:
-					seen[destination{string(v.Destination), true}] = true
-				}
-			}
-			return ast.WalkContinue, nil
-		}))
 	}
 	// Timed frames are consumed by the cover and chart. Never append the
 	// entire sequence as duplicate photographs below the answer.
@@ -139,15 +131,9 @@ func (a *app) relinkResource(ctx context.Context, c callContext, i input) map[st
 			return
 		}
 		key, v := i.str("message_id"), int(i.integer("version"))
-		rec := loadResource(ctx, t, c.Actor, key)
-		card := rec.Card
-		require(rec.Session == c.Session && card.Kind == "artifact" && v <= len(card.Versions) && card.Versions[v-1].Status != "cleared" &&
-			exists(ctx, t, `SELECT FROM `+visibleMessages+` m WHERE session_id=$1 AND role='assistant' AND status='sent' AND NOT interrupted
-			AND queue_input->'resource_refs' @> jsonb_build_object($2::text,$3::int)`, c.Session, key, v), 404, "artifact version not found")
-		if src, ok := rec.Artifacts[v]; ok {
-			a.artifactHost(ctx, t, c.Actor, src)
-		}
-		card.Versions = card.Versions[:v]
+		matches := publishedVersions(ctx, t, user, c.Session, resultRefs{key: v})
+		require(len(matches) == 1 && matches[0].Version == v, 404, "artifact version not found")
+		card := a.publishedArtifact(ctx, t, c.Actor, c.Session, key, v, false)
 		changed(ctx, t, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{result_refs}',
 			  coalesce(queue_input->'result_refs','{}')||jsonb_build_object($2::text,$3::int)) WHERE id=$1`, mid, key, v)
 		out = map[string]any{"message_id": key, "rev": v, "markdown": linkedReply("", []resourceCard{card})}
@@ -156,6 +142,124 @@ func (a *app) relinkResource(ctx context.Context, c callContext, i input) map[st
 }
 
 type resultRefs map[string]int
+
+// Only canonical work paths, never bare IDs or guessed filenames.
+var artifactURL = regexp.MustCompile(`^` + resourceAPI + `([0-9a-f]{32})(?:/versions/([1-9][0-9]*))?$`)
+
+func replyReferences(body string) (map[destination]bool, resultRefs) {
+	if !strings.Contains(body, resourceAPI) {
+		return nil, nil
+	}
+	raw := []byte(body)
+	seen, refs := map[destination]bool{}, resultRefs{}
+	add := func(s string) {
+		if m := artifactURL.FindStringSubmatch(s); m != nil {
+			if m[2] == "" && refs[m[1]] == 0 {
+				refs[m[1]] = 0
+			} else if v, err := strconv.Atoi(m[2]); err == nil {
+				refs[m[1]] = v
+			}
+		}
+	}
+	doc := goldmark.DefaultParser().Parse(text.NewReader(raw))
+	must(ast.Walk(doc, func(n ast.Node, enter bool) (ast.WalkStatus, error) {
+		if enter {
+			switch v := n.(type) {
+			case *ast.Link:
+				url := string(v.Destination)
+				seen[destination{url, false}] = true
+				add(url)
+				return ast.WalkSkipChildren, nil
+			case *ast.Image:
+				seen[destination{string(v.Destination), true}] = true
+				return ast.WalkSkipChildren, nil
+			case *ast.CodeSpan:
+				return ast.WalkSkipChildren, nil
+			case *ast.Text:
+				for _, word := range strings.FieldsFunc(string(v.Segment.Value(raw)), func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("，。；：、（）,;()", r) }) {
+					add(word)
+				}
+			}
+		}
+		return ast.WalkContinue, nil
+	}))
+	return seen, refs
+}
+
+type publication struct {
+	ID, Subject string
+	Version     int
+}
+
+// An unversioned path selects the latest delivered version, not the latest draft.
+// Resolve the whole set before looking up any device grants.
+func publishedVersions(ctx context.Context, t *sql.Tx, user, session string, want resultRefs) []publication {
+	var matches []publication
+	must(json.Unmarshal(many(ctx, t, `SELECT r.id,u.subject,max(pub.value::int) AS version
+ FROM `+visibleMessages+` m JOIN bot_sessions s ON s.id=m.session_id JOIN users u ON u.id=s.user_id
+ CROSS JOIN LATERAL jsonb_each_text(m.queue_input->'resource_refs') pub
+ JOIN session_messages r ON r.id=pub.key AND r.session_id=m.session_id
+ WHERE s.user_id=$1 AND s.id=$2 AND m.role='assistant' AND m.status='sent' AND NOT m.interrupted
+ AND m.history_audience='' AND NOT m.webhook_origin AND m.queue_input ? 'resource_refs' AND r.queue_input#>>'{resource_card,kind}'='artifact'
+ AND $3::jsonb->>pub.key IN ('0',pub.value)
+ GROUP BY r.id,u.subject ORDER BY r.id`, user, session, string(mustJSON(want))), &matches))
+	return matches
+}
+
+func (a *app) linkPublished(ctx context.Context, t *sql.Tx, user, session, body string, refs resultRefs) (string, resultRefs) {
+	seen, want := replyReferences(body)
+	for key := range refs {
+		delete(want, key)
+	}
+	if len(want) == 0 {
+		return body, refs
+	}
+	var cards []resourceCard
+	for _, m := range publishedVersions(ctx, t, user, session, want) {
+		card := a.publishedArtifact(ctx, t, actor{UserID: user, Subject: m.Subject}, session, m.ID, m.Version, true)
+		if card.ID == "" {
+			continue
+		}
+		if refs == nil {
+			refs = resultRefs{}
+		}
+		refs[m.ID] = m.Version
+		cards = append(cards, card)
+	}
+	return appendLinks(body, cards, seen), refs
+}
+
+func (a *app) publishedArtifact(ctx context.Context, t *sql.Tx, p actor, session, key string, v int, optional bool) resourceCard {
+	if optional {
+		// An unavailable link must not discard the rest of the reply.
+		defer func() {
+			switch e := recover().(type) {
+			case nil, apiError, devicePaused:
+			default:
+				panic(e)
+			}
+		}()
+	}
+	rec := loadResource(ctx, t, p, key)
+	card := rec.Card
+	require(rec.Session == session && card.Kind == "artifact" && v > 0 && v <= len(card.Versions) && card.Versions[v-1].Status != "cleared", 404, "artifact version not found")
+	if src, ok := rec.Artifacts[v]; ok {
+		require(src.Session == rec.Session, 403, "artifact source mismatch")
+		a.artifactHost(ctx, t, p, src)
+	} else {
+		require(exists(ctx, t, "SELECT FROM artifact_versions WHERE user_id=$1 AND message_id=$2 AND version=$3", p.UserID, key, v), 404, "artifact version not found")
+	}
+	card.Versions = card.Versions[:v]
+	return card
+}
+
+// A returned work keeps its source topic's grant, even across a peer relay.
+const liveResults = resultSources + `
+       AND card->'versions'->(ref.value::int-1)->>'status' IS DISTINCT FROM 'cleared'
+       AND (src IS NULL OR EXISTS (
+         SELECT FROM ` + artifactGrants + ` g JOIN users u ON (u.id,u.subject)=(g.user_id,g.owner_subject)
+         WHERE g.accepting_work AND (g.user_id,g.bot_id,g.session_id)=($1,s.bot_id,r.session_id)
+           AND (g.node_id,g.stamp,g.cache_id)=(src->>'node_id',src->>'stamp',src->>'cache_id')))`
 
 func selectedResults(ctx context.Context, t *sql.Tx, user, session, turn string, reported []string) []resourceCard {
 	var raw []byte
@@ -168,12 +272,7 @@ func selectedResults(ctx context.Context, t *sql.Tx, user, session, turn string,
            WHERE c.user_id=$1 AND c.delivery_session_id=$2 AND c.origin='owner_workbench' AND c.grant_ref IS NULL
            AND (c.turn_id=$3 OR c.origin_message_id=ANY($4::text[]) AND c.kind='receipt' AND c.status='pending')
         )))
-       `+resultCards+`(SELECT refs FROM authorized)`+resultSources+`
-       AND card->'versions'->(ref.value::int-1)->>'status' IS DISTINCT FROM 'cleared'
-       AND (src IS NULL OR r.session_id<>$2 OR r.queue_input->>'activity_turn_id'=$3 OR EXISTS (
-         SELECT FROM `+artifactGrants+` g JOIN users u ON (u.id,u.subject)=(g.user_id,g.owner_subject)
-         WHERE g.accepting_work AND (g.user_id,g.bot_id,g.session_id)=($1,s.bot_id,$2)
-           AND (g.node_id,g.stamp,g.cache_id)=(src->>'node_id',src->>'stamp',src->>'cache_id')))`, user, session, turn, pq.Array(reported)).Scan(&raw))
+       `+resultCards+`(SELECT refs FROM authorized)`+liveResults, user, session, turn, pq.Array(reported)).Scan(&raw))
 	var cards []resourceCard
 	if raw != nil {
 		must(json.Unmarshal(raw, &cards))
@@ -186,11 +285,17 @@ func (reply *chatModelReply) linkResults(ctx context.Context, t *sql.Tx, user, s
 	if len(cards) == 0 {
 		return
 	}
-	reply.resources = resultRefs{}
-	for _, c := range cards {
-		reply.resources[c.ID] = c.Rev
-	}
+	reply.resources = cardRefs(cards)
+	reply.beforeLinks = reply.Text
 	reply.Text = linkedReply(reply.Text, cards)
+}
+
+func cardRefs(cards []resourceCard) resultRefs {
+	refs := resultRefs{}
+	for _, c := range cards {
+		refs[c.ID] = c.Rev
+	}
+	return refs
 }
 
 // Return only the files selected by this completed assignment. A nested

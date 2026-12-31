@@ -25,6 +25,7 @@ type chatModelReply struct {
 	background      bool
 	reported        []string
 	resources       resultRefs
+	beforeLinks     string
 	Text            string `json:"text"`
 	Thinking        string `json:"thinking"`
 }
