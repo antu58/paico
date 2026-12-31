@@ -144,6 +144,119 @@ func TestReceiptForegroundDelivery(t *testing.T) {
 	}
 }
 
+func TestReceiptForegroundFence(t *testing.T) {
+	for _, mode := range []string{"input", "answer", "edit-input", "edit-answer", "delete", "redaction", "reopen", "long-ok", "long-pause", "long-offline", "long-before-pause", "long-before-offline", "long-missing"} {
+		t.Run(mode, func(t *testing.T) {
+			f := topicTest{newCollaborationFixture(t)}
+			ctx, a, p := f.ctx, f.a, f.p
+			a.gatewayIP = "127.0.0.1"
+			old := a.hosts(ctx, a.db, p)["fixture-host"].conn
+			task := f.doing(f.sender)
+			w := f.workerOnTask(f.origin, f.bots[0], "worker", "running", task)
+			m, next := f.startOwnerBridge("先结项，独立复核另报")
+			f.tool(f.sender, "update_task", map[string]any{"task_id": task, "status": "done"}, 200)
+			body := "原结论尾标"
+			long := strings.HasPrefix(mode, "long")
+			if long {
+				body = strings.Repeat("原件前文。", 450) + body
+			}
+			must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &body})))
+			next(protocol.TurnCommitted)
+			mid := foregroundReplyID(f.origin, m.TurnID)
+			var start protocol.TurnStartPayload
+			must(json.Unmarshal(m.Payload, &start))
+			if long {
+				a.connectTestHostID(t, p, "second-host")
+				changed(ctx, a.db, "UPDATE bots SET host_node_id='second-host',host_epoch=host_epoch+1 WHERE id=$1", f.bots[0])
+				a.syncHosts(p)
+				queueEventually(t, func() bool { return a.hosts(ctx, a.db, p)["second-host"].storage(f.bots[0], m.HostEpoch+1) == "ready" })
+			}
+			change := func() {
+				switch mode {
+				case "input":
+					f.markContext(start.MessageID)
+				case "answer":
+					f.markContext(mid)
+				case "redaction":
+					f.markContext(f.contextMessage(f.origin, "另一个敏感来源"))
+				case "edit-input", "edit-answer":
+					key := mid
+					if mode == "edit-input" {
+						key = start.MessageID
+					}
+					changed(ctx, a.db, "UPDATE session_messages SET content='已修改' WHERE id=$1", key)
+				case "delete":
+					changed(ctx, a.db, "DELETE FROM session_messages WHERE id=$1", mid)
+				case "reopen":
+					tx(ctx, a.db, func(txn *sql.Tx) { userLock(ctx, txn, p.UserID); a.changeTask(ctx, txn, p, task, "", "reopen", nil) })
+				case "long-pause", "long-before-pause":
+					deviceWorkRequest(t, a, p, "PUT", "/nodes/fixture-host/accepting-work", "setDeviceWork", `{"accepting_work":false}`, 200)
+				case "long-offline", "long-before-offline":
+					must(old.ws.Close())
+					queueEventually(t, func() bool {
+						return exists(ctx, a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='fixture-host' AND NOT online", p.UserID)
+					})
+				case "long-missing":
+					changed(ctx, a.db, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{full_text,file_id}',to_jsonb($2::text)) WHERE id=$1`, mid, "history-"+id()+".txt")
+				}
+			}
+			before := strings.Contains(mode, "before") || mode == "long-missing"
+			if before {
+				change()
+			}
+			changed(ctx, a.db, "UPDATE workers SET status='succeeded',log_summary='复核五项' WHERE id=$1", w)
+			r, _ := f.claim()
+			d := a.collaborationDispatcher()
+			n := r.hostJob.host.n
+			done := make(chan struct{})
+			func() {
+				n.mu.Lock()
+				defer n.mu.Unlock()
+				go func() { defer close(done); d.runJob(ctx, r) }()
+				if !before {
+					waitContextQueue(t, "(*nodeConn).send(")
+					change()
+				}
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("receipt startup stalled")
+			}
+			if mode == "reopen" {
+				f.fact("SELECT FROM task_cards WHERE id=$1 AND status='canceled'", r.ID)
+				if !r.hostJob.host.pendingDelivery {
+					t.Fatal("sent a superseded turn")
+				}
+				return
+			}
+			f.fact("SELECT FROM task_cards WHERE id=$1 AND status='running'", r.ID)
+			packet := next(protocol.TurnStart)
+			if packet.TurnID != r.Turn {
+				t.Fatal("wrong turn")
+			}
+			var data protocol.TurnStartPayload
+			must(json.Unmarshal(packet.Payload, &data))
+			if mode == "long-ok" {
+				checkForeground(t, data, task, body)
+			} else {
+				checkForeground(t, data, task, "")
+				if strings.Contains(string(data.Input), "原件前文") || strings.Contains(string(data.Input), "原结论尾标") {
+					t.Error("stale answer or preview escaped")
+				}
+			}
+			out := "补报五项"
+			must(packet.send(hostEnvelope(protocol.TurnFinish, packet.Message, protocol.TurnFinishPayload{Seq: 1, Status: "succeeded", Text: &out})))
+			next(protocol.TurnCommitted)
+			for range 2 {
+				d.releaseOutputs(ctx, time.Now().Add(time.Minute))
+			}
+			f.fact("SELECT FROM task_cards WHERE id=$1 AND status='done'", r.ID)
+			f.fact("SELECT FROM session_messages WHERE turn_id=$1 AND role='assistant' AND content<>'' HAVING count(*)=1 AND max(content)=$2", r.Turn, out)
+		})
+	}
+}
+
 func reportFirst(t *testing.T, m hostPacket, answer string, count int) string {
 	t.Helper()
 	var p protocol.TurnStartPayload
