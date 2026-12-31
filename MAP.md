@@ -16,7 +16,7 @@
 | 消息、话题与附件 | [消息](server/messages.go) 在[话题](server/topics.go)内按 [`position`](decisions/message-order.md) 排序；[文件服务](platform/file-platform/)管内容。转题引用原消息附件，预览仍按原件鉴权 | [聊天](tests/chat/index.md) · [拆题](tests/chat/checklist.md#主会话与话题) |
 | 对话建派与删派 | 主人直发生成不可改的提案。删派只指向同账号另一位派派；确认时复核快照、代次和占用，删除与结算原卡同事务，提交后同步宿主 | [工作台](tests/workspace/index.md) |
 | 上下文与记忆 | Core 对账[分片交付](server/context_delivery.go)，确认对话轮次成功后，[宿主](packages/host/memory.go)才向本派目录提交记忆。只读已提交版本，不从历史恢复已撤回内容 | [记忆](tests/memory/index.md) |
-| 多派协作 | [定向交接](server/bot_collaborations.go) 按 `target_task_id` 回到目标任务；否则主会话对主会话，话题按同源键复用活跃副本。回执沿同代原卡返回 | [协作话题](tests/tasks/checklist.md#协作话题) · [跨端场景](tests/scenarios/index.md) |
+| 多派协作 | [定向交接](server/bot_collaborations.go) 按 `target_task_id` 回到目标任务；否则主会话对主会话，话题按同源键复用活跃副本。回执沿同代原卡返回 | [协作话题](tests/tasks/checklist.md#协作话题) · [真实问答](tests/real-qa/index.md) |
 | 任务与决定 | Core 以 `items` 为准，派派只改自己的任务。`needs_you` 只汇总待办，决定按[原卡](server/README.md#会话决策)的 `task_id + activity_id` 提交。单次执行完成不自动关闭显式父任务，结项不等于停进程 | [任务](tests/tasks/index.md) |
 | 设备与托管宿主 | 宿主按[共享协议](packages/protocol/)上报模型目录和运行状态，客户端不推断能力。[暂停接单](server/device_work.go)不断开连接，重连不恢复接单。开源端只提供受信托管接入契约 | [设备](tests/devices/index.md) |
 | 技能与 MCP | [推荐种子](server/assets/skills/recommended-seeds/) → [平台目录](server/platform_skills.go) → 个人版本 → 派派挂载。节点缓存只读；安装与挂载分开 | [扩展](tests/extensions/index.md) |

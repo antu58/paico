@@ -13,12 +13,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import ProxyHandler, build_opener
 
+import baseline
 import meter
 import probe
 import palette
 import timer
 from materials import generate, digest
-from shared.api_common import Client
+from shared.api_common import Blocked, Client
 
 
 @contextmanager
@@ -312,6 +313,26 @@ class ProbeTest(Fixture):
                 p.terminate()
         self.assertEqual(probe.cleanup({}, {}, None, [point]), [0, None, 1])
         self.assertEqual(probe.cleanup({'x': {}}, {'x': {'a': 1}}, [0], []), [1, 0, None])
+
+    def test_baseline_authorize_guard(self):
+        auth_file = self.root.resolve() / 'auth.json'
+        auth_file.write_text(json.dumps(dict(account='fg-admin', environment='skiff-dev', origin='https://fixture.invalid',
+                                             token_endpoint='https://fixture.invalid/oauth2/token')))
+        with patch('baseline.connect') as login, patch.dict(os.environ, {
+            'PAICO_E2E_AUTH_FILE': str(auth_file),
+            'PAICO_DEV_ACCOUNT': 'fg-admin',
+            'PAICO_E2E_BASE_URL': 'https://fixture.invalid',
+        }, clear=True):
+            auth_file.chmod(0o644)
+            with self.assertRaises(baseline.Unsafe):
+                baseline.authorize(False)
+            auth_file.chmod(0o600)
+            with self.assertRaises(Blocked):
+                baseline.authorize(True, True)
+            os.environ['PAICO_DEV_ACCOUNT'] = 'other'
+            with self.assertRaises(baseline.Unsafe):
+                baseline.authorize(False)
+            login.assert_not_called()
 
 
 class ExtensionTest(Fixture):

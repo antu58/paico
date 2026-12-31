@@ -1,4 +1,4 @@
-.PHONY: check check-selectors check-skills check-e2e
+.PHONY: check check-selectors check-skills
 check:
 	python3 scripts/check/check_eng_structure.py --dir .
 	python3 -B scripts/check/validate_tests.py --strict
@@ -16,7 +16,3 @@ check-selectors:
 check-skills:
 	@test -n "$$SKIFF_TEST_DATABASE_URL" || { echo '需要独立的临时 PostgreSQL 测试库'; exit 1; }
 	go test -count=1 -v ./server -run 'Recommended|DesignSeed|SkillTags|PlatformSkillsIsolationAndCopy|PaiBootstrapAndCleanup|RegionalWorkspace'
-
-# Live release scenarios: explicit authorization and isolated accounts required.
-check-e2e:
-	python3 tests/run.py tests/scenarios/e2e/verify.py --release --live --temporary

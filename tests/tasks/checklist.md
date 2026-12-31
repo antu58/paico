@@ -27,7 +27,7 @@
 
 - [自动] #1070 `TestReferenceReceiptProjection` 按序号和时间回读设备成功先于回执待处理，整理失败不改写设备成功事实。`Tasks.test.tsx` 回放同毫秒倒序、完全同刻和混排，Web 与 Electron 均先显示原请求。`Handoff.test.tsx`、`PaiCoTests`、`MarkdownSummaryTest` 同验中性回执与按需回读。
 - [实拍复核] #1070 Web / Electron `node tests/chat/ui/first-person-cards.audit.cjs --reply-failed`、iOS `PaiCoTests/testReferenceReceipts`、Android `ReferenceReceiptUiTest#deviceAndPeerReferences` 深浅色收起及展开均无成败提示，原结果仍可读。
-- [自动] #1024 `TestHostReceiptTask` 在协作核对与主人选择后各读一次本任务的发起请求，不从回执、敏感轮次或旁支消息取授权。回执轮发选择卡后不另发正文。S16 在原话题等该轮收口，检查可选原卡、唯一回执和拍板后的一条结论。
+- [自动] #1024 `TestHostReceiptTask` 在协作核对与主人选择后各读一次本任务的发起请求，不从回执、敏感轮次或旁支消息取授权。回执轮发选择卡后不另发正文。
 - [自动] #1043 `TestPlannedTaskOwnerAndSearch`、`TestConcurrentTaskCodes`：两个账号首单均为 `T-001`，按同号只查改自己的任务，禁止直接改号；同账号 20 并发建单连续取得 `T-001` 至 `T-020`，无重号、死锁。
 - [自动] #1032 `TestTaskPreviewBoundaries`、`TestDispatchReceiptState` 对照创建与派工回执中的同一任务编号、原卡、任务进度和完整原文。360、1600 字截断就近在段落、句末或词间加省略号，未超限不改，长单词与中文连续串有界。
 - [实拍复核] #1046 `tests/tasks/ui/task-layout.audit.cjs` Web、Electron、iPhone、iPad、Android 深浅主题分别从任务切到定时再返回。两页共用轻文字切换、整宽常驻搜索与末端筛选，非默认条件可见，各自恢复查询、筛选、选择与阅读位置。仅普通任务可新建。单条无冗余组头，多条保留分组数，长标题最多两行，次行舒展，整行淡底选中。核对 264px 桌面侧栏和手机窄屏热区。窄栏单次定时显示完整月日和时分，常用重复规则时间可读，详情保留时区。
@@ -58,7 +58,7 @@
 
 - [自动] `TestPaiBootstrapAndCleanup/TemporaryHistory` 在隔离库用创建请求明确区分临时和普通派派，拒绝同键切换保留策略、非法标记和带在途任务的删除。临时对象删除后查不到已完成、已取消任务和对应动态，普通派派删除后仍可查到原任务与动态。
 
-- [自动] #1024 `TestCollaborationOwnerMentions` 仅核实主人本轮点名且本卡已知的同账号派派。伪造来信字段、其他轮次、敏感消息和外部来源都不能产生点名证明。S16 实测两次交接、回执与记忆归属。
+- [自动] #1024 `TestCollaborationOwnerMentions` 仅核实主人本轮点名且本卡已知的同账号派派。伪造来信字段、其他轮次、敏感消息和外部来源都不能产生点名证明。
 - [自动] `TestWorkerDomainFactAndReceipt`、`TestToolIntentReclaimAndIndependentCalls`、`TestReferenceReceiptProjection`、`TestBotCollaborationBackgroundPoolAndScopedWake` 验证重复投递不增回执，完整原件保留，普通结论在窗口结束后按序一次发布。
 - [自动] #1001 `TestPeriodicDelivery` 回放周期早报，活动与会话完整保留超过 1600 字的正文，一轮一次提醒。空报与明确静默无消息无提醒，工具参数不进会话和动态。主人原卡待答期间仍可运行下次，迟答绑定原卡。`TestSchedulesPostgres` 在同一快照确认第二次请求已领取且运行结束，再核对两条未读汇报和两张原卡。`runtime/bot-runtime/host.test.mjs` 通过本地宿主回放定时主人卡，拒绝跨目标参数。
 - [自动] `Test653ScheduleConclusion` 一次性定时根卡与派生设备卡均保留完整长结论，只有本轮结项且有正文时发一条消息与一条提醒。
@@ -138,5 +138,5 @@
 - [自动] `TestRestrictedCollaborationProjection` 外部授权派工的接收会话不进入主人内部话题。`TestTopicsDirectedTask` 显式任务定向交接保留实际目标，重试不复制原卡，不派生额外话题。`TestTargetedCollaborationRouteAndReceipt` 复核定向派工的续单仍留在原工作现场，独立协作走主会话。`apps/web/src/api/preview.test.ts` 复核预览里的协作话题同名、目标各自独立。
 - [自动] `TestTaskHandoffs` 从原委派追到接收方的回执原卡，核对目标派派、话题和来源。已过期或上代确认不能冒充本代待办。Web `Tasks.test.tsx`、Apple `TaskCodesTests/testActionableHandoffs` 和 Android `TaskCodesTest.actionableHandoffs` 核对接力、并行与确认，不把设备的等待状态再算作第二张卡。
 - [实拍复核] `tests/tasks/ui/task-handoffs.audit.cjs` 通过本机预览的 `SKIFF_QA_URL` 和独立 `SKIFF_QA_DIR`，核对中英、宽窄、深浅主题的待确认数量、交接、触区和原卡定位。
-- [自动] #1024 `TestBotCollaborationDepthCycleAndOwnerScope` 来信标明来源任务只读，接收派拿它转派必须拒绝，独立派单按父卡接回原链。`TestOneWayCollaborationTargetsAnActiveTask` 定向来信仍可识别自己的任务。用 S16 核对逐级回执和原卡。
-- [自动] #1024 `PAICO_E2E_ISOLATED=1 python3 tests/run.py tests/scenarios/e2e/verify.py --local --scene S16` 的[隔离用例](../scenarios/e2e/testdata/paperboat_managed_test.go) 让上游只交给中间派一个批次。下游须能独立核实发信派确由主人点名，即使来信正文没写发信者姓名。下游不得收到批次，中间派处理复核回执时能找回本棒委托，不得带入主人原话或敏感字段。用 S16 另核逐级回传、原卡拍板与跨项目记忆。
+- [自动] #1024 `TestBotCollaborationDepthCycleAndOwnerScope` 来信标明来源任务只读，接收派拿它转派必须拒绝，独立派单按父卡接回原链。`TestOneWayCollaborationTargetsAnActiveTask` 定向来信仍可识别自己的任务。
+- [自动] #1024 `TestScenarioManagedRelayBoundary`、`TestScenarioBranchCancelAuthorityBoundary`、`TestScenarioWaitOnceDependentActivitiesBoundary` 与 `TestScenarioDeviceTimeoutFailureNotice`：核对三棒接力下游核实主人点名且不泄上游批次、中间派回执保留脱敏父委托且不带主人原话、原卡重复提交 409、无关发信方禁授 `cancel_worker`、失效与超时仅授分支停工权且改稿后旧超时 403、过期签样不唤醒新等待，以及设备超时失败保留进行中任务并入队唯一重要提醒。

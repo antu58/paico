@@ -19,7 +19,7 @@ import timer
 from common import ROOT, append, read, run_dir
 from events import Events
 from materials import digest, generate
-from sandbox import authorize, snapshot
+from baseline import authorize, snapshot
 
 
 SURFACES = ('chat', 'memory', 'collaboration', 'logs', 'artifact')

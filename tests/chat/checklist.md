@@ -136,7 +136,7 @@
 - [自动] `TestQuotedQuestionRaceAndApprovalFence` 与 `TestChatIntentReceipt` 验证审批防线、迟到回执不覆写与高并发同键去重。
 - [自动] `TestSessionAttachmentsPostgres`、`TestTurnImages`、`TestChatImage`、`node --test host-images.test.mjs`：仅本轮已绑定、在宿主对应会话目录且摘要与 MIME 匹配的图片可进视觉输入；越界、链接、篡改、缺失与普通文件不得读入。Codex 首轮与工具续跑、Pi RPC、Claude 传图，`pi-rpc.test.mjs` 与 `web.test.mjs` 保持核心提示词 190 字节上限，正文按主人语言使用 Markdown。派工契约限定本轮资源，同机直派按能力附图，跨机或再派须指定接收方、用途并获得一次授权，不支持时明确告知；真实 Codex 回环核对首次与 resume 的本轮像素。指定 gpt-6.3-astra 的带图修复请求及续轮只经授权的 `cards.send` 派工，顶层和 `additional_tools` 均不发布原生执行、文件、搜索或协作工具。
 - [自动] `TestArtifactPreview`：普通 HTML 经授权下发原文，拒绝状态写入和伪造 standalone 声明。用 `testStandaloneCard` 和 `standaloneCard` 验证文件链接按需打开、独立页切换源码和导航拦截。核对未授权文件仍显示原有文件信息。
-- [自动] #1024 `node --test runtime/bot-runtime/host.test.mjs` 区分主人请求的对话样板与定稿后的代码实施。S16 在未定稿时要有可操作的内联样板，不能只复述确认，仍须零任务、零设备作业。
+- [自动] #1024 `node --test runtime/bot-runtime/host.test.mjs` 区分主人请求的对话样板与定稿后的代码实施；未定稿时产出可操作的内联样板，零任务、零设备作业。
 - [自动] `TestCanvasInline`、`node --test runtime/bot-runtime/host.test.mjs runtime/bot-runtime/host-pi.test.mjs` 验证主人直发仅凭标题和 HTML 发布与改稿，原件恰好 64 KiB 可读、超限与外部资源拒绝，重复请求同一条，跨账号与旧版本拒绝，消息及事件不含原件，无设备作业。
 - [自动] `TestCanvasAdmission`、`TestCanvasSurface` 与 `TestSessionAttachmentsPostgres` 验证画布 v1 版本冲突、单次交付水位、附件跨机落盘及删除回收。
 - [自动] `TestP1Choice`、`TestQuotedQuestionsAtomicContinuation`：显式单选题含唯一稳定选项 ID、可选单一推荐与自由输入；拒绝无效推荐和重复标签。点击或自填按原卡只生成一次结构化回执，原卡和工作台增量回读保留选择 ID，旧无选项问题保留引用回复与同步。
@@ -202,4 +202,4 @@
 - [实拍复核] `ChatReply.audit.cjs chrome light 390 zh media`、`ChatReply.audit.cjs electron dark 1152 en media`、`PaiCoUITests/testConsecutiveImageSends` 和 `Stage2WorkspaceUiTest#pickerMenuAttachmentOnlySendImagePreviewCancelAndDeleteReleaseSpace`。连选多张横竖图片，检查方形裁剪、右上角按名称移除、普通文件信息。连续发送两批，图片异步显示、思考和流式回复期间切换键盘并手势滑到末行，检查列表无白屏且上翻不被拉回。
 
 - [自动] `canvasState.test.ts`、`canvasSurface.test.ts` 验证只读帧不排空、不设发送超时，最后一次控件输入和已保存未交付修改仍随消息提交。授权或帧状态未知时保留等待，旧回执不得清掉新编辑。
-- [人工必核] #1024 云端主人轮同时要求记忆和出可点样板。用 S16 核对只建一个作品，残缺或拼接的工具请求不得执行、写进历史或呈给用户，越权调用仍拒绝。
+- [人工必核] #1024 云端主人轮同时要求记忆和出可点样板，核对只建一个作品，残缺或拼接的工具请求不得执行、写进历史或呈给用户，越权调用仍拒绝。
