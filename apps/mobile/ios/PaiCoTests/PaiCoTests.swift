@@ -9312,6 +9312,16 @@ final class PaiCoTests: XCTestCase {
         XCTAssertTrue(text.hasSuffix("12\t通过"))
     }
 
+    func testTaskMarkdownLink() throws {
+        let link = try XCTUnwrap(NativeMarkdown.inline("[任务](TaSk:t-0021)").runs.first?.link)
+        XCTAssertEqual(NativeMarkdown.taskCode(link), "T-0021")
+        XCTAssertFalse(NativeMarkdown.safeLink(link))
+        for url in ["task:T-2#x", "task://host/T-021", "task:T-2?q", "task:T-１", "javascript:alert"] {
+            XCTAssertNil(NativeMarkdown.inline("[任务](\(url))").runs.first?.link)
+        }
+        XCTAssertNil(NativeMarkdown.inline("`[任务](task:T-021)`").runs.first?.link)
+    }
+
     func testStageOneMarkdownBlocksAndSafeLinks() throws {
         let source = "# Heading\n\n1. one\n- **two**\n\n| Name | Value |\n| --- | :---: |\n| a | b |\n\n```swift\nlet x = 1\n```"
         XCTAssertEqual(NativeMarkdown.blocks(source), [
@@ -11665,7 +11675,11 @@ final class GlobalSearchTests: XCTestCase {
         state.workspace.tasks = []
         let empty = try await state.loadTaskList(nil)
         XCTAssertTrue(empty.isEmpty)
-        try XCTUnwrap(state.endpoint as? PreviewRepository).history = [.init(id: "old", title: "Past", status: "done")]
+        try XCTUnwrap(state.endpoint as? PreviewRepository).history = [.init(id: "old", title: "Past", status: "done", code: "T-021")]
+        let linked = await state.linkedTask("T-021")
+        XCTAssertEqual(linked?.id, "old")
+        let missing = await state.linkedTask("T-999")
+        XCTAssertNil(missing)
         XCTAssertTrue(state.workspace.tasks.isEmpty)
         let history = try await state.loadTaskList(nil)
         XCTAssertEqual(history.first?.id, "old")

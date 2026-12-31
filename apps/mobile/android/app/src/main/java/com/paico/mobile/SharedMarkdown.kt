@@ -101,6 +101,11 @@ private fun StringBuilder.appendSummary(node: MarkdownNode) {
 }
 
 internal val LocalChatMarkdown = staticCompositionLocalOf<AppModel?> { null }
+internal val LocalTaskLink = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+private val taskLink = Regex("[Tt][Aa][Ss][Kk]:([Tt]-[0-9]+)")
+internal fun markdownTaskCode(value: String) = taskLink.matchEntire(value)?.groupValues?.get(1)?.uppercase()
+
 internal val LocalResultLinks = staticCompositionLocalOf<ResultLinks?> { null }
 
 private val chatImage = Regex("""/api/(?:v1/attachments/[a-zA-Z0-9_-]+/content|(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(?:png|jpe?g|gif|webp))""")
@@ -121,8 +126,9 @@ private val LocalReply = staticCompositionLocalOf { false }
 private val replyCodeStyle = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp)
 private fun MarkdownNode.plainText() = (firstChild as? org.commonmark.node.Text)?.takeIf { it.next == null }?.literal
 
-private fun AnnotatedString.Builder.appendInline(node: MarkdownNode, link: SpanStyle, inlineCode: SpanStyle, strong: SpanStyle, results: ResultLinks? = null) {
-    fun children() = node.children().forEach { appendInline(it, link, inlineCode, strong, results) }
+private fun AnnotatedString.Builder.appendInline(node: MarkdownNode, link: SpanStyle, inlineCode: SpanStyle, strong: SpanStyle,
+                                                  results: ResultLinks? = null, openTask: ((String) -> Unit)? = null) {
+    fun children() = node.children().forEach { appendInline(it, link, inlineCode, strong, results, openTask) }
     when (node) {
         is org.commonmark.node.Text -> append(node.literal)
         is SoftLineBreak, is HardLineBreak -> append("\n")
@@ -131,9 +137,14 @@ private fun AnnotatedString.Builder.appendInline(node: MarkdownNode, link: SpanS
         is Code -> withStyle(inlineCode) { append(" ${node.literal} ") }
         is Link -> {
             val file = results?.resolve(node.destination)
+            val code = markdownTaskCode(node.destination)
             val url = safeMarkdownUrl(node.destination)
             val styles = TextLinkStyles(style = link)
             when {
+                code != null && openTask != null -> withLink(LinkAnnotation.Clickable(code, styles) { openTask(code) }) {
+                    children()
+                    append(" ↗")
+                }
                 file != null -> withLink(LinkAnnotation.Clickable(node.destination, styles) { results.activate(file, node.destination) }) {
                     val part = node.destination.substringAfter('#', "")
                     val current = results.players[node.destination.substringBefore('#')]?.takeIf { part == "time" }
@@ -223,10 +234,11 @@ private fun InlineMarkdown(node: MarkdownNode, modifier: Modifier = Modifier, we
         else SpanStyle(fontFamily = FontFamily.Monospace, fontSize = if (node is Heading) style.fontSize else 12.5.sp, background = linear.raised)
     val strong = SpanStyle(fontWeight = FontWeight.SemiBold, color = if (reply) linear.ink else Color.Unspecified)
     val results = LocalResultLinks.current
-    fun render() = buildAnnotatedString { appendInline(node, link, inlineCode, strong, results) }
-    val rendered = if (results?.players?.isNotEmpty() == true) render()
-        else remember(node, link, inlineCode, strong, results) { render() }
     val model = LocalChatMarkdown.current
+    val openTask = if (model != null) LocalTaskLink.current else null
+    fun render() = buildAnnotatedString { appendInline(node, link, inlineCode, strong, results, openTask) }
+    val rendered = if (results?.players?.isNotEmpty() == true) render()
+        else remember(node, link, inlineCode, strong, results, openTask) { render() }
     val images = rendered.imageGroups(results)
     if (model == null || images.isEmpty()) {
         MarkdownLine(rendered, streaming, modifier, style, weight, wrap)

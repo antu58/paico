@@ -201,6 +201,7 @@ extension EnvironmentValues {
     @Entry fileprivate var chatPhoto: Binding<BotChat.Photo?>?
     @Entry fileprivate var chatDocument: Binding<Attachment?>?
     @Entry var chatResults: ChatResults?
+    @Entry fileprivate var taskLink: Binding<String?>?
     @Entry fileprivate var mediaMessage: ChatMessage?
 }
 
@@ -475,6 +476,7 @@ struct BotChat: View {
         var id: String { task.id }
     }
     @State private var runningTask: ChatTask?
+    @State private var linkedCode: String?
     @State private var questionCursor: String?
     @State private var searchHighlight: SearchMessageJump?
     @State private var openingJump: SearchMessageJump?
@@ -542,6 +544,14 @@ struct BotChat: View {
                     if current.window != nil || !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system || $0.isSystemNotice }) || replying || state.liveChatStreams.message(for: current.id) != nil {
                         let scope = state.topics.readingScope(current.id)
                         messageList(current, scope: scope).id(ObjectIdentifier(scope))
+                            .environment(\.taskLink, $linkedCode)
+                            .task(id: linkedCode) {
+                                guard let code = linkedCode else { return }
+                                let task = await state.linkedTask(code)
+                                guard !Task.isCancelled, linkedCode == code else { return }
+                                linkedCode = nil
+                                if let task, selected == current.id { runningTask = ChatTask(task: task) }
+                            }
                     } else {
                         RiverEmptyState(scene: .call, title: p.text("开始一段新对话", "Start a conversation"))
                     }
@@ -615,8 +625,8 @@ struct BotChat: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .onChange(of: selected) { streamed = VisibleReplies(); photo = nil; resource = nil; document = nil }
-        .onChange(of: state.draftGeneration) { streamed = VisibleReplies(); photo = nil; resource = nil; document = nil }
+        .onChange(of: selected) { streamed = VisibleReplies(); photo = nil; resource = nil; document = nil; linkedCode = nil }
+        .onChange(of: state.draftGeneration) { streamed = VisibleReplies(); photo = nil; resource = nil; document = nil; linkedCode = nil; runningTask = nil }
         .onChange(of: current?.history_cleared_through) { streamed = VisibleReplies() }
         .sheet(item: $runningTask) { task in
             // The chat already lives inside the selected tab's navigation stack.
@@ -3499,10 +3509,16 @@ enum NativeMarkdown {
         return path.wholeMatch(of: #/\/api\/(?:v1\/attachments\/[a-zA-Z0-9_-]+\/content|(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.(?:png|jpe?g|gif|webp))/#) == nil ? nil : path
     }
 
+    static func taskCode(_ url: URL) -> String? {
+        guard url.scheme?.lowercased() == "task" else { return nil }
+        let code = String(url.absoluteString.dropFirst(5))
+        return validTaskCode(code) ? code.uppercased() : nil
+    }
+
     static func inline(_ source: String, results: [String: MessageResult] = [:]) -> AttributedString {
         var value = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(source)
         for run in value.runs {
-            if let link = run.link, !safeLink(link), resultPath(link, links: results) == nil { value[run.range].link = nil }
+            if let link = run.link, !safeLink(link), taskCode(link) == nil, resultPath(link, links: results) == nil { value[run.range].link = nil }
         }
         return value
     }
@@ -4238,6 +4254,8 @@ struct UserMessageBody: View {
     @EnvironmentObject private var p: Preferences
     @ScaledMetric(relativeTo: .callout) private var fontHeight: CGFloat = 20
     @State private var reading = false
+    @Environment(\.taskLink) private var taskLink
+    @State private var pendingCode: String?
     let content: String
     var total: Int? = nil
     var load: (() async -> String?)? = nil
@@ -4285,10 +4303,15 @@ struct UserMessageBody: View {
         }
         .font(.callout)
         .foregroundStyle(SkiffTheme.ink)
-        .fullScreenCover(isPresented: $reading, onDismiss: { original = nil }) {
+        .fullScreenCover(isPresented: $reading, onDismiss: {
+            original = nil
+            if let pendingCode { taskLink?.wrappedValue = pendingCode; self.pendingCode = nil }
+        }) {
             NavigationStack {
                 ScrollView {
                     MarkdownText(content: original ?? content, reply: true, parsed: original == nil ? blocks : nil)
+                        .environment(\.taskLink, $pendingCode)
+                        .onChange(of: pendingCode) { if pendingCode != nil { reading = false } }
                         .frame(maxWidth: 780, alignment: .leading)
                         .padding(20)
                 }
@@ -4310,6 +4333,7 @@ struct UserMessageBody: View {
 }
 
 struct MarkdownText: View {
+    @Environment(\.taskLink) private var taskLink
     @Environment(\.chatResults) private var results
     @EnvironmentObject private var p: Preferences
     @ScaledMetric(relativeTo: .callout) private var bodySize: CGFloat = 16
@@ -4391,6 +4415,11 @@ struct MarkdownText: View {
         }
         .onDisappear { players.values.forEach { $0.pause() } }
         .environment(\.openURL, OpenURLAction { url in
+            if let code = NativeMarkdown.taskCode(url) {
+                guard let taskLink else { return .discarded }
+                taskLink.wrappedValue = code
+                return .handled
+            }
             if prepared?.open(url) == true { return .handled }
             return NativeMarkdown.safeLink(url) ? .systemAction : .discarded
         })

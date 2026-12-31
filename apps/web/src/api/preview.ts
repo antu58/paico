@@ -971,12 +971,12 @@ export function createPreviewApi(
       }
       return {cards:Array.from(cards.values()).sort((a,b)=>b.created_seq-a.created_seq).slice(0,50)};
     },
-    async listWorkspaceTasks(signal, taskId) {
+    async listWorkspaceTasks(signal, taskId, taskCode) {
       const state = load();
       signal?.throwIfAborted();
       if (!state.account) throw new RemoteRequestError("Sign in required",401);
       const tasks = [...state.tasks, ...state.task_history ?? []];
-      return {tasks:taskId ? tasks.filter(task=>task.id===taskId) : tasks};
+      return {tasks:tasks.filter(task=>(!taskId || task.id===taskId) && (!taskCode || task.code===taskCode))};
     },
     async triggerNodeUpdate(nodeId) {
       const state=load(), node=state.nodes.find(n=>n.node_id===nodeId);

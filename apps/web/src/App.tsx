@@ -86,7 +86,7 @@ import { RailMenu } from "./components/RailMenu";
 import { NotificationCenter } from "./components/NotificationCenter";
 import { applyNotificationEvent, notificationCopy, updatePendingNotifications } from "./api/notifications";
 import { DeleteMemberDialog } from "./components/DeleteMemberDialog";
-import { Empty, IconButton } from "./components/ui";
+import { Empty, IconButton, TaskLinks } from "./components/ui";
 import { Drawer, useMediaQuery } from "./components/overlays";
 import { ToastProvider, useToast } from "./components/Toast";
 import { AppIcon } from "./components/AppIcon";
@@ -1309,14 +1309,29 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(target)selectSession(target.session,target.bot);
     else {setPage("bots");setBotId("");setSessionId("");setDrawer(false);}
   };
-  async function readTask(id:string,signal:AbortSignal,chat=false,activityId?:string) {
+  async function readTask(ref:string|{code:string},signal:AbortSignal,chat=false,activityId?:string) {
     const epoch=authEpoch.current, account=state?.account?.user_id;
-    const task=(await api.listWorkspaceTasks(signal,id)).tasks.find(t=>t.id===id);
+    const task=typeof ref==="string"
+      ? (await api.listWorkspaceTasks(signal,ref)).tasks.find(t=>t.id===ref)
+      : (await api.listWorkspaceTasks(signal,undefined,ref.code)).tasks.find(t=>t.code===ref.code);
     signal.throwIfAborted();
     if (!account || epoch!==authEpoch.current || account!==workspaceRef.current?.account?.user_id)
       throw new DOMException("Account changed","AbortError");
     if (!task || (activityId && !handoffActivity(task,activityId))) throw new RemoteRequestError("Missing task",404);
     setTaskPanel({account,task,chat,activityId,revision:taskHistoryRevision});
+  }
+  function openChatTask(ref:string|{code:string}) {
+    pendingTaskChat.current?.abort();
+    const account=state?.account?.user_id;
+    const task=state?.tasks.find(t=>typeof ref==="string"?t.id===ref:t.code===ref.code);
+    if(task && account) return setTaskPanel({account,task,chat:true,revision:taskHistoryRevision});
+    const request=new AbortController();
+    pendingTaskChat.current=request;
+    void readTask(ref,request.signal,true).catch(error=>{
+      if(request.signal.aborted || error?.name==="AbortError") return;
+      noticeError(typeof ref==="string" ? cleanClientError(error,lang) :
+        lang==="zh"?"任务不存在或无法查看":"Task not found or unavailable");
+    });
   }
   async function navigateSearchHit(hit: SearchHit, signal: AbortSignal) {
     const epoch = authEpoch.current, account = state?.account?.user_id;
@@ -1890,6 +1905,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     page === "notifications" ? notificationCenter(true) : page === "bots" ? (
       bot && settingUp ? <PaiSetup key={bot.bot_id} bot={bot} lang={lang} refresh={refreshHosts}
         onFailure={setFailedSetup} remove={()=>setPendingDeleteMember({id:bot.bot_id,name:bot.name,setup:true})}/> : bot ? (
+        <TaskLinks.Provider value={owner && !state.offline && (!session?.user_id || session.user_id===owner) ? code=>openChatTask({code}) : undefined}>
         <BotView
           resources={api.resourceClient?.(owner)}
           updateResource={card => {
@@ -1945,16 +1961,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
             if (account) setTaskPanel({account,task,activityId,chat:true,revision:taskHistoryRevision});
           }}
           openRunning={(id,taskId)=>{
-            if(taskId) {
-              pendingTaskChat.current?.abort();
-              const task=state.tasks.find(t=>t.id===taskId), account=state.account?.user_id;
-              if(task && account) return setTaskPanel({account,task,chat:true,revision:taskHistoryRevision});
-              const request=new AbortController();
-              pendingTaskChat.current=request;
-              void readTask(taskId,request.signal,true).catch(error=>{
-                if(!request.signal.aborted) noticeError(cleanClientError(error,lang));
-              });
-            } else if(session) {
+            if(taskId) openChatTask(taskId);
+            else if(session) {
               const order=state.collaborations?.find(c=>c.id===id);
               const source=session;
               if(order&&!order.origin_message_id&&!source?.messages.some(m=>m.question_card?.collaboration?.id===id)) selectSession(order.target_session_id);
@@ -1976,6 +1984,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           stream={visibleStream}
           streamStore={liveChatsRef}
         />
+        </TaskLinks.Provider>
       ) : state.loading ? <Empty title={lang==="zh"?"正在载入对话…":"Loading chats…"}/> : state.offline ? <Empty title={lang==="zh"?"派派暂不可用":"Pais unavailable"}/> : chatList ? null : (
         <RiverEmpty scene="call" title={lang === "zh" ? "还没有派派" : "No Pais yet"}>
           <button className="primary" onClick={() => setCreation("bot")}>

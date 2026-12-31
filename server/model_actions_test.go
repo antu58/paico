@@ -55,7 +55,12 @@ func TestModelTaskStatusesAndActionBoundary(t *testing.T) {
 	token := f.cap(p, bot, session, turn)
 	use := func(action string, args map[string]any, status int) map[string]any {
 		t.Helper()
-		return f.tool(token, "use_action", map[string]any{"action": action, "input": args}, status)
+		result := f.tool(token, "use_action", map[string]any{"action": action, "input": args}, status)
+		wantLink := status < 300 && strings.HasPrefix(action, "tasks.")
+		if hint, ok := result["link_hint"].(string); ok != wantLink || ok && !strings.Contains(hint, "[任务标题](task:T-") {
+			t.Fatalf("unexpected link hint for %s (%d)", action, status)
+		}
+		return result
 	}
 	for _, s := range []string{"planned", "todo"} {
 		row := use("tasks.create", map[string]any{"title": s, "status": s}, 201)
@@ -79,10 +84,13 @@ func TestModelTaskStatusesAndActionBoundary(t *testing.T) {
 		if row["code"] != "T-001" || row["status"] != s {
 			t.Fatal(row)
 		}
-		for _, list := range []map[string]any{
+		for index, list := range []map[string]any{
 			platformObject(t, callPlatform(t, a, "GET", "/api/v1/tasks?status="+s+"&task_code=T-001", "listTasks", "", false, 200)),
 			use("tasks.list", map[string]any{"task_code": "T-001", "status": s}, 200),
 		} {
+			if index == 0 && list["link_hint"] != nil {
+				t.Fatal("task API must not include tool guidance")
+			}
 			rows := list["tasks"].([]any)
 			if len(rows) != 1 || rows[0].(map[string]any)["status"] != s {
 				t.Fatal(list)

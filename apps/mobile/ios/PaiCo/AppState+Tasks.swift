@@ -34,6 +34,23 @@ extension AppState {
         } catch { self.error = error }
     }
 
+    func linkedTask(_ code: String) async -> WorkspaceTask? {
+        guard signedIn, let account = workspace.account?.user_id, validTaskCode(code) else { return nil }
+        if let task = workspace.tasks.first(where: { $0.code == code }) { return task }
+        let generation = draftGeneration, identity = session
+        let tasks: [WorkspaceTask]
+        do {
+            tasks = try await preview ? loadTaskList(nil) : repository.tasks(status: "all", taskCode: code).tasks
+        } catch SkiffError.expired {
+            if !Task.isCancelled, let identity { await expireSession(identity) }
+            return nil
+        } catch { tasks = [] }
+        guard !Task.isCancelled, generation == draftGeneration, signedIn, workspace.account?.user_id == account else { return nil }
+        if let task = tasks.first(where: { $0.code == code }) { return task }
+        showLocalToast(zh: "任务不存在或无法查看", en: "Task not found or unavailable", resourceType: "task", resourceID: code, error: true)
+        return nil
+    }
+
     func loadTaskList(_ filter: TaskFilter?) async throws -> [WorkspaceTask] {
         return try await endpoint.taskList(self, filter: filter)
     }

@@ -3173,6 +3173,51 @@ describe("composer activity bookmark", () => {
     } else expect(document.activeElement).toBe(host.querySelector("#message-original.search-message-highlight"));
   });
 
+  it("opens chat task links locally or by exact code, including the full message reader",async()=>{
+    const fixture:ReturnType<typeof previewStage2>=JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    const live=previewStage2("zh").tasks[0], past=previewStage2("zh").task_history![0];
+    fixture.tasks=[live];fixture.task_history=[past];
+    const chat=fixture.sessions.find(s=>s.session_id==="Secretary chat")!;
+    chat.messages=[
+      {message_id:"reply",role:"assistant",created_at:chat.updated_at,
+        content:`[即时](TaSk:${live.code.toLowerCase()}) [失效](task:T-12345) [网页](https://example.org) \n`+
+          "[假](task:T-001#x) [恶意](javascript:alert) [伪造](task://example.org) ![图](task:T-001) `[例](task:T-001)`"},
+      {message_id:"long",role:"user",content:"预览",created_at:chat.updated_at,full_text_length:2020},
+    ];
+    localStorage.setItem("skiff.preview.v2",JSON.stringify(fixture));
+    const read=vi.spyOn(api,"listWorkspaceTasks");
+    bridge.apiOverride={...api,messageFullText:async()=>"文".repeat(2001)+`[历史](task:${past.code})`};
+    await render();
+    const links=()=>document.querySelectorAll<HTMLElement>(".markdown [role=link]");
+    const close=()=>click(document.querySelector<HTMLElement>('.task-detail [aria-label="关闭"]')!);
+    expect(links()).toHaveLength(2);
+    expect(Array.from(host.querySelectorAll(".markdown a"),a=>a.getAttribute("href"))).toEqual(["https://example.org"]);
+    await click(links()[0]);
+    expect(read).not.toHaveBeenCalled();
+    expect(document.querySelector(".task-detail h2")?.textContent).toBe(live.title);
+    await close();
+    await click(host.querySelector(".read-message")!);
+    await click(document.querySelector(".message-reader [role=link]")!);
+    expect(read).toHaveBeenCalledWith(expect.any(AbortSignal),undefined,past.code);
+    expect(document.querySelector(".message-reader")).toBeNull();
+    expect(document.querySelector(".task-detail h2")?.textContent).toBe(past.title);
+    await close();
+    let finish!:(result:{tasks:typeof past[]})=>void;
+    read.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    await click(links()[1]);
+    await click(links()[0]);
+    await act(async()=>finish({tasks:[{...past,code:"T-12345"}]}));
+    expect(document.querySelector(".task-detail h2")?.textContent).toBe(live.title);
+    await close();
+    for(const rows of [[],[past],null]){
+      if(rows)read.mockResolvedValueOnce({tasks:rows});
+      else read.mockRejectedValueOnce(new Error("403"));
+      await click(links()[1]);
+      expect(document.querySelector(".task-detail")).toBeNull();
+      expect(document.querySelector(".toast")?.textContent).toContain("任务不存在或无法查看");
+    }
+  });
+
   it("opens a closed handoff task by ID and returns to this chat without entering search or the active list",async()=>{
     const fixture:ReturnType<typeof previewStage2>=JSON.parse(localStorage.getItem("skiff.preview.v2")!);
     const past=previewStage2("zh").task_history![0];

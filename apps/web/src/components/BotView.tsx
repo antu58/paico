@@ -27,7 +27,7 @@ import { cleanClientError, RemoteRequestError } from "../api/clientErrors";
 import { PaiProposal } from "./PaiProposal";
 import { AgentApproval } from "./AgentApproval";
 import { WorkerDecisionQuestion } from "./WorkerDecisionQuestion";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowUp, ChevronLeft, Sparkles,
   MoreHorizontal,
@@ -61,6 +61,7 @@ import {
   Field,
   IconButton,
   Markdown,
+  TaskLinks,
   chatMarkdownCache,
   Modal,
   Section,
@@ -195,6 +196,7 @@ function MessageBody({content,lang,cache,total,load,assistant}:{
   const [tall,setFolded]=useState(false);
   const folded=!!total||tall;
   const [reader,setReader]=useState("");
+  const openTask=useContext(TaskLinks);
   const [busy,setBusy]=useState(false);
   const {show}=useToast();
   const copy=useCopyText(lang);
@@ -228,7 +230,9 @@ function MessageBody({content,lang,cache,total,load,assistant}:{
     </button>}
     {reader && <Modal className="message-reader" title={zh?"消息全文":"Full message"} close={()=>setReader("")}
       closeLabel={zh?"关闭":"Close"} back={<IconButton label={zh?"复制全文":"Copy full text"} onClick={()=>copy(reader)}><Copy size={17}/></IconButton>}>
-      <Markdown preserveLines reply readOnly content={reader} lang={lang} cache={cache}/>
+      <TaskLinks.Provider value={openTask && (code=>{setReader("");openTask(code);})}>
+        <Markdown preserveLines reply readOnly content={reader} lang={lang} cache={cache}/>
+      </TaskLinks.Provider>
     </Modal>}
   </>;
 }
