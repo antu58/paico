@@ -124,6 +124,8 @@ func TestWorkspaceSearch(t *testing.T) {
 	// A raw credential term must not produce a hit or change the count.
 	msg(manual, "user", "unrelated password=only-hidden-needle", recent)
 	msg(manual, "user", "unrelated password=已脱敏秘密", recent)
+	marked := msg(manual, "user", "private-source-marker", recent)
+	exec(ctx, db, `UPDATE session_messages SET queue_input='{"sensitive":[]}' WHERE id=$1`, marked)
 
 	archive, direct, exact, note, foreignTask := id(), id(), id(), id(), id()
 	var code string
@@ -208,6 +210,11 @@ func TestWorkspaceSearch(t *testing.T) {
 	messageMatch(`\`, wildSlash)
 	messageMatch("100%", wildPercent)
 	messageMatch("under_score", wildUnderline)
+	approval := msg(manual, "assistant", "测试审批内容", old)
+	exec(ctx, db, `INSERT INTO decisions(user_id,id,task_id,task_epoch,session_id,kind,target_kind,target_id,target_digest,payload_json)
+		VALUES($1,$2,$3,1,$4,'agent-approval','test',$2,'test','{"card":{"kind":"agent-approval"}}')`, owner.UserID, approval, direct, manual)
+	messageMatch(code+" 待你处理", approval)
+	messageMatch("测试审批内容", approval)
 
 	for _, c := range []struct {
 		kind, message, session string
@@ -248,7 +255,7 @@ func TestWorkspaceSearch(t *testing.T) {
 		t.Fatal(r)
 	}
 
-	for _, query := range []string{"foreign-marker", "hidden-preview-token", "private-value", "bearer-fixture-token", "basic-fixture-token", "fixture-private-key-data", "fixture-pass", "runtime-fixture-secret", fixture, "only-hidden-needle", "已脱敏", "internal-session-marker", "internal-queue-marker", "internal-thinking-marker"} {
+	for _, query := range []string{"foreign-marker", "private-source-marker", "hidden-preview-token", "private-value", "bearer-fixture-token", "basic-fixture-token", "fixture-private-key-data", "fixture-pass", "runtime-fixture-secret", fixture, "only-hidden-needle", "已脱敏", "internal-session-marker", "internal-queue-marker", "internal-thinking-marker"} {
 		r := q(query, "all")
 		if r.Counts["messages"]+r.Counts["sessions"]+r.Counts["tasks"] != 0 {
 			t.Fatalf("private/internal text matched: %s %+v", query, r.Counts)

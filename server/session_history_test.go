@@ -77,8 +77,17 @@ func TestSessionHistory(t *testing.T) {
 	callPlatformAs(t, a, stranger, "GET", path, "getSessionHistory", "", false, 403)
 	callPlatformAs(t, a, stranger, "DELETE", path+"?version="+v, "clearSessionHistory", "", false, 403)
 	callPlatformAs(t, a, p.Subject, "DELETE", path+"?version="+v+"&node_id=desk", "clearSessionHistory", "", false, 400)
+	search := func() int {
+		return a.workspaceSearch(ctx, p, parseSearchOptions("开头", "messages", "", "", "", 50), nil).Counts["messages"]
+	}
+	if search() == 0 {
+		t.Fatal("history not searchable before clear")
+	}
 	reply := clear(v, 200)
 	check(main)
+	if search() != 0 {
+		t.Fatal("cleared history still searchable")
+	}
 	through, ok := reply["history_cleared_through"].(float64)
 	if !ok || through <= 0 || reply["pending"] != true {
 		t.Fatal("missing offline cleanup or cutoff", reply)

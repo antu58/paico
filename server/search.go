@@ -193,10 +193,12 @@ func searchSnippet(text string, terms []string) (string, []searchHighlight) {
 	return prefix + string(runes[start:end]) + suffix, searchHighlights(runes, terms, start, end, offset)
 }
 
-// SQL applies literal substring AND matching to narrow candidates, using
-// strpos instead of LIKE: %, _ and backslash have no special meaning. Go
-// verifies every match on redacted text so secrets cannot affect results,
-// ranking or counts. SQL never selects dedicated credential or internal input columns.
+// Keep LIKE indexable and literal. Only the redacted Go match can contribute
+// to results, ranks or counts.
+var escapeSearch = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
+
+func searchPattern(term string) string { return "%" + escapeSearch.Replace(term) + "%" }
+
 var searchSessionTitle = strings.ReplaceAll(sessionTitleSQL, "bot_sessions.", "s.")
 
 const searchSessionFrom = ` FROM bot_sessions s JOIN bots b ON (b.user_id,b.id)=(s.user_id,s.bot_id)`
@@ -233,11 +235,20 @@ func (a *app) searchMessages(ctx context.Context, tx *sql.Tx, user string, o sea
 	const searchable = `CASE WHEN d.payload_json#>>'{card,kind}'='agent-approval' THEN concat_ws(' ',i.code,'权限申请',m.content,
         CASE ` + publicCardStatus + ` WHEN 'allowed' THEN '已允许' WHEN 'denied' THEN '已拒绝' WHEN 'expired' THEN '已超时失效' ELSE '待你处理' END)
         ELSE m.content END`
-	rows, err := tx.QueryContext(ctx, `SELECT m.id,s.id,`+searchSessionTitle+`,b.id,b.name,m.role,s.connector_kind,s.closed_at,`+searchable+`,m.created_at`+
-		searchSessionFrom+` JOIN `+visibleMessages+` m ON m.session_id=s.id`+messageDecision+`
-        LEFT JOIN items i ON i.user_id=s.user_id AND i.id=d.task_id`+searchSessionFilter+
-		` AND m.role IN ('user','assistant') AND m.status<>'failed'`+strings.ReplaceAll(searchTermPredicate, "%s", searchable)+` ORDER BY m.created_at DESC,m.id ASC`,
-		user, o.bot, o.connector, pq.Array(terms))
+	base := `SELECT m.id AS message_id,s.id,` + searchSessionTitle + `,b.id,b.name,m.role,s.connector_kind,s.closed_at,` + searchable + `,m.created_at` +
+		searchSessionFrom + ` JOIN ` + visibleMessages + ` m ON m.session_id=s.id` + messageDecision + `
+        LEFT JOIN items i ON i.user_id=s.user_id AND i.id=d.task_id` + searchSessionFilter +
+		` AND m.role IN ('user','assistant') AND m.status<>'failed' AND NOT (m.queue_input ? 'sensitive')`
+	// Approval text includes public fields not stored in m.content. Keep this
+	// small, disjoint branch out of the indexed body predicate.
+	body := base + ` AND d.payload_json#>>'{card,kind}' IS DISTINCT FROM 'agent-approval'`
+	args := []any{user, o.bot, o.connector}
+	for _, term := range terms {
+		args = append(args, searchPattern(term))
+		body += " AND lower(m.content) LIKE $" + strconv.Itoa(len(args))
+	}
+	rows, err := tx.QueryContext(ctx, body+` UNION ALL `+base+
+		` AND d.payload_json#>>'{card,kind}'='agent-approval' ORDER BY created_at DESC,message_id`, args...)
 	must(err)
 	defer rows.Close()
 	ranked := searchRanked[searchMessage]{limit: o.limit}

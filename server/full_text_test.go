@@ -17,7 +17,10 @@ func TestFullTextSearch(t *testing.T) {
 	f := topicTest{newCollaborationFixture(t)}
 	a, p, ctx := f.a, f.p, f.ctx
 	old := a.hosts(ctx, a.db, p)["fixture-host"].conn
-	prev, next := f.startOwnerTurn(strings.Repeat("旧", 2400) + "旧稿")
+	short := f.contextMessage(f.origin, "合成检索词 旧稿")
+	prev, next := f.startOwnerTurn("旧稿" + strings.Repeat("旧", 2400))
+	var original protocol.TurnStartPayload
+	must(json.Unmarshal(prev.Payload, &original))
 	finish := func(m hostPacket, n func(string) hostPacket) {
 		reply := "done"
 		must(m.send(hostEnvelope(protocol.TurnFinish, m.Message, protocol.TurnFinishPayload{Seq: 1, Text: &reply, Status: "succeeded"})))
@@ -32,7 +35,11 @@ func TestFullTextSearch(t *testing.T) {
 	})
 	var mid string
 	for i := 0; i < 8; i++ {
-		msg, n := f.startOwnerTurn(strings.Repeat("新", 2400) + "合成检索词")
+		body := strings.Repeat("新", 2400) + "合成检索词"
+		if i == 0 {
+			body += " 旧稿"
+		}
+		msg, n := f.startOwnerTurn(body)
 		var d protocol.TurnStartPayload
 		must(json.Unmarshal(msg.Payload, &d))
 		mid = d.MessageID
@@ -48,12 +55,16 @@ func TestFullTextSearch(t *testing.T) {
 	a.calls[f.sender] = cc
 	a.callsMu.Unlock()
 	query := func() {
-		matches := f.action("context.read", map[string]any{"query": "合成检索词"}, 200)["matches"].([]any)
-		if len(matches) != 8 {
+		page := f.action("context.read", map[string]any{"query": "合成检索词"}, 200)
+		matches := page["matches"].([]any)
+		if len(matches) != 8 || page["coverage_gap"] != nil {
 			t.Fatalf("matched %d", len(matches))
 		}
 	}
 	query()
+	if hits := f.action("context.read", map[string]any{"query": "旧稿"}, 200)["matches"].([]any); len(hits) != 3 {
+		t.Fatal("missed online original after first batch")
+	}
 	must(old.ws.Close())
 	queueEventually(t, func() bool {
 		return exists(ctx, a.db, "SELECT FROM agent_nodes WHERE user_id=$1 AND id='fixture-host' AND NOT online", p.UserID)
@@ -63,7 +74,15 @@ func TestFullTextSearch(t *testing.T) {
 		t.Fatal("target unavailable")
 	}
 	query()
-	f.action("context.read", map[string]any{"query": "旧稿"}, 409)
+	page := f.action("context.read", map[string]any{"query": "旧稿"}, 200)
+	hits := page["matches"].([]any)
+	if page["coverage_gap"] != true || page["reason"] != "NODE_OFFLINE" || page["warning"] == nil || len(hits) != 2 ||
+		hits[0].(map[string]any)["offset"] != float64(2406) || hits[1].(map[string]any)["message_id"] != short {
+		t.Fatal("offline original hid other hits or was replaced with its preview")
+	}
+	f.action("context.read", map[string]any{"message_id": original.MessageID}, 409)
+	exec(ctx, a.db, `UPDATE session_messages SET queue_input=jsonb_set(queue_input,'{full_text,stamp}','"invalid"') WHERE id=$1`, original.MessageID)
+	f.action("context.read", map[string]any{"query": "旧稿"}, 403)
 	matches := f.action("topics.read", map[string]any{"session_id": f.origin, "query": "合成检索词"}, 200)["matches"].([]any)
 	if len(matches) != 8 {
 		t.Fatal("topic missed page")

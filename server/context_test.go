@@ -194,8 +194,16 @@ func TestContextSearch(t *testing.T) {
 	exec(f.ctx, f.a.db, `UPDATE session_messages SET queue_input=queue_input||'{"sensitive":[]}' WHERE id=$1`, hidden)
 	f.contextMessage(f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "other"), "原话-marker 跨会话")
 	f.contextMessage(f.origin, "sk-fixturesecret893")
+	literal := f.contextMessage(f.origin, `样本%_\Tail`)
+	f.contextMessage(f.origin, "样本XXTail")
+	for range 65 {
+		f.contextMessage(f.origin, "password=原话-marker")
+	}
 	_, finish := f.contextTurn("翻原话")
 	defer finish()
+	if hits := f.action("context.read", map[string]any{"query": `%_\taIL`}, 200)["matches"].([]any); len(hits) != 1 || hits[0].(map[string]any)["message_id"] != literal {
+		t.Fatal("pattern was not literal")
+	}
 	query := map[string]any{"query": "原话-MARKER"}
 	found := f.action("context.read", query, 200)["matches"].([]any)
 	if len(found) != 1 || found[0].(map[string]any)["message_id"] != match {

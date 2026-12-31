@@ -1,6 +1,7 @@
 
 -- Skiff v0.1: complete baseline for a fresh database.
--- All objects are created in the connection's current schema.
+-- Application objects use the current schema; the extension is database-wide.
+CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
 
 -- Accounts, devices and managed execution engines
 
@@ -1184,6 +1185,8 @@ CREATE INDEX session_attachments_bot ON session_attachments USING btree (user_id
 CREATE INDEX session_attachments_message ON session_attachments USING btree (user_id, message_id);
 CREATE INDEX session_attachments_session ON session_attachments USING btree (user_id, session_id);
 CREATE UNIQUE INDEX session_message_single_reply ON session_messages USING btree (session_id, reply_to_message_id) WHERE (reply_to_message_id IS NOT NULL);
+CREATE INDEX session_messages_content_trgm ON session_messages USING gin (lower(content) public.gin_trgm_ops);
+CREATE INDEX session_messages_originals ON session_messages(session_id,position) WHERE queue_input ? 'full_text';
 CREATE INDEX session_messages_chronological ON session_messages USING btree (session_id, created_at, id);
 CREATE INDEX session_transfers_running ON session_messages(id) WHERE queue_input @> '{"resource_card":{"kind":"transfer","status":"running"}}';
 CREATE INDEX session_messages_queue_fifo ON session_messages USING btree (session_id, created_at, id) WHERE (status = 'queued');

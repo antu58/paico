@@ -133,19 +133,51 @@ func (a *app) loadFullText(ctx context.Context, p actor, src fullText) string {
 type textReads struct {
 	loaded  map[fullText]string
 	pending []fullText
+	// Search retries reauthorize hits and pending originals, then resume
+	// below the last examined position instead of replaying every miss.
+	before  int64
+	recheck []string
+	offline map[[2]string]bool
 }
 
 func (reads *textReads) resolve(preview string, raw []byte) string {
-	if len(raw) == 0 {
-		return preview
-	}
+	body, _ := reads.original(preview, raw)
+	return body
+}
+
+func (reads *textReads) original(preview string, raw []byte) (string, fullText) {
 	var src fullText
+	if len(raw) == 0 {
+		return preview, src
+	}
 	must(json.Unmarshal(raw, &src))
 	if body := reads.loaded[src]; body != "" {
-		return body
+		return body, src
 	}
-	reads.pending = append(reads.pending, src)
-	return ""
+	if !reads.offline[[2]string{src.Node, src.Stamp}] {
+		reads.pending = append(reads.pending, src)
+	}
+	return "", src
+}
+
+func (reads *textReads) load(ctx context.Context, a *app, p actor, src fullText) {
+	// Only a context search may skip an offline device generation. Direct
+	// reads, revoked access, paused devices and changed files still fail.
+	if reads.offline != nil {
+		key := [2]string{src.Node, src.Stamp}
+		if reads.offline[key] {
+			return
+		}
+		defer func() {
+			if v := recover(); v != nil {
+				if e, ok := v.(apiError); !ok || e.status != 409 || !strings.HasPrefix(e.message, "NODE_OFFLINE:") {
+					panic(v)
+				}
+				reads.offline[key] = true
+			}
+		}()
+	}
+	reads.loaded[src] = a.loadFullText(ctx, p, src)
 }
 
 func (a *app) readWithOriginals(ctx context.Context, p actor, fn func(*sql.Tx, *textReads)) {
@@ -157,7 +189,7 @@ func (a *app) readWithOriginals(ctx context.Context, p actor, fn func(*sql.Tx, *
 			return
 		}
 		for _, src := range reads.pending {
-			reads.loaded[src] = a.loadFullText(ctx, p, src)
+			reads.load(ctx, a, p, src)
 		}
 	}
 }

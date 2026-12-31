@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lib/pq"
+
 	"github.com/antu58/paico/packages/protocol"
 )
 
@@ -146,24 +148,63 @@ func (a *app) messagePage(ctx context.Context, t *sql.Tx, c callContext, i input
 			mustUnlessNoRows(err)
 			require(err == nil, 403, denied)
 		}
-		rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content,m.queue_input->'full_text'`+source+` AND ($5::bigint=0 OR m.position<$5) ORDER BY m.position DESC`, append(args, before)...)
-		must(err)
-		defer rows.Close()
+		if source == contextSource && reads.offline == nil {
+			reads.offline = make(map[[2]string]bool)
+		}
 		matches := []map[string]any{}
-		// Each unresolved newer original could fill a slot. Do not consult
-		// any older source until the remaining slots are known.
-		for len(matches)+len(reads.pending) < 8 && rows.Next() {
-			var mid, role, text string
-			var raw []byte
-			must(rows.Scan(&mid, &role, &text, &raw))
-			text = a.contextText(mask, reads.resolve(text, raw))
-			lower := searchFold(text)
-			if pos := strings.Index(lower, query); pos >= 0 {
-				offset := utf8.RuneCountInString(lower[:pos])
-				matches = append(matches, map[string]any{"message_id": mid, "role": role, "offset": offset, "excerpt": textPreview(string([]rune(text)[offset:]), 160)})
+		keep := make(map[fullText]string)
+		recheck := reads.recheck
+		reads.recheck = nil
+		// A stored opening cannot rule out a match in the original. Let
+		// PostgreSQL combine the body and sparse original indexes, newest
+		// first. A batch of raw hits may all disappear after redaction.
+		const batch = 64
+		for len(matches)+len(reads.pending) < 8 {
+			rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content,m.queue_input->'full_text',m.position`+source+`
+			 AND ($5::bigint=0 OR m.position<$5)
+			 AND (m.id=ANY($6) OR (($7::bigint=0 OR m.position<$7)
+			       AND (lower(m.content) LIKE $8 OR m.queue_input ? 'full_text')))
+			 ORDER BY m.position DESC LIMIT $9`, append(args, before, pq.Array(recheck), reads.before, searchPattern(query), batch)...)
+			must(err)
+			recheck = nil
+			n := 0
+			for len(matches)+len(reads.pending) < 8 && rows.Next() {
+				var mid, role, text string
+				var raw []byte
+				var position int64
+				must(rows.Scan(&mid, &role, &text, &raw, &position))
+				n++
+				if reads.before == 0 || position < reads.before {
+					reads.before = position
+				}
+				pending := len(reads.pending)
+				body, src := reads.original(text, raw)
+				if len(reads.pending) > pending {
+					reads.recheck = append(reads.recheck, mid)
+					continue
+				}
+				text = a.contextText(mask, body)
+				lower := searchFold(text)
+				if pos := strings.Index(lower, query); pos >= 0 {
+					offset := utf8.RuneCountInString(lower[:pos])
+					matches = append(matches, map[string]any{"message_id": mid, "role": role, "offset": offset, "excerpt": textPreview(string([]rune(text)[offset:]), 160)})
+					reads.recheck = append(reads.recheck, mid)
+					if len(raw) != 0 {
+						keep[src] = body
+					}
+				}
+			}
+			must(rows.Close())
+			must(rows.Err())
+			if n < batch {
+				break
 			}
 		}
-		must(rows.Err())
+		reads.loaded = keep
+		if len(reads.offline) != 0 {
+			page["coverage_gap"], page["reason"] = true, "NODE_OFFLINE"
+			page["warning"] = "Some long messages were not searched because their source device was offline."
+		}
 		page["matches"] = matches
 		if len(matches) == 8 {
 			page["before_message_id"] = matches[7]["message_id"]
