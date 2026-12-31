@@ -19,7 +19,7 @@ func TestPeriodicDelivery(t *testing.T) {
 			j, _ := claimScheduleTurn(f)
 			d := a.collaborationDispatcher()
 			body := "早报：发现 3 条精选"
-			question := strings.Repeat("精选", 1998) + "继续吗？"
+			question := strings.Repeat("精选", 998) + "继续吗？"
 			var runErr error
 			switch mode {
 			case "long":
@@ -34,7 +34,10 @@ func TestPeriodicDelivery(t *testing.T) {
 			case "marker":
 				body = "NO_REPLY"
 			case "card":
-				args := map[string]any{"to": "owner", "task_id": j.Task, "description": question, "options": []string{"继续", "跳过"}}
+				args := map[string]any{"to": "owner", "task_id": j.Task, "description": question + "字", "options": []string{"继续", "跳过"}}
+				f.action(f.sender, "cards.send", args, 400)
+				f.fact("SELECT WHERE NOT EXISTS(SELECT FROM decisions WHERE task_id=$1)", j.Task)
+				args["description"] = question
 				op := digest(id())
 				for range 2 {
 					f.action(f.sender, "cards.send", args, 200, op)
