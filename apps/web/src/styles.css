@@ -1350,7 +1350,7 @@ code {
   overflow: clip;
   mask-image: linear-gradient(black 62%, transparent);
 }
-.read-message {
+.read-message, .sync-reply {
   min-height: 32px;
   max-width: 100%;
   color: var(--accent-text);
@@ -1358,12 +1358,12 @@ code {
   font-weight: 500;
   overflow-wrap: anywhere;
 }
-.read-message:hover { text-decoration: underline; }
+.read-message:hover, .sync-reply:hover { text-decoration: underline; }
 .modal.message-reader { --dialog-width: 880px; --overlay-inset: clamp(8px, 3vmin, 32px); background: var(--bg); }
 .message-reader .modal-title h2 { order: -1; flex: 1; }
 .message-reader .modal-body { padding: clamp(16px, 3vw, 32px); user-select: text; }
 @media (max-width: 767px), (any-pointer: coarse) {
-  .read-message, .message-reader .icon-button { min-width: 44px; min-height: 44px; }
+  .read-message, .sync-reply, .message-reader .icon-button { min-width: 44px; min-height: 44px; }
 }
 .chat-inner .markdown:not(.reply-markdown) li::marker { color: var(--muted); }
 .chat-inner .markdown:not(.reply-markdown) :not(pre) > code {

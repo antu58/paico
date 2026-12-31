@@ -1074,13 +1074,17 @@ struct BotChat: View {
                                 UserMessageBody(content: text)
                             } else {
                                 MarkdownText(content: text, reply: message.role == "assistant")
-                                    .task(id: message.id) {
-                                        guard let shown = liveText, let total = message.full_text_length,
+                                    .task(id: streamed.retry.contains(message.id)) {
+                                        guard !streamed.retry.contains(message.id), let shown = liveText, let total = message.full_text_length,
                                               !shown.hasPrefix(message.content) || shown.unicodeScalars.count != total else { return }
                                         let page = streamed
-                                        let full = await state.messageFullText(bot: bot.id, session: session.id, message: message.id)
-                                        guard !Task.isCancelled, page === streamed else { return }
-                                        page.final[message.id] = full ?? ""
+                                        let full = await state.messageFullText(bot: bot.id, session: session.id, message: message.id) {
+                                            page.final[message.id] = ""
+                                            if let turn = message.turn_id { page.texts[turn] = nil }
+                                        }
+                                        guard !Task.isCancelled, page === streamed, page.final[message.id] == nil else { return }
+                                        guard let full else { page.retry.insert(message.id); return }
+                                        page.final[message.id] = full
                                         if let turn = message.turn_id { page.texts[turn] = nil }
                                     }
                                     .environment(\.chatResults, message.resource_links.map { _ in
@@ -1101,6 +1105,10 @@ struct BotChat: View {
                                     .font(.callout)
                                     .foregroundStyle(SkiffTheme.ink)
                             }
+                        }
+                        if streamed.retry.contains(message.id) {
+                            Button(p.text("重试同步", "Retry sync")) { streamed.retry.remove(message.id) }
+                                .font(.footnote).frame(minHeight: 44)
                         }
                         let attachments = message.attachments ?? []
                         let photos = attachments.filter { $0.isImage && $0.cleared != true && $0.deleting != true }
@@ -3683,6 +3691,7 @@ final class StreamingBlocks {
 @Observable private final class VisibleReplies {
     @ObservationIgnored var texts: [String: String] = [:]
     var final: [String: String] = [:]
+    var retry: Set<String> = []
     func body(_ message: ChatMessage) -> String? {
         guard message.role == "assistant", message.full_text_length != nil, let turn = message.turn_id,
               let value = final[message.id] ?? texts[turn], !value.isEmpty else { return nil }

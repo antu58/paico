@@ -62,7 +62,7 @@ const workers = [];
 let avatar="mascot:A1";
 const owner="a".repeat(32);
 const chat = {id:"chat",bot_id:workspace.bots[0].id,is_main:true,topic_status:null,user_id:owner,title:"Main",status:"idle",updated_at:now,last_message_at:now,needs_you:true,messages};
-if (["device","thinking","steps","tool-steps","order","markdown","long-stream","final-report","final-late","final-offline"].includes(action)) {
+if (["device","thinking","steps","tool-steps","order","markdown","long-stream","final-report","final-late","final-offline","final-retry","final-revoked"].includes(action)) {
   mine.content=action==="markdown" ? "请核对 `reports/mobile` 中的交付记录。" : t("检查项目目录","Check project folder");
   mine.turn_id=chat.active_turn_id="dispatch";
   chat.status="running";
@@ -82,7 +82,8 @@ if (action==="reader") {
   chat.needs_you=false;
 }
 const liveText="正文开始。"+"本期共有二十六个样本，逐项核对交付日期与负责人。\n".repeat(87)+"正文末尾";
-const finalText=liveText+(action==="final-report"?"\n\n后台报告已到":"");
+let finalReads=0;
+const finalText=liveText+(action==="final-late"?"":"\n\n后台报告已到");
 const original="请复核以下交付记录。🧭\n\n"+"编号、日期和负责人都要逐项核实。".repeat(125)+"全文末尾";
 if (action==="overflow") {
   const preview=Array.from(original).slice(0,400).join(""), full_text_length=Array.from(original).length;
@@ -144,7 +145,14 @@ const server = createServer(async (req,res)=>{
     res.on("close",()=>clients.delete(res));
     return;
   }
-  if (action.startsWith("final-") && path==="/api/v1/sessions/chat/messages/final/full-text")return action==="final-offline"?json({code:"NODE_OFFLINE"},409):json({content:finalText});
+  if (action.startsWith("final-") && path==="/api/v1/sessions/chat/messages/final/full-text"){
+    if(++finalReads===1) {
+      if(action==="final-offline")return json({code:"NODE_OFFLINE"},409);
+      if(action==="final-revoked")return json({code:"ACCESS_REVOKED"},403);
+      if(action==="final-retry"){await new Promise(done=>setTimeout(done,820));return json({code:"UNAVAILABLE"},503);}
+    }
+    return json({content:finalText});
+  }
   if (action==="overflow" && path==="/api/v1/sessions/chat/messages/mine/full-text")return json({code:"NODE_OFFLINE"},409);
   if (action==="overflow" && path==="/api/v1/sessions/chat/messages/pai/full-text")return json({content:original});
   const main = account==="two"?{...chat,user_id,messages:[row("fresh","assistant","Welcome")]}:chat;
@@ -474,7 +482,7 @@ async function verify(page,shot) {
     return async()=>Object.fromEntries((await perf.send("Performance.getMetrics")).metrics.map(({name,value})=>[name,value]));
   }
   if (action.startsWith("final-")) {
-    const late=action!=="final-report", live=loc("[data-live-stream] .markdown");
+    const late=action==="final-late", live=loc("[data-live-stream] .markdown");
     const full=liveText,saved=finalText;
     await loc(".stream-thinking").waitFor();
     emit("chat.stream.start",{seq:0});
@@ -491,8 +499,19 @@ async function verify(page,shot) {
     await updated; await msg("final").waitFor();
     if(action==="final-offline"){
       await page.getByText(t("派派所在电脑当前离线，连上后可查看完整内容","This Pai’s computer is offline. Reconnect to read the full message.")).waitFor();
+    }
+    if(action==="final-revoked"){
       await msg("final").locator(".read-message").waitFor();
+      assert.ok(!(await msg("final").innerText()).includes("正文末尾"));
       return;
+    }
+    if(action==="final-retry" || action==="final-offline"){
+      const retry=msg("final").getByRole("button",{name:t("重试同步","Retry sync")});
+      await retry.waitFor();
+      assert.ok((await msg("final").innerText()).includes("正文末尾"));
+      assert.equal(await msg("final").locator(".read-message").count(),0);
+      await shot("pending");
+      await retry.click();
     }
     await msg("final").filter({hasText:late?"正文末尾":"后台报告已到"}).waitFor({timeout:3000});
     assert.equal(await msg("final").locator(".read-message").count(),0);
@@ -1208,7 +1227,7 @@ async function verify(page,shot) {
   assert.equal(calls.length,action==="retry" || action==="change"?2:1);
 }
 
-const actions = ["final-late","final-report","final-offline","overflow","reader","markdown","long-stream","order","media","steps","tool-steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
+const actions = ["final-late","final-report","final-offline","final-retry","final-revoked","overflow","reader","markdown","long-stream","order","media","steps","tool-steps","thinking","device","failure","fast-failure","race","receipt","mine","pai","plain","question","cycle","attachment","retry","lost","conflict","change","boundary","session","account","reconnect","legacy","long","body","late"];
 assert.ok(process.argv.length===7 && actions.includes(action) && ["chrome","electron"].includes(platform) &&
   ["light","dark"].includes(theme) && ["zh","en"].includes(lang) && Number.isInteger(width) && width>=(desktop?780:320) && width<=1920);
 test([platform,theme,size,lang,action].join("/"),{timeout:45000},async t=>{

@@ -748,10 +748,16 @@ private fun Chat(
                                     val provisional = liveText?.let {
                                         !it.startsWith(message.text) || it.codePointCount(0, it.length) != message.fullTextLength
                                     } == true
-                                    if (provisional && turn != null) LaunchedEffect(visibleReplies, message.id) {
-                                        val full = model.loadOriginal(conversation.id, message.id)
-                                        if (full == null) visibleReplies.remove(turn) else visibleReplies[turn] = full
-                                        liveText = full
+                                    var retrySync by remember(visibleReplies, message.id) { mutableStateOf(false) }
+                                    if (provisional && turn != null && !retrySync) LaunchedEffect(visibleReplies, message.id) {
+                                        val full = model.loadOriginal(conversation.id, message.id) {
+                                            visibleReplies.remove(turn)
+                                            liveText = null
+                                        }
+                                        if (full != null) {
+                                            visibleReplies[turn] = full
+                                            liveText = full
+                                        } else if (liveText != null) retrySync = true
                                     }
                                     val text = liveText ?: message.transcriptText
                                     AssistantMessageContent(model, message, Modifier.weight(1f),
@@ -807,6 +813,9 @@ private fun Chat(
                                                     else SharedMarkdown(model, text, reply = message.role == "assistant")
                                                 }
                                             }
+                                        if (retrySync) TextButton(onClick = { retrySync = false }) {
+                                            Text(model.t("重试同步", "Retry sync"))
+                                        }
                                         message.resource?.let { card ->
                                             key(model.activeRepository, model.workspaceAccount?.user_id, conversation.id, conversation.topicStatus, card.id) {
                                                 MessageResourceCard(model, conversation.id, card) { result.value = it to null }
@@ -1128,13 +1137,14 @@ private fun MessageTypography(model: AppModel, body: @Composable () -> Unit) {
         density.density, density.fontScale * model.messageSize / 100f), content = body)
 }
 
-private suspend fun AppModel.loadOriginal(session: String, message: String): String? {
+private suspend fun AppModel.loadOriginal(session: String, message: String, revoked: () -> Unit = {}): String? {
     val repo = activeRepository ?: return null
     return try {
         repo.messageFullText(session, message).takeIf { repo === activeRepository }
     } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
     catch (e: Exception) {
         if (repo !== activeRepository) return null
+        if (e is ApiFailure && e.status in listOf(403, 404, 410)) revoked()
         if (e is ApiFailure && e.body.str("code") == "NODE_OFFLINE")
             showOperationToast("派派所在电脑当前离线，连上后可查看完整内容", "This Pai’s computer is offline. Reconnect to read the full message.")
         else showOperationToast("暂时无法读取全文，请稍后重试。", "Cannot load the full message. Try again later.", error = true)

@@ -402,7 +402,7 @@ function nearTail(view:HTMLElement) {
   return view.scrollHeight - view.scrollTop - view.clientHeight < 96;
 }
 
-type VisibleReply = {text:string; pending?:Promise<string>; final?:boolean};
+type VisibleReply = {text:string; pending?:Promise<string>; final?:boolean; retry?:boolean};
 function readyReply(m:Message,reply?:VisibleReply){
   return reply && (reply.final || reply.text.startsWith(m.content) && Array.from(reply.text).length===m.full_text_length);
 }
@@ -898,7 +898,7 @@ export function BotView({
     finally {settleFiles?.(ok);}
   }
   const visible=useMemo(()=>new Map<string,VisibleReply>(),[state.account?.user_id,session?.session_id,session?.history_cleared_through]);
-  const [,refreshReply]=useState(0);
+  const [replyRevision,refreshReply]=useState(0);
   useEffect(()=>{
     if(!session||!visible.size)return;
     let current=true;
@@ -906,7 +906,7 @@ export function BotView({
       const turn=m.turn_id;
       if(!turn||!m.full_text_length||m.role!=="assistant")continue;
       const shown=visible.get(turn);
-      if(!shown||readyReply(m,shown))continue;
+      if(!shown||shown.retry||readyReply(m,shown))continue;
       // Keep the live bubble in place until the authoritative tail and any
       // appended reports arrive. An old page may not populate a new one.
       shown.pending??=attachmentApi.messageFullText!(session,m.message_id);
@@ -916,13 +916,14 @@ export function BotView({
         refreshReply(n=>n+1);
       },error=>{
         if(!current)return;
-        visible.delete(turn);
+        if(error instanceof RemoteRequestError && [403,404,410].includes(error.status))visible.delete(turn);
+        else visible.set(turn,{text:shown.text,retry:true});
         refreshReply(n=>n+1);
         showToast(fullTextError(error,zh));
       });
     }
     return ()=>{current=false;};
-  },[session,visible]);
+  },[session,visible,replyRevision]);
   const liveBody=useMemo(()=>activeTurn&&session ? streamStore?.body(session.session_id,activeTurn) : undefined,
     [streamStore,session?.session_id,activeTurn]);
   const author=memberDisplayName(bot,lang);
@@ -1121,6 +1122,10 @@ export function BotView({
                       : target?.kind==="question" && text
                         ? <button type="button" className="reply-question" onClick={()=>selectReply(m)}>{text}</button>
                         : m.resource_links?.length && resources && updateResource ? linked(markdown) : markdown}
+                    {streamed?.retry && <button className="sync-reply" onClick={()=>{
+                      streamed.retry=false;
+                      refreshReply(n=>n+1);
+                    }}>{zh?"重试同步":"Retry sync"}</button>}
                     {m.resource_card && resources && updateResource && linked(null)}
 
                     {m.card_status&&m.card_status!=="allowed"&&m.card_status!=="denied"&&m.card_status!=="missing"&&!workspace&&!approval&&!proposal&&m.question_card?.kind!=="item-decision"&&m.question_card?.kind!=="worker-decision"&&(m.question_card||m.execution_route)&&<small className="card-status">{{confirmed:lang==="zh"?"已确认":"Confirmed",canceled:lang==="zh"?"已取消":"Canceled",expired:lang==="zh"?"已失效":"Expired"}[m.card_status]}</small>}
