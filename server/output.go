@@ -41,16 +41,16 @@ const importantOutput = importantCompletion + `
 
 // Consume only inside the transaction inserting the visible message. Keep
 // tool data out of the owner's instruction and never rewrite an earlier reply.
-func takeOutputs(ctx context.Context, t *sql.Tx, user, session string) (key, turn, body string, refs resultRefs) {
+func takeOutputs(ctx context.Context, t *sql.Tx, user, session, foreground string) (key, turn, body string, refs resultRefs) {
 	var raw []byte
 	err := t.QueryRowContext(ctx, `WITH batch AS (DELETE FROM pending_outputs WHERE user_id=$1 AND session_id=$2 RETURNING *)
  SELECT (array_agg(id ORDER BY created_at,id))[1],(array_agg(turn_id ORDER BY created_at,id))[1],
- coalesce(string_agg(nullif(body,''),E'\n\n' ORDER BY created_at,id),''),
+ concat_ws(E'\n\n',nullif($3::text,''),string_agg(nullif(body,''),E'\n\n' ORDER BY created_at,id)),
  (`+resultCards+`(SELECT jsonb_object_agg(ref.key,ref.value ORDER BY o.created_at,o.id) FROM batch o
  JOIN `+deliveryCards+` c ON c.user_id=o.user_id AND c.delivery_session_id=o.session_id AND c.turn_id=o.turn_id
  JOIN session_messages anchor ON anchor.id=c.origin_message_id CROSS JOIN LATERAL jsonb_each(anchor.queue_input->'result_refs') ref
  WHERE c.origin='owner_workbench' AND c.grant_ref IS NULL)`+liveResults+`)
- FROM batch HAVING count(*)>0`, user, session).Scan(&key, &turn, &body, &raw)
+ FROM batch HAVING count(*)>0`, user, session, foreground).Scan(&key, &turn, &body, &raw)
 	if raw != nil {
 		var cards []resourceCard
 		must(json.Unmarshal(raw, &cards))
@@ -75,7 +75,7 @@ func (d *collaborationDispatcher) releaseOutputs(ctx context.Context, now time.T
 			if !exists(ctx, t, "SELECT"+dueOutputs+" AND o.user_id=$2 AND o.session_id=$3 FOR UPDATE OF s", now, r.User, r.Session) {
 				return
 			}
-			key, turn, body, refs := takeOutputs(ctx, t, r.User, r.Session)
+			key, turn, body, refs := takeOutputs(ctx, t, r.User, r.Session, "")
 			if body == "" {
 				return
 			}

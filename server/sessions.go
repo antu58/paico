@@ -580,13 +580,13 @@ func (a *app) finishPlainChatMessageTx(ctx context.Context, t *sql.Tx, p actor, 
 				exec(ctx, t, `UPDATE session_messages SET queue_input=queue_input||jsonb_build_object('reported_by',$3::text)
  WHERE session_id=$1 AND id=$2`, key, anchor, replyID)
 			}
-			if _, _, body, refs := takeOutputs(ctx, t, p.UserID, key); body != "" {
+			if _, _, body, refs := takeOutputs(ctx, t, p.UserID, key, content); body != "" {
 				if reply.resources == nil {
 					reply.resources = refs
 				} else {
 					maps.Copy(reply.resources, refs)
 				}
-				content += "\n\n" + body
+				content = body
 			}
 		}
 		if content != "" && (direct || reply.background) {

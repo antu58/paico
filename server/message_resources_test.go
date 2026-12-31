@@ -626,12 +626,21 @@ func TestMessageResourceAutoLink(t *testing.T) {
 		}
 	}
 	check(link, true)
-	check("原稿："+key+"。", true)
 	check(url, true)
+	check("原稿："+url+"。", true)
+	check(resourceAPI+key, true)
+	check("[open]("+resourceAPI+key+")", true)
 	for name, body := range map[string]string{
-		"filePath":     "/tmp/brief(" + key + ").html",
-		"externalURL":  "https://example.org/documents(" + key + ")",
-		"externalList": "https://example.org/list?ids=123," + key,
+		"bareID":             "原稿：" + key + "。",
+		"underscorePath":     "/tmp/draft_v2(" + key + ").html",
+		"externalUnderscore": "https://example.org/archive_v2(" + key + ")",
+		"externalArray":      "https://example.org/list?ids[]=123," + key,
+		"externalIndex":      "https://example.org/list?filter[id]=123," + key,
+		"filename":           "文件名：draft(" + key + ").html",
+		"inline":             "`" + url + "`",
+		"filePath":           "/tmp/brief(" + key + ").html",
+		"externalURL":        "https://example.org/documents(" + key + ")",
+		"externalList":       "https://example.org/list?ids=123," + key,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f.t = t
@@ -734,7 +743,7 @@ func TestMessageResourceRelink(t *testing.T) {
 }
 
 func TestOwnerAnswerOpenTask(t *testing.T) {
-	for _, mode := range []string{"text", "artifact", "both", "pause", "cache", "join", "mixed"} {
+	for _, mode := range []string{"text", "artifact", "both", "pause", "cache", "join", "mixed", "explicit", "bare"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCollaborationFixture(t)
 			d := f.a.collaborationDispatcher()
@@ -783,11 +792,21 @@ func TestOwnerAnswerOpenTask(t *testing.T) {
 				changed(f.ctx, f.a.db, `UPDATE session_intent_receipts SET result_id='retired-'||result_id WHERE session_id=$1 AND scope='session-cache' AND intent_key='fixture-host'`, f.origin)
 			}
 			turn := j.Turn
-			if mode == "join" {
+			if mode == "join" || mode == "explicit" || mode == "bare" {
 				rf := &resourceFixture{collaborationFixture: f}
 				rf.startSummary(f.a.calls[f.sender])
-				rf.finishReply("foreground")
-				turn, text = f.turn, "foreground\n\n"+text
+				url := resourceAPI + key + "/versions/1"
+				front := "foreground"
+				if mode == "explicit" {
+					front += " [open](" + url + ")"
+				}
+				mid := rf.finishReply(front)
+				turn, text = f.turn, front+"\n\n"+text
+				if mode != "join" {
+					f.fact(`SELECT FROM session_messages WHERE id=$1 AND queue_input->'resource_refs'->>$2='1'
+					 AND strpos(content,$3)>0 AND array_length(string_to_array(content,$4),1)=2`, mid, key, text, url)
+					return
+				}
 			} else {
 				d.releaseOutputs(f.ctx, time.Now().Add(time.Minute))
 			}

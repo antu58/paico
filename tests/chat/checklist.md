@@ -1,6 +1,6 @@
 # 会话对话、排队打断、引用待答、附件与画布 · 共通清单
 
-- [自动] #1108 `TestMessageResourceRelink`：按本话题已发布作品版本和可见图片 ID 重挂，拒绝跨账号、跨话题、未发布、已清理和撤权对象，正文仅可复用同话题已交付且来源仍有效的作品。`TestMessageResourceAutoLink`：规范链接、独立 ID 复用原版本；代码、括号路径、含括号或逗号的外链、未发布版本、跨话题、清理与撤权不补链。`TestOwnerAnswerOpenTask`：排队后暂停来源或失去缓存，单发和并入前台均保留原文，剔除失效清单和自动链接。`TestMessageResourceRelinkRevoked`：选入后暂停或删除来源设备，交付剔除失效版本与自动链接，保留其他作品。
+- [自动] #1108 `TestMessageResourceRelink`：按本话题已发布作品版本和可见图片 ID 重挂，拒绝跨账号、跨话题、未发布、已清理和撤权对象，正文仅可复用同话题已交付且来源仍有效的作品。`TestMessageResourceAutoLink`：仅规范作品路径或 Markdown 链接自动复用已发布版本；裸 ID、代码、文件名、外链、未发布版本、跨话题、清理与撤权不补链。`TestOwnerAnswerOpenTask`：排队后暂停来源或失去缓存，单发和并入前台均保留原文，剔除失效清单和自动链接；合并后同版链接不重复。`TestMessageResourceRelinkRevoked`：选入后暂停或删除来源设备，交付剔除失效版本与自动链接，保留其他作品。
 
 - [自动] `ResourceFile.test.tsx` 核对交互宿主不可用时网页仍显示无脚本的静态预览，能从「更多」菜单下载原件。用 `message-resource.audit.cjs chrome light artifact/download` 和 `files/batch` 核对选中旧版的原始字节与批量下载的部分失败提示。
 - [实拍复核] #1094d `topics.audit.cjs` 仅同步运行清单时显示设备工作数，未收到收发事件不得合成聊天行。

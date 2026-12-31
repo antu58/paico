@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/lib/pq"
 	"github.com/yuin/goldmark"
@@ -142,24 +143,22 @@ func (a *app) relinkResource(ctx context.Context, c callContext, i input) map[st
 
 type resultRefs map[string]int
 
-// Only canonical destinations and standalone IDs are references. Code,
-// link labels, filenames and third-party paths are not.
-var artifactID = regexp.MustCompile(`[0-9a-f]{32}`)
-var artifactURL = regexp.MustCompile(`^` + resourceAPI + `([0-9a-f]{32})/versions/([1-9][0-9]*)$`)
+// Only canonical work paths, never bare IDs or guessed filenames.
+var artifactURL = regexp.MustCompile(`^` + resourceAPI + `([0-9a-f]{32})(?:/versions/([1-9][0-9]*))?$`)
 
 func replyReferences(body string) (map[destination]bool, resultRefs) {
-	if !artifactID.MatchString(body) && !strings.Contains(body, resourceAPI) {
+	if !strings.Contains(body, resourceAPI) {
 		return nil, nil
 	}
 	raw := []byte(body)
 	seen, refs := map[destination]bool{}, resultRefs{}
 	add := func(s string) {
 		if m := artifactURL.FindStringSubmatch(s); m != nil {
-			if v, err := strconv.Atoi(m[2]); err == nil {
+			if m[2] == "" && refs[m[1]] == 0 {
+				refs[m[1]] = 0
+			} else if v, err := strconv.Atoi(m[2]); err == nil {
 				refs[m[1]] = v
 			}
-		} else if len(s) == 32 && artifactID.MatchString(s) && refs[s] == 0 {
-			refs[s] = 0
 		}
 	}
 	doc := goldmark.DefaultParser().Parse(text.NewReader(raw))
@@ -177,14 +176,8 @@ func replyReferences(body string) (map[destination]bool, resultRefs) {
 			case *ast.CodeSpan:
 				return ast.WalkSkipChildren, nil
 			case *ast.Text:
-				for _, word := range strings.Fields(string(v.Segment.Value(raw))) {
-					if strings.ContainsAny(word, `/\`) {
-						add(word) // Only a canonical URL may match the whole path.
-						continue
-					}
-					for _, part := range strings.FieldsFunc(word, func(r rune) bool { return strings.ContainsRune("，。；：、（）,;()", r) }) {
-						add(part)
-					}
+				for _, word := range strings.FieldsFunc(string(v.Segment.Value(raw)), func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("，。；：、（）,;()", r) }) {
+					add(word)
 				}
 			}
 		}
@@ -198,7 +191,7 @@ type publication struct {
 	Version     int
 }
 
-// A bare ID selects the latest delivered version, not the latest draft.
+// An unversioned path selects the latest delivered version, not the latest draft.
 // Resolve the whole set before looking up any device grants.
 func publishedVersions(ctx context.Context, t *sql.Tx, user, session string, want resultRefs) []publication {
 	var matches []publication
