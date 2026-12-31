@@ -12,7 +12,7 @@ CLI 按行读取 JSON，每帧最多 2 MiB，分隔用的 LF 或 CRLF 不计入�
 
 ## Host 与远程 MCP
 
-Core 按 `policyMatrix` 签发 `allowed_tools`，Host 仅投影获准的[动作契约](actions/catalog.json)。Pi 使用精简的常驻契约，`find_actions` 按准确动作名读取完整参数，`use_action` 提交 `{action,input}`。个人记忆和受控联网在宿主侧处理，其他操作经 `tool.call` 回 Core 复核当前授权、对象归属与轮次。
+Core 按 `policyMatrix` 签发 `allowed_tools`，Host 仅投影获准的[动作契约](actions/catalog.json)。Pi 将建派、删派和拆题等低频动作列在 `find_actions`，按动作名查参数后直调或用 `use_action` 提交 `{action,input}`。其他引擎仅建派按需发现，查后直调 `pais.create`。个人记忆和受控联网在宿主侧处理，其他操作经 `tool.call` 回 Core 复核当前授权、对象归属与轮次。
 
 托管 Pi 的主人对话和定时任务沿用结构化工具请求。宿主实载 `pi-web-access` 后，Core 按轮次签发 `web_search(query)` 和 `fetch_content(url)`，宿主在校验凭据和私有记忆后本地执行。设备端 Pi 登录与执行通过显式扩展调用同一入口。每次请求只允许一个查询或网址，独立缓存，请求结束即删。扩展子进程只读随包代码和临时配置，只写缓存，不拿模型凭据、浏览器 Cookie、命令、克隆或本地文件权限。只读公网 URL，正文仅允许同源跳转。
 
