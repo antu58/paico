@@ -59,12 +59,17 @@ func (r contextRow) sentences(visit func(contextQuote)) {
 	fingerprint := digest(r.role + "\x00" + r.text)
 	var from, offset int
 	fence := false
-	emit := func(end int) {
+	emit := func(end int, tail bool) {
 		part := r.text[from:end]
 		clean := strings.TrimSpace(part)
 		if clean != "" {
 			start := offset + utf8.RuneCountInString(part[:strings.Index(part, clean)])
 			ref := contextRef{ID: r.id, Start: start, End: start + utf8.RuneCountInString(clean), Fingerprint: fingerprint}
+			// The end of a stored opening is not the end of the original.
+			// A missing continuation could reverse an apparent instruction.
+			if tail && r.length.Valid {
+				ref.Section, ref.LocationOnly = "gaps", true
+			}
 			visit(contextQuote{ref, r.role, clean, r.position})
 		}
 		offset += utf8.RuneCountInString(part)
@@ -74,12 +79,12 @@ func (r contextRow) sentences(visit func(contextQuote)) {
 		if ch == '`' && strings.HasPrefix(r.text[i:], "```") && (i == 0 || r.text[i-1] != '`') {
 			fence = !fence
 		}
-		if !fence && (strings.ContainsRune("。！？!?\n", ch) || ch == '.' && (i+1 == len(r.text) || r.text[i+1] == ' ')) {
-			emit(i + utf8.RuneLen(ch))
+		if !fence && (strings.ContainsRune("。！？!?\n", ch) || ch == '.' && (i+1 == len(r.text) && !r.length.Valid || i+1 < len(r.text) && r.text[i+1] == ' ')) {
+			emit(i+utf8.RuneLen(ch), false)
 		}
 	}
 	if from < len(r.text) {
-		emit(len(r.text))
+		emit(len(r.text), true)
 	}
 }
 
@@ -137,13 +142,13 @@ func (a *app) resolveQuotes(ctx context.Context, t *sql.Tx, c callContext, mask 
 	for mid := range wanted {
 		ids = append(ids, mid)
 	}
-	rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content,m.position`+contextSource+` AND m.position<=$5 AND m.id=ANY($6) ORDER BY m.position`, append(contextArgs(c), p.position, pq.Array(ids))...)
+	rows, err := t.QueryContext(ctx, `SELECT m.id,m.role,m.content,m.position,m.queue_input#>>'{full_text,length}'`+contextSource+` AND m.position<=$5 AND m.id=ANY($6) ORDER BY m.position`, append(contextArgs(c), p.position, pq.Array(ids))...)
 	must(err)
 	defer rows.Close()
 	var quotes []contextQuote
 	for rows.Next() {
 		var r contextRow
-		must(rows.Scan(&r.id, &r.role, &r.text, &r.position))
+		must(rows.Scan(&r.id, &r.role, &r.text, &r.position, &r.length))
 		r.text = a.contextText(mask, r.text)
 		refs := wanted[r.id]
 		if s.Version == 0 {
@@ -155,7 +160,9 @@ func (a *app) resolveQuotes(ctx context.Context, t *sql.Tx, c callContext, mask 
 					}
 				})
 				if pick.text != "" {
-					pick.Section = ref.Section
+					if !pick.LocationOnly {
+						pick.Section = ref.Section
+					}
 					quotes = append(quotes, pick)
 				}
 			}
@@ -169,7 +176,10 @@ func (a *app) resolveQuotes(ctx context.Context, t *sql.Tx, c callContext, mask 
 		r.sentences(func(q contextQuote) {
 			ref, ok := byStart[q.Start]
 			if ok && ref.End == q.End && ref.Fingerprint == q.Fingerprint {
-				q.contextRef = ref
+				// Even an old checkpoint cannot turn a preview tail into a quote.
+				if !q.LocationOnly {
+					q.contextRef = ref
+				}
 				quotes = append(quotes, q)
 			}
 		})

@@ -343,6 +343,9 @@ func TestContextKernelRoundtrip(t *testing.T) {
 			}
 			const marker = "回环原文"
 			mid := f.contextMessage(f.origin, marker)
+			if mode == "large" {
+				exec(f.ctx, f.a.db, "UPDATE session_messages SET turn_id=$1 WHERE id=$2", id(), mid)
+			}
 			limit := protocol.MaxContextBytes
 			if mode == "legacy" {
 				limit = 0

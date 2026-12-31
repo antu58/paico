@@ -174,6 +174,12 @@ func TestPeerImageAfterCompaction(t *testing.T) {
 		f.finish()
 	}
 	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_compaction' HAVING count(*)=2`, f.origin)
+	topic.contextModel("sonnet", 200000)
+	topic.longExchanges()
+	exec(f.ctx, f.a.db, "UPDATE session_messages SET created_at=now()-interval '8 hours' WHERE session_id=$1", f.origin)
+	f.packet, f.next = f.startOwnerTurn("next morning")
+	f.finish()
+	f.fact(`SELECT FROM session_messages WHERE session_id=$1 AND queue_input ? 'context_compaction' HAVING count(*)=3`, f.origin)
 	original := f.origin
 	f.origin = f.a.createChatSession(f.ctx, f.a.db, f.p, f.bots[0], "other")
 	f.packet, f.next = f.startOwnerTurn("different topic")
