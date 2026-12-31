@@ -448,6 +448,7 @@ func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m *protocol.Message) 
 	defer cancel()
 	defer func() {
 		if err := recover(); err != nil {
+			n.host.upkeep.CompareAndDelete(m.BotID, m.RequestID)
 			log.Printf("event=memory_upkeep_failed bot_id=%s error=%T", m.BotID, err)
 			n.sendHost(hostEnvelope(protocol.UpkeepResult, *m, protocol.UpkeepResultPayload{}))
 		}
@@ -460,7 +461,9 @@ func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m *protocol.Message) 
 	}
 	user := n.host.actor.UserID
 	var out protocol.UpkeepResultPayload
-	a.readWithOriginals(ctx, n.host.actor, func(t *sql.Tx, reads *textReads) {
+	var sources upkeepSources
+	page := func(t *sql.Tx, reads *textReads) {
+		sources = nil
 		userLock(ctx, t, user)
 		req := start
 		out = protocol.UpkeepResultPayload{Messages: []json.RawMessage{}, Closures: []json.RawMessage{}, Timezone: userZone(ctx, t, user).String()}
@@ -479,7 +482,7 @@ func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m *protocol.Message) 
 		out.Chat = &protocol.TurnEngine{Engine: chat.Engine, Provider: chat.Provider, Model: chat.Model, Thinking: chat.Thinking, Speed: chat.Speed, MessageID: m.RequestID}
 		out.Enabled = true
 		mask := a.sourceMask(ctx, t, user)
-		a.upkeepMessages(ctx, t, reads, user, m.BotID, &req, &out, mask)
+		sources = a.upkeepMessages(ctx, t, reads, user, m.BotID, &req, &out, mask)
 		if len(reads.pending) != 0 {
 			return
 		}
@@ -487,20 +490,30 @@ func (a *app) hostUpkeep(ctx context.Context, n *nodeConn, m *protocol.Message) 
 		out.Closures, after = a.upkeepClosures(ctx, t, user, m.BotID, after, mask)
 		req.AfterActivity = strconv.FormatInt(after, 10)
 		out.Next = mustJSON(req)
-	})
-	// Invalidation or a newer request can revoke the read while the RPC is in flight.
-	var ticket any = m
-	if len(out.Messages)+len(out.Closures) != 0 {
-		if !n.host.upkeep.CompareAndSwap(m.BotID, m, m.RequestID) {
+	}
+	for {
+		a.readWithOriginals(ctx, n.host.actor, page)
+		var ticket any = m
+		if len(out.Messages)+len(out.Closures) != 0 {
+			if !n.host.upkeep.CompareAndSwap(m.BotID, m, m.RequestID) {
+				return
+			}
+			ticket = m.RequestID
+		}
+		// send checks outside the socket lock, including after any writer wait.
+		stale := false
+		if n.sendHost(hostEnvelope(protocol.UpkeepResult, *m, out), func() bool {
+			stale = !sources.current(ctx, a.db, user)
+			current, _ := n.host.upkeep.Load(m.BotID)
+			return !stale && current == ticket
+		}) {
 			return
 		}
-		ticket = m.RequestID
-	}
-	if !n.sendHost(hostEnvelope(protocol.UpkeepResult, *m, out), func() bool {
-		current, _ := n.host.upkeep.Load(m.BotID)
-		return current == ticket
-	}) {
-		n.host.upkeep.CompareAndDelete(m.BotID, m.RequestID)
+		// Rebuild only a revoked, never-written page, from its original cursor.
+		if !stale || !n.host.upkeep.CompareAndSwap(m.BotID, ticket, m) {
+			n.host.upkeep.CompareAndDelete(m.BotID, m.RequestID)
+			return
+		}
 	}
 }
 func guardAgent(ctx context.Context, t *sql.Tx, user, node, key, engine string) {
