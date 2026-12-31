@@ -90,11 +90,17 @@ func (a *app) upkeepMessages(ctx context.Context, t *sql.Tx, reads *textReads, u
 		}
 		must(err)
 	}
+	// Recheck each source on both sides of the RPC under the account lock.
+	// A deleted or replaced instance is gone for good; a paused/offline one
+	// must keep its place, even if its body was already read.
 	rows, err := t.QueryContext(ctx, `SELECT origin.id,`+upkeepAt+`,origin.content,origin.queue_input->'full_text',
- coalesce((origin.queue_input#>>'{full_text,length}')::int,0),to_char(origin.created_at AT TIME ZONE $6,'YYYY-MM-DD')
+ coalesce((origin.queue_input#>>'{full_text,length}')::int,0),to_char(origin.created_at AT TIME ZONE $6,'YYYY-MM-DD'),
+ coalesce(src.owner_subject=(SELECT subject FROM users WHERE id=$1) AND src.accepting_work AND src.online AND src.connection_expires_at>clock_timestamp(),false)
  FROM session_messages origin JOIN bot_sessions s ON s.id=origin.session_id
+ LEFT JOIN agent_nodes src ON src.user_id=s.user_id AND src.id=origin.queue_input#>>'{full_text,node_id}'
+ AND extract(epoch FROM src.created_at)::text=origin.queue_input#>>'{full_text,stamp}'
  WHERE s.user_id=$1 AND s.bot_id=$2 AND s.deleting_at IS NULL AND `+workbenchSession+` AND `+ownerHistorySource+` AND `+ownerExchangeComplete+`
- AND (NOT (origin.queue_input ? 'full_text') OR (origin.queue_input#>>'{full_text,bot_id}',origin.queue_input#>>'{full_text,session_id}')=(s.bot_id,s.id))
+ AND (NOT (origin.queue_input ? 'full_text') OR src.id IS NOT NULL AND (origin.queue_input#>>'{full_text,bot_id}',origin.queue_input#>>'{full_text,session_id}')=(s.bot_id,s.id))
  AND NOT (origin.queue_input ? 'failed_source') AND (`+upkeepAt+`,origin.id)>($3,$4)
  ORDER BY 2,origin.id LIMIT $5`, user, bot, req.AfterMessageAt, req.AfterMessage, req.Limit, out.Timezone)
 	must(err)
@@ -107,11 +113,13 @@ func (a *app) upkeepMessages(ctx context.Context, t *sql.Tx, reads *textReads, u
 		var at time.Time
 		var original []byte
 		var length int
-		must(rows.Scan(&id, &at, &body, &original, &length, &day))
+		var ready bool
+		must(rows.Scan(&id, &at, &body, &original, &length, &day, &ready))
 		runesLeft -= length
 		if runesLeft < 0 {
 			break
 		}
+		require(len(original) == 0 || ready, 409, "ACCESS_REVOKED: device unavailable")
 		body = reads.resolve(body, original)
 		if len(reads.pending) != 0 {
 			// Collect one bounded batch; recheck the whole page after RPC.

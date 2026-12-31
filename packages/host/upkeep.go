@@ -58,7 +58,7 @@ func (k *Kernel) nightLocked(now time.Time) {
 		if !k.idle(bot) || !p.available() {
 			continue
 		}
-		meta, err := p.meta()
+		meta, err := p.checkedMeta(bot)
 		if err != nil || day <= meta.Last {
 			continue
 		}
@@ -96,7 +96,7 @@ func (k *Kernel) applyNight(m protocol.Message, p *primary) {
 	}
 	if len(messages)+len(closures) == 0 {
 		// Advance over filtered evidence without consuming today's run.
-		meta, e := p.meta()
+		meta, e := p.checkedMeta(m.BotID)
 		var cursor protocol.UpkeepContextPayload
 		if e == nil && json.Unmarshal(out.Next, &cursor) == nil && cursor != meta.Cursor {
 			meta.Cursor = cursor

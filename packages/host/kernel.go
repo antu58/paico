@@ -163,7 +163,8 @@ func (k *Kernel) reply(m protocol.Message, kind string, v any) error {
 func sameTurn(x, y protocol.Message) bool {
 	return x.BotID == y.BotID && x.HostEpoch == y.HostEpoch && x.SessionID == y.SessionID && x.TurnID == y.TurnID && x.RequestID == y.RequestID
 }
-func memoryOpenFailure(bot, turn string, err error) {
+
+func memoryFailureReason(err error) string {
 	reason := "storage"
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -181,7 +182,27 @@ func memoryOpenFailure(bot, turn string, err error) {
 	case errors.Is(err, errSensitiveMemory):
 		reason = "sensitive"
 	}
-	log.Printf("event=memory_open_failed bot_id=%s turn_id=%s reason=%s error=%T", bot, turn, reason, err)
+	return reason
+}
+
+func memoryOpenFailure(bot, turn string, err error) {
+	log.Printf("event=memory_open_failed bot_id=%s turn_id=%s reason=%s error=%T", bot, turn, memoryFailureReason(err), err)
+}
+
+// Sync and night checks share the warning budget, never the read result.
+func (p *primary) checkedMeta(bot string) (metadata, error) {
+	m, err := p.meta()
+	if err != nil {
+		reason := memoryFailureReason(err)
+		if time.Since(p.metaWarnings[reason]) >= time.Minute {
+			if p.metaWarnings == nil {
+				p.metaWarnings = make(map[string]time.Time)
+			}
+			p.metaWarnings[reason] = time.Now()
+			log.Printf("event=memory_metadata_failed bot_id=%s reason=%s", bot, reason)
+		}
+	}
+	return m, err
 }
 
 func (k *Kernel) sync(m protocol.Message) {
@@ -234,7 +255,7 @@ func (k *Kernel) sync(m protocol.Message) {
 		}
 		row := protocol.HostBotState{ID: b.ID, HostEpoch: b.HostEpoch, State: status}
 		if status == "ready" {
-			if meta, err := p.meta(); err == nil && meta.Change != nil {
+			if meta, err := p.checkedMeta(b.ID); err == nil && meta.Change != nil {
 				row.MemoryUpdatedAt = &meta.Change.At
 			}
 		}

@@ -40,15 +40,16 @@ const (
 // The lifetime flock fences other host processes. mu serializes local turns,
 // including reads during publication and withdrawal of the assignment.
 type primary struct {
-	mu     sync.Mutex
-	root   *os.Root
-	lock   *flock.Flock
-	dir    string
-	epoch  int64
-	file   os.FileInfo
-	unsafe func(string) bool
-	zone   *time.Location
-	cached *memoryView
+	mu           sync.Mutex
+	root         *os.Root
+	lock         *flock.Flock
+	dir          string
+	epoch        int64
+	file         os.FileInfo
+	unsafe       func(string) bool
+	zone         *time.Location
+	cached       *memoryView
+	metaWarnings map[string]time.Time // guarded by Kernel.mu
 }
 
 type memoryChange struct {
