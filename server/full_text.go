@@ -46,8 +46,8 @@ func textOpening(body string) string {
 	return string(opening)
 }
 
-// A fresh, single-message generation is never a session-cache grant. Only a
-// history deletion can enqueue this directory, even after the Pai moves.
+// A fresh, single-message generation is never a session-cache grant.
+// Once claimed, it lives with the message, even after the Pai moves.
 func (a *app) stageFullText(ctx context.Context, p actor, x *hostTurn, body string) fullText {
 	src := fullText{artifactSource: artifactSource{Node: x.n.host.node, Bot: x.frame.BotID, Session: x.frame.SessionID, Cache: id(), File: "history-" + id() + ".txt", Hash: digest(body)}, Length: utf8.RuneCountInString(body)}
 	require(x.n.sessionArtifacts && x.n.chatUploads, 409, "UNSUPPORTED: host update required")
@@ -94,9 +94,16 @@ func (a *app) commitPublicReply(x *hostTurn, reply *chatModelReply, commit func(
 func (a *app) retireUnclaimed(p actor, src fullText) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	exec(ctx, a.db, `INSERT INTO host_bot_cleanup(user_id,node_id,bot_id)
- SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT FROM session_messages WHERE session_id=$4 AND queue_input#>>'{full_text,cache_id}'=$5) ON CONFLICT DO NOTHING`,
-		p.UserID, src.Node, src.Bot+":"+src.Session+":"+src.Cache, src.Session, src.Cache)
+	var key string
+	err := a.db.QueryRowContext(ctx, `INSERT INTO host_bot_cleanup(user_id,node_id,bot_id)
+ SELECT $1,$2,$3 WHERE NOT EXISTS (SELECT FROM session_messages WHERE session_id=$4 AND queue_input#>>'{full_text,cache_id}'=$5)
+ ON CONFLICT DO NOTHING RETURNING bot_id`, p.UserID, src.Node, src.Bot+":"+src.Session+":"+src.Cache, src.Session, src.Cache).Scan(&key)
+	mustUnlessNoRows(err)
+	if err == nil {
+		// Reclaim only the newly queued generation, not other pending work.
+		// Without a host acknowledgement it stays queued for retry.
+		a.cleanupDirectory(ctx, p.UserID, src.Node, key)
+	}
 }
 
 func retireFullText(ctx context.Context, t *sql.Tx, user, bot, session, message string) {

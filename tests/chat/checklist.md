@@ -172,6 +172,7 @@
 - [人工必核] dev 轻载体 09：拆话题后从引用直达正确消息；跨话题回答查证原文，不凭标题或记忆猜测。
 - [自动] `TestResourcePrivateNames` 拒绝密钥库、SSH 私钥、Git 与包管理器凭据文件与尾点别名，允许普通构建产物。
 
+- [自动] #1115 `TestQuotedLegacyItemVersion`、`TestSessionCacheArtifact`：长答复版本冲突、超限或重复答卡被拒后，无人引用的原件及时回收，已发正文仍可读；桌面无需重连即可查询并按原确认版本清缓存，不连带清理其他代次，未确认的清理仍阻止误报 0 B。
 - [自动] #1115 `TestFullTextDeviceReply`：设备回执公开总结 2,000 字原样保留，2,001 字起与聊天共用原件，提交后历史和回执均无长尾；`TestWorkerDecisionConversationLifecycle`、`TestQuotedLegacyItemVersion`：原卡与气泡无重复全文，续办取回原文，清历史后旧引用失效。
 - [自动] #1115 `TestFullTextSearch`：换机后仅在当前页确需旧原件时报告离线；`TestQuotedQuestionsAtomicContinuation`：待答卡重放一次、历史无尾句、续办有尾句；`TestFullTextStop`：中断片段可读、清理后拒读。Web/Electron `final-late` 与 `final-report`：正式消息抢先或追加后台报告，本页原位补齐定稿，离页后显示预览。`final-offline`、`final-retry`：409/503 后仍显示已读尾句，原位重试补齐报告；`final-revoked`：撤权后丢弃本页副本。
 - [自动] #1115 `TestFullText`：主人直发 2000 码点原样入库；2001 起只存自然开头、字数与私有引用。核当轮、排队、精读、跨题拒绝、来源离线、清缓存保留原件、清历史/删话题/删派及离线补清。超长三类卡片均须拒发；超长流式回复不重写，本页保留全文，切页后只显示预览。

@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,6 +160,17 @@ func checkSessionCacheArtifact(t *testing.T, node string) {
 	files(other, current.Version, "SESSION_FILES_CHANGED")
 	unrelated := bot + ":" + id() + ":" + id()
 	exec(ctx, a.db, "INSERT INTO host_bot_cleanup VALUES($1,$2,$3)", p.UserID, node, unrelated)
+	// A rejected answer has its own generation. Reclaim only that directory
+	// without sweeping unrelated work or invalidating desktop confirmation.
+	x := &hostTurn{n: a.hosts(ctx, a.db, p)[node].conn, frame: protocol.Message{BotID: bot, SessionID: session}}
+	src := a.stageFullText(ctx, p, x, strings.Repeat("文", 2001))
+	a.retireUnclaimed(p, src)
+	if size, ok := a.cacheRPC(ctx, p.UserID, bot, session, node, src.Cache, "session_cache_size"); !ok || size != 0 {
+		t.Fatal("unclaimed original still on host")
+	}
+	if got := files(node, "", ""); got.Version != current.Version || got.Size != current.Size {
+		t.Fatal("rejected answer changed session cache")
+	}
 	files(node, current.Version, "")
 	files(node, current.Version, "SESSION_FILES_CHANGED")
 	if files(node, "", "").Size != 0 || files(other, "", "").Size != old.Size {
@@ -166,7 +178,8 @@ func checkSessionCacheArtifact(t *testing.T, node string) {
 	}
 	f.fact("SELECT FROM host_bot_cleanup WHERE user_id=$1 AND node_id=$2 AND bot_id=$3", p.UserID, node, unrelated)
 	// A lost receipt is not proof that a retired directory takes no space.
-	exec(ctx, a.db, "INSERT INTO host_bot_cleanup VALUES($1,$2,$3)", p.UserID, node, bot+":"+session+":"+id())
+	exec(ctx, a.db, "INSERT INTO host_bot_cleanup VALUES($1,$2,$3)", p.UserID, node, bot+":"+session+":"+src.Cache)
+	a.retireUnclaimed(p, src) // A duplicate notification must not consume the existing retry.
 	files(node, "", "UNAVAILABLE")
 	if files(other, "", "").Size != old.Size {
 		t.Fatal("unrelated device blocked by pending cleanup")

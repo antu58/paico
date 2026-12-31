@@ -288,9 +288,14 @@ func TestQuotedLegacyItemVersion(t *testing.T) {
 	var session, question string
 	must(a.db.QueryRow(`SELECT session_id,id FROM decisions WHERE task_id=$1`, key).Scan(&session, &question))
 	api := foregroundTestAPI{t, a, p, bot, session}
-	body := map[string]any{"session_id": session, "message": strings.Repeat("文", 1997) + "验收尾记", "quoted_message_id": question, "client_message_id": id()}
+	valid := strings.Repeat("文", 1997) + "验收尾记"
+	body := map[string]any{"session_id": session, "message": valid, "quoted_message_id": question, "client_message_id": id()}
 	send := func(status int) any {
-		return api.call(a.plainChat, "POST", bot, string(mustJSON(body)), "", status)["message_id"]
+		mid := api.call(a.plainChat, "POST", bot, string(mustJSON(body)), "", status)["message_id"]
+		if status != 202 && exists(t.Context(), a.db, "SELECT FROM host_bot_cleanup WHERE user_id=$1 AND starts_with(bot_id,$2)", p.UserID, bot+":"+session+":") {
+			t.Fatalf("rejected answer (%d) blocked session cache", status)
+		}
+		return mid
 	}
 	send(400)
 	body["expected_version"] = task["version"].(float64) + 1
@@ -299,6 +304,9 @@ func TestQuotedLegacyItemVersion(t *testing.T) {
 		t.Fatal("stale version settled")
 	}
 	body["expected_version"] = task["version"]
+	body["message"] = strings.Repeat("文", 4001)
+	send(400)
+	body["message"] = valid
 	cursor := workspaceCursorAt(context.Background(), a.db, p.UserID).encode()
 	mid := send(202)
 	if mid != send(202) {
@@ -312,7 +320,7 @@ func TestQuotedLegacyItemVersion(t *testing.T) {
 	}
 	body["client_message_id"] = id()
 	send(409)
-	if !exists(context.Background(), a.db, "SELECT FROM items WHERE id=$1 AND status='done' AND decision=$2", key, textOpening(body["message"].(string))) {
+	if !exists(context.Background(), a.db, "SELECT FROM items WHERE id=$1 AND status='done' AND decision=$2", key, textOpening(valid)) {
 		t.Fatal("missing item decision")
 	}
 	if strings.Contains(string(mustJSON(api.history())), "验收尾记") {
@@ -322,7 +330,7 @@ func TestQuotedLegacyItemVersion(t *testing.T) {
 	res := callPlatformAs(t, a, p.Subject, "GET", path, "readMessageFullText", "", false, 200)
 	var answer struct{ Content string }
 	must(json.Unmarshal(res.Body.Bytes(), &answer))
-	if answer.Content != body["message"] {
+	if answer.Content != valid {
 		t.Fatal("wrong original")
 	}
 	callPlatformAs(t, a, p.Subject, "DELETE", "/api/v1/sessions/"+session+"/history?version="+historyVersion(t.Context(), a.db, p.UserID, session), "clearSessionHistory", "", false, 200)
