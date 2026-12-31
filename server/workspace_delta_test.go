@@ -30,6 +30,12 @@ func TestWorkspaceBaselineFreshAndIdempotent(t *testing.T) {
 	ctx := context.Background()
 	must(migrate(db))
 
+	if !exists(ctx, db, `SELECT FROM pg_indexes WHERE schemaname=current_schema() AND tablename='session_messages'
+		AND indexname='session_messages_content_trgm' AND indexdef LIKE '%USING gin (lower(content)%gin_trgm_ops)%'`) ||
+		!exists(ctx, db, `SELECT FROM pg_indexes WHERE schemaname=current_schema() AND tablename='session_messages'
+		AND indexname='session_messages_originals' AND indexdef LIKE '%WHERE%full_text%'`) {
+		t.Fatal("missing message search indexes")
+	}
 	var count int
 	if exists(ctx, db, "SELECT FROM pg_tables WHERE schemaname=current_schema() AND (tablename LIKE 'cloud_%' OR tablename IN ('platform_cloud_agents','memory_revisions','bot_memory_events','memory_upkeep_state'))") {
 		t.Fatal("cloud or memory tables in core")

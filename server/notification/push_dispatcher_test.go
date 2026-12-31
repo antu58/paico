@@ -291,7 +291,8 @@ func noticeTestDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(string(migration)); err != nil {
+	// Share Core's migration lock: concurrent schemas install one pg_trgm per database.
+	if _, err = db.Exec("SELECT pg_advisory_xact_lock(4075139);"+string(migration)); err != nil {
 		t.Fatal(err)
 	}
 	return db
