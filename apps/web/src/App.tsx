@@ -108,8 +108,6 @@ const McpPage = lazy(() => import("./components/McpPage").then(m => ({default: m
 const AccountCenter = lazy(() => import("./components/AccountCenter").then(m => ({default: m.AccountCenter})));
 const SettingsDialog = lazy(() => import("./components/SettingsDialog").then(m => ({default: m.SettingsDialog})));
 const ProfileHero = lazy(() => import("./components/SettingsDialog").then(m => ({default: m.ProfileHero})));
-const ProfilePreferences = lazy(() => import("./components/SettingsDialog").then(m => ({default: m.ProfilePreferences})));
-const ProfileAbout = lazy(() => import("./components/SettingsDialog").then(m => ({default: m.ProfileAbout})));
 const SchedulesPage = lazy(() => import("./components/SchedulesPage").then(m => ({default: m.SchedulesPage})));
 const NodeView = lazy(() => import("./components/NodeView").then(m => ({default: m.NodeView})));
 const SkillView = lazy(() => import("./components/DetailViews").then(m => ({default: m.SkillView})));
@@ -2035,13 +2033,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         <div className="profile-page-heading"><h1>{lang === "zh" ? "我的" : "Me"}</h1></div>
         <ProfileHero {...profileProps}/>
         {mobile && <>
-          <button className="profile-item profile-card" aria-label={tasks[lang]} aria-description={attention} onClick={()=>switchPage(tasks.id)}>
-            <NavTasks size={20}/>{tasks[lang]}
-            {attention && <span className="profile-task-attention">{attention}</span>}
-            <ChevronRight size={17}/>
-          </button>
           <h2 className="profile-label">{lang==="zh"?"扩展":"Extensions"}</h2>
           <div className="profile-card">
+            <button className="profile-item" aria-label={tasks[lang]} aria-description={attention} onClick={()=>switchPage(tasks.id)}>
+              <NavTasks size={20}/>{tasks[lang]}
+              {attention && <span className="profile-task-attention">{attention}</span>}
+              <ChevronRight size={17}/>
+            </button>
             {nav
               .filter(n => n.id==="skills" || n.id==="mcp")
               .map((n) => (
@@ -2060,10 +2058,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               ))}
           </div>
         </>}
-        <h2 className="profile-label">{lang==="zh"?"偏好设置":"Preferences"}</h2>
-        <ProfilePreferences {...profileProps}/>
-        <h2 className="profile-label">{lang==="zh"?"关于":"About"}</h2>
-        <ProfileAbout lang={lang}/>
+        <SettingsDialog {...profileProps} inline/>
         {(api.mode === "preview" || desktop?.isDesktop) && <button className="profile-item profile-card" onClick={()=>openSettings("device")}>
           <Settings2/>{lang==="zh"?"本机设备":"Local Device"}<ChevronRight size={17}/>
         </button>}

@@ -3,7 +3,8 @@
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
 - [自动] #1057 `App.test.tsx` 核对设置与移动网页「我的」都从「派派协作」打开关于页，Web 只报网页版本，桌面端展示安装版本和构建号，关闭后仍能查看隐私政策。
-- [实拍复核] #1057 `apps/web/src/components/Updates.audit.cjs`、`PaiCoUITests/testUpdateSettingsNavigation`、`TransferSettingsUiTest`：四端在偏好设置逐档切换消息列表文字大小，立即核对样例、双方正文与全文；重启保留，标准档可恢复。深浅色和窄屏下「关于 → 派派协作」品牌、版本构建号、检查与结果可读；登录前强更不依赖进入设置。
+- [实拍复核] `tests/auth/ui/settings-polish-browser.audit.cjs`、`PaiCoUITests/testDisplaySettingsWithoutAppIconPicker`、`DisplaySettingsUiTest#settingsKeepAppearanceButNotAnIconPicker` 核对手机我的和宽屏设置只列语言、外观与字号两项偏好。主页无预览，语言搜索 en、中文及无结果，选择后勾选唯一，跟随系统可恢复。320 dp 手机和 320 CSS px 网页中，英文标准档状态在标题下方占一整行，保留图标与箭头，长文案和放大字体可换行且不横向溢出。外观切换和四档字号共用双向会话，返回不丢设置、桌面不叠弹窗。关于行是单色信息图标和实际版本，详情保留彩标。账号扩展紧跟头像，未装配或撤权不留占位。
+- [实拍复核] #1057 `apps/web/src/components/Updates.audit.cjs`、`PaiCoUITests/testUpdateSettingsNavigation`、`TransferSettingsUiTest`：四端在偏好设置的「外观与字号」逐档切换消息字号，立即核对样例、双方正文与全文；重启保留，标准档可恢复。深浅色和窄屏下「关于 → 派派协作」品牌、版本构建号、检查与结果可读；登录前强更不依赖进入设置。
 
 本清单覆盖跨端共通的身份契约、会话边界、时区同步与更新准入；各客户端差异行为见模块索引登记的分端清单。
 

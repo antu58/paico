@@ -1075,7 +1075,7 @@ fun Confirm(model: AppModel, title: String, text: String, close: () -> Unit, act
     )
 }
 
-private fun languageOptions(model: AppModel) =
+internal fun languageOptions(model: AppModel) =
     listOf(Language.system to model.t("跟随系统", "System"), Language.zh to "简体中文", Language.en to "English")
 
 @Composable
@@ -1086,26 +1086,6 @@ internal fun BrandIcon(modifier: Modifier) {
         contentDescription = null,
         modifier = modifier.testTag(if (dark) "brand-icon-dark" else "brand-icon-light")
     )
-}
-
-@Composable
-private fun DisplayChoices(model: AppModel) {
-    ProfileChoice(model.t("语言", "Language"), model.display.language, languageOptions(model), model::changeLanguage) {
-        LanguageGlyph(size = 18.dp)
-    }
-    ProfileDivider(icon = true)
-    ProfileChoice(model.t("外观", "Appearance"), model.display.appearance, listOf(
-        Appearance.system to model.t("跟随系统", "System"),
-        Appearance.light to model.t("浅色", "Light"),
-        Appearance.dark to model.t("深色", "Dark")
-    ), model::changeAppearance) { AppearanceGlyph() }
-    ProfileDivider(icon = true)
-    ProfileChoice(model.t("消息列表文字大小", "Message text size"), model.messageSize, listOf(
-        90 to model.t("小", "Small"), 100 to model.t("标准", "Standard"),
-        115 to model.t("大", "Large"), 130 to model.t("特大", "Extra large")
-    ), model::changeMessageSize) { Text("Aa", color = linear.secondary) }
-    Text(model.t("你好，今天想一起做什么？", "Hi, what shall we work on today?"),
-        Modifier.padding(start = 47.dp, end = 15.dp, bottom = 12.dp), fontSize = (15 * model.messageSize / 100f).sp, color = linear.secondary)
 }
 
 @Composable
@@ -1129,7 +1109,7 @@ private fun MeEntry(model: AppModel, title: String, page: Page) {
 internal enum class TabletUserAction { Account, Settings }
 internal val tabletUserActions = TabletUserAction.entries
 internal enum class TabletSettingsPage {
-    General, Privacy, About;
+    General, Privacy, About, Languages, Display;
     fun back() = if (this == General) null else General
 }
 
@@ -1154,6 +1134,7 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
         Column(Modifier.fillMaxWidth()) {
             LinearTopBar(
                 title = { Text(when(page) {
+                    TabletSettingsPage.Languages, TabletSettingsPage.Display -> page.preferenceTitle(model)
                     TabletSettingsPage.General -> model.t("设置", "Settings")
                     TabletSettingsPage.Privacy -> pageTitle(model, Page.Privacy)
                     TabletSettingsPage.About -> model.t("派派协作", "PaiCo")
@@ -1166,7 +1147,8 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
             )
             key(page) {
                 Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(12.dp)) {
-                    if (privacy) PrivacyPolicyContent(model, Modifier.padding(8.dp))
+                    if (page == TabletSettingsPage.Languages || page == TabletSettingsPage.Display) PreferenceDetail(model, page)
+                    else if (privacy) PrivacyPolicyContent(model, Modifier.padding(8.dp))
                     else if (page == TabletSettingsPage.About) {
                         UpdateSettings(model)
                         if (model.appUpdate != null) UpdateCard(model, expanded = true)
@@ -1177,7 +1159,7 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
                                 style = MaterialTheme.typography.titleSmall, color = linear.ink)
                         }
                         section(model.t("偏好设置", "Preferences"))
-                        DisplayChoices(model)
+                        DisplayChoices(model) { page = it }
                         section(model.t("关于", "About"))
                         UpdatesEntry(model) { page = TabletSettingsPage.About }
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { page = TabletSettingsPage.Privacy }
@@ -1197,6 +1179,19 @@ internal fun TabletSettingsDialog(model: AppModel, close: () -> Unit) {
 
 @Composable
 fun MeScreen(model: AppModel, wide: Boolean = false) {
+    var detail by rememberSaveable { mutableStateOf<TabletSettingsPage?>(null) }
+    val active = detail
+    if (active != null) {
+        ReportDetailVisibility(true)
+        BackHandler { detail = null }
+        Column(Modifier.fillMaxSize().background(ProfileStyle.canvas)) {
+            PageTopBar(model, active.preferenceTitle(model), { detail = null }, containerColor = ProfileStyle.canvas)
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(15.dp)) {
+                PreferenceDetail(model, active)
+            }
+        }
+        return
+    }
     var updatesOpen by rememberSaveable { mutableStateOf(false) }
     var usageOpen by remember { mutableStateOf(false) }
     if (updatesOpen) {
@@ -1226,17 +1221,18 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 ProfileHero(model) { accountOpen = true }
-                if (model.preview) TokenUsageEntry(model) { usageOpen = true }
                 model.hosts?.slot(HostSlot.Account)
+                if (model.preview) TokenUsageEntry(model) { usageOpen = true }
                 if (!LocalWide.current) {
-                    ProfileCard { MeEntry(model, pageTitle(model, Page.Tasks), Page.Tasks) }
                     ProfileCard(model.t("扩展", "Extensions")) {
+                        MeEntry(model, pageTitle(model, Page.Tasks), Page.Tasks)
+                        ProfileDivider(icon = true)
                         MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
                         ProfileDivider(icon = true)
                         MeEntry(model, pageTitle(model, Page.Mcp), Page.Mcp)
                     }
                 }
-                if (!wide) ProfileCard(model.t("偏好设置", "Preferences")) { DisplayChoices(model) }
+                if (!wide) ProfileCard(model.t("偏好设置", "Preferences")) { DisplayChoices(model) { detail = it } }
                 ProfileCard(model.t("关于", "About")) {
                     UpdatesEntry(model) { updatesOpen = true }
                     ProfileDivider(icon = true)

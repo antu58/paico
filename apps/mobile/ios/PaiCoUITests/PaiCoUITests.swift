@@ -1823,14 +1823,9 @@ final class PaiCoUITests: XCTestCase {
             app.launchArguments = arguments + ["--preview"]
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)["skiff-auth-state-signed-in-isolated"].firstMatch.waitForExistence(timeout: 15))
-            if phone {
-                app.buttons["skiff-phone-tab-me"].tap()
-            } else {
-                app.buttons["skiff-tablet-user-menu"].firstMatch.tap()
-                app.buttons[zh ? "设置" : "Settings"].tap()
-            }
+            showPaiSettings(app)
 
-            let appearance = app.buttons.containing(.staticText, identifier: zh ? "外观" : "Appearance").firstMatch
+            let appearance = app.buttons["skiff-appearance"].firstMatch
             XCTAssertTrue(appearance.waitForExistence(timeout: 8))
             XCTAssertTrue(appearance.isHittable)
             XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(
@@ -1838,7 +1833,33 @@ final class PaiCoUITests: XCTestCase {
                 "App Icon", "应用图标", "skiff-app-icon"
             )).allElementsBoundByIndex.isEmpty)
             XCTAssertFalse(app.buttons.containing(.staticText, identifier: zh ? "时区" : "Time zone").firstMatch.exists)
+            XCTAssertFalse(app.sliders["skiff-size"].exists)
             screenshot("Display settings " + language + " " + theme)
+            appearance.tap()
+            let slider = app.sliders["skiff-size"]
+            XCTAssertTrue(slider.waitForExistence(timeout: 5))
+            slider.adjust(toNormalizedSliderPosition: 1)
+            XCTAssertEqual(slider.value as? String, zh ? "特大" : "Extra large")
+            screenshot("Appearance " + language + " " + theme)
+            let opposite = theme == "dark" ? (zh ? "浅色" : "Light") : (zh ? "深色" : "Dark")
+            let choice = app.segmentedControls.buttons[opposite].firstMatch
+            choice.tap()
+            XCTAssertTrue(choice.wait(for: \.isSelected, toEqual: true, timeout: 5))
+            screenshot("Switched " + language + " " + theme)
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            app.buttons["skiff-language"].tap()
+            let search = app.searchFields.firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            search.tap()
+            search.typeText("en")
+            XCTAssertTrue(app.buttons["language-en"].exists)
+            XCTAssertFalse(app.buttons["language-zh"].exists)
+            screenshot("Language " + language + " " + theme)
+            let english = app.buttons["language-en"].firstMatch
+            english.tap()
+            let selected = english.wait(for: \.isSelected, toEqual: true, timeout: 5)
+            screenshot("Selected " + language + " " + theme)
+            XCTAssertTrue(selected)
             app.terminate()
         }
     }

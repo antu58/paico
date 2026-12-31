@@ -1,18 +1,20 @@
 import {available,enabled,consent} from "../api/health";
 import { useRef, useLayoutEffect, useState } from "react";
-import { ChevronRight, Globe, SunMoon, ShieldCheck, Type, Info } from "lucide-react";
+import { ChevronLeft, ChevronRight, Globe, SunMoon, ShieldCheck, Info } from "lucide-react";
 import { desktop } from "../desktop";
-import { sizes, type useMessageSize, type Lang, type LanguagePreference, type Theme } from "../preferences";
+import { type useMessageSize, type Lang, type LanguagePreference, type Theme } from "../preferences";
 import type { Account } from "../api/models";
 import {HostExtension,type HostExtensions} from "./HostExtensions";
 import { Modal } from "./ui";
 import { languageLabel } from "./LanguageOptions";
+import { version } from "../../package.json";
+import { LanguagePage, AppearancePage, appearanceSummary } from "./DisplayPreferences";
 import { Updates } from "./Updates";
 import { PreventSleepSetting } from "./PreventSleepSetting";
 import { ReceiveDirectorySetting } from "./ReceiveDirectorySetting";
 import { UserAvatar } from "./UserAvatar";
 export type SettingsTab = "general" | "device" | "updates" | "about";
-type Props = {
+export type SettingsProps = {
   lang: Lang;
   preview: boolean;
   initialTab?: SettingsTab;
@@ -32,7 +34,7 @@ type Props = {
   offline?: boolean;
 };
 
-export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl, openAccount, hostSlots}: Props) {
+export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl, openAccount, hostSlots}: SettingsProps) {
   const contact = accountEmail ?? account?.email ?? "";
   const name = (accountName ?? account?.name)?.trim() || contact.split("@")[0] || account?.user_id || "";
   return <>
@@ -47,68 +49,79 @@ export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl
   </>;
 }
 
-export function ProfilePreferences({messageSize, lang, language, setLanguage, regionBusy, theme, setTheme, offline}: Props) {
-  const t = (zh: string, en: string) => lang === "zh" ? zh : en;
-  return <div className="profile-card">
-    <label className="profile-item"><Globe/><strong>{t("语言", "Language")}</strong><select aria-label={t("语言", "Language")} value={language} disabled={offline||regionBusy} onChange={e=>setLanguage(e.target.value as LanguagePreference)}>{(["system", "zh", "en"] as const).map(value=><option value={value} key={value}>{languageLabel(value,lang)}</option>)}</select></label>
-    <label className="profile-item"><SunMoon/><strong>{t("外观", "Appearance")}</strong><select aria-label={t("外观", "Appearance")} value={theme} onChange={e=>setTheme(e.target.value as Theme)}><option value="system">{t("跟随系统", "System")}</option><option value="light">{t("浅色", "Light")}</option><option value="dark">{t("深色", "Dark")}</option></select></label>
-    {messageSize && <>
-      <label className="profile-item"><Type/><strong>{t("消息列表文字大小","Message text size")}</strong>
-        <select aria-label={t("消息列表文字大小","Message text size")} value={messageSize[0]} onChange={e=>messageSize[1](e.target.value as typeof sizes[number])}>
-          {sizes.map((size,i)=><option key={size} value={size}>{[t("小","Small"),t("标准","Standard"),t("大","Large"),t("特大","Extra large")][i]}</option>)}
-        </select>
-      </label>
-      <div className="message-sample">{t("你好，今天想一起做什么？","Hi, what shall we work on today?")}</div>
-    </>}
-  </div>;
-}
+type Detail = "language" | "appearance" | "updates" | "privacy";
 
-export function ProfileAbout({lang,initialTab}: Pick<Props, "lang"|"initialTab">) {
+export function SettingsDialog(props: SettingsProps & {inline?: boolean}) {
+  const {lang, preview, initialTab, close, inline} = props;
   const t = (zh: string, en: string) => lang === "zh" ? zh : en;
-  const [privacy, setPrivacy] = useState(false);
-  const [about, setAbout] = useState(initialTab==="updates");
-  const name=t("派派协作","PaiCo");
-  return <div className="profile-card">
-    <button className="profile-item" onClick={()=>setAbout(true)}><Info/><strong>{name}</strong><ChevronRight size={16}/></button>
-    {about&&<Modal className="settings-dialog about-dialog" title={name} close={()=>setAbout(false)} closeLabel={t("关闭","Close")}>
-      <div className="settings-content profile-canvas">
-        <div className="about-intro"><img width="64" height="64" alt="" src={import.meta.env.BASE_URL+"apple-touch-icon.png"}/>
-          {t("和多位派派一起分工、交接，随时查看进展。","Work with your Pais to share tasks, hand off work and follow progress.")}</div>
-        <Updates zh={lang==="zh"}/>
+  const [page, setPage] = useState<Detail | undefined>(initialTab === "updates" ? "updates" : undefined);
+  const content = useRef<HTMLDivElement>(null);
+  const previous = useRef<Detail | undefined>(undefined);
+  useLayoutEffect(()=>{
+    if (page) content.current?.closest("dialog")?.querySelector<HTMLButtonElement>(".icon-button")?.focus();
+    else if (previous.current) content.current?.querySelector<HTMLButtonElement>(`[data-detail="${previous.current}"]`)?.focus();
+    else if (initialTab && initialTab !== "general")
+      content.current?.querySelector(`[data-settings="${initialTab}"]`)?.scrollIntoView?.({block:"nearest"});
+    previous.current = page;
+  },[initialTab,page]);
+  const titles = {
+    language: t("语言", "Language"), appearance: t("外观与字号", "Appearance and text size"),
+    updates: t("派派协作","PaiCo"), privacy: t("隐私政策","Privacy Policy")
+  };
+  function row(key: Detail, Icon: typeof Info, summary?: string) {
+    return <button className="profile-item" data-detail={key} aria-label={titles[key]} aria-description={summary}
+      onClick={()=>setPage(key)}>
+      <Icon/>
+      <span className="profile-detail-label">
+        <strong>{titles[key]}</strong>
+        {summary && <span className="profile-summary">{summary}</span>}
+      </span>
+      <ChevronRight size={16}/>
+    </button>;
+  }
+  const home = <>
+    <h2 className="profile-label">{t("偏好设置","Preferences")}</h2>
+    <div className="profile-card">
+      {row("language", Globe, languageLabel(props.language, lang))}
+      {row("appearance", SunMoon, appearanceSummary(props))}
+    </div>
+    {!inline && (desktop?.isDesktop || preview) && <div data-settings="device">
+      <PreventSleepSetting lang={lang} preview={preview} minimal />
+      {(desktop?.receiveDir || preview) && <section className="settings-block receive-directory">
+        <strong>{t("文件接收目录", "Incoming files directory")}</strong>
+        <ReceiveDirectorySetting lang={lang} preview={preview}/>
+      </section>}
+    </div>}
+    <h2 className="profile-label">{t("关于","About")}</h2>
+    <div className="profile-card" data-settings="about">
+      {row("updates", Info, desktop?.isDesktop ? desktop.appVersion : version)}
+      {row("privacy", ShieldCheck)}
+    </div>
+  </>;
+  function back() { setPage(undefined); }
+  return <>
+    {inline && home}
+    {(!inline || page) && <Modal className={"settings-dialog" + (page==="updates" ? " about-dialog" : "")}
+      title={page ? titles[page] : t("设置", "Settings")} close={inline ? back : close}
+      cancel={page ? back : close} closeLabel={t("关闭", "Close")}
+      back={page && !inline && <button className="icon-button" aria-label={t("返回","Back")} onClick={back}><ChevronLeft/></button>}>
+      <div className="settings-content profile-canvas" key={page} ref={content}>
+        {!page && home}
+        {page === "language" && <LanguagePage {...props}/>}
+        {page === "appearance" && <AppearancePage {...props}/>}
+        {page === "updates" && <>
+          <div className="about-intro"><img width="64" height="64" alt="" src={import.meta.env.BASE_URL+"apple-touch-icon.png"}/>
+            {t("和多位派派一起分工、交接，随时查看进展。","Work with your Pais to share tasks, hand off work and follow progress.")}</div>
+          <Updates zh={lang==="zh"}/>
+        </>}
+        {page === "privacy" && <PrivacyPolicy lang={lang}/>}
       </div>
     </Modal>}
-    <button className="profile-item settings-policy-row" onClick={()=>setPrivacy(true)}><ShieldCheck/><strong>{t("隐私政策", "Privacy Policy")}</strong><ChevronRight size={16}/></button>
-    {privacy && <PrivacyPolicy lang={lang} close={()=>setPrivacy(false)}/>}
-  </div>;
-}
-
-export function SettingsDialog(props: Props) {
-  const {lang, preview, initialTab, close} = props;
-  const t = (zh: string, en: string) => lang === "zh" ? zh : en;
-  const content = useRef<HTMLDivElement>(null);
-  useLayoutEffect(()=>{
-    if (initialTab && initialTab !== "general")
-      content.current?.querySelector(`[data-settings="${initialTab}"]`)?.scrollIntoView?.({block:"nearest"});
-  },[initialTab]);
-  return <Modal className="settings-dialog" title={t("设置", "Settings")} close={close} closeLabel={t("关闭", "Close")}>
-    <div className="settings-content profile-canvas" ref={content}>
-      <h2 className="profile-label">{t("偏好设置","Preferences")}</h2>
-      <ProfilePreferences {...props}/>
-      {(desktop?.isDesktop || preview) && <div data-settings="device">
-        <PreventSleepSetting lang={lang} preview={preview} minimal />
-        {(desktop?.receiveDir || preview) && <section className="settings-block receive-directory">
-          <strong>{t("文件接收目录", "Incoming files directory")}</strong>
-          <ReceiveDirectorySetting lang={lang} preview={preview}/>
-        </section>}
-      </div>}
-      <h2 className="profile-label">{t("关于","About")}</h2>
-      <div data-settings="about"><ProfileAbout lang={lang} initialTab={initialTab}/></div>
-    </div>
-  </Modal>;
+  </>;
 }
 
 // Mirrors the existing mobile privacy policy, with platform-specific credential storage.
-function PrivacyPolicy({lang,close}:{lang:Lang;close:()=>void}) {
+function PrivacyPolicy({lang}:{lang:Lang}) {
   const t=(zh:string,en:string)=>lang==="zh"?zh:en;
   const policy = [
     [t("适用范围","Scope"),t("本政策说明派派协作客户端如何处理你的账号、工作台和设备数据。","This policy explains how PaiCo handles your account, workspace and device data.")],
@@ -120,8 +133,8 @@ function PrivacyPolicy({lang,close}:{lang:Lang;close:()=>void}) {
     [t("联系与数据请求","Contact and data requests"),t("如需查询个人数据、申请更正或删除账号，或了解服务端数据保留与处理规则，请联系服务运营方或管理员。","To access personal data, request correction or deletion, or learn about retention and processing, contact your service operator or administrator.")],
   ];
   const [on,setOn]=useState(enabled);
-  return <Modal title={t("隐私政策","Privacy Policy")} closeLabel={t("关闭","Close")} close={close}><div className="settings-privacy-policy">
+  return <div className="settings-privacy-policy">
     {available && <section><label><input type="checkbox" checked={on} onChange={e=>{consent(e.target.checked);setOn(enabled());}}/> {t("匿名性能与异常统计","Anonymous performance and errors")}</label>
       <p>{t("用于改善稳定性，仅统计本机耗时分布和异常次数，不含内容或身份标识。汇总保留 30 天，关闭即停止并取消待发请求。","Help improve reliability with timing buckets and error counts. No content or identifiers. Totals are kept for 30 days. Turning off stops collection and cancels pending reports.")}</p></section>}
-    {policy.map(([heading,body])=><section key={heading}><strong>{heading}</strong><p>{body}</p></section>)}</div></Modal>;
+    {policy.map(([heading,body])=><section key={heading}><strong>{heading}</strong><p>{body}</p></section>)}</div>;
 }

@@ -228,3 +228,18 @@ it("never simulates permissions in a Web preview", async () => {
   await render("zh", true);
   expect(panel()).toBeNull();
 });
+
+it("keeps preferences in one dialog and shows the sample only in appearance", async () => {
+  await render("zh", false, "general");
+  const rows = document.querySelectorAll<HTMLButtonElement>(".settings-content > .profile-card:first-of-type button");
+  expect(rows).toHaveLength(2);
+  expect(document.querySelector(".message-sample")).toBeNull();
+  await click(rows[0]);
+  expect(document.querySelectorAll("dialog[open]")).toHaveLength(1);
+  expect(button("简体中文", document).getAttribute("aria-pressed")).toBe("true");
+  expect(button("English", document)).toBeDefined();
+  await click(button("返回", document));
+  await click(button("外观与字号", document));
+  expect(document.querySelectorAll(".message-sample p")).toHaveLength(4);
+  expect(document.querySelectorAll("dialog[open]")).toHaveLength(1);
+});

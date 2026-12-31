@@ -92,6 +92,8 @@ async function audit(page, platform, theme) {
     assert.deepEqual(await nav.locator("button").allTextContents(),["对话","设备","通知","我的"]);
     await button(nav,"我的").click();
     const row = button(page.locator(".profile-page"),"任务");
+    assert.deepEqual(await row.evaluate(el=>Array.from(el.parentElement.children, item=>item.getAttribute("aria-label") || item.textContent)),["任务","技能","MCP 服务"]);
+    await shot("me");
     assert.equal((await row.boundingBox()).height,48);
     assert.match(await row.innerText(),/待你处理/);
     assert(await row.evaluate(el=>{

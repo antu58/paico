@@ -122,6 +122,10 @@ class SeatLoginUiTest : SeatFixture() {
                 })
             val paths = mutableListOf<String>()
             val transport = Transport { path, _, _, _ ->
+                // The signed-out screen loads providers independently of the completed seat flow.
+                if (path.startsWith("/oauth2/login-options?") && paths.lastOrNull() == "/api/logout") {
+                    return@Transport HttpReply(json("login_options" to emptyList<String>()))
+                }
                 paths += path
                 when (path) {
                     "/api/me" -> HttpReply(json("subject" to "s", "user_id" to "u", "seat" to seat))

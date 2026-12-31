@@ -102,28 +102,29 @@ module.exports = async (page) => {
           const account = tab.locator(".account-options");
           await account.waitFor();
           assertion(!forbidden.test(await account.innerText()), "signed-in settings expose configuration");
-          assertion(await account.getByRole("button").count() === 3, "account menu is not compact");
+          assertion(await account.getByRole("button").count() === 2, "account menu is not compact");
           assertion(await account.getByRole("switch").count() === 0, "power control still in menu");
           await screenshot(tab, "account-" + suffix);
           await account.getByRole("button", {name: /^(设置|Settings)$/}).click();
           const folder = tab.locator(".settings-dialog");
           await checkBounds(folder, tab);
-          await folder.getByRole("button", {name: zh ? "本机设备" : "Local Device"}).click();
           assertion(await folder.getByRole("switch").isVisible(), "prevent sleep missing");
           await folder.getByRole("button", {name: zh ? "更改目录" : "Change folder"}).click();
           assertion(await folder.locator(".transfer-path").innerText() === "/Users/fixture/Desktop", "receive directory change failed");
           await folder.getByRole("button", {name: zh ? "恢复默认" : "Reset to default"}).click();
           assertion(await folder.locator(".transfer-path").innerText() === "/Users/fixture/Downloads", "receive directory reset failed");
-          await folder.getByRole("button", {name: zh ? "通用" : "General"}).click();
           const dialog = folder;
           await checkBounds(dialog, tab);
-          const language = dialog.getByRole("combobox", {name:zh?"语言":"Language"});
-          assertion(await language.inputValue() === "system", "account default language not system");
+          await dialog.getByRole("button", {name:zh?"语言":"Language"}).click();
+          const language = dialog.locator(".language-page");
+          assertion(await language.locator("[aria-pressed=true]").textContent() === (zh?"跟随系统":"System"), "account default language not system");
           assertion(!forbidden.test(await dialog.innerText()), "language dialog exposes configuration");
           await screenshot(tab, "account-language-" + suffix);
-          await language.selectOption(zh?"en":"zh");
+          await language.getByRole("button",{name:zh?"English":"简体中文"}).click();
           await tab.waitForFunction(lang=>document.documentElement.lang===lang,zh?"en":"zh-CN");
-          await dialog.getByRole("combobox", {name:zh?"Appearance":"外观"}).selectOption("light");
+          await dialog.getByRole("button", {name:zh?"Back":"返回"}).click();
+          await dialog.locator('[data-detail="appearance"]').click();
+          await dialog.locator('.theme-options [value="light"]').click();
           assertion(await tab.evaluate(() => document.documentElement.dataset.theme) === "light", "account theme switch failed");
         }
       }

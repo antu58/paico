@@ -1339,7 +1339,6 @@ code {
   font-size: 14px;
 }
 :is(.chat-inner, .message-reader) .markdown, .message-preview { line-height: 1.62; }
-.message-sample { padding: 0 15px 14px 48px; color: var(--ink-muted); }
 .about-intro { display: grid; justify-items: center; gap: 12px; text-align: center; padding: 16px; }
 .message-sample, .chat-inner :is(.message-preview, .markdown:not(.reply-markdown), .reply-question) { font-size: calc(15px * var(--message-scale,1)); }
 :is(.chat-inner, .message-reader) .markdown > :first-child { margin-top: 0; }
@@ -4236,8 +4235,7 @@ button.runtime-title:hover { color:var(--text); }
 .settings-content.profile-canvas { background:none; }
 .settings-content .updates { margin:0; }
 
-.settings-policy-row { width: 100%; text-align: left; border-bottom: 0; }
-.settings-policy-row:hover { color: var(--accent-text); }
+
 .settings-privacy-policy { display: grid; gap: 17px; }
 .settings-privacy-policy p { margin: 5px 0 0; color: var(--muted); line-height: 1.6; }
 .transfer-card { display: grid; gap: 7px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
@@ -5079,7 +5077,7 @@ button.timeline-row:is(:hover,:focus-visible) .timeline-action { color:var(--acc
   .task-detail .task-state { gap:3px; padding-inline:4px; }
 }
 /* Shared inset surfaces for profile pages and the compact device list. */
-.phone-pai, .maintenance-modal, .profile-canvas, .device-sidebar, .device-list-page {
+.phone-pai, .maintenance-modal, .settings-dialog, .profile-canvas, .device-sidebar, .device-list-page {
   --profile-bg: light-dark(#f3f4f7, #0d0f13);
   --profile-card: light-dark(#fff, #181b22);
   --profile-track: light-dark(#ecedf2, #232731);

@@ -640,9 +640,8 @@ struct LoginView: View {
 
 struct LanguagePicker: View {
     @EnvironmentObject private var p: Preferences
-    var selection: Binding<Language>? = nil
     var body: some View {
-        Picker(p.text("语言", "Language"), selection: selection ?? $p.language) {
+        Picker(p.text("语言", "Language"), selection: $p.language) {
             Text(p.text("跟随系统", "System")).tag(Language.system)
             Text("简体中文").tag(Language.zh)
             Text("English").tag(Language.en)
@@ -1580,7 +1579,7 @@ struct Workbench: View {
                 ProfileView(secondaryNavigation: true, section: profileSection)
                     .navigationDestination(item: profileSection) { section in
                         switch section {
-                        case .tasks: taskList
+                        case .tasks: taskList.toolbar(.hidden, for: .tabBar)
                         case .skills: WorkspaceList(area: .skills, isRoot: false)
                         case .mcp: MCPServersView().id(state.workspace.account?.user_id)
                         case .schedules: SchedulesView()
@@ -1741,6 +1740,7 @@ private struct TabletIconRail: View {
                     }
                 }
                 .skiffSheetNavigation()
+                .preferredColorScheme(p.appearance.scheme)
         default: EmptyView()
         }
     }
@@ -1851,7 +1851,7 @@ private enum TabletFocus: Hashable, Identifiable {
 private struct SettingsPresentation: PresentationSizing {
     let compact: Bool
     func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
-        compact ? ProposedViewSize(width: 480, height: 420) : ProposedViewSize(width: 560, height: 680)
+        compact ? ProposedViewSize(width: 480, height: 580) : ProposedViewSize(width: 560, height: 680)
     }
 }
 
@@ -2184,14 +2184,12 @@ struct ProfileView: View {
                     }
                     state.hostExtensions.view(.accountExtensions)
 
-                    ProfileGroup {
-                        sectionRow(.tasks)
-                            .accessibilityIdentifier("skiff-profile-tasks")
-                    }
-
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("扩展", "Extensions")).padding(.horizontal, 10)
                         ProfileGroup {
+                            sectionRow(.tasks)
+                                .accessibilityIdentifier("skiff-profile-tasks")
+                            ProfileSeparator(inset: 47)
                             sectionRow(.skills)
                                 .accessibilityIdentifier("skiff-profile-skills")
                             ProfileSeparator(inset: 47)
@@ -2342,18 +2340,26 @@ private struct ProfileIdentityRow: View {
 
 // MARK: - iPad Rail User Avatar Menu & Settings Modal
 
-struct PreferenceRows: View {
-    @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var p: Preferences
-
-    private var languageLabel: String {
-        switch p.language {
+private extension Language {
+    @MainActor func label(_ p: Preferences) -> String {
+        switch self {
         case .system: p.text("跟随系统", "System")
         case .zh: "简体中文"
         case .en: "English"
         }
     }
 
+    var aliases: String {
+        switch self {
+        case .system: "跟随系统 system"
+        case .zh: "zh Chinese 中文"
+        case .en: "en 英语 英文"
+        }
+    }
+}
+
+struct PreferenceRows: View {
+    @EnvironmentObject private var p: Preferences
     private var appearanceLabel: String {
         switch p.appearance {
         case .system: p.text("跟随系统", "System")
@@ -2362,65 +2368,138 @@ struct PreferenceRows: View {
         }
     }
 
+    private func row(_ title: String, _ symbol: String, _ summary: String) -> some View {
+        SkiffSurfaceRow(title: title, chevron: true) {
+            Image(systemName: symbol).foregroundStyle(SkiffTheme.muted).frame(width: 22)
+        } trailing: {
+            Text(summary).font(.footnote).foregroundStyle(SkiffTheme.muted).multilineTextAlignment(.trailing)
+        }
+    }
+
     var body: some View {
         ProfileGroup {
-            Menu {
-                LanguagePicker(selection: Binding(get: { p.language }, set: { lang in
-                    Task { await state.changeRegion(.language(lang)) }
-                }))
+            NavigationLink {
+                LanguageSettingsView().toolbar(.hidden, for: .tabBar)
             } label: {
-                SkiffSurfaceRow(title: p.text("语言", "Language"), leading: {
-                    Image(systemName: "globe")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .frame(width: 22)
-                }, trailing: {
-                    HStack(spacing: 4) {
-                        Text(languageLabel)
-                            .font(.system(size: 13))
-                            .foregroundStyle(SkiffTheme.muted)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(SkiffTheme.weak)
-                    }
-                })
-            }
-            .buttonStyle(.plain)
+                row(p.text("语言", "Language"), "globe", p.language.label(p))
+            }.accessibilityIdentifier("skiff-language")
+            ProfileSeparator(inset: 47)
+            NavigationLink {
+                AppearanceSettingsView().toolbar(.hidden, for: .tabBar)
+            } label: {
+                row(p.text("外观与字号", "Appearance and text size"), "circle.lefthalf.filled",
+                    appearanceLabel + " · " + p.sizeLabels[p.messageSize])
+            }.accessibilityIdentifier("skiff-appearance")
+        }.buttonStyle(.plain)
+    }
+}
 
-            .disabled(state.savingRegion)
-            ProfileSeparator(inset: 47)
-            Menu { AppearancePicker() } label: {
-                SkiffSurfaceRow(title: p.text("外观", "Appearance"), leading: {
-                    Image(systemName: "circle.lefthalf.filled")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(SkiffTheme.muted)
-                        .frame(width: 22)
-                }, trailing: {
-                    HStack(spacing: 4) {
-                        Text(appearanceLabel)
-                            .font(.system(size: 13))
-                            .foregroundStyle(SkiffTheme.muted)
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(SkiffTheme.weak)
+private struct LanguageSettingsView: View {
+    @EnvironmentObject private var p: Preferences
+    @EnvironmentObject private var state: AppState
+    @State private var query = ""
+
+    var body: some View {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = Language.allCases.filter { term.isEmpty || ($0.label(p) + " " + $0.aliases).localizedCaseInsensitiveContains(term) }
+        ScrollView {
+            VStack(spacing: 16) {
+                if matches.isEmpty { Text(p.text("未找到语言", "No languages found")).foregroundStyle(SkiffTheme.muted) }
+                ForEach([true, false], id: \.self) { system in
+                    let group = matches.filter { ($0 == .system) == system }
+                    if !group.isEmpty {
+                        ProfileGroup {
+                            ForEach(group, id: \.self) { language in
+                                if language != group.first { ProfileSeparator() }
+                                Button {
+                                    guard p.language != language else { return }
+                                    Task { await state.changeRegion(.language(language)) }
+                                } label: {
+                                    HStack {
+                                        Text(language.label(p)).foregroundStyle(SkiffTheme.ink)
+                                        Spacer()
+                                        if p.language == language { Image(systemName: "checkmark").foregroundStyle(SkiffTheme.accentText) }
+                                    }.padding(.horizontal, 15).frame(minHeight: 48).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(state.savingRegion)
+                                .accessibilityIdentifier("language-" + language.rawValue)
+                                .accessibilityAddTraits(p.language == language ? .isSelected : [])
+                            }
+                        }
                     }
-                })
-            }
-            .buttonStyle(.plain)
-            ProfileSeparator(inset: 47)
-            Menu {
-                Picker(p.text("消息列表文字大小", "Message text size"), selection: $p.messageSize) {
-                    ForEach(p.sizeLabels.indices, id: \.self) { Text(p.sizeLabels[$0]).tag($0) }
                 }
-            } label: {
-                SkiffSurfaceRow(title: p.text("消息列表文字大小", "Message text size"), leading: {
-                    Image(systemName: "textformat.size").foregroundStyle(SkiffTheme.muted).frame(width: 22)
-                }, trailing: { Text(p.sizeLabels[p.messageSize]).font(.subheadline).foregroundStyle(SkiffTheme.muted) })
-            }.buttonStyle(.plain)
-            Text(p.text("你好，今天想一起做什么？", "Hi, what shall we work on today?"))
-                .font(.system(size: 15 * p.messageScale)).foregroundStyle(SkiffTheme.inkMuted)
-                .padding(.leading, 47).padding(.bottom, 12)
+            }.frame(maxWidth: 540).padding(16)
         }
+        .frame(maxWidth: .infinity).background(ProfileStyle.canvas.ignoresSafeArea())
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: p.text("搜索语言", "Search languages"))
+        .navigationTitle(p.text("语言", "Language"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct AppearanceSettingsView: View {
+    @EnvironmentObject private var p: Preferences
+
+    private func question(_ text: String) -> some View {
+        Text(text).padding(.horizontal, 13).padding(.vertical, 8)
+            .background(SkiffTheme.userBubble, in: UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: 16,
+                                                                          bottomTrailingRadius: 5, topTrailingRadius: 16))
+            .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var sizeControl: some View {
+        let last = p.sizeLabels.count - 1
+        let title = p.text("消息字号", "Message text size")
+        return VStack(spacing: 0) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(p.sizeLabels[p.messageSize]).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+            }.padding(.horizontal, 14).padding(.top, 12)
+            HStack {
+                Button { p.messageSize = max(0, p.messageSize - 1) } label: { Text("A").font(.footnote).frame(width: 44, height: 44) }
+                    .accessibilityLabel(p.text("缩小字号", "Decrease text size")).disabled(p.messageSize == 0)
+                Slider(value: Binding(get: { Double(p.messageSize) }, set: { p.messageSize = Int($0.rounded()) }),
+                       in: 0...Double(last), step: 1)
+                    .accessibilityLabel(title).accessibilityValue(p.sizeLabels[p.messageSize]).accessibilityIdentifier("skiff-size")
+                Button { p.messageSize = min(last, p.messageSize + 1) } label: { Text("A").font(.title2).frame(width: 44, height: 44) }
+                    .accessibilityLabel(p.text("放大字号", "Increase text size")).disabled(p.messageSize == last)
+            }.buttonStyle(.plain)
+        }.padding(.bottom, 6)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(p.text("今天 16:20", "Today 16:20")).font(.caption).foregroundStyle(SkiffTheme.muted).frame(maxWidth: .infinity)
+                    question(p.text("傍晚去哪儿散步？", "Where should we walk tonight?"))
+                    Text(p.text("去河边吧，吹吹晚风。", "By the river, for the evening breeze."))
+                    question(p.text("从哪儿出发好？", "Where should we start?"))
+                    Text(p.text("从老桥沿河走到码头，正好能看日落。", "Walk from the old bridge to the pier. We’ll catch the sunset."))
+                }
+                .font(.system(size: 15 * p.messageScale))
+                .padding(16).background(SkiffTheme.canvas, in: RoundedRectangle(cornerRadius: 18))
+                ProfileGroup {
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            Text(p.text("外观", "Appearance")).fixedSize()
+                            Spacer()
+                            AppearancePicker().pickerStyle(.segmented).fixedSize()
+                        }
+                        AppearancePicker().pickerStyle(.segmented)
+                    }.padding(14)
+                    ProfileSeparator()
+                    sizeControl
+                }
+                Text(p.text("字号仅影响聊天消息。", "Text size only affects chat messages."))
+                    .font(.footnote).foregroundStyle(SkiffTheme.muted).padding(.horizontal, 14)
+            }.foregroundStyle(SkiffTheme.ink).frame(maxWidth: 540).padding(16)
+        }
+        .frame(maxWidth: .infinity).background(ProfileStyle.canvas.ignoresSafeArea())
+        .navigationTitle(p.text("外观与字号", "Appearance and text size"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -2446,7 +2525,11 @@ private struct AboutEntry: View {
     @EnvironmentObject private var p: Preferences
     var body: some View {
         NavigationLink(value: SettingsRoute.updates) {
-            SkiffSurfaceRow(title: p.text("派派协作", "PaiCo"), chevron: true, leading: { SkiffMark(size: 22) })
+            SkiffSurfaceRow(title: p.text("派派协作", "PaiCo"), chevron: true) {
+                Image(systemName: "info.circle").foregroundStyle(SkiffTheme.muted).frame(width: 22)
+            } trailing: {
+                Text(AppUpdate.version).font(.footnote).foregroundStyle(SkiffTheme.muted)
+            }
         }.buttonStyle(.plain).accessibilityIdentifier("skiff-updates")
         ProfileSeparator(inset: 47)
     }
