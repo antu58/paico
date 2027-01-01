@@ -133,6 +133,24 @@ class JellySceneTest {
         assertTrue(runCatching { JellyScene(packed.copyOf(200), PaiAppearance(0x138883, 7)) }.isFailure)
     }
 
+    @Test fun detachingWithoutADragDoesNotRestartAParkedAvatar() {
+        val clock = JellyTimeline(null)
+        repeat(1400) { clock.step(.05f) }
+        assertNull(clock.delayMillis)
+        clock.release()
+        clock.pose(null)
+        clock.step(0f)
+        assertNull(clock.delayMillis)
+        assertEquals(0f, clock.swim, 0f)
+        clock.drag(.4f, .2f)
+        clock.step(.05f)
+        clock.release()
+        repeat(24) { clock.step(.05f) }
+        assertEquals(0f, clock.yaw, .001f)
+        assertEquals(0f, clock.pitch, .001f)
+        assertTrue(clock.delayMillis!! > 0)
+    }
+
     @Test fun interruptionsBlendFromTheLastPoseAndDoNotReplaySwim() {
         val clock = JellyTimeline(PaiMotion.Ponder)
         repeat(45) { clock.step(.04f) }

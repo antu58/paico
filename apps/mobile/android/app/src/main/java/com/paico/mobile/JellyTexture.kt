@@ -12,17 +12,17 @@ import android.view.TextureView
 /** Unlike a SurfaceView this transparent texture is composited *inside* the
  * Compose hierarchy, below the activity sheet and alongside the native controls. */
 internal class JellyTexture(
-    context: Context, private val look: PaiAppearance, initial: PaiMotion?, private val failed: () -> Unit
+    context: Context, private val look: PaiAppearance, private val clock: JellyTimeline,
+    private val failed: () -> Unit
 ) : TextureView(context), TextureView.SurfaceTextureListener {
     private var visible = false
     private var enabled = false
-    private var current = initial
+    private var current: PaiMotion? = null
     private var diameter = 0f
-    private var renderer: Renderer? = null
+    @Volatile private var renderer: Renderer? = null
     @Volatile var frames = 0L
         private set
-    @Volatile var parked = true
-        private set
+    val parked get() = renderer?.parked ?: true
 
     init {
         isOpaque = false
@@ -53,8 +53,14 @@ internal class JellyTexture(
     fun releaseDrag() { renderer?.interact { release() } }
 
     override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-        renderer = Renderer(texture, current)
-        sync()
+        try {
+            renderer = Renderer(texture)
+            sync()
+        } catch (error: Throwable) {
+            if (error is VirtualMachineError && error !is OutOfMemoryError) throw error
+            Log.w("PaiPortrait", "Renderer unavailable: ${error.javaClass.simpleName}")
+            failed()
+        }
     }
     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = sync()
     override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
@@ -64,10 +70,11 @@ internal class JellyTexture(
         return false // The GL thread releases the texture after detaching the EGL window.
     }
 
-    private inner class Renderer(val texture: SurfaceTexture, motion: PaiMotion?) : Choreographer.FrameCallback {
+    private inner class Renderer(val texture: SurfaceTexture) : Choreographer.FrameCallback {
+        @Volatile var parked = true
+            private set
         private val thread = HandlerThread("Pai portrait").apply { start() }
         private val handler = Handler(thread.looper)
-        private val clock = JellyTimeline(motion)
         private val gl = JellyGl()
         private lateinit var scene: JellyScene
         private val pulses by lazy { Choreographer.getInstance() }
@@ -76,12 +83,11 @@ internal class JellyTexture(
         private var pending = false
         private var broken = false
         @Volatile private var disposed = false
-        private val wake = Runnable {
-            clock.wakeFromSleep()
-            request()
-        }
+        private val wake = Runnable { guarded { clock.wakeFromSleep(); request() } }
 
-        private inline fun guarded(block: () -> Unit) {
+        // Surface teardown can briefly overlap the next GL worker. Only render
+        // threads take this lock; UI input and visibility changes just enqueue.
+        private inline fun guarded(block: () -> Unit): Unit = synchronized(clock) {
             if (disposed || broken) return
             try { block() } catch (error: Throwable) {
                 if (error is VirtualMachineError && error !is OutOfMemoryError) throw error
@@ -96,6 +102,7 @@ internal class JellyTexture(
         fun update(next: PaiMotion?, active: Boolean, width: Int, height: Int, size: Float) {
             handler.post {
                 guarded {
+                    if (!active || !running) clock.release()
                     stop()
                     clock.pose(next)
                     if (active && width > 0 && height > 0 && size > 0f) {
@@ -114,7 +121,7 @@ internal class JellyTexture(
 
         fun interact(action: JellyTimeline.() -> Unit) {
             handler.post {
-                if (!disposed && !broken) {
+                guarded {
                     clock.action()
                     if (running) {
                         handler.removeCallbacks(wake)
@@ -163,9 +170,10 @@ internal class JellyTexture(
             disposed = true
             handler.post {
                 stop()
-                gl.close()
-                texture.release()
-                thread.quitSafely()
+                try { gl.close() } finally {
+                    texture.release()
+                    thread.quitSafely()
+                }
             }
         }
     }

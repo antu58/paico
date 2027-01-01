@@ -138,6 +138,8 @@ internal fun PaiHeaderAvatar(
             }
         }
     }
+    // Same Pai, same pose, even if Android replaces the texture or the outfit changes.
+    val clock = remember { JellyTimeline(motion) }
     val handle = remember { PortraitHandle() }
     val hit = Modifier.clickable(role = Role.Button, onClickLabel = action,
         indication = null, interactionSource = null, onClick = open)
@@ -152,7 +154,7 @@ internal fun PaiHeaderAvatar(
                 val px = with(LocalDensity.current) { diameter.toPx() }
                 val tag = if (active) "pai-motion-${motion?.name ?: "Idle"}" else "pai-motion-paused"
                 AndroidView(factory = {
-                    JellyTexture(it, appearance, motion) { failed = true }.also { view -> handle.texture = view }
+                    JellyTexture(it, appearance, clock) { failed = true }.also { view -> handle.texture = view }
                 }, modifier = drawing.requiredSize(88.dp).testTag(tag), onRelease = {
                     if (handle.texture === it) handle.texture = null
                 }) { it.update(motion, active, px) }

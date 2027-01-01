@@ -109,6 +109,7 @@ internal class JellyTimeline(initial: PaiMotion?) {
         handX = x; handY = y
     }
     fun release() {
+        if (!dragging) return
         dragging = false
         handX = 0f; handY = 0f
         idleSince = time

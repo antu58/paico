@@ -112,12 +112,13 @@ class ThinkingTimeUiTest {
         var active by mutableStateOf(true)
         var dark by mutableStateOf(false)
         var failed by mutableStateOf(false)
+        val timeline = JellyTimeline(null)
         compose.setContent {
             LinearTheme(dark) {
                 Box(Modifier.fillMaxSize().background(linear.canvas), contentAlignment = Alignment.Center) {
                     key(look) {
                         val diameter = with(LocalDensity.current) { 46.dp.toPx() }
-                        AndroidView(factory = { JellyTexture(it, look, motion) { failed = true } },
+                        AndroidView(factory = { JellyTexture(it, look, timeline) { failed = true } },
                             modifier = Modifier.size(88.dp)) { it.update(motion, active, diameter) }
                     }
                 }
@@ -141,10 +142,14 @@ class ThinkingTimeUiTest {
             compose.runOnIdle { active = false }
             compose.waitUntil(4_000) { renderer.parked }
             val stopped = renderer.frames
+            val pose = timeline.time
             repeat(4) { compose.waitForIdle() }
             assertEquals(stopped, renderer.frames)
+            assertEquals(pose, timeline.time, 0f)
             compose.runOnIdle { active = true }
             compose.waitUntil(4_000) { renderer.frames > stopped }
+            assertTrue(timeline.time >= pose)
+            assertEquals(0f, timeline.swim, 0f)
         }
     }
 
@@ -217,6 +222,13 @@ class ThinkingTimeUiTest {
         idle("after")
         val originalView = checkNotNull(texture())
         compose.waitUntil(6_000) { originalView.frames > 1 }
+        compose.onNodeWithTag("pai-header").performClick()
+        compose.onNodeWithTag("chat-panel-Running").assertIsSelected()
+        compose.waitUntil(4_000) { originalView.parked }
+        val coveredFrames = originalView.frames
+        compose.closeChatPanel()
+        compose.waitUntil(4_000) { originalView.frames > coveredFrames }
+        assertEquals(originalView, texture())
         compose.runOnIdle {
             model.receiveLiveStream(WorkspaceEvent("1", "chat.stream.start", "other",
                 json("session_id" to "other", "bot_id" to "secretary", "turn_id" to "reply", "seq" to 0)))
