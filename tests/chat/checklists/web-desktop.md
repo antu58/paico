@@ -20,6 +20,7 @@
 - [自动] #1020 `npm --prefix apps/web test -- BotView.test.tsx components.test.tsx -t 'reply Markdown|folds only long tables|reuses chat Markdown'`。同文复用缓存时只有派派回复显示语言栏、警告和数字列对齐。追加列表、代码时复用前文，块内空行与跨段引用保持完整。代码复制不带光标或按钮，展开与全屏仍保留全部行。
 - [实拍复核] #1020 以 `VITE_MODE=remote VITE_API_BASE=/` 构建 Web 和桌面，按[长回复入口](../index.md)选择 `markdown`。本机逐片推送后上滑，核对阅读位置、流式转历史、隔离剪贴板和复制反馈。另选 `chrome dark 320 zh markdown` 检查浏览器最小字号 18px 下的代码横滚、复制热区与长路径。深浅原图分别检查标题、列表、代码、引用和全屏表格，等弹窗淡入结束后再截取表头。
 - [自动] `npm --prefix apps/web test -- PaiMotion jelly`。本派跨话题按工作、思考、挂机排序，公开工具、后台轮次和协作优先，首字后不再思考，设备单独运行不做敲键动作。按实际模型核验四腕前后及固定根部、八款饰品、1.776 秒八连敲与换侧起手、第一五八拍抬腕及键程、主体刚性；换装和图形失败不破坏聊天。首屏直接绘制网格，只创建一个渲染器。切话题和增量不重播。假钟核对约 20 fps 挂机、60 秒后打盹、熟睡与静止停调度、遮挡和后台暂停、恢复不追帧。
+- [自动] `SKIFF_QA_CASE=chrome-1264-light-zh python3 tests/run.py tests/chat/ui/topics.audit.cjs`，另选 `chrome-390-dark-zh`、`electron-1080-dark-zh`。25 条消息，另一话题持续协作，工作台快照反复移除、恢复当前会话唯一设备。逐帧核对中段同一条正文、首行和输入框的视口坐标，原本贴底保持贴底；空闲无胶囊占位。手动上翻后追加流式正文不抢回滚动。
 - [实拍复核] `SKIFF_QA_CASE=chrome-392-dark-zh python3 tests/run.py tests/chat/ui/topics.audit.cjs`，另选 `chrome-1278-light-zh`、`electron-780-light-zh` 和 `electron-1278-dark-zh`。其中 `tests/chat/ui/chat-portrait.cjs` 记录真实绘制。忙时渐隐下缘在胶囊中心下约 6 px，正文起读位置独立保留。竖滑优先，轻拖旋转松开回正且不打开，轻戳只打开一次，留白透传，键盘可开关，短窗和触屏可操作。记录实际 WebGL 绘制次数，检查离线、减弱动态、无 WebGL 退回原照且入口仍可用。抽查饰品上缘、首行和胶囊边界；慢滚文字和图表、托腮轻点、敲键时四下摇头、后腕和饰品延迟跟随、抬眼点头由人现场体验。
 
 - [实拍复核] `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh steps`、`node apps/web/src/components/ChatReply.audit.cjs electron dark 1152 en steps` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。

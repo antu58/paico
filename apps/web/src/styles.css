@@ -1016,6 +1016,8 @@ code {
 .chat-area {
   container-type: inline-size;
   --reading-width: 720px;
+  --chat-heading-gap: 1px;
+  --chat-signal-height: 24px;
   --chat-action-height: 34px;
   --chat-inline-height: 30px;
   --chat-gutter: clamp(18px, 2.2vw, 32px);
@@ -1039,7 +1041,7 @@ code {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 1px;
+  gap: var(--chat-heading-gap);
 }
 .chat-area > .compact-chat-heading {
   justify-content: center;
@@ -1076,8 +1078,12 @@ code {
 /* Header rows keep their intrinsic flex sizes. Only the transcript extends behind them. */
 .chat-area > :is(.compact-chat-heading, .session-channel, .host-issue) { z-index: 2; }
 .chat-area > .compact-chat-heading { background: transparent; }
-/* Reserve a soft edge below the controls, included in the measured reading anchor. */
+/* Use the existing space above the first row for the signal. Keep the reading
+   boundary fixed so even a pending scroll or live reply needs no scroll correction. */
 .chat-top-boundary { position: relative; flex: none; height: 0; margin-top: 16px; z-index: 1; pointer-events: none; }
+.compact-chat-heading:has(.chat-signal) ~ .chat-top-boundary {
+  margin-top: calc(16px - var(--chat-heading-gap) - var(--chat-signal-height));
+}
 .chat-top-edge {
   position:absolute; inset:calc(-1 * var(--chat-top, 0px)) 0 auto;
   height:var(--chat-fade, 0px);
@@ -3833,7 +3839,7 @@ button.notification-item { text-align:left; display:grid; gap:4px; overflow-wrap
 .chat-avatar-entry:focus-visible { outline-offset:-2px; }
 .chat-signal { display:flex; padding:0; border-radius:18px; }
 .chat-signal > span {
-  display:flex; align-items:center; gap:6px; min-height:24px; padding:0 10px 0 11px;
+  display:flex; align-items:center; gap:6px; min-height:var(--chat-signal-height); padding:0 10px 0 11px;
   border-radius:20px; color:var(--text); font-size:12px; line-height:1.2; font-weight:510;
   background:var(--floating-bg);
   box-shadow:0 0 0 .5px color-mix(in srgb,var(--line-strong) 66%,transparent),0 2px 8px #11142012;
@@ -3885,8 +3891,9 @@ body:has(.chat-avatar-entry) .toast-stack { top:calc(anchor(--chat-controls bott
 .chat-hub-row :is(.runtime-title,.runtime-stop) { min-height:44px; min-width:44px; }
 .chat-hub-row button:hover strong { color:var(--accent-text); }
 @media (max-width:767px), (any-pointer:coarse) {
-  .chat-signal { height:44px; margin-bottom:-16px; align-items:flex-start; }
-  .chat-signal > span { min-height:28px; font-size:13px; }
+  .chat-area { --chat-signal-height:28px; }
+  .chat-signal { height:44px; margin-bottom:calc(var(--chat-signal-height) - 44px); align-items:flex-start; }
+  .chat-signal > span { font-size:13px; }
   .chat-hub [role=tab], .chat-hub button, .chat-hub-row button { min-height:44px; min-width:44px; }
   .chat-hub [role=tablist] { margin-inline:12px; }
   .chat-hub [role=tabpanel] { padding-inline:12px; }

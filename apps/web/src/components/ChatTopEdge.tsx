@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 
-// Reading starts below all controls, independently of where the glass ends.
+// The reading boundary stays put as the signal and the glass change.
 export function readingTop(view: HTMLElement) {
   return view.previousElementSibling!.getBoundingClientRect().bottom;
 }

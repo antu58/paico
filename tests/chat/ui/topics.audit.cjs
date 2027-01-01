@@ -36,11 +36,11 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     message("regular",{content:t("周三上午还有空。","Wednesday morning is free.")}),
     message("note",{topic_message:{source_session_id:"source",source_bot_id:bot,ask:false,conclusion:t("已确认场地","Venue confirmed")}}),
     message("proposal",{topic_split:split})];
-  if(palette || stress==="portrait") {
+  if(palette || stress==="portrait" || stress==="anchor") {
     const lines=["周末想去看展，顺便逛一下附近的书店。","先去市美术馆看水彩展，午饭后沿河散步，最后到书店休息。",
       "美术馆几点开门？","周六上午九点开门。建议从南门入馆，二层是常设展，三层是临时展厅。",
       "把上午的安排再放慢一点。","那就十点出发，先看水彩展。午餐可以选河边的小店，书店放在下午三点。"];
-    main.messages=Array.from({length:24},(_,i)=>message("plan"+i,{role:i%2?"assistant":"user",content:lines[i%lines.length]}));
+    main.messages=Array.from({length:stress==="anchor"?25:24},(_,i)=>message("plan"+i,{role:i%2?"assistant":"user",content:lines[i%lines.length]}));
   }
   const history=stress==="history" && require("./topic-history.cjs")(main,message);
   const transfer=stress==="transfer" && require("./topic-transfer.cjs")({main,message,bot,workers,split,now});
@@ -254,6 +254,13 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       assert.deepEqual(unexpected,[]);
       console.log("PASS portrait activity and tint",name);
       return;
+    }
+    if(stress==="anchor"){
+      if(mobile)await heading.tap();
+      await dismissSetup();
+      await require("./chat-portrait.cjs").verifyAnchor({page,main,topics,workers,reconnect,emit,bot,now,name,shot});
+      assert.deepEqual(unexpected,[]);
+      return console.log("PASS",name);
     }
     if(stress==="portrait"){
       if(mobile)await heading.tap();
@@ -688,6 +695,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
 
 (async()=>{
   const cases = [
+    ["chrome",1264,"light","zh",4,false,"anchor"],["chrome",390,"dark","zh",4,false,"anchor"],
+    ["electron",1080,"dark","zh",4,false,"anchor"],
     ["chrome",392,"dark","zh",4,false,"portrait"],["chrome",1278,"light","zh",4,false,"portrait"],
     ["electron",1278,"dark","zh",4,false,"portrait"],["electron",780,"light","zh",4,false,"portrait"],
     ["chrome",1180,"dark","zh",0,false,"history"],["electron",1180,"light","zh",0,false,"history"],

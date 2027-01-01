@@ -18,6 +18,72 @@ exports.instrument=async page=>page.addInitScript(()=>{
   };
 });
 
+exports.verifyAnchor=async function({page,main,topics,workers,reconnect,emit,bot,now,name,shot}){
+  const view=page.locator('.chat-scroll'),pill=page.locator('.chat-signal');
+  const worker={id:'visit',bot_id:bot,session_id:main.id,task:'Review',engine:'codex',node_id:'mac',updated_at:now,status:'running'};
+  topics[0].runtime_activity={running:true,active_turn:false,running_workers:0,active_collaborations:1,pending_receipts:0,queued_messages:0};
+  const busy=async value=>{
+    if(value)workers.push(worker);else workers.pop();
+    await reconnect();
+    await pill.waitFor({state:value?'visible':'detached'});
+    await page.evaluate(async()=>{await document.fonts.ready;await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);});
+  };
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await view.locator('#message-plan24').waitFor();
+  await busy(true);
+  await page.locator('canvas[data-motion="work"]').waitFor();
+  // A fixed scrollTop can still move the message. Track the same row every frame.
+  for(const index of [8,24,0]){
+    const sample=await view.evaluateHandle(async(el,index)=>{
+      const row=el.querySelector('#message-plan'+index),input=document.querySelector('.composer textarea');
+      const y=()=>row.getBoundingClientRect().top;
+      el.scrollTop=index===0?0:index===24?el.scrollHeight:el.scrollTop+y()-innerHeight/3;
+      await new Promise(requestAnimationFrame);
+      const start=y(),field=input.getBoundingClientRect().top;
+      let id,drift=0;
+      function tick(){
+        drift=Math.max(drift,Math.abs(y()-start),Math.abs(input.getBoundingClientRect().top-field));
+        id=requestAnimationFrame(tick);
+      }
+      tick();
+      return stop=>{
+        if(stop)cancelAnimationFrame(id);
+        const head=document.querySelector('.compact-chat-heading'),date=el.querySelector('.date-rule');
+        return {start,end:y(),drift,gap:el.scrollHeight-el.clientHeight-el.scrollTop,
+          clear:date.getBoundingClientRect().top-head.getBoundingClientRect().bottom,height:head.offsetHeight};
+      };
+    },index);
+    if(!index)await shot("anchor-first");
+    for(const show of [false,true,false,true]){
+      await busy(show);
+      const result=await sample.evaluate(read=>read(false));
+      assert(result.start>0 && result.start<820 && result.start===result.end && result.drift===0,JSON.stringify({name,index,show,...result}));
+      if(index===24)assert(Math.abs(result.gap)<1);
+      if(index===0)assert(result.clear>=0);
+      if(!show)assert.equal(result.height,54);
+    }
+    console.log(name,'anchor',index,await sample.evaluate(read=>read(true)));
+    await sample.dispose();
+  }
+  const send=(kind,seq,delta)=>emit('chat.stream.'+kind,main.id,{session_id:main.id,bot_id:bot,turn_id:'flow',seq,delta});
+  await view.evaluate(el=>el.scrollTop=el.scrollHeight);
+  send('start',0);send('delta',1,'第一段');
+  const live=view.locator('[data-live-stream]');
+  await live.filter({hasText:'第一段'}).waitFor();
+  const ninth=view.locator('#message-plan8');
+  await ninth.evaluate(el=>el.scrollIntoView({block:'center'}));
+  const box=await ninth.boundingBox();
+  await page.mouse.move(box.x+box.width/2,box.y+10);
+  await page.mouse.wheel(0,-90);
+  await page.waitForFunction(y=>document.querySelector('#message-plan8').getBoundingClientRect().y>y,box.y);
+  const before=(await ninth.boundingBox()).y;
+  send('delta',2,'\n\n第二段'.repeat(20));
+  await live.filter({hasText:'第二段'}).waitFor();
+  assert.equal((await ninth.boundingBox()).y,before);
+  await busy(false);
+  assert.equal((await ninth.boundingBox()).y,before);
+};
+
 exports.verify=async function({page,browser,mobile,app,main,topics,workers,reconnect,shot,tap,bot,now,name,selectChat}){
   const loc=s=>page.locator(s),avatar=loc('.chat-avatar-entry'),signal=loc('.chat-signal');
   const canvas=avatar.locator('canvas'),hub=loc('dialog.chat-hub[open]'),scroll=loc('.chat-scroll');
