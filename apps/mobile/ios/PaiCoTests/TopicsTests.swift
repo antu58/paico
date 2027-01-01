@@ -459,6 +459,22 @@ import XCTest
         XCTAssertEqual(landscape.pillOverlap, 0)
     }
 
+    func testChatThumbnailHitArea() {
+        let outline = ChatThumbnailStyle(radius: 10).outline
+        // Two adjacent 96 pt crops, the second from a wide landscape image.
+        func hits(_ x: CGFloat, _ y: CGFloat) -> [CGFloat] {
+            [350, 452].filter { outline.contains(CGPoint(x: x - $0, y: y - 344)) }
+        }
+        XCTAssertEqual(hits(398, 392), [350])
+        XCTAssertEqual(hits(445, 392), [350])
+        XCTAssertEqual(hits(449, 392), [])
+        XCTAssertEqual(hits(453, 392), [452])
+        XCTAssertEqual(hits(500, 392), [452])
+        XCTAssertEqual(hits(565, 392), [])
+        XCTAssertEqual(hits(453, 345), [])
+        XCTAssertEqual(hits(398, 343), [])
+    }
+
     func testChatEdgeGeometry() {
         let busy = ChatEdgeMetrics(headerBottom: 142, pillCenter: 120, compact: false)
         XCTAssertEqual(busy.transition, 126, accuracy: 0.01)

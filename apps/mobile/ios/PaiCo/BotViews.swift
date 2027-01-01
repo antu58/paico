@@ -1115,7 +1115,7 @@ struct BotChat: View {
                                         }).id("\(state.media.generation)-\(attachment.id)")
                                     }
                                 }
-                            }.frame(height: 96)
+                            }.frame(height: ChatThumbnailStyle.side)
                         }
                         ForEach(attachments.filter { !$0.isImage || $0.cleared == true || $0.deleting == true }) { attachment in
                             AttachmentRow(attachment: attachment, showFile: { document = attachment })
@@ -3607,6 +3607,29 @@ struct ChatResults {
     }
 }
 
+/// A fill-cropped image can extend far past its frame. Clipping the pixels
+/// alone doesn't constrain Button's hit slop in the 6 pt gap between photos.
+struct ChatThumbnailStyle: PrimitiveButtonStyle {
+    static let side: CGFloat = 96
+    let radius: CGFloat
+
+    var outline: Path {
+        Path(roundedRect: CGRect(x: 0, y: 0, width: Self.side, height: Self.side), cornerRadius: radius)
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        let crop = outline
+        configuration.label
+            .frame(width: Self.side, height: Self.side)
+            .clipShape(crop).contentShape(crop)
+            .onTapGesture(coordinateSpace: .local) { point in
+                if crop.contains(point) { configuration.trigger() }
+            }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { configuration.trigger() }
+    }
+}
+
 private struct InlinePicture: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -3633,7 +3656,7 @@ private struct InlinePicture: View {
             reason == "manual" ? p.text("点击重新加载", "Tap to reload") :
             reason == "NODE_OFFLINE" ? p.text("来源电脑离线，稍后再试", "Source computer offline. Try later.") :
             p.text("图片暂不可用", "Image unavailable")
-        Button {
+        let button = Button {
             if let image {
                 opened(image) { try await state.media.load(ref, read: read) }
             } else if reason == "large" { openLarge?() }
@@ -3641,7 +3664,7 @@ private struct InlinePicture: View {
         } label: {
             if let image {
                 if compact {
-                    Image(decorative: image, scale: 1).resizable().scaledToFill().frame(width: 96, height: 96).clipped()
+                    Image(decorative: image, scale: 1).resizable().scaledToFill()
                 } else if ref.source != nil {
                     LinearStyle.card.aspectRatio(ratio ?? CGFloat(image.width) / CGFloat(image.height), contentMode: .fit)
                         .frame(maxWidth: .infinity, maxHeight: 620)
@@ -3662,15 +3685,20 @@ private struct InlinePicture: View {
                     }
                 }
                 .multilineTextAlignment(.center).foregroundStyle(SkiffTheme.muted)
-                .frame(maxWidth: compact ? 96 : ratio == nil ? 260 : .infinity, maxHeight: .infinity)
+                .frame(maxWidth: compact ? ChatThumbnailStyle.side : ratio == nil ? 260 : .infinity, maxHeight: .infinity)
                 .aspectRatio(ratio ?? (compact ? 1 : 260 / 113), contentMode: .fit)
-                .frame(maxWidth: compact ? 96 : ratio == nil ? 260 : .infinity)
+                .frame(maxWidth: compact ? ChatThumbnailStyle.side : ratio == nil ? 260 : .infinity)
                 .background(SkiffTheme.hover)
             }
         }
-        .frame(width: compact ? 96 : nil)
-        .clipShape(RoundedRectangle(cornerRadius: radius))
-        .buttonStyle(.plain).contentShape(Rectangle())
+        Group {
+            if compact {
+                button.buttonStyle(ChatThumbnailStyle(radius: radius))
+            } else {
+                button.clipShape(RoundedRectangle(cornerRadius: radius))
+                    .buttonStyle(.plain).contentShape(Rectangle())
+            }
+        }
         .accessibilityLabel(Text(verbatim: (image == nil && (loading || !reason.isEmpty) ? prompt + " " : "") + title))
         .accessibilityIdentifier(reason == "manual" ? "storage-picture-placeholder" :
             compact ? "chat-attachment-image" : ref.source == nil ? "chat-markdown-image" : "chat-result-image")

@@ -4018,6 +4018,21 @@ final class PaiCoUITests: XCTestCase {
         close.tap()
     }
 
+    @MainActor private func checkImageWhitespace(_ app: XCUIApplication, first: XCUIElement, second: XCUIElement? = nil) {
+        let left = first.frame
+        let right = second?.frame ?? left
+        var points = [right.maxX + 17]
+        if second != nil {
+            XCTAssertEqual(right.minX - left.maxX, 6, accuracy: 1)
+            points.append(right.minX - 3)
+        }
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        for x in points {
+            origin.withOffset(CGVector(dx: x, dy: left.midY)).tap()
+            XCTAssertFalse(app.buttons["Exit full screen"].firstMatch.waitForExistence(timeout: 1), "Opened at x=\(x)")
+        }
+    }
+
     @MainActor func testChatImagePreview() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -4037,13 +4052,9 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertEqual(thumbnail.frame.width, thumbnail.frame.height, accuracy: 1)
                 let position = thumbnail.frame.midY
                 XCTAssertEqual(thumbnail.frame.width, 96, accuracy: 1)
+                if index == 0 { checkImageWhitespace(app, first: thumbnail) }
                 if number == 2 {
-                    let right = app.buttons["photo-3.png"].firstMatch.frame
-                    XCTAssertEqual(right.minX - thumbnail.frame.maxX, 6, accuracy: 1)
-                    for x in [right.minX - 3, right.maxX + 17] {
-                        screen.withOffset(CGVector(dx: x, dy: position)).tap()
-                        XCTAssertFalse(close.waitForExistence(timeout: 1))
-                    }
+                    checkImageWhitespace(app, first: thumbnail, second: app.buttons["photo-3.png"].firstMatch)
                 }
                 screen.withOffset(CGVector(dx: thumbnail.frame.midX, dy: position)).tap()
                 XCTAssertTrue(close.waitForExistence(timeout: 5))
@@ -4096,7 +4107,12 @@ final class PaiCoUITests: XCTestCase {
             let name = "photo-\(index + 1).png"
             XCTAssertTrue(thumbnail.wait(for: \.label, toEqual: name, timeout: 5))
             if !thumbnail.isHittable && thumbnail.frame.midY > list.frame.midY { list.swipeUp() }
-            if index == 0 { screenshot("chat-attachments-before-opening") }
+            if index == 0 {
+                screenshot("chat-attachments-before-opening")
+                checkImageWhitespace(app, first: thumbnail)
+            } else if index == 1 {
+                checkImageWhitespace(app, first: thumbnail, second: attachments.element(boundBy: 2))
+            }
             preview(thumbnail, title: name)
         }
         let image = app.descendants(matching: .any)["chat-markdown-image"].firstMatch
