@@ -74,11 +74,12 @@ private struct TopicTitleSheet: View {
 struct TopicList: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Environment(\.inlinePaiDetails) private var inline
     let bot: String
     let selection: String?
     let choose: (String) -> Void
-    @Binding var archived: Bool
+    let archived: Bool
+    @State private var position: String?
+    @State private var revealed = false
     @State private var creating = false
     @State private var ids: [String] = []
     @State private var offset = 0
@@ -87,86 +88,95 @@ struct TopicList: View {
     @State private var loading = true
     @State private var action: String?
     @State private var error: String?
-    @State private var visible = false
+    @State private var created: String?
 
-    var body: some View {
-        VStack(spacing: 4) {
-            HStack(spacing: 16) {
-                ForEach([false, true], id: \.self) { history in
-                    let selected = archived == history
-                    Button { archived = history } label: {
-                        Text(history ? p.text("已归档", "Archived") : p.text("进行中", "Active"))
-                            .font(.subheadline.weight(selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.muted)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+    private var sessions: some View {
+        let main = archived ? nil : state.mainSession(bot)
+        // A deep link may point beyond the loaded page. Keep just that selection
+        // reachable without eagerly fetching every older page.
+        let visible = ids + [selection].compactMap { $0 }.filter { !ids.contains($0) }
+        let rows = visible.compactMap { state.chatConversation($0) }.filter {
+            $0.botID == bot && $0.is_main == false && $0.topic_status == (archived ? "archived" : "active")
+        }
+        return ScrollView {
+            LazyVStack(spacing: 0) {
+                if let main {
+                    sessionButton(main).padding(.horizontal, 10)
+                        .background(selection == main.id ? SkiffTheme.selectionBg : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                }
+                ForEach(rows) { row in topicRow(row) }
+                if loading && (ids.isEmpty || more) {
+                    ProgressView().padding()
+                } else if let error {
+                    Text(error).font(.footnote).foregroundStyle(SkiffTheme.danger)
+                    Button(p.text("重试", "Retry")) { Task { await load() } }
+                } else if more {
+                    Button(p.text("加载更多", "Load more")) { Task { await load(append: true) } }
+                        .frame(minHeight: 44)
+                } else if archived && rows.isEmpty {
+                    Text(p.text("暂无已归档话题", "No archived topics"))
+                        .font(.subheadline).foregroundStyle(SkiffTheme.muted).padding()
+                }
+                if !archived {
+                    NavigationLink(value: ChatPanel.Page.archived) {
+                        HStack {
+                            Label(p.text("已归档", "Archived"), systemImage: "archivebox")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote).accessibilityHidden(true)
+                        }
+                        .foregroundStyle(SkiffTheme.inkMuted)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 48)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("skiff-session-archive")
                 }
-                Spacer(minLength: 0)
-                Button { creating = true } label: {
-                    Image(systemName: "plus").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                }
-                .foregroundStyle(SkiffTheme.inkMuted)
-                .accessibilityLabel(p.text("新建话题", "New topic"))
-                .accessibilityIdentifier("skiff-new-topic")
             }
-            .padding(.leading, 16).padding(.trailing, 8)
-            if ids.isEmpty {
-                CenteredPanel {
-                    VStack(spacing: 10) {
-                        if loading {
-                            ProgressView()
-                        } else if let error {
-                            Text(error).font(.footnote).foregroundStyle(SkiffTheme.danger)
-                        } else {
-                            Image(systemName: "bubble.left.and.bubble.right")
-                                .font(.title2.weight(.light))
-                                .foregroundStyle(SkiffTheme.weak)
-                                .accessibilityHidden(true)
-                            Text(archived ? p.text("暂无已归档话题", "No archived topics") : p.text("暂无进行中话题", "No active topics"))
-                                .font(.subheadline)
-                                .foregroundStyle(SkiffTheme.muted)
-                        }
-                    }
-                    .padding(.bottom, 48)
-                }
+            .scrollTargetLayout()
+        }
+        .contentMargins(.bottom, 8, for: .scrollContent)
+        .scrollPosition(id: $position, anchor: .center)
+        .onChange(of: rows.contains { $0.id == selection }, initial: true) { _, available in
+            if available && !revealed { position = selection; revealed = true }
+        }
+    }
+
+    var body: some View {
+        Group {
+            if archived {
+                sessions
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(ids, id: \.self) { id in
-                            if let row = state.chatConversation(id), row.botID == bot, row.is_main == false,
-                               row.topic_status == (archived ? "archived" : "active") {
-                                topicRow(row)
-                            }
+                sessions
+                    .toolbar {
+                        if #available(iOS 26, *) {
+                            ToolbarSpacer(.flexible, placement: .bottomBar)
+                        } else {
+                            ToolbarItem(placement: .bottomBar) { Spacer() }
                         }
-                        if loading && offset == 0 { ProgressView().padding() }
-                        else if more {
-                            Button(p.text("加载更多", "Load more")) { Task { await load(append: true) } }
-                                .frame(minHeight: 44)
+                        ToolbarItem(placement: .bottomBar) {
+                            Button(p.text("新建话题", "New topic"), systemImage: "plus.square") { creating = true }
+                                .labelStyle(.iconOnly)
+                                .tint(.primary)
+                                .accessibilityIdentifier("skiff-new-topic")
                         }
                     }
-                    .padding(4)
-                    .background(inline ? Color.clear : ProfileStyle.card, in: RoundedRectangle(cornerRadius: 16))
-                    .padding(.horizontal, inline ? 2 : 16)
-                }
+                    .toolbarBackground(.hidden, for: .bottomBar)
             }
         }
         .recoveringRead(id: "\(bot)/\(archived)/\(state.topics.changes[bot, default: 0])") {
             await load()
             return error == nil
         }
-        .onChange(of: archived) { _, _ in ids = []; error = nil; loading = true }
-        .onAppear { visible = true }
-        .onDisappear { visible = false }
-        .paiDetailsEditing(creating)
-        .sheet(isPresented: $creating) {
+        .sheet(isPresented: $creating, onDismiss: {
+            guard let created else { return }
+            self.created = nil
+            choose(created)
+        }) {
             TopicTitleSheet(title: "", creating: true) { title in
                 let target = try await state.createTopic(bot, title: title)
-                guard visible && creating else { return }
-                archived = false
-                choose(target)
+                guard creating else { return }
+                created = target
             }
         }
     }
@@ -174,37 +184,52 @@ struct TopicList: View {
     private func load(append: Bool = false) async {
         let token = UUID()
         request = token
-        let start = append ? offset : 0
+        // A push restarts the read on return. Publish the full loaded range
+        // together so a long list never collapses to its first page.
+        let through = !append ? offset + (more ? 0 : 1) : 0
+        var start = append ? offset : 0
         let filter = archived
         loading = true
         error = nil
         defer { if request == token { loading = false } }
         do {
-            let page = try await state.fetchTopics(bot, archived: filter, offset: start, limit: 40)
-            guard request == token && archived == filter else { return }
-            let old = append ? ids : []
-            let seen = Set(old)
-            ids = old + page.items.map(\.id).filter { !seen.contains($0) }
-            offset = start + page.items.count
-            more = page.has_more
+            var next = append ? ids : []
+            var seen = Set(next)
+            var hasMore: Bool
+            repeat {
+                let limit = min(100, max(40, through - start))
+                let page = try await state.fetchTopics(bot, archived: filter, offset: start, limit: limit)
+                guard request == token && archived == filter && !Task.isCancelled else { return }
+                for row in page.items where seen.insert(row.id).inserted { next.append(row.id) }
+                start += page.items.count
+                hasMore = page.has_more
+            } while hasMore && start < through
+            ids = next
+            offset = start
+            more = hasMore
         } catch is CancellationError {} catch {
             if request == token { self.error = p.topicError(error) }
         }
     }
 
+    private func sessionButton(_ row: Conversation) -> some View {
+        let selected = selection == row.id
+        return Button { choose(row.id) } label: {
+            SessionLabel(conversation: row, selected: selected)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("skiff-history-session-" + row.id)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private func topicRow(_ row: Conversation) -> some View {
         let selected = selection == row.id
         return HStack(spacing: 0) {
-            Button { choose(row.id) } label: {
-                SessionLabel(conversation: row, selected: selected)
-                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).padding(.vertical, 5)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("skiff-history-session-" + row.id)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .contextMenu { actions(row) }
-            .accessibilityActions { actions(row) }
+            sessionButton(row)
+                .contextMenu { actions(row) }
+                .accessibilityActions { actions(row) }
             if action == row.id { ProgressView().frame(width: 44) }
             else {
                 Menu { actions(row) } label: {

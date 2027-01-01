@@ -1119,7 +1119,7 @@ extension TopicsTests {
                 try await capture(Workbench(), name: "list")
                 try await capture(NavigationStack { BotChat(bot: member, requestedSession: "main") }, name: "main")
             }
-            try await capture(NavigationStack { BotPanel(bot: member, selectedSession: "main", choose: { _ in }, initialInformation: false) }, name: "topics")
+            try await capture(ChatPanel(tab: .sessions, bot: member.id, session: state.chatConversation("main"), choose: { _ in }, navigate: { _ in }), name: "topics")
             if pad {
                 try await capture(Workbench(initialTabs: tabs), name: "large", large: true)
             } else {

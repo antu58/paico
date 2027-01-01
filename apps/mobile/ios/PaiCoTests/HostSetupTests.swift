@@ -314,7 +314,7 @@ extension HostSetupTests {
                     try await capture("cloud", ModelPicker(hosts: hosts, context: context), large: true)
                     let bot = try XCTUnwrap(app.workspace.bots.first)
                     try await capture("cloud-info", NavigationStack {
-                        BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: true, requestDeletion: { _ in XCTFail() })
+                        MemberInformation(bot: bot, requestDeletion: { _ in XCTFail() })
                     }, large: true)
                 }
             }
@@ -367,7 +367,7 @@ extension HostSetupTests {
             func render(_ editing: Bool, _ name: String) async throws {
                 let current = try XCTUnwrap(hosts.modelContext("desk", target))
                 let view = NavigationStack {
-                    BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: true, requestDeletion: { _ in XCTFail() })
+                    MemberInformation(bot: bot, requestDeletion: { _ in XCTFail() })
                         .navigationTitle(p.text("派派详情", "Pai Details")).navigationBarTitleDisplayMode(.inline)
                         .background(ProfileStyle.canvas.ignoresSafeArea())
                 }.sheet(isPresented: .constant(editing)) { ModelPicker(hosts: hosts, context: current) }
@@ -502,20 +502,29 @@ extension HostSetupTests {
             }
             for width in tablet ? [window.bounds.width, 336] : [window.bounds.width] {
                 for information in [true, false] {
-                    let panel = NavigationStack {
-                        BotPanel(bot: bot, selectedSession: chat.id, choose: { _ in }, initialInformation: information,
-                                 requestDeletion: { _ in XCTFail() })
-                            .navigationTitle(p.text("派派详情", "Pai Details"))
-                            .navigationBarTitleDisplayMode(.inline)
-                            .background(ProfileStyle.canvas.ignoresSafeArea())
+                    let panel = Group {
+                        if information {
+                            NavigationStack {
+                                MemberInformation(bot: bot, selectedSession: chat.id, requestDeletion: { _ in XCTFail() })
+                                    .navigationTitle(p.text("派派详情", "Pai Details"))
+                                    .navigationBarTitleDisplayMode(.inline)
+                                    .background(ProfileStyle.canvas.ignoresSafeArea())
+                            }
+                        } else {
+                            ChatPanel(tab: .sessions, bot: bot.id, session: chat, choose: { _ in }, navigate: { _ in })
+                        }
                     }
                     let name = (information ? "info" : "topics") + "-\(Int(width))"
                     let image = try await render(name, HStack(spacing: 0) {
                         if width < window.bounds.width { NavigationStack { WorkspaceList(area: .bots) } }
                         panel.frame(width: width)
                     })
-                    // The extra Active/Archived control occupies 44 pt plus 4 pt spacing.
-                    try checkCardInsets(image, width: width, top: window.safeAreaInsets.top + (information ? 0 : 48), label: name)
+                    if information {
+                        try checkCardInsets(image, width: width, top: window.safeAreaInsets.top, label: name)
+                    } else {
+                        XCTAssertEqual(app.mainSession(bot.id)?.id, "main")
+                        XCTAssertEqual(app.recentTopics(bot.id).map(\.id), topics.compactMap { $0["id"] as? String })
+                    }
                 }
             }
 
@@ -536,9 +545,9 @@ extension HostSetupTests {
         }
     }
 
-    // Sample the first card below the inline navigation bar and segmented picker.
+    // Sample the first card below the inline navigation bar.
     @MainActor private func checkCardInsets(_ image: UIImage, width: CGFloat, top: CGFloat, label: String) throws {
-        let line = CGRect(x: image.size.width - width, y: top + 130, width: width, height: 1)
+        let line = CGRect(x: image.size.width - width, y: top + 86, width: width, height: 1)
         let pixels = try XCTUnwrap(image.cgImage?.cropping(to: line.applying(.init(scaleX: image.scale, y: image.scale))))
         let context = try XCTUnwrap(CGContext(data: nil, width: Int(width), height: 1, bitsPerComponent: 8,
                                              bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
@@ -1515,7 +1524,7 @@ extension HostSetupTests {
                 try await capture("list", NavigationStack { WorkspaceList(area: .bots) })
                 try await capture("chat", NavigationStack { BotChat(bot: bot, requestedSession: chat.id) })
                 try await capture("info", NavigationStack {
-                    BotPanel(bot: bot, selectedSession: chat.id, choose: { _ in }, requestDeletion: { _ in XCTFail() })
+                    MemberInformation(bot: bot, selectedSession: chat.id, requestDeletion: { _ in XCTFail() })
                         .navigationTitle(p.text("派派详情", "Pai Details"))
                         .navigationBarTitleDisplayMode(.inline)
                         .background(ProfileStyle.canvas.ignoresSafeArea())

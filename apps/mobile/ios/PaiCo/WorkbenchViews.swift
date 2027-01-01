@@ -1548,41 +1548,6 @@ struct BotAvatar: View {
     }
 }
 
-private extension Conversation {
-    @MainActor func topicPreview(_ p: Preferences) -> String? {
-        if let last = messages.last, last.content.isEmpty, let card = last.task_card {
-            let incoming = card.incoming(bot_id)
-            let name = incoming ? card.from_name : card.to_name
-            let device = card.from_kind == "device" || card.to_kind == "device"
-            let fallback = device ? p.text("设备", "Device") : p.text("派派", "Pai")
-            return card.line(name: name ?? fallback, incoming: incoming, chinese: p.chinese).label
-        }
-        let stored = NativeMarkdown.summary(last_message_preview ?? "")
-        return stored.isEmpty || stored == displayTitle(chinese: p.chinese) ? nil : stored
-    }
-}
-
-private struct ConversationPreview: View {
-    @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var p: Preferences
-    let conversation: Conversation
-
-    var body: some View {
-        if let input = state.draftInput(for: conversation.id), state.hasDraftText(input.value) {
-            DraftContent(input: input) {
-                Text("\(Text(p.text("[草稿]", "[Draft]")).fontWeight(.medium).foregroundColor(SkiffTheme.draftPrefix)) \(state.draftPreview(for: conversation.id) ?? "")")
-                    .fontWeight(.regular)
-                    .foregroundStyle(SkiffTheme.muted)
-                    .lineLimit(1)
-            }
-        } else if let summary = conversation.topicPreview(p) {
-            Text(summary).lineLimit(1)
-        } else if let source = state.workspace.bots.first(where: { $0.id == conversation.source_bot_id }) {
-            Text(p.text("来自 ", "From ") + source.displayName(chinese: p.chinese))
-        }
-    }
-}
-
 struct SidebarSessionLabel: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -1595,17 +1560,12 @@ struct SidebarSessionLabel: View {
             Text("#").font(.body.weight(selected ? .semibold : .regular))
                 .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.weak)
                 .frame(width: SidebarGeometry.avatarSize).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(conversation.displayTitle(chinese: p.chinese))
-                    .font(.callout.weight(selected ? .semibold : conversation.unread ? .medium : .regular))
-                    .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.inkMuted)
-                if conversation.collaboration_id != nil || conversation.handoff_preview == true || conversation.messages.last?.task_card != nil,
-                   let summary = conversation.topicPreview(p) {
-                    Text(summary).font(.caption).foregroundStyle(SkiffTheme.muted)
-                }
-            }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(conversation.displayTitle(chinese: p.chinese))
+                .font(.callout.weight(selected ? .semibold : conversation.unread ? .medium : .regular))
+                .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.inkMuted)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if status == .completedRead && state.hasTextDraft(conversation) {
                 Text(p.text("[草稿]", "[Draft]")).font(.caption2.weight(.medium))
                     .foregroundStyle(SkiffTheme.draftPrefix)
@@ -1626,31 +1586,17 @@ struct SessionLabel: View {
     var conversation: Conversation
     var selected = false
     var body: some View {
-        let title = conversation.displayTitle(chinese: p.chinese)
-        let date = conversation.lastMessageDate
         let status = SidebarSessionStatus.resolve(conversation, collaborations: state.workspace.collaborations)
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                if status != .completedRead { SidebarSessionStatusMark(status: status, unread: conversation.unread).fixedSize() }
-                Text(title)
-                    .lineLimit(nil)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .font(.callout.weight(conversation.unread || selected ? .semibold : .medium))
-                    .foregroundStyle(SkiffTheme.ink)
-                if let channel = conversation.channelLabel(p) {
-                    Text(channel).font(.caption2).foregroundStyle(SkiffTheme.muted)
-                }
-                Spacer(minLength: 0)
-                if date != .distantPast {
-                    Text(date, format: messageTimeStyle(date, today: .now, locale: p.locale))
-                        .font(.caption).foregroundStyle(SkiffTheme.muted)
-                        .layoutPriority(1)
-                }
+        HStack(spacing: 6) {
+            if status != .completedRead {
+                SidebarSessionStatusMark(status: status, unread: conversation.unread).fixedSize()
             }
-            ConversationPreview(conversation: conversation)
-                .font(.footnote).foregroundStyle(SkiffTheme.muted)
+            Text(conversation.displayTitle(chinese: p.chinese))
+                .font(.callout.weight(conversation.unread || selected ? .semibold : .medium))
+                .foregroundStyle(SkiffTheme.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
         }
-        .lineLimit(1)
     }
 }
 

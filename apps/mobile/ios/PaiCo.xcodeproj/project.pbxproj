@@ -60,6 +60,10 @@
         F10000000000000000000004 = { isa = PBXBuildFile; fileRef = F10000000000000000000003; };
         F20000000000000000000001 = { isa = PBXFileReference; explicitFileType = folder; name = AppIcon.appiconset; path = PaiCo/Assets.xcassets/AppIcon.appiconset; sourceTree = SOURCE_ROOT; };
         F20000000000000000000004 = { isa = PBXBuildFile; fileRef = F20000000000000000000001; };
+        B11850000000000000000011 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatPanel.swift; sourceTree = "<group>"; };
+        B11850000000000000000012 = { isa = PBXBuildFile; fileRef = B11850000000000000000011; };
+        B11850000000000000000021 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatHeader.swift; sourceTree = "<group>"; };
+        B11850000000000000000022 = { isa = PBXBuildFile; fileRef = B11850000000000000000021; };
         E11A00000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyAvatarEditor.swift; sourceTree = "<group>"; };
         E11A00000000000000000002 = { isa = PBXBuildFile; fileRef = E11A00000000000000000001; };
         E11A00000000000000000003 = { isa = PBXFileReference; lastKnownFileType = text.html; path = "../../../packages/jelly-avatar/editor.html"; sourceTree = SOURCE_ROOT; };
@@ -323,6 +327,8 @@
 				"AA0000000000000000001013",
                 "AA0000000000000000001041",
                 "AA0000000000000000001051",
+                B11850000000000000000011,
+                B11850000000000000000021,
                 E11A00000000000000000001,
                 E11A00000000000000000003,
                 E11A00000000000000000005,
@@ -632,6 +638,8 @@
 			"files" = (
 				"AA0000000000000000001012",
 				"AA0000000000000000001014",
+                B11850000000000000000012,
+                B11850000000000000000022,
                 E11A00000000000000000002,
                 "BB0000000000000000000002",
                 "BB0000000000000000000004",
