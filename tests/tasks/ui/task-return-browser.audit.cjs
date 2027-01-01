@@ -34,6 +34,9 @@ async function verify(browser, width, height, theme) {
       session.messages.splice(1,0,{message_id:run.worker_id,role:"assistant",content:"",created_at,task_card:{
         id:run.worker_id,activity_id:run.worker_id,kind:"request",from_kind:"pai",to_kind:"device",to_name:"研发 Mac",
         title:run.title,description:run.detail,status:run.status,created_seq:1,created_at,need_callback:true}});
+      // Force the last topic below the fold even in a tall activity panel.
+      for(let i=0;i<12;i++)seed.sessions.push({session_id:"earlier-"+i,bot_id:run.bot_id,
+        title:"早期讨论 "+i,topic_status:"active",status:"idle",updated_at:created_at,last_message_at:created_at,messages:[]});
       localStorage.setItem(key,JSON.stringify(seed));
     });
     await page.reload();
@@ -113,11 +116,20 @@ async function verify(browser, width, height, theme) {
         await find(".chat-hub .topic-more").first().waitFor();
         return find(".chat-hub .session-row");
       };
-      await (await chats()).last().click();
+      const last=(await chats()).last(),selected=await last.getAttribute("aria-label");
+      assert(await last.evaluate(el=>el.getBoundingClientRect().bottom>el.closest(".chat-topics").getBoundingClientRect().bottom));
+      await last.click();
       for(const name of ["收起左侧栏","展开左侧栏"]){
         await page.getByRole("button",{name,exact:true}).click();
         await chats();
-        await find(".chat-hub .selected .session-row").waitFor();
+        const current=find(".chat-hub .selected .session-row");
+        await current.waitFor();
+        assert.equal(await current.getAttribute("aria-label"),selected);
+        assert(await current.evaluate(el=>{
+          const r=el.getBoundingClientRect(),list=el.closest(".chat-topics").getBoundingClientRect();
+          return r.top>=list.top-1 && r.bottom<=list.bottom+1 && r.left>=list.left-1 && r.right<=list.right+1 &&
+            el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        }),"Selected topic must be fully in the visible list before any click");
         await page.keyboard.press("Escape");
       }
       await (await chats()).filter({hasText:"技能清理"}).click();

@@ -48,18 +48,26 @@ async function checkRunning(page, input, panel, capture) {
   }
   await input.fill("Draft 草稿");
   await input.evaluate(el=>el.setSelectionRange(1,4));
-  const anchor=()=>page.locator(".chat-scroll").evaluate(el=>[el.scrollTop,el.clientHeight]);
+  const anchor=()=>page.locator(".chat-scroll").evaluate((el,reading)=>{
+    const row=el.querySelector(reading?"#message-history-6":"#message-ask");
+    return [el.scrollTop,el.clientHeight,row.getBoundingClientRect().top];
+  },runningOnly);
   if (runningOnly) await page.locator(".chat-scroll").evaluate(el=>el.scrollTop=220);
   const initial=await anchor();
-  if (runningOnly) assert.equal(initial[0],220);
+  if (runningOnly) {
+    assert.equal(initial[0],220);
+    assert(initial[2]>120 && initial[2]<initial[1]-100);
+  }
   {
     const entry=page.locator(".chat-signal"), hub=page.locator("dialog.chat-hub");
     await entry.click();
     assert.equal(await hub.locator(".runtime-stop").count(),2);
+    assert.deepEqual(await hub.locator(".runtime-stop > span").evaluateAll(rows=>rows.map(el=>getComputedStyle(el,"::after").width)),["8.5px","8.5px"]);
     await capture("running");
     await page.keyboard.press("Escape");
     await hub.waitFor({state:"detached"});
     assert.deepEqual(await input.evaluate(el=>[el.value,el.selectionStart,el.selectionEnd]),["Draft 草稿",1,4]);
+    assert.deepEqual(await anchor(),initial);
     await entry.click();
     for(const kind of ["collaboration","device"]){
       const row=hub.locator("[data-kind="+kind+"]");
@@ -95,16 +103,16 @@ async function checkRunning(page, input, panel, capture) {
 }
 
 async function review(page,lang,prefix) {
-  for(const scene of runningOnly ? ["multi"] : ["idle","reply","multi","decision"]) {
+  for(const scene of runningOnly ? ["handoff","multi"] : ["idle","reply","handoff","multi","decision"]) {
     await page.evaluate(async ({scene,lang,runningOnly})=>{
       const {previewSeed}=await import("/src/api/seed.ts");
       const s=previewSeed(lang), zh=lang==="zh", stamp=new Date().toISOString();
       const w=s.workers.find(w=>w.worker_id==="worker-web");
       const decision=s.sessions.find(c=>c.session_id==="session-preview-decision").messages[1];
-      const reply=scene==="reply"||scene==="multi", device=scene==="device"||scene==="multi", collab=scene==="collab"||scene==="multi";
+      const device=scene==="handoff"||scene==="multi",reply=scene==="reply"||device,collab=scene==="multi";
       const order={id:"review",kind:"delegate",status:"running",origin_session_id:"qa-queue",target_session_id:"receiver",
         title:zh?"复核发布说明":"Review release notes",from_bot_id:"bot-secretary",to_bot_id:"bot-orange",progress_note:"正在核对更新清单",expect_reply:true};
-      const messages=[{message_id:"ask",role:"user",content:({idle:"请核对发布清单。",reply:"帮我梳理一下本周的工作重点。",device:"请帮我整理发布资料。",collab:"请帮我复核发布说明。",multi:"请帮我准备本周的发布。",decision:"请帮我整理工作报告。"})[scene],created_at:stamp,turn_id:reply?"turn":null}];
+      const messages=[{message_id:"ask",role:"user",content:({idle:"请核对发布清单。",reply:"帮我梳理一下本周的工作重点。",handoff:"请帮我整理发布资料。",multi:"请帮我准备本周的发布。",decision:"请帮我整理工作报告。"})[scene],created_at:stamp,turn_id:reply?"turn":null}];
       if(runningOnly) {
         messages[0].reply_kind="message";
         messages.unshift(...Array.from({length:16},(_,i)=>({message_id:"history-"+i,role:"assistant",
@@ -112,7 +120,13 @@ async function review(page,lang,prefix) {
       }
       if(scene==="idle")messages.push({message_id:"answer",role:"assistant",content:"清单已经核对完毕。",created_at:stamp});
       if(scene==="multi")messages.push({message_id:"next",role:"user",content:"再加上下一周的安排。",status:"queued",created_at:stamp});
-      if(device)messages.push({message_id:"work",role:"assistant",content:"",worker_ids:[w.worker_id],created_at:stamp});
+      if(device){
+        const current=scene==="handoff";
+        const job={message_id:"work",role:"assistant",content:"",activity_turn_id:current?"turn":"prior",created_at:stamp,
+          task_card:{id:w.worker_id,kind:"request",created_seq:1,created_at:stamp,from_kind:"pai",to_kind:"device",
+            to_name:"Mac",description:w.title,status:w.status,need_callback:true}};
+        if(current)messages.push(job);else messages.unshift(job);
+      }
       if(collab)messages.push({message_id:"order",role:"assistant",content:"",question_card:{kind:"bot-collaboration",collaboration:order},created_at:stamp});
       if(scene==="decision"){
         Object.assign(decision.question_card.worker_decision.options[0],{
@@ -201,6 +215,13 @@ async function review(page,lang,prefix) {
         await input.fill("");
         await stop.waitFor();
       }
+      continue;
+    }
+    if(scene==="handoff"){
+      await stop.waitFor();
+      await page.locator(".chat-signal").waitFor();
+      await page.locator("#message-work .activity-toggle").waitFor();
+      assert.equal(await page.locator(".stream-thinking,[data-live-stream]").count(),0);
       continue;
     }
     if(scene==="multi"){

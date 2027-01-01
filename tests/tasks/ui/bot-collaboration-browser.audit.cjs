@@ -260,6 +260,8 @@ async function audit(browser,origin,v) {
     await pop.locator('[data-kind="collaboration"] .runtime-stop').click();
     await page.locator(".chat-stop .danger").click();
     await pop.locator("[data-kind=collaboration]").waitFor({state:"detached"});
+    assert.equal(await card("queued").isVisible(),true);
+    assert.equal(await workerRow.count(),1);
     const deviceList=pop;
     await deviceList.getByRole("button",{name:t(/^停止 .+ 执行$/, /^Stop .+ execution$/)}).click();
     await page.locator(".chat-stop .danger").click();
