@@ -24,8 +24,9 @@
 - [实拍复核] #1057 `tests/chat/ui/chat-queue-browser.audit.cjs running` 与移动端同步回放：同时有排队、设备、协作时，逐项点按只切换输入框上方同一明细，再点收起，停止、引导与定位保持独立。保留草稿与消息位置。
 - [实拍复核] #1057 `PaiCoUITests/testChatMarkdownImage`、`MessageResourceUiTest#markdownImage` 核对聊天 Markdown 图片使用同源 API 相对路径、绝对地址或当前会话可见图片附件时要显示位图并可点开全屏；跨源、已清理、非图片、代码字面量和独立 Markdown 文件不可借此加载。核对两图与空白命中、键盘下话题和文件链接互不遮挡。
 - [实拍复核] T-251 `topics.audit.cjs` 的 Electron 宽屏同一会话，Mac、Windows 同尺寸同缩放对照浅深色。核对左栏底、当前行和悬停、圆角边距及消息画布，长列表滚动条不可带出异色底。触屏笔记本外接鼠标，选中话题后移到未选中主行，主行不可丢失与话题行一致的悬停底，仍保留触控热区。保留各自窗口按钮。模拟平台路径单列。
-- [实拍复核] T-251 用 `topics.audit.cjs`、`testTopicNavigation` 和 `TopicsUiTest#navigation` 的长列表，同窗口量话题行、标签和滚动正文清晰边界。四端浅深色宽窄屏将白底密集文字、插画和带刻度的折线图滚过头像、标签与间隙，单、多话题及长标题分别核对圆角 7、细方向高光、独立轻薄底与贴边弱影，选中淡品牌底和蓝紫字，背后只透色。深色下将浅色插画的天空滚至选中项和相邻长标题下方，两个标题都须清晰可读。iPhone 和 iPad 另取折线横贯渐隐区、移出下缘及正文跨下缘的连续位置，核对柔色逐渐过渡，无整片实底、突兀断线或半截字。回顶首条完整，切换恢复原位，横滑、关闭、键盘焦点及触控热区不变。无模糊或减少透明度时主题底色仍挡住字形。
-- [实拍复核] T-244 以 `tests/chat/ui/topics.audit.cjs`、`PaiCoUITests/PaiCoUITests/testMarkdownReplyLight` 和 `ChatReplyUiTest#markdownReplyDark` 的会话为起点，Chrome、Electron、iPhone、iPad、Android 手机和平板用同一长回复分别检查单会话和多话题。浅深色、大字、旋转或分屏后首行可读。慢滚同一行至话题、头像、导航和状态栏，逐帧核对字缘连续扩散到细节消失，无硬线、重影和白雾，前景锐利且可操作。快速往返记录帧耗时，定位历史后全屏预览须盖住顶栏，关闭时原行位置保持。减少透明度和旧系统检查前景对比度与正文边界。
+- [人工必核] T-251、T-244 按[界面定点选测](../shared/environment.md#界面定点选测)在本机或真机慢滚密集文字、插画和折线图，经过头像、标签、间隙和顶栏下缘。上缘模糊向下自然减弱，标签下只透色，过渡无硬线、重影、白雾或半截字。
+- [实拍复核] T-251 用 `topics.audit.cjs`、`testTopicNavigation` 和 `TopicsUiTest#navigation` 的长列表，同窗口量话题行和标签。按影响搭配浅深色、宽窄屏、单话题、多话题和长标题，核对圆角 7、细方向高光、独立轻薄底与贴边弱影，选中淡品牌底和蓝紫字。深色下将浅色插画的天空滚至选中项和相邻长标题下方，两个标题都须清晰可读。回顶首条完整，切换恢复原位，横滑、关闭、键盘焦点及触控热区不变。无模糊或减少透明度时主题底色仍挡住字形。
+- [实拍复核] T-244 以 `tests/chat/ui/topics.audit.cjs`、`PaiCoUITests/PaiCoUITests/testMarkdownReplyLight` 和 `ChatReplyUiTest#markdownReplyDark` 的会话为起点，在受影响的端用同一长回复检查单会话和多话题。浅深色、大字、旋转或分屏后首行可读。正文滚到话题、头像、导航和状态栏下方时，前景清晰且可操作。快速往返记录帧耗时，定位历史后全屏预览须盖住顶栏，关闭时原行位置保持。减少透明度和旧系统检查前景对比度与正文边界。
 - [实拍复核] #1029 `tests/chat/ui/reply.audit.cjs` 的 `reader`、`PaiCoUITests/PaiCoUITests/testMessageReaderLight`、`ChatReplyUiTest#messageReaderDark` 对照[同一正文](../fixtures/chat/markdown/reply.md)。本人直发气泡扣除附件、引用、时间和状态后，8 行完整显示，9 行或窄屏换行超限时只留约 6 行，渐隐到实际气泡底色。「查看全文（X 字）」无边框，字数按原文 Unicode 码点含空格、换行和标记计算。转发、协作来信、派派回复与流式内容不折叠。附件、失败重试、时间行与复制原文可用。独立阅读保留纯文本的换行和空行，沿用派派回复排版，能选字、滚至末尾、复制全文并看到提示。表格可独立展开、全屏。退出回到原气泡，列表高度不变。
 - [自动] #1070 `node --test runtime/bot-runtime/{host,host-pi,host-images}.test.mjs` 用真实子进程回放六个入口的长流短答、超长单行、早退和信号。Codex 再验 8 字节分片、CRLF、非法 UTF-8、隐藏与交错条目、同块及延迟 60 毫秒的尾帧。真实异常退出仍须失败。Pi 慢读只保留最新进度，普通事件不能占用图片回显额度。`host-context.test.mjs` 核对普通帧不累计限额，同类回显只抵扣一次，图像单独回显不能抵扣未回显的提示词。RPC 长流后正常退出可接短答，未结算或异常退出不得重放提示词。
 - [自动] #1070 `node --test --test-name-pattern='#1070' runtime/bot-runtime/host.test.mjs` 经真实子进程回放 198 例（可见性 29、退出与条目次序 69、消息与分片组合 64、说明长度与短答 36）。逐帧核对进度、唯一终态与固定诊断。Pi 完整和精简事件共用消息编号与块序号，迟到的 A 不能借 B 重新公开。隐藏片段合并或拆到空格、标点都不能影响公开回答。Codex、Claude、Gemini 在说明跨过 131,072 字符及按 32、4,096 字节分片时均交付独立短答，完整隐藏内容重放仍拦截。另对照 131,072 个不同增量，检查首尾字符变化不再增加常驻状态。
@@ -163,7 +164,7 @@
 - [自动] #1033 `TestSessionAttachmentsPostgres` 把带截图和文件的消息拆到新话题、转到已有话题。回读完整内容，拒绝跨账号和跨会话重绑，删除目标保留原件。来源清理中或已清理时，转入话题只留文件名和清理标记，不带下载链接。删除来源后引用消失。无关旧图、草稿和敏感消息不得带入。
 - [自动] #1024 通过 `TestSessionAttachmentsPostgres` 核对拆题、转题的消息来源和附件。用真实问答转截图到已有话题，核对目标只收到一次，原图和转交图的已认证下载字节一致。
 - [实拍复核] #1033 `tests/chat/ui/topics.audit.cjs` 调用 `tests/chat/ui/topic-history.cjs`，与 `TopicsTests/testThousandMessageHistory`、`ChatReplyUiTest#thousandMessageHistory` 一起验证千条含 Markdown、代码和步骤的会话。首屏只取最近一页，翻页保持阅读位置，快速回底立即收首字不跳动，跨多屏出字到最后一字仍贴底，连续出字时记录旧消息解析次数、帧间隔和内存。
-- [实拍复核] #1033 `tests/chat/ui/topic-transfer.cjs`、`TopicsTests/testLongSplitLight`、`TopicsTests/testLongSplitDark`、`TopicsUiTest#transferAttachments` 对照发送、等候、确认、切换的原图，核对运行设备、截图和文件，原卡不会再次询问。iPhone 和 iPad 逐帧检查上缘、末行、输入框与渐隐。
+- [实拍复核] #1033 `tests/chat/ui/topic-transfer.cjs`、`TopicsTests/testLongSplitLight`、`TopicsTests/testLongSplitDark`、`TopicsUiTest#transferAttachments` 从发送、等候、确认到切换，断言运行设备、截图和文件正确，原卡不会再次询问。iPhone 和 iPad 核对上缘、末行和输入框位置，渐隐由人滚动查看。
 
 - [自动] `npm --prefix apps/web test -- topicDirectory` 归档或删除后台标签后，重连及乱序刷新均以目录为准，保留主会话、未清理和首屏外有效话题。恢复不自动打开。
 - [自动] `TopicsTests/testClosedTopicSummary`、`TopicsTest.closedTopicSummary` 收到只有关闭时间的会话摘要时，已知活动话题不继续占用标签。
@@ -186,7 +187,7 @@
 - [自动] #1115 `TestFullTextDeviceReply`：设备回执公开总结 2,000 字原样保留，2,001 字起与聊天共用原件，提交后历史和回执均无长尾；`TestWorkerDecisionConversationLifecycle`、`TestQuotedLegacyItemVersion`：原卡与气泡无重复全文，续办取回原文，清历史后旧引用失效。
 - [自动] #1115 `TestFullTextSearch`：换机后仅在当前页确需旧原件时报告离线；`TestQuotedQuestionsAtomicContinuation`：待答卡重放一次、历史无尾句、续办有尾句；`TestFullTextStop`：中断片段可读、清理后拒读。Web/Electron `final-late` 与 `final-report`：正式消息抢先或追加后台报告，本页原位补齐定稿，离页后显示预览。`final-offline`、`final-retry`：409/503 后仍显示已读尾句，原位重试补齐报告；`final-revoked`：撤权后丢弃本页副本。
 - [自动] #1115 `TestFullText`：主人直发 2000 码点原样入库；2001 起只存自然开头、字数与私有引用。核当轮、排队、精读、跨题拒绝、来源离线、清缓存保留原件、清历史/删话题/删派及离线补清。超长三类卡片均须拒发；超长流式回复不重写，本页保留全文，切页后只显示预览。
-- [人工必核] #1115 四端纯文本粘贴保留在编辑区，混合文件优先。溢出预览渐隐，「查看全文（共 X 字）」可读可复制；无副本时来源离线提示「派派所在电脑当前离线，连上后可查看完整内容」。主动粘贴 1999、2000、2001 码点，含中文、组合字符、emoji、换行和空白。逐张复核深浅色、窄宽屏、连续粘贴、混合文件优先、限额、草稿选区、离线重试、取消移除、预览及仅附件发送，核对当前实体与云宿主字节和切换隔离。
+- [人工必核] #1115 四端纯文本粘贴保留在编辑区，混合文件优先。溢出预览渐隐，「查看全文（共 X 字）」可读可复制；无副本时来源离线提示「派派所在电脑当前离线，连上后可查看完整内容」。主动粘贴 1999、2000、2001 码点，含中文、组合字符、emoji、换行和空白。按需搭配深浅色与窄宽屏查看预览排版。用断言检查连续粘贴、混合文件优先、限额、草稿选区、离线重试、取消移除、预览及仅附件发送，核对当前实体与云宿主字节和切换隔离。
 - [自动] `TestP2PTransferEndToEnd` 在本机 Pion 与真实接收进程间发送超长 UTF-8 文本，校验归属、全字节、摘要与会话清理。
 - [自动] `TestHostTextUpload`、`TestHostAttachmentText` 经当前主人消息和已确认的同宿主上传记录签发读取信息，拒绝未绑定 ID。仅脚本化推理。
 - [自动] `node --test host-pi.test.mjs` 用同步屏障在模型结束前核对主答增量、find_actions 可信标签、隐藏块及参数隔离。

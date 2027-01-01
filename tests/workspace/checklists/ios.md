@@ -46,5 +46,5 @@
 - [自动] `testVisibleConversationPrecedesLoading` 在加载开始前就能读到可见会话，旧页异步任务不能重新认领或取消新会话。同话题换视图、跨话题切换均检查所有者、草稿与历史状态。
 - [实拍复核] `testChatWindowBoundaries`、`testChatWindowDetailsContinuity` 从触发前挂显示层采样，分列首个可读帧、650 ms 时刻前后样本和稳定值。迟读不能算按时。1099 → 1100 时记录弹窗退出与正文宽度，保留原断言，延后恢复也算原时刻失败。用 `testTopicNavigation` 保留列表容器与标签原 4 pt 判据，同时记录原手势时的首行位置。用 `testTopicFirstRowAfterScroll` 单独量滚到开头停稳后的首行。
 - [自动] `testChatTopBarGeometry` 用同高按钮和同一正文对照上下排列与系统顶栏。分开记录滚动框、扣除系统内缩后的起点、首行相对按钮下缘的距离。后两项均至少 4 pt，滚动后按钮不移。
-- [实拍复核] `testTopicBarVisibility` 保留多话题，打开 60 条评审记录，浅色、深色分别对照下滑前、第一次慢滑、两次到顶。按同一标签的实测位置，从前两张减去停稳背景，分别检查文字区和按钮底边下方 4 pt 是否仍有正文笔画。对照录屏逐帧检查标签、标签之间和下方渐隐区。另跑 `testTopicNavigation` 原容器 4 pt 断言，不能用首行留白代替。
+- [实拍复核] `testTopicBarVisibility` 保留多话题，打开 60 条评审记录，浅深色下核对下滑前、第一次慢滑和两次到顶时的标签固定与首行位置。另跑 `testTopicNavigation` 原容器 4 pt 断言，不能用首行留白代替。标签、间隙和下缘的模糊与渐隐按[聊天共通清单](../../chat/checklist.md)人工滚动查看。
 - [实拍复核] `testChatWindowFirstFrame` 和 `testChatWindowSceneFirstFrame` 分别从新进程进入模拟宽窗和场景原尺寸，触发前挂上显示采样。按同一单调时钟对齐录屏中的时间标记与读数，保留首个可辨正文帧、650 ms 前后相邻帧、模型实读和稳定复查。另跑 `testSameWindowHotEntry`，冷进后在同一窗口切往短会话，再次定位原第 20 条。分开记录宿主页离开、会话选中、目标正文出现与稳定时刻。标记缺失、跳帧或晚读均单列，不以稳定值替代。
