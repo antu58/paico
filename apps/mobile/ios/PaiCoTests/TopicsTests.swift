@@ -444,6 +444,21 @@ import XCTest
         _ = try screenshot(window, "thousand-scrolled", checking: list)
     }
 
+    func testChatHeaderFitting() {
+        let standard = ChatHeaderLayout(compact: false, top: 54)
+        XCTAssertEqual(standard.height, 54)
+        XCTAssertEqual(standard.size, 46)
+        XCTAssertEqual(standard.lift, 4)
+        XCTAssertEqual(standard.height - standard.pillOverlap + 14 - (standard.height / 2 - standard.lift), 39)
+        XCTAssertEqual(ChatHeaderLayout(compact: false, top: 46).size, 44)
+        XCTAssertEqual(ChatHeaderLayout(compact: false, top: 20).size, 42)
+        XCTAssertEqual(ChatHeaderLayout(compact: false, top: nil).size, 46)
+        let landscape = ChatHeaderLayout(compact: true, top: 0)
+        XCTAssertEqual(landscape.size, 32)
+        XCTAssertEqual(landscape.lift, 0)
+        XCTAssertEqual(landscape.pillOverlap, 0)
+    }
+
     func testChatEdgeGeometry() {
         let busy = ChatEdgeMetrics(headerBottom: 142, pillCenter: 120, compact: false)
         XCTAssertEqual(busy.transition, 126, accuracy: 0.01)

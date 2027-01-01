@@ -416,10 +416,18 @@ final class PaiCoUITests: XCTestCase {
         let body = portrait.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.43))
         portrait.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.45)).tap()
         XCTAssertFalse(close.waitForExistence(timeout: 1))
-        for vector in [CGVector(dx: 85, dy: 4), CGVector(dx: -43, dy: 3), CGVector(dx: 2, dy: 120)] {
+        let timeline = app.scrollViews["skiff-chat-message-list"].firstMatch
+        let message = timeline.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-chat-message-")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        let start = message.frame.minY
+        for vector in [CGVector(dx: 85, dy: 4), CGVector(dx: -43, dy: 3)] {
             body.press(forDuration: 0.1, thenDragTo: body.withOffset(vector))
             XCTAssertFalse(close.waitForExistence(timeout: 1))
+            XCTAssertEqual(message.frame.minY, start, accuracy: 2)
         }
+        body.press(forDuration: 0.1, thenDragTo: body.withOffset(CGVector(dx: 2, dy: 145)))
+        XCTAssertFalse(close.waitForExistence(timeout: 1))
+        XCTAssertGreaterThan(message.frame.minY, start + 20)
         body.tap()
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["skiff-history-session-pattern-unread"].isSelected)
@@ -2366,7 +2374,7 @@ final class PaiCoUITests: XCTestCase {
     }
 
     @MainActor func testChatSidebarAndTabTargets() throws {
-        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad conversation tabs") }
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad conversation panel") }
         continueAfterFailure = false
         let app = XCUIApplication()
         let original = XCUIDevice.shared.orientation

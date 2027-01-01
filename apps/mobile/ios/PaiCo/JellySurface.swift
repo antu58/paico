@@ -2,6 +2,51 @@ import SwiftUI
 import Metal
 import OSLog
 
+/// The title view is a sibling of the transcript (in a navigation bar on phones).
+/// Give actual touches a target inside that transcript so its native pan recognizer
+/// can take vertical drags, including deceleration and interactive keyboard dismissal.
+/// No recognizer on the window, scroll observation, or synthetic content offsets.
+final class ChatPortraitTouches {
+    weak var target: ChatPortraitTouchTarget.Contact?
+}
+
+extension EnvironmentValues {
+    @Entry var chatPortraitTouches: ChatPortraitTouches?
+}
+
+struct ChatPortraitTouchTarget: UIViewRepresentable {
+    @Environment(\.chatPortraitTouches) private var route
+    func makeUIView(context: Context) -> Contact { Contact() }
+    func updateUIView(_ view: Contact, context: Context) { route?.target = view }
+    static func dismantleUIView(_ view: Contact, coordinator: ()) {
+        view.portrait?.cancelTracking(with: nil)
+        view.portrait = nil
+    }
+
+    final class Contact: UIView {
+        weak var portrait: JellySurface?
+        private weak var tracked: UITouch?
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let touch = touches.first, portrait?.beginTracking(touch, with: event) == true else { return }
+            tracked = touch
+        }
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let tracked, touches.contains(tracked) else { return }
+            if portrait?.continueTracking(tracked, with: event) != true { self.tracked = nil }
+        }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            guard let tracked, touches.contains(tracked) else { return }
+            self.tracked = nil
+            portrait?.endTracking(tracked, with: event)
+        }
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            tracked = nil
+            portrait?.cancelTracking(with: event)
+        }
+    }
+}
+
 /// The only live portrait in a chat. Changes to titles and streaming messages
 /// update accessibility and the destination, not the surface or its clock.
 struct ChatPortrait: View {
@@ -14,6 +59,7 @@ struct ChatPortrait: View {
     let bot: Bot
     let paused: Bool
     let size: CGFloat
+    let touches: ChatPortraitTouches
     let title, hint: String
     let open: () -> Void
 
@@ -30,7 +76,7 @@ struct ChatPortrait: View {
             if !failed, let motion = bot.animation(for: state.headerMotion(for: bot.id)) {
                 JellyCanvas(config: .init(motion: motion, size: size, paused: hidden,
                                           still: reduced || constrained || offline, offline: offline),
-                            title: title, status: status, hint: hint, open: open, failure: { failed = true })
+                            touches: touches, title: title, status: status, hint: hint, open: open, failure: { failed = true })
             } else {
                 // Only unsupported identities and a failed renderer take this path.
                 Button(action: open) { MemberAvatar(bot: bot, size: size).contentShape(Circle()) }
@@ -48,12 +94,13 @@ struct ChatPortrait: View {
 
 private struct JellyCanvas: UIViewRepresentable {
     let config: JellySurface.Config
+    let touches: ChatPortraitTouches
     let title, status, hint: String
     let open, failure: () -> Void
     func makeUIView(context: Context) -> JellySurface { JellySurface(frame: .zero) }
     func updateUIView(_ view: JellySurface, context: Context) {
         view.accessibilityLabel = title; view.accessibilityValue = status; view.accessibilityHint = hint
-        view.open = open; view.failure = failure
+        view.open = open; view.failure = failure; view.route = touches
         view.configure(config)
     }
     static func dismantleUIView(_ view: JellySurface, coordinator: ()) { view.dispose() }
@@ -78,12 +125,14 @@ private struct JellyCanvas: UIViewRepresentable {
     private var last: CFTimeInterval?
     private var start = CGPoint.zero
     private var turning = false, vertical = false
+    private var inFlight = 0
     private var dirty = true
     private var active = false
     private(set) var clock = JellyClock(.idle)
     private(set) var submitted = 0, completed = 0
     var drawing: Bool { link != nil }
     var sleeping: Bool { wake != nil }
+    weak var route: ChatPortraitTouches?
     var open: (() -> Void)?
     var failure: (() -> Void)?
 
@@ -113,7 +162,7 @@ private struct JellyCanvas: UIViewRepresentable {
         center.removeObserver(self, name: UIWindow.didBecomeHiddenNotification, object: nil)
         if let window {
             for name in [UIWindow.didBecomeVisibleNotification, UIWindow.didBecomeHiddenNotification] {
-                center.addObserver(self, selector: #selector(refresh), name: name, object: window)
+                center.addObserver(self, selector: #selector(visibilityChanged(_:)), name: name, object: window)
             }
         }
         refresh()
@@ -138,7 +187,8 @@ private struct JellyCanvas: UIViewRepresentable {
               window.windowScene?.activationState == .foregroundActive else { return false }
         return convert(bounds, to: window).intersects(window.bounds)
     }
-    @objc private func refresh() {
+    @objc private func visibilityChanged(_ note: Notification) { refresh() }
+    private func refresh() {
         guard visible else { suspend(); return }
         if renderer == nil {
             guard load == nil else { return }
@@ -184,10 +234,12 @@ private struct JellyCanvas: UIViewRepresentable {
             let success = buffer.status == .completed
             Task { @MainActor in
                 guard let self else { return }
+                self.inFlight -= 1
                 if success { self.completed += 1 }
                 else if self.visible { self.fail("command") }
             }
         }
+        inFlight += 1
         command.present(drawable); command.commit()
         rendered = rig; submitted += 1
         schedule()
@@ -222,12 +274,21 @@ private struct JellyCanvas: UIViewRepresentable {
     }
     @objc private func tick(_ sender: CADisplayLink) {
         guard visible else { suspend(); return }
+        // Drop a tick rather than block input on a saturated GPU/drawable pool.
+        guard inFlight < 2 else { return }
         let dt = sender.targetTimestamp - (last ?? sender.timestamp)
         last = sender.targetTimestamp
         clock.tick(Float(max(0, min(dt, 1.0/15))))
         drawPose()
     }
 
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        guard hit === self, event?.type == .touches, let target = route?.target,
+              let window, target.window === window else { return hit }
+        target.portrait = self
+        return target
+    }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if isTracking { return bounds.contains(point) }
         guard active, let renderer, let config, let rendered, bounds.contains(point) else { return false }
@@ -236,11 +297,12 @@ private struct JellyCanvas: UIViewRepresentable {
                                  rig: rendered, ornament: config.motion.ornament)
     }
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        guard pendingOpen == nil else { return false }
+        guard active, pendingOpen == nil else { return false }
         start = touch.location(in: self); vertical = false; turning = false
         return true
     }
     override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        guard active else { return false }
         let point = touch.location(in: self), x = point.x-start.x, y = point.y-start.y
         if !turning && hypot(x,y) > 4 {
             vertical = abs(y) > abs(x)
@@ -268,8 +330,8 @@ private struct JellyCanvas: UIViewRepresentable {
         [" ", "\r"].map { UIKeyCommand(input: $0, modifierFlags: [], action: #selector(activate)) }
     }
     @objc private func activate() {
-        guard active, pendingOpen == nil else { return }
-        if clock.still || UIAccessibility.isVoiceOverRunning { open?(); return }
+        guard visible, pendingOpen == nil else { return }
+        if !active || clock.still || UIAccessibility.isVoiceOverRunning { open?(); return }
         clock.poke(); wake?.cancel(); wake = nil; schedule()
         pendingOpen = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(170)) } catch { return }

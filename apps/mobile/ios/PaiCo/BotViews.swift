@@ -521,7 +521,7 @@ struct BotChat: View {
     @State private var localPanel: ChatPanelTab?
     private var panel: Binding<ChatPanelTab?> { workbenchPanel ?? $localPanel }
     private var covered: Bool {
-        detailsSheet || workbenchDetails?.wrappedValue != nil || runningTask != nil || photo != nil ||
+        detailsSheet || (workbenchPanel == nil && workbenchDetails?.wrappedValue != nil) || runningTask != nil || photo != nil ||
         document != nil || resource != nil || camera || showPhotos || importing
     }
 
@@ -1250,6 +1250,7 @@ struct BotChat: View {
                 .padding(.top, 20)
                 .frame(maxWidth: 772, alignment: .leading)
                 .frame(maxWidth: .infinity)
+                .background { ChatPortraitTouchTarget().frame(width: 0, height: 0) }
                 .onGeometryChange(for: ChatTimelineLayout.self) { geometry in
                     ChatTimelineLayout(viewportHeight: geometry.bounds(of: .scrollView)?.height ?? 0,
                                        contentHeight: geometry.size.height,

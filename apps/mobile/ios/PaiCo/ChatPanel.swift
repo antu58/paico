@@ -82,6 +82,7 @@ struct ChatActivityPill: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.scenePhase) private var phase
     @State private var pulse = false
+    let paused: Bool
     let open: () -> Void
 
     private var label: some View {
@@ -89,7 +90,7 @@ struct ChatActivityPill: View {
             Text(p.text("进行中", "In progress")).font(.footnote.weight(.medium))
             Circle().fill(SkiffTheme.statusComplete).frame(width: 7, height: 7)
                 .opacity(pulse ? 0.5 : 1)
-                .onChange(of: !reduced && phase == .active, initial: true) { _, breathing in
+                .onChange(of: !paused && !reduced && phase == .active, initial: true) { _, breathing in
                     withAnimation(breathing ? .easeInOut(duration: 1.35).repeatForever() : nil) { pulse = breathing }
                 }
                 .accessibilityHidden(true)
@@ -109,11 +110,11 @@ struct ChatActivityPill: View {
                     pill.background(.regularMaterial, in: Capsule())
                 }
             }
-            .frame(minHeight: 44).contentShape(Rectangle())
+            .chatActivityAnchor()
+            .frame(minHeight: 44, alignment: .top).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("skiff-chat-activity")
-        .chatActivityAnchor()
     }
 }
 

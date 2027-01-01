@@ -803,7 +803,7 @@ enum PaiDetailsPlacement: Equatable, Sendable {
     }
 }
 
-// Never mount a second BotPanel under a dismissing sheet. A nested editor
+// Never mount a second details view under a dismissing sheet. A nested editor
 // keeps its original presenter until the user finishes the edit.
 enum PaiDetailsRoute: Equatable {
     case closed, sheet, dismissing, sidebar
@@ -1382,7 +1382,9 @@ struct Workbench: View {
         let session = state.chatConversation(tabs.active?.sessionID)
         return TabletChatWorkspace(tabs: $tabs, activeBot: activeBot, panel: $tabletPanel)
             .modifier(ChatHeader(panel: $tabletPanel, bot: settingUp ? nil : activeBot,
-                                 session: settingUp ? nil : session, prepare: tabletChat.willReflow) {
+                                 session: settingUp ? nil : session,
+                                 sheetShown: memberDetails != nil && detailsRoute != .sidebar,
+                                 prepare: tabletChat.willReflow) {
                 HStack {
                     if !sidebarOpen { sidebarToggle.chatGlassControl() }
                     Spacer()

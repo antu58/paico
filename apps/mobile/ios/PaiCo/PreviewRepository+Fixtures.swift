@@ -725,8 +725,8 @@ extension PreviewRepository {
     #if DEBUG
     private func seedActivityCards(_ state: AppState) {
         let t = state.preferences.text
-        let ella = Bot(id: "preview-bot", name: "艾拉", kind: .secretary, avatar: "ella")
-        let dev = Bot(id: "preview-member", name: t("开发派派", "Dev Pai"), avatar: "dino")
+        let ella = Bot(id: "preview-bot", name: "艾拉", kind: .secretary, avatar: SoftAvatarCatalog.ellaID)
+        let dev = Bot(id: "preview-member", name: t("开发派派", "Dev Pai"), avatar: "mascot:dino")
         state.workspace.bots = [ella, dev]
         let now = Conversation.now()
         let title = t("复核发布说明", "Review release notes")

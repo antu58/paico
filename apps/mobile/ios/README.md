@@ -40,7 +40,7 @@ Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视
 
 按[界面定点选测](../../../tests/shared/environment.md#界面定点选测)只选直接受影响的场景，抽样叠加极端态。下列设备、主题和截图名供选测，按需取图，执行者逐张目检。渐隐与模糊只由人在真机滚动体验，不自动截图或按像素判定。命中、焦点、读屏和性能保留独立检查。定稿例见[聊天清单](../../../tests/chat/checklist.md)。
 
-- 聊天顶部：选 `MobileExperienceTests/testChatPanelEntry`、`PaiCoUITests/testTopicNavigation`、`testTopicBarVisibility`、`testActivityControls`、`testChatPanelNewTopic`、`testTaskActivityLoop`、`testCompactChatDrawer`、`testInlineInspector`。iPhone 与 iPad 窄窗、分栏抽查中英文、深浅色和大字。空闲点居中头像进「会话」，没有空行。忙时头像与「进行中」都开同一面板，确认绿灯、无数字箭头，输入区不再重复设备和协作。验证选中会话可见、主会话置顶、话题菜单、草稿、查看归档、新建、协作与设备分开停止、当前会话已完成任务详情；返回仍在原阅读位置。预览用 `--preview --ui-testing-fresh --preview-sidebar-pattern-b --preview-topic-navigation`，工作场景单独用 `--preview --ui-testing-fresh --preview-activities`。
+- 聊天顶部：选 `TopicsTests/testChatHeaderFitting`、`TopicsTests/testChatEdgeGeometry`、`MobileExperienceTests/testChatPanelEntry`、`PaiCoUITests/testTopicNavigation`、`testTopicBarVisibility`、`testActivityControls`、`testChatPanelNewTopic`、`testTaskActivityLoop`、`testCompactChatDrawer`、`testInlineInspector`。iPhone 与 iPad 窄窗、分栏抽查中英文、深浅色和大字。54 pt 栏用 46 pt 水母上移 4 pt，空间受限时收为 44、42 或横屏 32 pt；忙时以胶囊可见中心下方约 6 pt 为失焦过渡，空闲无胶囊空位。点头像和胶囊应打开同一面板；横拖回正不误开、边角点空、从本体竖拖仍能滚动长消息。空闲点居中头像进「会话」，没有空行。忙时头像与「进行中」都开同一面板，确认绿灯、无数字箭头，输入区不再重复设备和协作。验证选中会话可见、主会话置顶、话题菜单、草稿、查看归档、新建、协作与设备分开停止、当前会话已完成任务详情；返回仍在原阅读位置。预览用 `--preview --ui-testing-fresh --preview-sidebar-pattern-b --preview-topic-navigation`，工作场景单独用 `--preview --ui-testing-fresh --preview-activities`。
 - 顶缘与附件合成回归：独立包串行选测 `PaiCoUITests/PaiCoUITests/testChatMarkdownImage` 和 `testChatImagePreview`。在 iPhone、iPad 分栏和窄窗中，把 Release notes 拖到顶部。逐张看青色单图、橙紫双图、紫色正文图，点各图中心进入对应全屏，再退出，确认原位可继续滚动。仅有空位或辅助功能节点不算显示。慢拖图文到顶再回退，首行停靠时完整清楚，导航下逐渐失焦、淡出，导航和头像不变糊；减少透明度时控件保持可读。
 - `PaiCoTests/TopicsTests/testChatEdgeGeometry` 校验忙闲、紧凑横屏和分栏内的渐隐范围。视觉效果不由几何测试判定。
 
@@ -100,7 +100,7 @@ Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视
 
 派派头像沿用上述串行命令和隔离包名。Xcode 直接打包仓库的 `packages/jelly-avatar/editor.html`，无需额外复制或联网。历史编号和文件名只用于识别同款立体预设。列表优先显示已保存的照片，预设图片缺失时尝试另一尺寸和同款缩略图。聊天顶部直接读取同一份网格，在独立透明画布按派派汇总工作、思考、挂机。仅设备在忙时派派挂机。离线身份、低电量和减弱动态显示静止姿势，后台或被遮挡停绘。没有可用的模型或渲染器时保留同款照片和面板入口。
 
-- `testJellyGroove`、`testJellyRig`：检查 1.776 秒八连敲、第一五八拍抬腕、下一段换手、四拍摇头、托腮两点、腕根与伞盖尺度。逐个观察 46 pt 原大和放大：游入、敲嗨了抬眼、侧转时键盘接触、饰品跟随、切态不中断。产品不提供节奏选择。
+- `testJellyGroove`、`testJellyRig`：检查 1.776 秒八连敲、第一五八拍抬腕、下一段换手、四拍摇头、托腮两点、腕根与伞盖尺度。逐个观察 46 pt 原大和放大：游入、敲嗨了抬眼、侧转时键盘接触、饰品跟随、切态不中断。产品不提供节奏选择。隔离预览用 `--preview --ui-testing-fresh` 配 `--preview-activity-cards` 看协作双方与耳机，配 `--preview-activities` 看同派派切话题及进行中面板，配 `--preview-sidebar-pattern-b --preview-topic-navigation` 看长消息、草稿与挂机。
 - `testHeaderMotionNap`、`testJellySchedulingAndInteraction`、`testChatPortraitGestures`、`testPortraitActivity`、`testPortraitSamples`：记录实际画布提交/完成次数与调度状态，检查切话题、流式回读、换装不重游，切派派才重新游入；挂机约 20 fps，熟睡只留一次唤醒，静止、离屏、面板遮挡和后台停绘，恢复不补时。用真机观察动画、失焦及手势，不以定时截图或像素差替代。
 
 用隔离包串行选测 `PaiCoTests/TopicsTests/testHeaderMotion`、`testHeaderMotionNap` 和 `PaiCoTests/HostSetupTests/testThinkingAppearance` 核对同派派跨话题执行优先、单轮打盹中断、中文英文和大字。另选 `PaiCoTests/HostSetupTests/testPortraitActivity` 和 `testPortraitSamples` 按需抽查三态、多色触手和设备派发。iPad 选 `PaiCoUITests/PaiCoUITests/testTabletFocusMenu`、`testTopicNavigation` 和 `testInlineInspector` 核对通知、我的、返回后的草稿与详情栏。iPhone 选 `testTopicNavigation` 和 `testPhonePaiInformation` 核对话题菜单、原生返回及信息页。
