@@ -1078,7 +1078,10 @@ code {
 .chat-area > .compact-chat-heading { background: transparent; }
 /* Reserve a soft edge below the controls, included in the measured reading anchor. */
 .chat-top-boundary { position: relative; flex: none; height: 0; margin-top: 16px; z-index: 1; pointer-events: none; }
-.chat-top-edge { position: absolute; inset: auto 0 0; height: var(--chat-top, 0px); }
+.chat-top-edge {
+  position:absolute; inset:calc(-1 * var(--chat-top, 0px)) 0 auto;
+  height:var(--chat-fade, 0px);
+}
 .chat-top-edge::after {
   content: ""; position: absolute; inset: 0;
   background: linear-gradient(var(--bg), color-mix(in srgb, var(--bg) 50%, transparent) 56%, transparent);

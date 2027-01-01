@@ -273,7 +273,7 @@ it("conversation order attributes pure worker cards to the current Pai, renders 
   expect(row("thinking").querySelector(".message-content > .markdown")).toBeNull();
 });
 
-it("tracks the readable top across tab and safe area changes without scrolling", async () => {
+it("anchors reading separately from the measured signal fade across safe area changes", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let resize!: () => void;
   vi.stubGlobal("ResizeObserver", class {
@@ -282,8 +282,8 @@ it("tracks the readable top across tab and safe area changes without scrolling",
     disconnect() {}
   });
   const pane = document.createElement("div"), root = createRoot(pane);
-  const render = (tabs: boolean) => act(async () => root.render(<>
-    <header/>{tabs && <nav/>}<ChatTopEdge/><div className="chat-scroll"/>
+  const render = (busy: boolean) => act(async () => root.render(<>
+    <header>{busy && <button className="chat-signal"><span/></button>}</header><ChatTopEdge/><div className="chat-scroll"/>
   </>));
   await render(false);
   const view = pane.querySelector<HTMLElement>(".chat-scroll")!;
@@ -297,7 +297,10 @@ it("tracks the readable top across tab and safe area changes without scrolling",
   expect(pane.style.getPropertyValue("--chat-top")).toBe("78px");
   height += 44;
   await render(true);
+  pane.querySelector(".chat-signal span")!.getBoundingClientRect=()=>new DOMRect(0,82,80,28);
+  resize();
   expect(pane.style.getPropertyValue("--chat-top")).toBe("122px");
+  expect(pane.style.getPropertyValue("--chat-fade")).toBe("90px");
   expect(readingTop(view)).toBe(134);
   expect(view.scrollTop).toBe(280);
   await act(async () => root.unmount());
