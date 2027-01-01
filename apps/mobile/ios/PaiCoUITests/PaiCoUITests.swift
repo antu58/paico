@@ -2385,6 +2385,37 @@ final class PaiCoUITests: XCTestCase {
         assertSession(app, "pattern-review")
     }
 
+    @MainActor func testChatLandscapeDetails() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone landscape split") }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let original = XCUIDevice.shared.orientation
+        defer { app.terminate(); XCUIDevice.shared.orientation = original }
+        XCUIDevice.shared.orientation = .portrait
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-activities", "--preview-zh"]
+        app.launch()
+        let bot = app.buttons["skiff-member-row-preview-bot"].firstMatch
+        XCTAssertTrue(bot.waitForExistence(timeout: 10))
+        bot.tap()
+        selectSession(app, "controls-multi")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let toggle = app.buttons["skiff-toggle-sidebar"]
+        let details = app.buttons["skiff-chat-member-details"]
+        let portrait = app.buttons["skiff-chat-portrait"]
+        let pill = app.buttons["skiff-chat-activity"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertTrue(pill.waitForExistence(timeout: 5))
+        XCTAssertEqual(pill.frame.midX, portrait.frame.midX, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(details.frame.intersection(app.frame).height, 44)
+        details.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        XCTAssertTrue(app.scrollViews["skiff-member-info-scroll"].firstMatch.waitForExistence(timeout: 5))
+        closePaiDetails(app)
+        toggle.tap()
+        XCTAssertTrue(app.buttons["skiff-add-member"].waitForNonExistence(timeout: 4))
+        XCTAssertGreaterThanOrEqual(toggle.frame.intersection(app.frame).height, 44)
+        XCTAssertEqual(toggle.frame.midY, details.frame.midY, accuracy: 1)
+    }
+
     @MainActor func testChatSidebarAndTabTargets() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad conversation panel") }
         continueAfterFailure = false

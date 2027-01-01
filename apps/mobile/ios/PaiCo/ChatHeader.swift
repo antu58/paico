@@ -64,14 +64,15 @@ struct ChatHeader<Controls: View>: ViewModifier {
                         // Reuse the first row's top margin. Inserting a button in the
                         // stack changes the scroll inset even far from the first row.
                         ZStack {
-                            if !native {
-                                controls()
-                                if let bot { portrait(bot, tab: tab, open: open) }
-                            }
+                            if !native, let bot { portrait(bot, tab: tab, open: open) }
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: native ? 0 : layout.height)
                         .padding(.bottom, layout.readingGap)
+                        .background(alignment: .top) {
+                            // Split controls need their full height even beside a 32 pt portrait.
+                            if !native { controls().frame(minHeight: layout.height) }
+                        }
                         .background(alignment: .bottom) {
                             if tab == .activity {
                                 ChatActivityPill(layout: layout, paused: paused, open: open)
