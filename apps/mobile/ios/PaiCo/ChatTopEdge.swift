@@ -52,9 +52,9 @@ struct ChatEdgeMetrics {
     let transition: CGFloat
 
     init(headerBottom: CGFloat, pillCenter: CGFloat?, compact: Bool) {
-        // Stop before the first resting row (4 pt bar spacing + 20 pt content padding).
+        // The header includes the reading margin. Stop before the 4 pt row gap.
         let limit: CGFloat = compact ? 64 : pillCenter.map { max(144, ($0 + 6) / 0.84) } ?? 136
-        extent = min(limit, max(1, headerBottom + 20))
+        extent = min(limit, max(1, headerBottom))
         transition = min(extent * 0.94, pillCenter.map { $0 + 6 } ?? extent * 0.8)
     }
 }

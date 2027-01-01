@@ -1247,7 +1247,6 @@ struct BotChat: View {
                 .environment(\.chatPhoto, $photo)
                 .environment(\.chatDocument, $document)
                 .padding(.horizontal, 16)
-                .padding(.top, 20)
                 .frame(maxWidth: 772, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .background { ChatPortraitTouchTarget().frame(width: 0, height: 0) }

@@ -444,6 +444,47 @@ import XCTest
         _ = try screenshot(window, "thousand-scrolled", checking: list)
     }
 
+    func testChatPillReadingPosition() async throws {
+        let app = try await fixture(chat: true)
+        var main = row("main")
+        main["messages"] = (1...48).map { Self.historyLine($0) }
+        main["next_before_cursor"] = ""
+        app.conversations = [try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(main))]
+        app.workspace.sessions = app.conversations
+        let worker = Worker(id: "job", bot_id: bot, task: "检查", status: "running",
+                            node_id: "desk", engine: "codex", log_summary: "", session_id: "main")
+        app.workspace.workers = [worker]
+        let page = HostExample.mainTopics(user: "owner")
+        MockProtocol.respond = { _ in (200, page) }
+        let window = try historyWindow(app, dark: false)
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(1100))
+        let list = try XCTUnwrap(transcript(window))
+        for atBottom in [true, false] {
+            if !atBottom {
+                app.searchMessageJump = .init(sessionID: "main", messageID: "h20")
+                try await Task.sleep(for: .milliseconds(2100))
+                XCTAssertNil(app.searchMessageJump)
+                XCTAssertGreaterThan(list.contentOffset.y, 0)
+                XCTAssertLessThan(list.contentOffset.y + list.bounds.height, list.contentSize.height)
+            }
+            let origin = list.convert(.zero, to: window).y
+            let inset = list.adjustedContentInset.top
+            for running in [false, true, false, true] {
+                app.workspace.workers = running ? [worker] : []
+                try await Task.sleep(for: .milliseconds(350))
+                XCTAssertEqual(!app.chatWork(for: app.chatConversation("main")).isEmpty, running)
+                XCTAssertEqual(list.adjustedContentInset.top, inset, accuracy: 1)
+                if atBottom {
+                    let end = list.contentSize.height + list.adjustedContentInset.bottom
+                    XCTAssertEqual(end - list.bounds.maxY, 0, accuracy: 2)
+                } else {
+                    XCTAssertEqual(list.convert(.zero, to: window).y, origin, accuracy: 1)
+                }
+            }
+        }
+    }
+
     func testChatHeaderFitting() {
         let standard = ChatHeaderLayout(compact: false, top: 54)
         XCTAssertEqual(standard.height, 54)
@@ -457,6 +498,9 @@ import XCTest
         XCTAssertEqual(landscape.size, 32)
         XCTAssertEqual(landscape.lift, 0)
         XCTAssertEqual(landscape.pillOverlap, 0)
+        for layout in [standard, landscape, ChatHeaderLayout(compact: false, top: nil, footnote: 46)] {
+            XCTAssertGreaterThanOrEqual(layout.readingGap + layout.pillOverlap, layout.pillHeight)
+        }
     }
 
     func testChatThumbnailHitArea() {
@@ -476,14 +520,22 @@ import XCTest
     }
 
     func testChatEdgeGeometry() {
-        let busy = ChatEdgeMetrics(headerBottom: 142, pillCenter: 120, compact: false)
+        let busy = ChatEdgeMetrics(headerBottom: 162, pillCenter: 120, compact: false)
         XCTAssertEqual(busy.transition, 126, accuracy: 0.01)
         XCTAssertLessThanOrEqual(busy.extent, 162)
-        XCTAssertEqual(ChatEdgeMetrics(headerBottom: 119, pillCenter: nil, compact: false).extent, 136)
-        XCTAssertEqual(ChatEdgeMetrics(headerBottom: 52, pillCenter: nil, compact: true).extent, 64)
-        let split = ChatEdgeMetrics(headerBottom: 84, pillCenter: 62, compact: false)
+        XCTAssertEqual(ChatEdgeMetrics(headerBottom: 139, pillCenter: nil, compact: false).extent, 136)
+        XCTAssertEqual(ChatEdgeMetrics(headerBottom: 72, pillCenter: nil, compact: true).extent, 64)
+        let split = ChatEdgeMetrics(headerBottom: 104, pillCenter: 62, compact: false)
         XCTAssertEqual(split.transition, 68)
         XCTAssertLessThanOrEqual(split.extent, 104)
+        let layout = ChatHeaderLayout(compact: false, top: nil)
+        let bottom = layout.height + layout.readingGap
+        let center = layout.height - layout.pillOverlap + layout.pillHeight / 2
+        for anchor in [nil, center] {
+            let edge = ChatEdgeMetrics(headerBottom: bottom, pillCenter: anchor, compact: false)
+            XCTAssertLessThanOrEqual(edge.extent, bottom)
+            if anchor != nil { XCTAssertEqual(edge.transition, center + 6) }
+        }
     }
 
     func testJellyGroove() {

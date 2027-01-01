@@ -6,9 +6,11 @@ struct ChatCoverPresented: PreferenceKey {
 }
 
 struct ChatHeaderLayout {
-    let height, size, lift, pillOverlap: CGFloat
+    let height, size, lift, pillOverlap, pillHeight: CGFloat
+    static let clearance: CGFloat = 4
+    var readingGap: CGFloat { pillHeight - pillOverlap + Self.clearance }
 
-    init(compact: Bool, top: CGFloat?) {
+    init(compact: Bool, top: CGFloat?, footnote: CGFloat = 18) {
         height = compact ? 32 : 54
         // Measure the unshifted native slot, not the animated mesh or the pill.
         let clearance = top ?? 54
@@ -17,6 +19,7 @@ struct ChatHeaderLayout {
         else if clearance >= 45 { size = 44; lift = 1 }
         else { size = 42; lift = 0 }
         pillOverlap = compact ? 0 : 6
+        pillHeight = max(28, footnote)
     }
 }
 
@@ -27,6 +30,7 @@ struct ChatHeader<Controls: View>: ViewModifier {
     @EnvironmentObject private var p: Preferences
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.chatObscured) private var obscured
+    @ScaledMetric(relativeTo: .footnote) private var footnote: CGFloat = 18
     @State private var covered = false
     @State private var top: CGFloat?
     @State private var touches = ChatPortraitTouches()
@@ -39,7 +43,9 @@ struct ChatHeader<Controls: View>: ViewModifier {
     let prepare: () -> Void
     @ViewBuilder var controls: () -> Controls
 
-    private var layout: ChatHeaderLayout { ChatHeaderLayout(compact: verticalSize == .compact, top: native ? top : nil) }
+    private var layout: ChatHeaderLayout {
+        ChatHeaderLayout(compact: verticalSize == .compact, top: native ? top : nil, footnote: footnote)
+    }
     private var paused: Bool { obscured || covered || sheetShown || panel != nil }
 
     func body(content: Content) -> some View {
@@ -55,19 +61,25 @@ struct ChatHeader<Controls: View>: ViewModifier {
                 .onPreferenceChange(ChatCoverPresented.self) { covered = $0 }
                 .chatTopBar {
                     VStack(spacing: 0) {
-                        if !native {
-                            ZStack {
+                        // Reuse the first row's top margin. Inserting a button in the
+                        // stack changes the scroll inset even far from the first row.
+                        ZStack {
+                            if !native {
                                 controls()
                                 if let bot { portrait(bot, tab: tab, open: open) }
                             }
-                            .frame(height: layout.height)
                         }
-                        if tab == .activity {
-                            ChatActivityPill(paused: paused, open: open)
-                                .padding(.top, -layout.pillOverlap)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: native ? 0 : layout.height)
+                        .padding(.bottom, layout.readingGap)
+                        .background(alignment: .bottom) {
+                            if tab == .activity {
+                                ChatActivityPill(layout: layout, paused: paused, open: open)
+                            }
                         }
                         if let source = session?.channelLabel(p) {
                             Text(source).font(.caption).foregroundStyle(SkiffTheme.muted).lineLimit(1)
+                                .offset(y: tab == .activity ? 0 : -layout.readingGap)
                         }
                     }
                 }

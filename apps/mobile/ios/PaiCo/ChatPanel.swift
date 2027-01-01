@@ -82,6 +82,7 @@ struct ChatActivityPill: View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.scenePhase) private var phase
     @State private var pulse = false
+    let layout: ChatHeaderLayout
     let paused: Bool
     let open: () -> Void
 
@@ -100,7 +101,7 @@ struct ChatActivityPill: View {
 
     var body: some View {
         Button(action: open) {
-            let pill = label.padding(.horizontal, 12).frame(minHeight: 28)
+            let pill = label.lineLimit(1).padding(.horizontal, 12).frame(height: layout.pillHeight)
             Group {
                 if opaque {
                     pill.background(SkiffTheme.card, in: Capsule())
@@ -111,7 +112,8 @@ struct ChatActivityPill: View {
                 }
             }
             .chatActivityAnchor()
-            .frame(minHeight: 44, alignment: .top).contentShape(Rectangle())
+            .padding(.bottom, ChatHeaderLayout.clearance)
+            .frame(minHeight: 44, alignment: .bottom).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("skiff-chat-activity")

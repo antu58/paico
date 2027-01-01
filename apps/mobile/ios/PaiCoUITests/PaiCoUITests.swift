@@ -1742,7 +1742,12 @@ final class PaiCoUITests: XCTestCase {
                     let history = app.scrollViews["skiff-chat-message-list"].firstMatch
                     history.swipeDown(velocity: .slow)
                     let viewport = history.frame
-                    guard let anchor = history.staticTexts.allElementsBoundByIndex.first(where: { viewport.contains($0.frame) }) else { return XCTFail("No visible message") }
+                    let numbered = history.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '第'"))
+                    guard let row = numbered.allElementsBoundByIndex.filter({ viewport.contains($0.frame) })
+                        .min(by: { abs($0.frame.midY - viewport.midY) < abs($1.frame.midY - viewport.midY) }) else {
+                        return XCTFail("No visible release note")
+                    }
+                    let anchor = history.staticTexts[row.label].firstMatch
                     let y = anchor.frame.minY
                     screenshot("controls-" + theme + "-multi")
                     queueTab.tap()
@@ -1770,9 +1775,16 @@ final class PaiCoUITests: XCTestCase {
                     }
                     pill.tap()
                     stopActivity(app, "collaboration-order-controls-multi")
+                    closePanel(app)
+                    XCTAssertTrue(pill.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                    XCTAssertEqual(history.frame, viewport)
+                    XCTAssertEqual(anchor.frame.minY, y, accuracy: 1)
+                    pill.tap()
                     stopActivity(app, "device-preview-mac")
                     closePanel(app)
                     XCTAssertFalse(pill.exists)
+                    XCTAssertEqual(history.frame, viewport)
+                    XCTAssertEqual(anchor.frame.minY, y, accuracy: 1)
                     XCTAssertTrue(app.buttons["skiff-stop-reply-controls-multi"].waitForExistence(timeout: 6))
                 } else {
                     let choice = app.buttons["skiff-worker-decision-option-preview-decision-markdown"]
