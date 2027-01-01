@@ -957,6 +957,7 @@ struct Workbench: View {
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
         .environment(\.tabletChatWindow, tabletChat)
+        .environment(\.workbenchSpace, $space)
         .environment(\.workbenchDetails, $memberDetails)
         .task(id: area) {
             guard deviceScenePhase == .active, !state.preview else { return }
@@ -2023,6 +2024,7 @@ struct TabletChatWorkspace: View {
 }
 
 extension EnvironmentValues {
+    @Entry var workbenchSpace: Binding<WorkbenchSpace>?
     @Entry var workbenchTabs: Binding<SessionTabs>?
     @Entry var workbenchGap: CGFloat = 0
     @Entry var workbenchDetails: Binding<PaiDetailsTarget?>?

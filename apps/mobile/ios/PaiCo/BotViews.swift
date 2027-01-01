@@ -456,6 +456,7 @@ struct BotChat: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.tabletChatWindow) private var tabletWindow
     @Environment(\.workbenchTabs) private var workbenchTabs
+    @Environment(\.workbenchSpace) private var workbenchSpace
     @Environment(\.chatObscured) private var obscured
     var bot: Bot
     var requestedSession: String?
@@ -797,8 +798,15 @@ struct BotChat: View {
         state.topics.attachReader(bottomScroll, in: tabletWindow, session: id, searching: state.searchMessageJump?.sessionID == id)
         if let id, visible && phase == .active { activateIfVisible(id) }
     }
+    // NavigationStack may briefly mount a retiring destination after the
+    // other layout appeared. Check the live window, not its last environment.
+    private var currentChatStack: Bool {
+        guard let workbenchSpace else { return true }
+        return (workbenchSpace.wrappedValue.layout == .phone) == showsConversationToolbar
+    }
+
     private func activateIfVisible(_ id: String) {
-        guard visible, !obscured, selected == id, phase == .active else { return }
+        guard currentChatStack, visible, !obscured, selected == id, phase == .active else { return }
         bottomScroll.readingChanged = { [weak state, activationOwner] session, earlier in
             state?.setReadingEarlier(earlier, session: session, owner: activationOwner)
         }

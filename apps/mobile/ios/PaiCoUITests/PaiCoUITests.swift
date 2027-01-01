@@ -4156,6 +4156,59 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testChatImagesAcrossSplit() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Phone to split navigation") }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let original = XCUIDevice.shared.orientation
+        defer { app.terminate(); XCUIDevice.shared.orientation = original }
+        XCUIDevice.shared.orientation = .portrait
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-light",
+                               "--preview-stage2", "--preview-notifications", "--preview-session-switch",
+                               "--preview-images", "--preview-markdown-image", "--preview-running"]
+        app.launch()
+        let session = app.buttons["skiff-sidebar-session-preview-recent"].firstMatch
+        XCTAssertTrue(session.waitForExistence(timeout: 10))
+        session.tap()
+        let list = app.scrollViews["skiff-chat-message-list"].firstMatch
+        let composer = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
+        let first = app.buttons["photo-1.png"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        list.swipeDown(velocity: .fast)
+        let y = first.frame.minY
+        previewImage(app, first, title: "photo-1.png")
+        for orientation: UIDeviceOrientation in [.landscapeLeft, .portrait, .landscapeLeft] {
+            XCUIDevice.shared.orientation = orientation
+            XCTAssertEqual(app.frame.width > app.frame.height, orientation.isLandscape)
+            XCTAssertEqual(composer.value as? String, "Status update")
+            if !orientation.isLandscape { XCTAssertEqual(first.frame.minY, y, accuracy: 1) }
+            previewImage(app, first, title: "photo-1.png")
+        }
+        let second = app.buttons["photo-2.png"].firstMatch
+        let third = app.buttons["photo-3.png"].firstMatch
+        let start = list.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.88))
+        start.press(forDuration: 0.08, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.16)),
+                    withVelocity: .slow, thenHoldForDuration: 0.15)
+        checkImageWhitespace(app, first: second, second: third)
+        previewImage(app, second, title: "photo-2.png")
+        previewImage(app, third, title: "photo-3.png")
+        list.swipeUp(velocity: .fast)
+        let markdown = app.buttons["chat-markdown-image"].firstMatch
+        previewImage(app, markdown, title: "QA sample")
+        XCTAssertEqual(composer.value as? String, "Status update")
+    }
+
+    @MainActor private func previewImage(_ app: XCUIApplication, _ image: XCUIElement, title: String) {
+        let close = app.buttons["Exit full screen"].firstMatch
+        XCTAssertTrue(image.wait(for: \.isHittable, toEqual: true, timeout: 5), title)
+        let center = image.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: center.midX, dy: center.midY)).tap()
+        XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), title)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(image.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
     @MainActor func testChatMarkdownImage() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -4169,16 +4222,6 @@ final class PaiCoUITests: XCTestCase {
         let list = app.scrollViews["skiff-chat-message-list"].firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 5))
         list.swipeDown(velocity: .fast)
-        let close = app.buttons["Exit full screen"].firstMatch
-        func preview(_ image: XCUIElement, title: String) {
-            XCTAssertTrue(image.wait(for: \.isHittable, toEqual: true, timeout: 5), title)
-            let center = image.frame
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: center.midX, dy: center.midY)).tap()
-            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), title)
-            close.tap()
-            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
-            XCTAssertTrue(image.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        }
         let attachments = app.buttons.matching(identifier: "chat-attachment-image")
         for index in 0..<3 {
             let thumbnail = attachments.element(boundBy: index)
@@ -4191,13 +4234,13 @@ final class PaiCoUITests: XCTestCase {
             } else if index == 1 {
                 checkImageWhitespace(app, first: thumbnail, second: attachments.element(boundBy: 2))
             }
-            preview(thumbnail, title: name)
+            previewImage(app, thumbnail, title: name)
         }
         let image = app.descendants(matching: .any)["chat-markdown-image"].firstMatch
         if !image.isHittable { list.swipeUp() }
         XCTAssertTrue(image.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(image.frame.width, image.frame.height)
-        preview(image, title: "QA sample")
+        previewImage(app, image, title: "QA sample")
     }
 
     @MainActor func testNativeChromeSheetsAndEdgeNavigation() throws {
