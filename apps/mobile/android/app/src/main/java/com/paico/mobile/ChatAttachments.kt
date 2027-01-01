@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -180,6 +181,8 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
             val remove: @Composable () -> Unit = {
                 LinearIconAction(
                     glyph = "×",
+                    // IconButton clips hits to its shape. Round the preview, not the 48 dp target.
+                    shape = RectangleShape,
                     description = model.t("移除附件 ", "Remove attachment ") + draft.filename,
                     onClick = { model.cancelAttachment(draft.localId) },
                     enabled = model.canCancelAttachment(draft.localId)
@@ -188,16 +191,17 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
             val image = draft.attachment?.takeIf { it.kind == "image" }
             if (draft.error == null && draft.attachment?.deleting != true &&
                 (image != null || (draft.uploading && draft.sourceUri != null))) {
-                Box(Modifier.size(64.dp).clip(LinearTokens.md).background(linear.raised)) {
+                Box(Modifier.size(64.dp).background(linear.raised, LinearTokens.md)) {
+                    val thumbnail = Modifier.fillMaxSize().clip(LinearTokens.md)
                     if (image != null && image.size_bytes <= 2 shl 20) {
                         val bitmap by produceState<ImageBitmap?>(null, image) {
                             try { value = model.attachmentBytes(sessionId, image)?.let { decodeAttachmentBitmap(it, 240) } }
                             catch (e: CancellationException) { throw e }
                             catch (_: Exception) { value = null }
                         }
-                        bitmap?.let { Image(it, image.filename, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                        bitmap?.let { Image(it, image.filename, thumbnail, contentScale = ContentScale.Crop) }
                     }
-                    else draft.sourceUri?.let { LocalDraftImage(it, Modifier.fillMaxSize()) }
+                    else draft.sourceUri?.let { LocalDraftImage(it, thumbnail) }
                     Box(Modifier.align(Alignment.TopEnd), contentAlignment = Alignment.Center) {
                         Box(Modifier.size(32.dp).background(linear.raised, androidx.compose.foundation.shape.CircleShape))
                         remove()
@@ -205,36 +209,35 @@ internal fun DraftAttachmentStrip(model: AppModel, sessionId: String, drafts: Li
                 }
                 return@items
             }
-            Surface(shape = LinearTokens.md, color = linear.raised, tonalElevation = 0.dp) {
-                Row(
-                    Modifier.widthIn(min = 147.dp, max = if (draft.deviceFile == null) 168.dp else 189.dp)
-                        .padding(start = 6.dp, end = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (draft.deviceFile != null) {
-                        DeviceFileChip(model, draft.deviceFile, Modifier.weight(1f).padding(vertical = 5.dp), embedded = true)
-                    } else {
-                        Box(Modifier.size(36.dp).clip(LinearTokens.sm).background(linear.raised), contentAlignment = Alignment.Center) {
-                            if (draft.uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
-                            else FileGlyph()
-                        }
-                        Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
-                            Text(draft.filename, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
-                            Text(
-                                when {
-                                    draft.error != null -> draft.error
-                                    draft.attachment?.deleting == true -> model.t("删除未完成，可重试", "Deletion incomplete; retry")
-                                    draft.uploading -> model.t("上传中", "Uploading") + if (draft.sizeBytes > 0) " · " + fileSizeLabel(draft.sizeBytes) else ""
-                                    else -> fileSizeLabel(draft.sizeBytes)
-                                },
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (draft.error != null) linear.danger else linear.secondary
-                            )
-                        }
+            Row(
+                Modifier.widthIn(min = 147.dp, max = if (draft.deviceFile == null) 168.dp else 189.dp)
+                    .background(linear.raised, LinearTokens.md)
+                    .padding(start = 6.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (draft.deviceFile != null) {
+                    DeviceFileChip(model, draft.deviceFile, Modifier.weight(1f).padding(vertical = 5.dp), embedded = true)
+                } else {
+                    Box(Modifier.size(36.dp).clip(LinearTokens.sm).background(linear.raised), contentAlignment = Alignment.Center) {
+                        if (draft.uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LinearTokens.accent)
+                        else FileGlyph()
                     }
-                    remove()
+                    Column(Modifier.weight(1f).padding(vertical = 5.dp)) {
+                        Text(draft.filename, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, color = linear.ink)
+                        Text(
+                            when {
+                                draft.error != null -> draft.error
+                                draft.attachment?.deleting == true -> model.t("删除未完成，可重试", "Deletion incomplete; retry")
+                                draft.uploading -> model.t("上传中", "Uploading") + if (draft.sizeBytes > 0) " · " + fileSizeLabel(draft.sizeBytes) else ""
+                                else -> fileSizeLabel(draft.sizeBytes)
+                            },
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (draft.error != null) linear.danger else linear.secondary
+                        )
+                    }
                 }
+                remove()
             }
         }
     }

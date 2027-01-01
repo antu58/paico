@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -677,11 +678,12 @@ internal fun LinearIconAction(glyph: String, description: String, onClick: () ->
 internal fun LinearIconAction(
     glyph: String, description: String,
     modifier: Modifier = Modifier, enabled: Boolean = true, tint: Color = linear.secondary,
+    shape: Shape = IconButtonDefaults.standardShape,
     onClick: () -> Unit
 ) {
     val color = if (enabled) tint else linear.weak
     IconButton(
-        onClick = onClick, enabled = enabled,
+        onClick = onClick, enabled = enabled, shape = shape,
         modifier = modifier.size(48.dp).semantics { contentDescription = description }
     ) {
         when (glyph) {

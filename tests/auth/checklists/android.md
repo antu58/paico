@@ -5,6 +5,7 @@
 原生工程位于 `apps/mobile/android/`，使用隔离测试包 `.uitest` 与独立 `runId` 采集截图。
 
 - [自动] #1178 `PhoneAuthUiTest#narrowCodeAndCountdown` 用隔离回放核对 320 dp 窄屏、135% 字号下手机号与区号各自可点，英文倒计时不溢出，六位输入可提交。
+- [自动] #1178 `PhoneAuthUiTest#doubleSizePhoneAndCountdown` 在 320 dp、200% 英文字号下从号码中间插入一位，光标移到末尾后转去输入验证码。失焦后核对区号、完整号码首尾都可见，保留系统字号、电话键盘完成动作和倒计时。
 - [人工必核] #1178 设置主项用 16/24 sp，长值可换行。切换四档后核对外观预览和双方正文，再恢复标准档。
 - [自动] #1178 `ChatReplyUiTest#messagePreviewTextScale` 核对预览双方字号、行高和特大档恢复标准档。
 - [自动] `AuthRenewalTest.rejectedChatDoesNotRefreshAndReplay` 与 `SystemZoneTest` 验证鉴权 401 不盲目重放写请求，系统时区仅差异上报。

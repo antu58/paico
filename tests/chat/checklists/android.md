@@ -5,6 +5,7 @@
 [模块索引与前置](../index.md) · [测试总索引](../../index.md)
 
 - [自动] #1178 `AndroidTypographyTest`、`ChatReplyUiTest#messageTextScale` 核对双方正文均为 16 sp，本人行高 24 sp，回复、列表和全文行高 26 sp。系统字号和消息档各生效一次，时间与输入不跟消息档变化。`ChatReplyUiTest#attachmentRemovalTargets` 核对附件移除热区各占 48×48 dp，点边缘只移除目标。
+- [自动] #1178 `ChatReplyUiTest#attachmentRemovalCorners` 从移除按钮横滑，附件顺序和数量不变。实点图片和文件移除区相对坐标 (47,1)、(43,5) dp 及对照点 (39,9) dp，逐次核对仅目标被移除。
 - [自动] #1084 `MarkdownSummaryTest` 核对设备原话与整理反馈同屏时来源不同，展开只引用各自正文，不混入设备执行成败。
 
 - [自动] #1092c `MessageResourcesTest` 验证已授权消息的图片分组、图注和时间图表。`replyTimelineAndImageGroups` 仅从这条已发送回复取图并核对版本，覆盖越界、缺图、伪造片段、正文隔开两图。`CanvasWindowUiTest.replyTimeline` 用本地 Core 的两组不同回复核对播放、拖动读数、表格、跳时、全屏共用时刻、图组缩放及下载，全屏实拍须见作品像素，返回保留位置。其他链接、正文代码、撤权、重绘及切号不带来新读取权。 图表上横拖读数，竖滑滚动消息且不改时刻。交互暂不可用但仍有原件读取权限时，明确标出静态预览，保留下载和返回，脚本不执行。

@@ -5,6 +5,7 @@ import android.os.Debug
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.MotionEvent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -183,6 +184,37 @@ class ChatReplyUiTest {
         waitFor { model.drafts("s-1").map { it.attachment?.id } == listOf("f") }
         remove("Notes.txt").performTouchInput { click(centerLeft.copy(x = 2.dp.toPx())) }
         waitFor { model.drafts("s-1").isEmpty() }
+    }
+
+    @Test fun attachmentRemovalCorners() {
+        val photo = Attachment("img", "Photo.png", "image/png", 3_000_000, "image", "")
+        val files = listOf(photo, note, photo.copy(id = "img2", filename = "Second.png"),
+            note.copy(id = "f2", filename = "Second.txt"), note.copy(id = "f3", filename = "Third.txt"))
+        open(attachments = files)
+        fun remove(file: Attachment) = compose.onNodeWithContentDescription("移除附件 ${file.filename}")
+            .assertIsDisplayed().assertHasClickAction().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        fun remaining() = model.drafts("s-1").map { it.attachment?.id }
+        val strip = compose.onNode(hasAnyAncestor(hasTestTag("composer-frame")) and
+            SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex), useUnmergedTree = true)
+        val scroll = strip.fetchSemanticsNode().config[SemanticsProperties.HorizontalScrollAxisRange]
+        remove(note).performTouchInput { swipe(center, center.copy(x = -40.dp.toPx()), durationMillis = 300) }
+        compose.runOnIdle {
+            if (scroll.maxValue() > 0) assertTrue(scroll.value() > 0)
+            assertEquals(files.map { it.id }, remaining())
+        }
+        strip.performScrollToIndex(0)
+        val expected = files.map { it.id }.toMutableList()
+        fun tap(file: Attachment, x: Int, y: Int) {
+            remove(file).performTouchInput { click(Offset(x.dp.toPx(), y.dp.toPx())) }
+            expected.remove(file.id)
+            waitFor { remaining() == expected }
+        }
+        // Start with the second item so an accidental removal of the first is observable.
+        tap(note, 47, 1)
+        tap(photo, 47, 1)
+        tap(files[3], 43, 5)
+        tap(files[2], 43, 5)
+        tap(files[4], 39, 9)
     }
 
     @Test fun messagePreviewTextScale() {

@@ -12,6 +12,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,7 +66,11 @@ class PhoneAuthUiTest {
         captureUxScreenshot("phone-auth-$scene")
     }
 
-    @Test fun narrowCodeAndCountdown() {
+    @Test fun narrowCodeAndCountdown() = checkPhoneAndCountdown(1.35f)
+
+    @Test fun doubleSizePhoneAndCountdown() = checkPhoneAndCountdown(2f)
+
+    private fun checkPhoneAndCountdown(fontScale: Float) {
         val model = model(Transport { path, _, _, _ ->
             when (path.substringBefore('?')) {
                 "/oauth2/login-options" -> HttpReply(json("login_options" to listOf(json("provider_id" to "self", "type" to "self"))))
@@ -75,12 +81,17 @@ class PhoneAuthUiTest {
         })
         try {
             compose.setContent {
-                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.35f)) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                     Box(Modifier.width(320.dp)) { LinearTheme(false) { LoginScreen(model) } }
                 }
             }
             compose.onNodeWithText("Sign in with phone").performScrollTo().performClick()
-            phoneField.performScrollTo().assertHeightIsAtLeast(48.dp).performTextInput("13800138000")
+            phoneField.performScrollTo().assertHeightIsAtLeast(48.dp).performTextInput("1380138000")
+            phoneField.performTextInputSelection(TextRange(4))
+            phoneField.performTextInput("0")
+            phoneField.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(5)))
+            phoneField.performTextInputSelection(TextRange(11))
+            phoneField.assert(hasImeAction(ImeAction.Done))
             assertTrue(regionButton.fetchSemanticsNode().touchBoundsInRoot.right <= phoneField.fetchSemanticsNode().touchBoundsInRoot.left)
             compose.onNodeWithText("Send code").performScrollTo().performClick()
             compose.waitUntil(10_000) { !model.busy && model.challengeIdentifier.isNotBlank() }
@@ -95,6 +106,25 @@ class PhoneAuthUiTest {
             assertEquals(14.sp, layouts.single().layoutInput.style.fontSize)
             assertEquals(20.sp, layouts.single().layoutInput.style.lineHeight)
             compose.onNodeWithText("Sign in").assertIsEnabled()
+            phoneField.performScrollTo().assertIsNotFocused()
+            regionButton.assertTextContains("+86")
+            val numberLayouts = mutableListOf<TextLayoutResult>()
+            phoneField.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(numberLayouts) }
+            val layout = numberLayouts.single()
+            assertEquals("13800138000", layout.layoutInput.text.text)
+            assertEquals(16.sp, layout.layoutInput.style.fontSize)
+            assertEquals(fontScale, layout.layoutInput.density.fontScale, 0.001f)
+            assertFalse(layout.hasVisualOverflow)
+            val field = phoneField.fetchSemanticsNode()
+            if (SemanticsProperties.HorizontalScrollAxisRange in field.config) {
+                assertEquals(0f, field.config[SemanticsProperties.HorizontalScrollAxisRange].value(), 0.01f)
+            }
+            val innerWidth = field.size.width - 2 * with(compose.density) { 12.dp.roundToPx() }
+            for (index in layout.layoutInput.text.indices) {
+                val digit = layout.getBoundingBox(index)
+                assertTrue("Digit $index outside the field", digit.left >= 0 && digit.right <= innerWidth + 1 &&
+                    digit.top >= 0 && digit.bottom <= field.size.height)
+            }
         } finally {
             compose.runOnIdle { models.clear() }
         }

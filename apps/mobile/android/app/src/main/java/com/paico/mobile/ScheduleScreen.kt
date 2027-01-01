@@ -220,7 +220,7 @@ private fun ColumnScope.ScheduleDetail(model: AppModel, task: ScheduledTask, req
                 onClick = requestDelete, enabled = !model.busy,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("schedule-delete-${task.id}"), contentPadding = padding,
                 colors = ButtonDefaults.textButtonColors(contentColor = linear.danger, disabledContentColor = linear.weak)
-            ) { Text(model.t("删除", "Delete"), style = MaterialTheme.typography.labelMedium) }
+            ) { Text(model.t("删除", "Delete")) }
         }
     }
 }

@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.text.Collator
@@ -123,16 +124,18 @@ internal fun PhoneNumberField(
             LinearInput(
                 value = value,
                 onValueChange = { text ->
+                    if ('\n' in text || '\r' in text) return@LinearInput
                     val (number, iso) = phoneEntry(text, region)
                     onChange(number, iso)
                 },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("phone-number")
                     .semantics { contentDescription = label },
                 enabled = enabled,
-                singleLine = true,
+                // Wrap long numbers instead of leaving the first digits scrolled off after blur.
+                singleLine = false,
                 isError = isError,
                 containerColor = linear.canvas,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone)
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done)
             )
         }
     }

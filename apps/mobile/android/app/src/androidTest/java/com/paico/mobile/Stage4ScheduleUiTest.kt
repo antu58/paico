@@ -1,8 +1,11 @@
 package com.paico.mobile
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -17,6 +20,29 @@ import org.junit.runner.RunWith
 class Stage4ScheduleUiTest {
     @get:Rule(order = 0) val storage = TemporaryStorageRule()
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test fun scheduleActionLabels() {
+        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
+        compose.enterPreviewIfSignedOut(model)
+        compose.runOnIdle { model.page = Page.Schedules }
+        compose.onNodeWithTag("schedule-row-schedule-1").performScrollTo().performClick()
+        for (action in listOf("run", "chat", "delete")) {
+            val tag = "schedule-$action-schedule-1"
+            compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNode(hasAnyAncestor(hasTestTag(tag)) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
+                useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val label = layouts.single()
+            assertEquals(action, 14.sp, label.layoutInput.style.fontSize)
+            assertEquals(action, 20.sp, label.layoutInput.style.lineHeight)
+            assertFalse(action, label.hasVisualOverflow)
+        }
+        compose.onNodeWithTag("schedule-delete-schedule-1").performClick()
+        compose.onNodeWithTag("schedule-delete-dialog").assertIsDisplayed()
+        compose.onNodeWithTag("schedule-delete-cancel").performClick()
+        compose.onNodeWithTag("schedule-delete-dialog").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(model.workspace.schedules.any { it.id == "schedule-1" }) }
+    }
 
     @Test fun taskViews() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
