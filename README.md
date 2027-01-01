@@ -113,9 +113,9 @@ flowchart LR
 | Is my repo uploaded? | PaiCo receives messages, referenced file paths, progress, and result summaries. | Connecting does not upload your repo. Your CLI may send code snippets to its model provider. |
 | Where do files go? | Attachments go to the computer hosting the Pai. | Same-computer selections reference originals. Deleting a chat removes managed copies only. |
 
-Read [DESIGN.md](./DESIGN.md) and reuse the platform Design Tokens when developing or reviewing UI and UX.
+Use [DESIGN.md](./DESIGN.md) as the sole design standard for this project. Reuse each platform’s design tokens.
 
-- [Product & architecture knowledge base (OKF)](./docs/okf/index.md) · [System architecture](./docs/okf/decisions/架构选型与一期边界.md) · [Design system](./DESIGN.md) · [PaiCo design skill](./server/assets/skills/recommended-seeds/paico-design/SKILL.md)
+- [Product & architecture knowledge base (OKF)](./docs/okf/index.md) · [System architecture](./docs/okf/decisions/架构选型与一期边界.md)
 - [Local Docker](./deploy/local/README.md) · [HTTPS deployment](./deploy/dev/README.md)
 - Client guides: [Web](./apps/web/README.md) · [Desktop](./apps/desktop/README.md) · [Mobile](./apps/mobile/README.md) · [iOS / iPadOS](./apps/mobile/ios/README.md) · [Android](./apps/mobile/android/README.md)
 

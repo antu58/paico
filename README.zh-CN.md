@@ -111,9 +111,9 @@ flowchart LR
 | 会上传仓库吗？ | 接收会话、文件引用中的路径、进度和结果摘要。 | 接入不会自动上传仓库。所选 CLI 可能向模型服务发送代码片段。 |
 | 发文件会怎样？ | 附件跟随派派所在的电脑。 | 同机只引用原件，删除会话只清理托管副本。 |
 
-开发或评审 UI／UE 前先读 [DESIGN.md](./DESIGN.md)，复用各端 Design Tokens。
+本项目的界面开发和评审只以根目录 [DESIGN.md](./DESIGN.md) 为准，复用各端设计令牌。
 
-- [产品与架构知识包（OKF）](./docs/okf/index.md) · [系统架构](./docs/okf/decisions/架构选型与一期边界.md) · [设计规范](./DESIGN.md) · [派派协作设计技能](./server/assets/skills/recommended-seeds/paico-design/SKILL.md)
+- [产品与架构知识包（OKF）](./docs/okf/index.md) · [系统架构](./docs/okf/decisions/架构选型与一期边界.md)
 - [本机 Docker 部署](./deploy/local/README.md) · [HTTPS 部署](./deploy/dev/README.md)
 - 客户端指南：[Web](./apps/web/README.md) · [桌面](./apps/desktop/README.md) · [移动端](./apps/mobile/README.md) · [iOS／iPadOS](./apps/mobile/ios/README.md) · [Android](./apps/mobile/android/README.md)
 
