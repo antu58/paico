@@ -3746,15 +3746,23 @@ struct MessageTypography: DynamicProperty {
     static let base: CGFloat = 17
     static let userSpacing: CGFloat = 3
     @EnvironmentObject private var preferences: Preferences
-    @ScaledMetric(relativeTo: .body) private var systemBody: CGFloat = MessageTypography.base
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    var size: CGFloat { systemBody * preferences.messageScale }
+    var size: CGFloat {
+        // ScaledMetric rounds layout distances to pixels, unlike the preferred font size.
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+        return UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize * preferences.messageScale
+    }
     var font: Font { .system(size: size) }
     var scale: CGFloat { size / Self.base }
 }
 
-private struct ReplyStyle: Equatable {
+private struct MessageStyle: Equatable {
     let scale: CGFloat
+    let isReply: Bool
+    var reply: Self? { isReply ? self : nil }
+    var codeFont: Font { font(isReply ? 12 : 12.5, design: .monospaced) }
+
     func font(_ size: CGFloat, _ weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
         .system(size: size * scale, weight: weight, design: design)
     }
@@ -3964,9 +3972,9 @@ private struct MarkdownInline: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.chatResults) private var results
     let source: String
-    let reply: ReplyStyle?
+    let style: MessageStyle?
+    private var reply: MessageStyle? { style?.reply }
     let tail: Bool
-    var reading = false
     var list = false
 
     private func text(_ input: AttributedString) -> Text {
@@ -3974,7 +3982,7 @@ private struct MarkdownInline: View {
         for run in value.runs {
             let intent = run.inlinePresentationIntent
             if intent?.contains(.code) == true {
-                value[run.range].font = reply?.font(12, design: .monospaced) ?? .system(size: reading ? 13 : 12.5, design: .monospaced)
+                value[run.range].font = style?.codeFont ?? .system(size: 13, design: .monospaced)
                 if reply != nil {
                     value[run.range].foregroundColor = SkiffTheme.replyCode
                 } else {
@@ -4040,15 +4048,16 @@ private struct MarkdownBlockView: View, Equatable {
     let block: MarkdownBlock
     let symbol: String?
     let reading: Bool
-    let reply: ReplyStyle?
+    let style: MessageStyle?
     let tail: Bool
 
     private func inline(_ source: String, list: Bool = false) -> some View {
-        MarkdownInline(source: source, reply: reply, tail: tail, reading: reading, list: list)
+        MarkdownInline(source: source, style: style, tail: tail, list: list)
             .textSelection(.enabled)
     }
 
     var body: some View {
+        let reply = style?.reply
         switch block {
         case .paragraph(let text):
             if let reply, text.unicodeScalars.first == "⚠" {
@@ -4062,14 +4071,14 @@ private struct MarkdownBlockView: View, Equatable {
         case .heading(let level, let text):
             let size: CGFloat = level == 1 ? 20 : 17
             let title = inline(text)
-                .font(reply?.font(size, .semibold)
+                .font(style?.font(size, .semibold)
                       ?? .system(size: level == 1 ? 20 : level == 2 ? 17 : 15, weight: .semibold))
                 .padding(.top, reading ? 4 : 0)
                 .accessibilityAddTraits(.isHeader)
             if let reply {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if let symbol {
-                        Image(systemName: symbol).font(reply.font(16)).frame(width: 18)
+                        Image(systemName: symbol).font(reply.font(16)).frame(minWidth: 18)
                             .foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
                     }
                     title.foregroundStyle(SkiffTheme.ink)
@@ -4099,8 +4108,8 @@ private struct MarkdownBlockView: View, Equatable {
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
-        case .code(let code): CodeBlock(content: code, reply: reply, streaming: tail)
-        case .table(let rows): MarkdownTable(rows: rows, reply: reply, streaming: tail)
+        case .code(let code): CodeBlock(content: code, style: style, streaming: tail)
+        case .table(let rows): MarkdownTable(rows: rows, style: style, streaming: tail)
         }
     }
 }
@@ -4109,7 +4118,7 @@ private struct MarkdownTable: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     let rows: [[String]]
-    let reply: ReplyStyle?
+    let style: MessageStyle?
     let streaming: Bool
     @State private var expanded = false
     @State private var full = false
@@ -4132,7 +4141,7 @@ private struct MarkdownTable: View {
             }
             .labelStyle(.iconOnly)
             .buttonStyle(TableToolStyle())
-            MarkdownGrid(rows: rows, reply: reply, limit: expanded ? rows.count : 11, streaming: streaming)
+            MarkdownGrid(rows: rows, style: style, limit: expanded ? rows.count : 11, streaming: streaming)
             if rows.count > 11 {
                 Button { expanded.toggle() } label: {
                     HStack(spacing: 4) {
@@ -4149,7 +4158,7 @@ private struct MarkdownTable: View {
         .fullScreenCover(isPresented: $full) {
             NavigationStack {
                 ScrollView {
-                    MarkdownGrid(rows: rows, reply: reply, limit: rows.count, streaming: streaming, large: true)
+                    MarkdownGrid(rows: rows, style: style, limit: rows.count, streaming: streaming, large: true)
                         .padding(16)
                 }
                 .skiffCanvasBackground()
@@ -4191,15 +4200,16 @@ private struct MarkdownCell: Layout {
 
 private struct MarkdownGrid: View {
     let rows: [[String]]
-    let reply: ReplyStyle?
+    let style: MessageStyle?
     let limit: Int
     let streaming: Bool
     var large = false
     @State private var overflow = false
 
     var body: some View {
+        let reply = style?.reply
         let numeric = reply == nil ? [] : NativeMarkdown.numericColumns(rows)
-        let font: Font = large ? .title3 : reply?.font(15) ?? .subheadline
+        let font = style?.font(large ? 20 : 15) ?? (large ? Font.title3 : .subheadline)
         let header = large ? font.weight(.semibold) : reply?.font(13, .semibold) ?? font.weight(.semibold)
         let radius: CGFloat = reply == nil ? 10 : 8
         ScrollView(.horizontal) {
@@ -4219,7 +4229,7 @@ private struct MarkdownGrid: View {
                             MarkdownCell(maximum: reply != nil && index == 0 ? .infinity : large ? 420 : 280, numeric: number) {
                                 Group {
                                     if let reply {
-                                        MarkdownInline(source: cell, reply: reply, tail: tail)
+                                        MarkdownInline(source: cell, style: reply, tail: tail)
                                             .foregroundStyle(index == 0 ? SkiffTheme.muted : SkiffTheme.replyInk)
                                     } else {
                                         StreamingText(text: Text(NativeMarkdown.inline(cell)), streaming: tail)
@@ -4389,12 +4399,12 @@ struct MarkdownText: View {
         return nil
     }
 
-    private func document(_ style: ReplyStyle?) -> some View {
+    private func document(_ style: MessageStyle?) -> some View {
         VStack(alignment: .leading, spacing: reply ? 0 : reading ? 12 : 8) {
             let blocks = parsed ?? (streaming ? parser?.blocks(content) : nil) ?? NativeMarkdown.blocks(content)
             ForEach(Array(blocks.enumerated()), id: \.offset) { offset, block in
                 let tail = streaming && !paused && offset == blocks.count - 1
-                let view = MarkdownBlockView(block: block, symbol: symbol(blocks, offset), reading: reading, reply: style, tail: tail).equatable()
+                let view = MarkdownBlockView(block: block, symbol: symbol(blocks, offset), reading: reading, style: style, tail: tail).equatable()
                 let gap = reply ? block.replyGap(after: offset == 0 ? nil : blocks[offset - 1]) : 0
                 if gap > 0 {
                     VStack(alignment: .leading, spacing: 12) {
@@ -4412,14 +4422,15 @@ struct MarkdownText: View {
     var body: some View {
         Group {
             if reply {
-                let style = ReplyStyle(scale: message.scale)
+                let style = MessageStyle(scale: message.scale, isReply: true)
                 document(style).fixedSize(horizontal: false, vertical: true)
                     .font(message.font).lineSpacing(7 * style.scale)
                     .foregroundStyle(SkiffTheme.replyInk).tint(LinearStyle.accentText)
             } else if reading {
                 document(nil).font(.system(size: readingSize * p.messageScale)).lineSpacing(4)
             } else {
-                document(nil).font(message.font).lineSpacing(MessageTypography.userSpacing)
+                document(MessageStyle(scale: message.scale, isReply: false))
+                    .font(message.font).lineSpacing(MessageTypography.userSpacing)
             }
         }
         .task(id: streaming ? content : nil) {
@@ -4451,15 +4462,16 @@ private struct CodeBlock: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     let content: String
-    let reply: ReplyStyle?
+    let style: MessageStyle?
     var streaming = false
 
     var body: some View {
+        let reply = style?.reply
         let parsed = NativeMarkdown.codeParts(content, reply: reply != nil)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(parsed.language.isEmpty ? p.text("代码", "Code") : parsed.language)
-                    .font(reply?.font(11, design: .monospaced) ?? .system(size: 11.5, design: .monospaced))
+                    .font(style?.font(reply == nil ? 11.5 : 11, design: .monospaced) ?? .system(size: 11.5, design: .monospaced))
                     .lineLimit(reply == nil ? nil : 1)
                 Spacer()
                 Button {
@@ -4467,11 +4479,12 @@ private struct CodeBlock: View {
                 } label: {
                     Label(p.text("复制", "Copy"), systemImage: "doc.on.doc")
                         .font(reply?.font(13, .medium) ?? .footnote.weight(.medium))
-                        .fixedSize(horizontal: reply != nil, vertical: false)
+                        .fixedSize(horizontal: false, vertical: style != nil)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .layoutPriority(style == nil ? 0 : 1)
                 .accessibilityLabel(reply == nil ? p.text("复制", "Copy") : p.text("复制代码", "Copy code"))
             }
             .foregroundStyle(SkiffTheme.muted)
@@ -4479,7 +4492,7 @@ private struct CodeBlock: View {
             SkiffHairlineDivider(color: reply == nil ? SkiffTheme.line : SkiffTheme.replyRule)
             ScrollView(.horizontal) {
                 let code = StreamingText(text: Text(parsed.code), streaming: streaming)
-                    .font(reply?.font(12, design: .monospaced) ?? .system(size: 12.5, design: .monospaced))
+                    .font(style?.codeFont ?? .system(size: 12.5, design: .monospaced))
                     .foregroundStyle(reply == nil ? SkiffTheme.ink : SkiffTheme.replyInk)
                     .textSelection(.enabled)
                     .padding(.horizontal, reply == nil ? 12 : 11)

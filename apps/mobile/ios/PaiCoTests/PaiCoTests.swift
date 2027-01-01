@@ -9253,6 +9253,19 @@ final class PaiCoTests: XCTestCase {
             XCTAssertEqual(body.sizeThatFits(in: wide).height, full.sizeThatFits(in: wide).height, accuracy: 1)
             XCTAssertLessThan(body.sizeThatFits(in: narrow).height, full.sizeThatFits(in: narrow).height)
         }
+
+        app.preferences.messageSize = 3
+        func height(_ view: some View) -> CGFloat {
+            UIHostingController(rootView: view.environmentObject(app).environmentObject(app.preferences)
+                .dynamicTypeSize(.xxxLarge)).sizeThatFits(in: CGSize(width: 580, height: 1000)).height
+        }
+        let eight = Array(repeating: "走 Walk", count: 8).joined(separator: "\n")
+        let nine = eight + "\n末行"
+        XCTAssertEqual(height(UserMessageBody(content: eight)),
+                       height(MarkdownText(content: eight, parsed: [.paragraph(eight)])), accuracy: 1)
+        let folded = height(UserMessageBody(content: nine))
+        XCTAssertLessThan(folded, height(MarkdownText(content: nine, parsed: [.paragraph(nine)])))
+        XCTAssertEqual(height(UserMessageBody(content: eight, total: 2001)), folded, accuracy: 1)
     }
 
     @MainActor func testMessageBodyScale() {
@@ -9275,6 +9288,36 @@ final class PaiCoTests: XCTestCase {
         let expected = width(Text(source).font(.system(size: points)), .xxxLarge, .compact)
         XCTAssertEqual(width(MarkdownText(content: source, reply: true), .xxxLarge, .compact), expected, accuracy: 0.5)
         XCTAssertEqual(width(MarkdownText(content: source), .xxxLarge, .compact), expected, accuracy: 0.5)
+        p.messageSize = 1
+        let standard = width(Text(source).font(.body), .xxxLarge, .regular)
+        XCTAssertEqual(width(MarkdownText(content: source, reply: true), .xxxLarge, .regular), standard, accuracy: 0.5)
+        XCTAssertEqual(width(MarkdownText(content: source), .xxxLarge, .compact), standard, accuracy: 0.5)
+    }
+
+    @MainActor func testMessageMarkdownScale() {
+        let p = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
+        let source = "向前走 Walk ahead"
+        func width(_ view: some View) -> CGFloat {
+            UIHostingController(rootView: view.environmentObject(p).dynamicTypeSize(.xxxLarge).fixedSize())
+                .sizeThatFits(in: CGSize(width: 1000, height: 300)).width
+        }
+        let traits = UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)
+        let system = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize
+        for index in [1, 3] {
+            p.messageSize = index
+            let scale = system * (index == 1 ? 1 : 1.3) / 17
+            for reply in [false, true] {
+                let title = width(MarkdownText(content: "# " + source, reply: reply))
+                XCTAssertGreaterThan(title, width(MarkdownText(content: source, reply: reply)))
+                XCTAssertEqual(title, width(Text(source).font(.system(size: 20 * scale, weight: .semibold))), accuracy: 0.5)
+                XCTAssertEqual(width(MarkdownText(content: "## " + source, reply: reply)),
+                               width(Text(source).font(.system(size: 17 * scale, weight: .semibold))), accuracy: 0.5)
+            }
+            XCTAssertEqual(width(MarkdownText(content: "`value_1177`")),
+                           width(Text("value_1177").font(.system(size: 12.5 * scale, design: .monospaced))), accuracy: 0.5)
+        }
+        XCTAssertEqual(width(MarkdownText(content: "# " + source, reading: true)),
+                       width(Text(source).font(.system(size: 20, weight: .semibold))), accuracy: 0.5)
     }
 
     @MainActor func testCompactActionBounds() {
