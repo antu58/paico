@@ -163,7 +163,7 @@ internal class JellyArm(points: FloatArray) {
     fun pose(f: JellyTimeline, board: JellyTransform?) {
         val phase = 2.3f * f.time + side * 1.3f + if (front) 0f else 1.15f
         val dx = .017f * sin(phase) + .022f * f.doze + .016f * f.flop * side +
-            side * .012f + x0 * f.wake * (if (front) .4f else .2f) + if (front) 0f else -.087f
+            side * .012f + x0 * f.wake * (if (front) .4f else .2f) + if (front) 0f else -.087f + .088f * f.typing.lag
         val dy = .018f * cos(phase) - .026f * f.flop + y0 * f.wake * (if (front) .4f else .2f)
         val dz = -.011f * (1f + sin(phase)) - .04f * f.wake
         val reach = if (cradle) f.reach else 0f

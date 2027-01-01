@@ -125,7 +125,7 @@ adb pull "/sdcard/Download/paico-tests/${RUN_DIR##*/}" "$RUN_DIR/android"
 
 - `railOverlay` 核对平板通知和头像菜单的悬停与点按。头像菜单只含账号和设置，从账号页查看用量和扩展、取消退出，偏好设置看语言、外观与字号，更新见关于。返回原话题后核对草稿和侧栏状态。竖向铰链允许双栏时，详情放在右半屏。
 - 离线运行 `./gradlew --offline :app:testUiTestUnitTest --tests com.paico.mobile.PaiMotionTest --tests com.paico.mobile.JellySceneTest`，检查体色、饰品与拍摄角度、四腕绑定、状态优先级、切换、打盹、隐藏及唤醒调度。
-- 单独交接设备后，在开启动画的隔离包用 `ThinkingTimeUiTest#headerMotion` 和 `#portraitSamples` 记录实际提交帧数；分辨连续、约 20 帧挂机与停止，不把测试时钟或目标帧率当实测。核对同派切话题、流式首字和设备派发、换装、后台、六色和八饰品。手动看游入、托腮轻点两次、打字检查与打盹，轻拖回正、纵滑、键盘、读屏、关闭动画和省电回退。
+- 单独交接设备后，在开启动画的隔离包用 `ThinkingTimeUiTest#headerMotion` 和 `#portraitSamples` 记录实际提交帧数；分辨连续、约 20 帧挂机与停止，不把测试时钟或目标帧率当实测。核对同派切话题、流式首字和设备派发、换装、后台、六色和八饰品。手动看游入、托腮轻点两次、打字与打盹。工作态每 1.776 秒交替八击，第一、五、八拍抬腕，四次摆头，抬眼后换侧起手；另验 46 dp 原大、侧转和切态，轻拖回正、纵滑、键盘、读屏、关闭动画和省电回退。
 - `adaptiveChatWindow` 验证长标题、热区、切换与历史保留（标签横滚、关闭仅适用旧版），或手机返回列表。按当前窗口传 `viewport`，例如 1280×800dp 用 `tablet`、800×1200 用 `portrait`、720×800 用 `fold`、520×800 用 `split`、360×800 用 `phone`。
 - `tabletResizeKeepsConversationAndDraft` 用横屏 1280×800dp，连续改变宿主宽度，核对焦点、草稿、详情和侧栏，注入水平和竖直分隔位置。铰链硬件上报需另测。自然方向为横屏且自动旋转开启时，`rotateOpenChat` 验证真实旋转并返回。
 - `hiddenTabLifecycleAndProtectedHistoryDeletion` 仅在旧版验证长按后台标签、取消和确认、从历史恢复及删除保护。纯逻辑用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.SessionTabsTest`。

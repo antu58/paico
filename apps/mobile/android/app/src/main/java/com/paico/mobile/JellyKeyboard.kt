@@ -39,8 +39,13 @@ internal class JellyTransform(private val x: Point3, private val y: Point3, val 
 }
 
 internal class JellyTyping {
-    private val even = floatArrayOf(.26f,.566f,.883f,1.438f,1.672f,1.914f)
-    private val odd = floatArrayOf(.259f,.60f,.892f,1.43f,1.704f)
+    private val strokes = floatArrayOf(.146f,.318f,.485f,.649f,.827f,.995f,1.156f,1.325f)
+    var drive = 0f; private set
+    var rock = 0f; private set
+    var lag = 0f; private set
+    var lead = 0f; private set
+    var pulse = 0f; private set
+    var squeeze = 0f; private set
     var reach = 0f; private set
     var show = 0f; private set
     var check = 0f; private set
@@ -51,28 +56,41 @@ internal class JellyTyping {
     class Hand {
         var fall = 0f
         var press = 0f
-        var rebound = 0f
+        var high = 0f
     }
     val left = Hand()
     val right = Hand()
 
     fun update(t: Float, amount: Float) {
-        val cycle = (t / 3.58f).toInt()
-        val s = t % 3.58f
-        check = arc(s, 2.06f,2.41f,2.87f,3.13f)
-        nod = arc(s, 2.89f,3.11f,3.125f,3.368f)
-        sweep = arc(s, 2.2f,2.72f,2.72f,3.11f)
+        val s = t % 1.776f
+        val sign = if ((t / 1.776f).toInt() % 2 == 0) 1 else -1
         show = step(.54f, .982f, amount)
         reach = step(.03f, .68f, amount)
-        val runs = if (cycle % 2 == 0) even else odd
-        left.fall = 0f; left.press = 0f; left.rebound = 0f
-        right.fall = 0f; right.press = 0f; right.rebound = 0f
-        for (i in runs.indices) {
-            val hand = if ((i + cycle) % 2 == 0) left else right
-            val v = s - runs[i]
-            hand.fall += arc(v,-.136f,-.024f,.033f,.18f) * step(.92f, 1f, amount)
-            hand.press += arc(v,-.024f,.02f,.032f,.092f) * step(.98f, 1f, amount)
-            hand.rebound += arc(v,.096f,.18f,.184f,.292f)
+        drive = step(.32f,.99f,amount)
+        check = arc(s,1.354f,1.51f,1.576f,1.748f)
+        nod = arc(s,1.57f,1.678f,1.687f,1.775f)
+        sweep = sign * .33f * check
+        squeeze = arc(s,.396f,.524f,.616f,.743f) + arc(s,1.077f,1.22f,1.277f,1.429f)
+        pulse = drive * (arc(s,.112f,.218f,.238f,.415f) + arc(s,.455f,.552f,.584f,.741f) +
+            arc(s,.792f,.886f,.921f,1.082f) + arc(s,1.125f,1.223f,1.265f,1.433f))
+        fun wave(p: Float): Float {
+            val phase = 2f * PI.toFloat() * (p-.212f) / .674f
+            val strength = drive * step(0f,.156f,p) * (1 - step(1.27f,1.656f,p))
+            return strength * sign * (cos(phase)*(.83f+.19f*cos(PI.toFloat()*(p-.214f)/.674f))+.085f*sin(phase*2))
+        }
+        rock = wave(s)
+        lag = wave(s-.086f) - rock
+        lead = wave(s+.04f)
+        left.fall = 0f; left.press = 0f; left.high = 0f
+        right.fall = 0f; right.press = 0f; right.high = 0f
+        for (i in strokes.indices) {
+            val hand = if ((if (i % 2 == 0) -1 else 1) * sign < 0) left else right
+            val other = if (hand === left) right else left
+            val v = s - strokes[i] + .019f
+            hand.fall += arc(v,-.118f,-.017f,.062f,.159f) * step(.92f,.98f,amount)
+            hand.press += arc(v,-.017f,.016f,.026f,.062f) * step(.98f,1f,amount)
+            val accent = if (i == 0 || i == 4 || i == 7) 1f else .75f
+            other.high += drive * accent * arc(v,-.118f,.009f,.026f,.156f)
         }
         plane = JellyTransform.pose(.866f, -.791f + .008f * sin(t * 2.2f), 1.481f, -.91f, .51f, .015f)
     }
@@ -81,11 +99,13 @@ internal class JellyTyping {
     // the fully bound cap extends .101 past the last joint along that tangent.
     fun path(start: Point3, side: Float, board: JellyTransform): TypingPath {
         val hand = if (side < 0f) left else right
-        val lift = (1 - hand.fall) * (.11f + .012f * check) + .017f * hand.rebound - TRAVEL * hand.press
-        fun deck(y: Float, z: Float) = board * Point3(side * PITCH, y, z)
+        val flick = hand.high * (1 - hand.fall)
+        val lift = (1 - hand.fall) * (.11f + .012f*check + .052f*drive + .248f*hand.high) - TRAVEL*hand.press
+        fun deck(dx: Float, y: Float, z: Float) = board * Point3(side * (PITCH + dx*flick), y, z)
         val points = arrayOf(start, Point3(start.x, start.y - .116f, if (side > 0) -.167f else -.226f),
             Point3(start.x - if (side > 0) .004f else .04f, -.854f, if (side > 0) -.187f else -.251f),
-            deck(.48f,.122f), deck(.229f,.217f + lift*.54f), deck(0f,.137f + lift))
+            deck(.043f,.48f,.122f+.155f*flick), deck(.084f,.229f+.046f*flick,.217f+lift*.54f+.060f*flick),
+            deck(.063f,.054f*flick,.137f+lift))
         return TypingPath(points, board.z)
     }
 }

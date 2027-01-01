@@ -69,7 +69,7 @@ class JellySceneTest {
         val scene = JellyScene(packed, PaiAppearance(0x6068DE, 1))
         val hits = mutableListOf<Int>()
         var last = 0
-        repeat(360) {
+        repeat(222) {
             clock.step(.01f)
             scene.animate(clock)
             val writing = clock.typing
@@ -99,8 +99,29 @@ class JellySceneTest {
                 else assertTrue(nearest > .08f)
             }
         }
-        assertEquals(listOf(-1,1,-1,1,-1,1), hits)
+        assertEquals(listOf(-1,1,-1,1,-1,1,-1,1), hits)
         assertTrue(clock.typing.check > .9f)
+        repeat(78) { clock.step(.005f) }
+        assertTrue(clock.typing.right.press > .8f)
+        assertEquals(0f, clock.typing.left.press, .001f)
+    }
+
+    @Test fun accentsAndFourHeadBobsAreIndependentOfRefreshRate() {
+        val typing = JellyTyping()
+        val ups = mutableListOf<Int>()
+        var pulse = false
+        for (i in 0..1775) {
+            typing.update(i / 1000f, 1f)
+            if (typing.pulse > .9f && !pulse) ups += i
+            pulse = typing.pulse > .9f
+        }
+        assertEquals(4, ups.size)
+        for ((i, ms) in listOf(146,318,485,649,827,995,1156,1325).withIndex()) {
+            typing.update(ms / 1000f, 1f)
+            val high = if (i % 2 == 0) typing.right.high else typing.left.high
+            assertEquals(if (i in listOf(0,4,7)) 1f else .75f, high, .001f)
+            assertEquals(1f, typing.beat, .001f)
+        }
     }
 
     @Test fun photoKeepsItsCameraAndBadEditorDataFailsClosed() {

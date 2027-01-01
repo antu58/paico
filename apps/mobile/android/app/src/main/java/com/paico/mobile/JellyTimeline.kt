@@ -39,7 +39,7 @@ internal class JellyTimeline(initial: PaiMotion?) {
     private val nap get() = if (mode == null) time - idleSince - 60f else -1f
     private val age get() = time - lastPoke
     private val cycle get() = thinkTime % 4f
-    private val cradle get() = think * arc(cycle, .49f, 1.49f, 2.8f, 3.57f)
+    private val cradle get() = think * (1f - step(.84f,.92f,work)) * arc(cycle, .49f, 1.49f, 2.8f, 3.57f)
     val reach get() = step(0f, .52f, cradle)
     val lift get() = step(.48f, 1f, cradle)
     val taps get() = arc(cycle, 1.59f, 1.76f, 1.78f, 1.98f) + arc(cycle, 2.10f, 2.27f, 2.30f, 2.52f)
@@ -51,14 +51,16 @@ internal class JellyTimeline(initial: PaiMotion?) {
     private val poke get() = if (age < .72f) sin(age * 16f) * exp(-age * 5f) * 1.75f else 0f
     private val glance get() = think * arc(cycle, .02f, .57f, 2.78f, 3.36f)
     private val idea get() = think * arc(cycle, 2.80f, 3.10f, 3.13f, 3.57f)
-    val eyeX get() = .004f * sin(time * 1.93f) + work * (.012f - .047f * typing.check + .076f * typing.sweep +
+    val eyeX get() = -.027f * typing.lead + .004f * sin(time * 1.93f) + work * (.012f - .047f * typing.check + .076f * typing.sweep +
         .011f * (typing.right.fall - typing.left.fall)) - .048f * glance + .042f * idea
-    val eyeY get() = .07f * glance + .035f * idea + work * (-.064f + .096f * typing.check - .012f * typing.beat)
+    val eyeY get() = typing.drive * (.058f - .05f * typing.check) + .07f * glance + .035f * idea +
+        work * (-.064f + .096f * typing.check - .012f * typing.beat * (1 - typing.drive))
     val blink: Float get() {
         fun lid(v: Float, c: Float) = 1 - step(.015f, .12f, abs(v - c))
         val normal = (1 - think) * max(lid(time % 4.91f, 2.26f), lid(time % 8.18f, 6.42f))
         val quick = max(max(lid(nap, 6.21f), lid(nap, 6.54f)), lid(age, .18f))
-        return (max(normal, quick) + doze * 1.25f + think * arc(cycle, 2.26f, 2.49f, 2.53f, 2.79f) +
+        return (max(normal, quick) * (1 - typing.drive * typing.check) +
+            typing.drive * (.12f + .385f * typing.squeeze - .12f * typing.check) + doze * 1.25f + think * arc(cycle, 2.26f, 2.49f, 2.53f, 2.79f) +
             poke * .48f).coerceIn(0f, 1f)
     }
     private val jointView get() = step(.015f, .58f, work)
@@ -66,17 +68,22 @@ internal class JellyTimeline(initial: PaiMotion?) {
         pitch = pitch * .095f * jointView, yaw = yaw * .59f * jointView)
     fun body(hat: Boolean): JellyTransform {
         val room = if (hat) work else 0f
+        val late = typing.rock + typing.lag
+        val beat = typing.beat * (1 - typing.drive)
+        val lift = typing.drive * (if (hat) .011f else .044f) - .094f * typing.pulse + .023f * late
         val y = .027f * sin(time * 2.12f) + glance * .04f + idea * .057f - .033f * doze +
             .097f * wake + .068f * poke * (1f - .68f * room) + .03f * think - .092f * room +
-            .16f * max(0f, pitch) * think + work * (.034f * typing.check - .019f * typing.beat - .031f * typing.nod)
+            .16f * max(0f, pitch) * think + lift + work * (.034f * typing.check - .019f * beat - .031f * typing.nod)
         val tilt = pitch * (1 - jointView) * (1 - .38f * think) + .24f * doze - .05f * glance - .046f * flop +
-            work * (.102f - .136f * typing.check + .079f * typing.nod + .017f * typing.beat)
+            work * (.102f - .136f * typing.check + .079f * typing.nod + .017f * beat) +
+            .094f * typing.pulse + typing.drive * (-.08f + .074f * typing.check)
         val roll = think * (.21f * arc(cycle, .6f, 1.5f, 2.8f, 3.46f) - .091f * arc(cycle, 2.84f, 3.44f, 3.46f, 3.97f)) -
-            .32f * doze + .065f * wake + .014f * sin(time * 1.36f) + .032f * poke + work * .019f * (typing.left.fall - typing.right.fall)
-        return JellyTransform.pose(y = y, pitch = tilt, yaw = yaw * (1 - jointView) + .044f * work * typing.sweep, roll = roll)
+            .32f * doze + .065f * wake + .014f * sin(time * 1.36f) + .032f * poke + .238f * typing.rock - .049f * typing.lag
+        return JellyTransform.pose(x = -.097f * typing.lead, y = y, pitch = tilt,
+            yaw = yaw * (1 - jointView) + .044f * work * typing.sweep - .045f * late, roll = roll)
     }
     val wobble get() = .038f * sin(time * 2.12f - .7f) - flop * .13f + poke * .11f +
-        work * (.017f * typing.beat - .026f * typing.nod) + doze * .063f
+        .115f * typing.lag - work * .026f * typing.nod + doze * .063f
 
     private fun interrupt() {
         leavingDoze = doze
