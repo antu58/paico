@@ -25,7 +25,6 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     const current=()=>!!owner && generation===epoch.current && view.current.state?.account?.user_id===owner && !disposed;
     let disposed=false,running=0,version=0;
     const rows=new Map<string,Session>(),recent=new Map<string,string[]>(),mains=new Map<string,string>();
-    const tabs=new Map<string,{open:string[];history:string[];closedBeforeLoad?:Set<string>}>();
     const positions:ReadingPositions=new Map();
     // Capture the status before a parallel detail read can replace the row.
     const recheck=new Map<string,boolean>();
@@ -34,12 +33,6 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     }
     const deletedIds=new Set<string>();
     function retire(bot:string,id:string){
-      const group=tabs.get(bot);
-      if(group){
-        group.open=group.open.filter(key=>key!==id);
-        group.history=group.history.filter(key=>key!==id);
-        group.closedBeforeLoad?.add(id);
-      }
       const list=recent.get(bot);
       if(list)recent.set(bot,list.filter(key=>key!==id));
       recheck.delete(id);
@@ -105,9 +98,8 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
         void read(id,"active",4,0).then(async page=>{
           recent.set(id,page.items.map(s=>s.session_id));
           failures.delete(id);
-          // A lifecycle event may concern any open tab. Missing from the
-          // recent four alone says nothing about membership.
-          const targets=(tabs.get(id)?.open ?? []).filter(key=>recheck.has(key));
+          // A recent page cannot confirm that an older conversation disappeared.
+          const targets=[...recheck.keys()].filter(key=>find(key)?.bot_id===id);
           const selected=view.current.selected;
           const pending=new Set(targets.filter(key=>{
             const row=find(key);
@@ -140,7 +132,7 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     }
     function invalidate(id:string,target?:string){
       if(!current())return;
-      if(target && tabs.get(id)?.open.includes(target))scheduleCheck(target);
+      if(target && (target===view.current.selected || positions.has(target) || rows.has(target)))scheduleCheck(target);
       revisions.set(id,revision(id)+1);
       if(timers.has(id))return;
       if(!visible.has(id) && id!==view.current.bot){recent.delete(id);return;}
@@ -151,7 +143,8 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
       },80));
     }
     function recover(){
-      for(const group of tabs.values())group.open.forEach(scheduleCheck);
+      if(view.current.selected)scheduleCheck(view.current.selected);
+      positions.forEach((_,id)=>scheduleCheck(id));
       for(const id of visible.keys())invalidate(id);
       for(const id of recent.keys())if(!visible.has(id))recent.delete(id);
     }
@@ -240,7 +233,7 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
         }finally{busy.delete(proposal);}
       },
     };
-    return {actions,rows,recent,mains,tabs,positions,failures,resolutions,watch,invalidate,recover,deletedIds,
+    return {actions,rows,recent,mains,positions,failures,resolutions,watch,invalidate,recover,deletedIds,
       deleted(id:string){
         const row=find(id);
         if(!row || row.is_main)return;
@@ -283,7 +276,6 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
       const row=sessions.get(id);
       if(!row || row.deleting_at || !members.has(row.bot_id))directory.positions.delete(id);
     }
-    for(const id of directory.tabs.keys())if(!members.has(id))directory.tabs.delete(id);
     for(const [id,row] of directory.rows)if(!members.has(row.bot_id))directory.rows.delete(id);
     for(const id of directory.recent.keys())if(!members.has(id)){
       directory.recent.delete(id);
@@ -313,36 +305,5 @@ export function useTopicDirectory(client:TopicClient|undefined,state:Workspace|n
     if(messages!==s.messages || page!==focus?.messages)
       sessions.set(id,{...s,messages,historyFocus:page && {...focus,messages:page}});
   }
-  // Start with one bounded directory page. Later refreshes update row data only.
-  const group=bot ? directory.tabs.get(bot) : undefined;
-  const closedBeforeLoad=group ? group.closedBeforeLoad : new Set<string>();
-  const seed=closedBeforeLoad && recent ? recent.filter(id=>!closedBeforeLoad.has(id)) : [];
-  const open=new Set([...seed,...(group?.open ?? [])]);
-  const active=selected ? sessions.get(selected) : undefined;
-  if(active && active.bot_id===bot && !active.is_main)open.add(active.session_id);
-  for(const id of open){
-    const row=sessions.get(id);
-    if(!row || row.bot_id!==bot || row.is_main || row.deleting_at || (row.topic_status==="archived" && selected!==id))open.delete(id);
-  }
-  const tabIds=bot && members.has(bot) ? [...open] : [];
-  const main=bot && (directory.mains.get(bot) ?? mainSession(state?.sessions??[],bot)?.session_id);
-  useLayoutEffect(()=>{
-    if(!bot || !members.has(bot))return;
-    const history=(group?.history ?? []).filter(id=>id!==selected && (id===main || open.has(id)));
-    if(selected && (selected===main || open.has(selected)))history.push(selected);
-    directory.tabs.set(bot,{open:tabIds,history,closedBeforeLoad:recent ? undefined : closedBeforeLoad});
-  });
-  function closeTab(id:string){
-    const current=bot && directory.tabs.get(bot);
-    if(!current || !current.open.includes(id))return;
-    current.open=current.open.filter(key=>key!==id);
-    current.history=current.history.filter(key=>key!==id);
-    current.closedBeforeLoad?.add(id);
-    if(id===selected){
-      const next=current.history.at(-1) ?? main;
-      if(next)view.current.navigate(next,bot);
-    }
-    render();
-  }
-  return {...directory,tabIds,closeTab,sessions:[...sessions.values()],actions:{...directory.actions,find:(id:string)=>sessions.get(id)}};
+  return {...directory,sessions:[...sessions.values()],actions:{...directory.actions,find:(id:string)=>sessions.get(id)}};
 }

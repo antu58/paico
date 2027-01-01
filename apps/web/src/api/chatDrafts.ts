@@ -41,7 +41,6 @@ export type DraftText = {
   read: () => string;
   subscribe: (notify: () => void) => () => void;
 };
-export type DraftPreviews = ReadonlyMap<string, DraftText>;
 
 type ReplyDraft = {target:ReplyTarget; attempt?:{key:string; clientMessageId:string; text?:string}};
 
@@ -61,7 +60,7 @@ export function useChatDrafts(accountScope: string | undefined) {
     scope.current=accountScope;
   }
   const [,changed]=useReducer((n:number)=>n+1,0);
-  // Only the composer and this chat's previews need the text between presence changes.
+  // Only the composer needs the text between presence changes.
   const [edits] = useState(() => new EventTarget());
   function source(id: string, draft?: ChatDraft): DraftText {
     const entries = texts.current;
@@ -99,12 +98,6 @@ export function useChatDrafts(accountScope: string | undefined) {
     hasContent(draft: ChatDraft, attachments: readonly AttachmentDraft[]) {
       // Device uploads produce a local reference only once the transfer finishes.
       return draft.uploadingFiles || hasDraftContent(draft.text, attachments, fileSlots.current.get(draft.draftSessionId)?.files ?? []);
-    },
-    previews() {
-      const result = new Map<string, DraftText>();
-      for (const [id, text] of texts.current) if (typeof text === "string" && text.trim()) result.set(id, source(id));
-      for (const draft of registry.current.values()) if (draft.text.trim()) result.set(draft.draftSessionId, source(draft.draftSessionId, draft));
-      return result;
     },
     temporary(draft: ChatDraft) {
       const id = draft.draftSessionId;
@@ -162,12 +155,6 @@ export function useChatDrafts(accountScope: string | undefined) {
           };
         },
       };
-    },
-    pendingSessionIds() {
-      const ids: string[] = [];
-      for (const slot of fileSlots.current.values()) if (slot.files.length || slot.uploads) ids.push(slot.id);
-      for (const [id, value] of texts.current) if (typeof value === "symbol") ids.push(id);
-      return ids;
     },
     localFiles(id:string):LocalFileDraft {
       let current=fileSlots.current.get(id);

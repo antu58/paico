@@ -24,10 +24,7 @@ import type {
 } from "../api/models";
 import type { Creation } from "./WorkspaceDialogs";
 import { Avatar, IconButton } from "./ui";
-import type { DraftPreviews } from "../api/chatDrafts";
-import { DraftPreview } from "./SessionList";
 import { SessionMore } from "./SessionTitle";
-import { SessionPreview } from "./CollaborationCard";
 import type { Mutate } from "./BotView";
 import { DeviceIcon } from "./NodeActions";
 import { DeviceNotice, useDeviceConnection, EmptyDevices, deviceAvailability, hostDeviceName, useDeviceDisplay } from "./HostDevices";
@@ -119,7 +116,6 @@ export function WorkspaceSidebar({
   currentNode,
   nodes,
   select,
-  draftPreviews,
   selectSession,
   openMain,
   setCreation,
@@ -142,7 +138,6 @@ export function WorkspaceSidebar({
   currentNode?: Node;
   nodes: Node[];
   select: (page: Page, id: string) => void;
-  draftPreviews: DraftPreviews;
   selectSession: (id: string) => void;
   openMain: (bot: Bot) => void;
   setCreation: (type: Creation) => void;
@@ -194,7 +189,6 @@ export function WorkspaceSidebar({
           <div className="session-list sidebar-shortcuts">
             {topics.map(s => {
               const status = sidebarSessionStatus(s);
-              const preview = draftPreviews.get(s.session_id);
               return <div key={s.session_id} className="sidebar-session-entry">
               <button
                 className={"session-row sidebar-session-row " + (s.session_id === session?.session_id ? "selected " : "") + (status !== "complete-read" ? "highlighted" : "")}
@@ -205,8 +199,7 @@ export function WorkspaceSidebar({
               >
                 <Hash className="sidebar-hash" size={14} aria-hidden/>
                 <span className="session-label">
-                  <span className="session-name">{preview ? <DraftPreview text={preview} lang={lang}/> : sessionDisplayTitle(s,lang)}</span>
-                  {!preview && <SessionPreview compact session={s} bots={state.bots} lang={lang}/>}
+                  <span className="session-name">{sessionDisplayTitle(s,lang)}</span>
                 </span>
                 <SessionChannel session={s} lang={lang}/>
                 <SidebarStatus status={status} unread={s.unread_count} lang={lang}/>

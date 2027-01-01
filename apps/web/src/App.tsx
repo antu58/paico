@@ -76,7 +76,6 @@ import { RemoteRequestError } from "./api/remote";
 import { scheduleErrorMessage } from "./api/schedules";
 import { useAttachmentDrafts, type DraftScope } from "./api/attachmentDrafts";
 import { nodeListName, WorkspaceSidebar, type Page } from "./components/WorkspaceSidebar";
-import { SessionTabs } from "./components/SessionTabs";
 import { PanelToggle, WorkspaceTitleBar } from "./components/WorkspaceTitleBar";
 import { SessionTitles } from "./components/SessionTitle";
 import { attentionEntries } from "./api/attention";
@@ -1141,7 +1140,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       ...(active ? {replying: true, status: "running" as const} : {})};
   });
   const sessions = recentSessions(allSessions.filter(s => s.bot_id === bot?.bot_id));
-  const draftPreviews=drafts.previews();
   const byId=new Map(allSessions.map(s=>[s.session_id,s]));
   const mains=new Map<string,Session[]>();
   for(const row of allSessions)if(row.is_main){
@@ -1208,11 +1206,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   useEffect(()=>{if(state)localTurns.observe(state.sessions);},[state]);
   const outbox = session && !session.historyFocus ? localTurns.visible(session) : [];
   const visibleStream = conversationReply(liveChats, session);
-  const titleTabs = main?[main]:[];
-  for(const id of topics.tabIds){
-    const row=byId.get(id);
-    if(row)titleTabs.push(row);
-  }
   useEffect(() => {
     if (!state?.account) return;
     if(botId && !state.bots.some(b=>b.bot_id===botId)) {
@@ -1895,9 +1888,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const attention = mobile && page==="profile" ? taskAttention(state.tasks,lang) : undefined;
   const showList = page !== "notifications" && page !== "profile";
   const chatList=mobile && page==="bots" && (drawer || !bot) && !settingUp;
-  const sessionTabs=bot && titleTabs.some(s=>!s.is_main) &&
-    <SessionTabs lang={lang} bot={bot} tabs={titleTabs} activeId={session?.session_id}
-      select={selectSession} close={topics.closeTab}/>;
   const compactDevices = mobile && page === "nodes" && (drawer || !currentNode);
   const mobileEmptyHeader = mobile && ((page === "bots" && (!bot || settingUp)) || (page === "skills" && !currentSkill) || compactDevices);
   const resourceEpoch = authEpoch.current, owner = state.account.user_id;
@@ -1922,7 +1912,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           composerDraft={draftSession&&activeDraft?drafts.temporary(activeDraft):session?drafts.composer(session.session_id):undefined}
           localFileDraft={session?drafts.localFiles(session.session_id):undefined}
           retryMain={topics.failures.has(bot.bot_id)?()=>topics.invalidate(bot.bot_id):undefined}
-          draftPreviews={draftPreviews}
           sessions={sessions}
           selectSession={selectSession}
           openPeer={(owner,id,message_id)=>void openTaskChat(owner,id,{message_id})}
@@ -1938,10 +1927,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           connectorSyncVersion={connectorSyncVersion}
           openConnectorSession={openConnectorSession}
           attachmentDrafts={attachmentDrafts.forScope(state.account&&session?{user_id:state.account.user_id,bot_id:bot.bot_id,session_id:session.session_id}:undefined).filter(d=>!session||!localTurns.reservedAttachments(session.session_id).has(d.attachment?.id||""))}
-          draftSessionIds={[
-            ...drafts.pendingSessionIds(), ...localTurns.sessionIds(),
-            ...attachmentDrafts.drafts.filter(d => d.user_id === state.account?.user_id && d.bot_id === bot.bot_id).map(d => d.session_id),
-          ]}
           uploadFiles={uploadFiles}
           removeAttachment={draft=>void attachmentDrafts.remove(draft)}
           attachmentError={noticeError}
@@ -1977,7 +1962,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           openNode={(id) => select("nodes", id)}
           panel={panel}
           panelLayout={desktop && mobile ? "drawer" : "inline"}
-          sessionTabs={sessionTabs}
           readingPositions={topics.positions}
           requestDeleteMember={requestDeleteMember}
           setPanel={setPanel}
@@ -2088,7 +2072,6 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       lang={lang}
       sidebarTitle={sidebarTitle}
       sidebar={sidebarRows}
-      draftPreviews={draftPreviews}
       session={session}
       currentSkill={currentSkill}
       currentNode={currentNode}

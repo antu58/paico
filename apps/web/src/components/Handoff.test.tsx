@@ -3,7 +3,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HandoffCard } from "../api/models";
-import { SessionPreview } from "./CollaborationCard";
 import { mergeMessageChanges } from "../api/workspaceSync";
 import { AllSessions } from "./SessionList";
 import { emptySession } from "../api/sessions";
@@ -71,7 +70,7 @@ it.each(["zh","en"] as const)("shows direction and folds the full handoff in %s"
   expect(host.querySelector(".activity-content")).toBeNull();
 });
 
-it("shows the latest empty anchor in topics, without echoing results on a folded handoff",async()=>{
+it("keeps handoff details off topic rows and results off folded handoffs",async()=>{
   const reply="已核对两种布局。";
   const receipt:HandoffCard={...card,kind:"receipt",receipt_source:"reply",outcome:"done",to_kind:"pai",to_name:"B",title:"横排图规范",
     description:"",need_callback:false};
@@ -82,34 +81,34 @@ it("shows the latest empty anchor in topics, without echoing results on a folded
     <AllSessions sessions={[session]} select={vi.fn()} mutate={vi.fn()}/>
     <Handoff card={receipt} lang="zh" api={{attachmentContent:vi.fn(),taskCards}}/>
   </>));
-  expect(host.querySelector(".all-session-text small")?.textContent).toBe("来自 A · 横排图规范");
+  expect(host.querySelector(".all-session-text")?.textContent).toBe("横排图规范");
   expect(host.querySelector(".activity-toggle")?.textContent).not.toContain(reply);
   expect(taskCards).not.toHaveBeenCalled();
   await toggle();
   expect(host.textContent).toContain("全文末尾");
 });
 
-it("keeps peer handoffs through a cold snapshot, delta and open without showing normal text",()=>{
-  const session={...emptySession("topic","B"),source_bot_id:"A",collaboration_id:null,history_pending:true,
+it("keeps handoff and message previews off the topic row across snapshot, delta and open",()=>{
+  const session={...emptySession("topic","B","计划"),source_bot_id:"A",collaboration_id:null,history_pending:true,
     handoff_preview:true,last_message_preview:"发给 A · 主题"};
   const render=(s:ReturnType<typeof emptySession>)=>{
-    act(()=>root.render(<SessionPreview compact session={s} bots={[]} lang="zh"/>));
-    return host.textContent;
+    act(()=>root.render(<AllSessions sessions={[s]} select={vi.fn()} mutate={vi.fn()}/>));
+    return host.querySelector(".all-session-text")?.textContent;
   };
-  expect(render(session)).toBe("发给 A · 主题");
+  expect(render(session)).toBe("计划");
   const receipt={...card,kind:"receipt" as const,from_kind:"pai" as const,from_bot_id:"B",to_kind:"pai" as const,to_bot_id:"A",to_name:"A",title:"主题"};
   const delta=mergeMessageChanges(session,{...session,messages:[{message_id:"r",role:"assistant",content:"",created_at:card.created_at,task_card:receipt}]},["r"]);
-  expect(render(delta)).toBe("发给 A · 主题");
+  expect(render(delta)).toBe("计划");
   const opened=mergeMessageChanges(delta,{...delta,history_pending:false});
-  expect(render(opened)).toBe("发给 A · 主题");
+  expect(render(opened)).toBe("计划");
   const body="发给 A · 普通正文";
   const normal=mergeMessageChanges(opened,{...opened,handoff_preview:false,last_message_preview:body,
     messages:[{message_id:"n",role:"assistant",content:body,created_at:card.created_at}]},["n"]);
-  expect(render(normal)).toBe("");
-  expect(render({...normal,history_pending:true,messages:[]})).toBe("");
+  expect(render(normal)).toBe("计划");
+  expect(render({...normal,history_pending:true,messages:[]})).toBe("计划");
 });
 
-it("never copies an unfiltered request into a folded card and simplifies cached topic links",async()=>{
+it("keeps raw requests off folded cards and cached previews off topic rows",async()=>{
   const request={...card,to_kind:"pai",status:"pending",progress_note:"",description:"请核对 token=QA1063CANARY 完成情况。"};
   const session={...emptySession("topic","B"),collaboration_id:"a",last_message_preview:"排队中 · 复核 [资料](file:///fixture)"};
   act(()=>root.render(<>
@@ -119,17 +118,17 @@ it("never copies an unfiltered request into a folded card and simplifies cached 
   </>));
   expect(host.textContent).not.toContain("QA1063CANARY");
   expect(host.textContent).not.toContain("token=");
-  expect(host.querySelector(".all-session-text small")?.textContent).toBe("排队中 · 复核 资料");
+  expect(host.querySelector(".all-session-text")?.textContent).not.toContain("排队中");
   await toggle();
   expect(host.querySelector(".activity-content")?.textContent).toContain("QA1063CANARY");
 });
 
-it("keeps a direction without a title and does not replace a newer message with a card",()=>{
+it("keeps both direction and later replies out of the topic titles",()=>{
   const anchor={role:"assistant" as const,content:"",message_id:"a",created_at:card.created_at,task_card:{...card,status:"canceled"}};
   const session={...emptySession("topic","B"),messages:[anchor]};
   const next={...session,session_id:"next",last_message_preview:"后续回复",messages:[anchor,{...anchor,message_id:"b",task_card:undefined,content:"后续回复"}]};
   act(()=>root.render(<AllSessions sessions={[session,next]} select={vi.fn()} mutate={vi.fn()}/>));
-  expect([...host.querySelectorAll(".all-session-text small")].map(el=>el.textContent)).toEqual(["发给 Mac","后续回复"]);
+  expect(host.querySelector(".all-sessions")?.textContent).not.toMatch(/发给 Mac|后续回复/);
 });
 
 it("discloses the dispatched model and native effort only on expansion",async()=>{
@@ -315,7 +314,7 @@ it("attributes a lost connection to dispatch and ignores a cached result label",
     <Handoff card={receipt} lang="zh" api={{attachmentContent:vi.fn()}}/></>));
   const label="来自 调度系统 · dev · 桌面版预览";
   expect(host.querySelector(".activity-toggle")?.getAttribute("aria-label")).toBe(label);
-  expect(host.querySelector(".all-session-text small")?.textContent).toBe(label);
+  expect(host.querySelector(".all-session-text")?.textContent).not.toContain(label);
 });
 
 it.each(["request","receipt"] as const)("uses opposite views of one authenticated %s without a second reply", async kind=>{

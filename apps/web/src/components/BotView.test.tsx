@@ -219,7 +219,7 @@ it("conversation order attributes pure worker cards to the current Pai, renders 
     state={state} bot={bot} session={session} sessions={[session]}
     selectSession={noop} mutate={ok}
     cancelWorker={ok} cancelCollaboration={ok} send={ok} outbox={[]} retryLocal={ok} chatOperation={ok}
-    attachmentApi={api} attachmentDrafts={[]} draftSessionIds={[]} uploadFiles={async()=>{}} removeAttachment={noop}
+    attachmentApi={api} attachmentDrafts={[]} uploadFiles={async()=>{}} removeAttachment={noop}
     attachmentError={noop} openList={noop} openNode={noop}
     panel={false} panelLayout="inline" requestDeleteMember={noop} setPanel={noop}
   />);
@@ -328,7 +328,7 @@ it.each([true,false])("renders topic cards with safe fallback and locks archives
     state={state} bot={bot} session={session} sessions={[main,archive]} selectSession={noop} mutate={ok}
     composerDraft={{read:()=>"keep",setText:noop,subscribe:()=>noop}}
     cancelWorker={ok} cancelCollaboration={ok} send={ok} outbox={[]} retryLocal={ok} chatOperation={ok}
-    attachmentApi={createPreviewApi({getItem:()=>null,setItem:noop},0)} attachmentDrafts={[]} draftSessionIds={[]}
+    attachmentApi={createPreviewApi({getItem:()=>null,setItem:noop},0)} attachmentDrafts={[]}
     uploadFiles={async()=>{}} removeAttachment={noop} attachmentError={noop} openList={noop} openNode={noop}
     panel={false} panelLayout="inline" requestDeleteMember={noop} setPanel={noop}/>));
   const answered=message("answered",{reply_kind:"question",card_status:"confirmed",question_card:{kind:"worker-decision"}});
