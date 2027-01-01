@@ -3882,6 +3882,7 @@ body:has(.chat-avatar-entry) .toast-stack { top:calc(anchor(--chat-controls bott
 .chat-hub-row strong { font-size:14px; font-weight:550; color:var(--text); }
 .chat-hub-row :is(time,small) { flex:none; font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .chat-hub-row strong + small { margin-top:4px; }
+.chat-hub-row :is(.runtime-title,.runtime-stop) { min-height:44px; min-width:44px; }
 .chat-hub-row button:hover strong { color:var(--accent-text); }
 @media (max-width:767px), (any-pointer:coarse) {
   .chat-signal { height:44px; margin-bottom:-16px; align-items:flex-start; }

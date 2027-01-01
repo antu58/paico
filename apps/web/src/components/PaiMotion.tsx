@@ -49,12 +49,14 @@ function Portrait({mode,color,ornament,failed,control}:{
   useEffect(()=>{control.current?.mode(mode);},[mode,control]);
   useEffect(()=>{
     const target=canvas.current!;
-    let disposed=false,onscreen=typeof IntersectionObserver==="undefined",background=false;
+    let disposed=false,onscreen=typeof IntersectionObserver==="undefined",background=false,awake=true;
     let release:(()=>void)|undefined;
     const fail=()=>{ if(!disposed)failed(); };
-    const update=()=>control.current?.visible(onscreen && !background && !document.hidden && !document.documentElement.dataset.modalOpen);
+    const update=()=>control.current?.visible(onscreen && awake && !background && !document.hidden && !document.documentElement.dataset.modalOpen);
     const pause=()=>{background=true;update();};
     const resume=()=>{background=false;update();};
+    const offHidden=window.skiffDesktop?.onWindowHidden?.(pause);
+    const offPower=window.skiffDesktop?.onViewChange?.(value=>{awake=value;update();});
     const observer=onscreen ? undefined : new IntersectionObserver(entries=>{
       onscreen=!!entries.at(-1)?.isIntersecting;
       update();
@@ -77,6 +79,7 @@ function Portrait({mode,color,ornament,failed,control}:{
     }).catch(fail);
     return ()=>{
       disposed=true;
+      offHidden?.();offPower?.();
       observer?.disconnect();modal.disconnect();
       document.removeEventListener("visibilitychange",update);
       window.removeEventListener("pagehide",pause);

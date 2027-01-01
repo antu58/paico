@@ -149,6 +149,31 @@ it("pauses the same canvas without replaying entry or jumping across a backgroun
   expect(h.draws.mock.calls).toHaveLength(covered);
 }));
 
+it("keeps native lock, focus and window hiding independent",()=>mount(async h=>{
+  let power!:(awake:boolean)=>void,hide!:()=>void;
+  const detach=vi.fn();
+  vi.stubGlobal("skiffDesktop",{
+    onViewChange:(listener:typeof power)=>{power=listener;return detach;},
+    onWindowHidden:(listener:typeof hide)=>{hide=listener;return detach;},
+  });
+  await h.show([h.work]);
+  await h.advance(900);
+  const count=h.draws.mock.calls.length;
+  hide();power(false);
+  window.dispatchEvent(new Event("focus"));
+  await h.advance(300);
+  expect(h.draws.mock.calls).toHaveLength(count);
+  window.dispatchEvent(new Event("blur"));
+  power(true);
+  await h.advance(300);
+  expect(h.draws.mock.calls).toHaveLength(count);
+  window.dispatchEvent(new Event("focus"));
+  await h.advance(100);
+  expect(h.draws.mock.calls.length).toBeGreaterThan(count);
+  await h.show([h.work],h.bot.avatar,{},true);
+  expect(detach).toHaveBeenCalledTimes(2);
+}));
+
 it("renders the idle mesh directly, sleeps once and stops scheduling until genuine activity",()=>mount(async h=>{
   await h.show();
   expect(h.host.querySelector(".avatar")).toBeNull();
@@ -161,10 +186,12 @@ it("renders the idle mesh directly, sleeps once and stops scheduling until genui
   await h.advance(62000);
   expect(h.draws.mock.calls.at(-1)![0].doze).toBeCloseTo(1);
   const asleep=h.draws.mock.calls.length;
+  expect(vi.getTimerCount()).toBe(1); // the single wake-up alarm, no frame loop
   await h.advance(900);
   expect(h.draws.mock.calls).toHaveLength(asleep);
   await h.advance(4100);
   const stopped=h.draws.mock.calls.length;
+  expect(vi.getTimerCount()).toBe(0);
   expect(stopped).toBeGreaterThan(asleep);
   await h.show([h.main]);
   await h.advance(70000);

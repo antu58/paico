@@ -2,7 +2,7 @@ import {expect,it} from "vitest";
 import {createModel} from "./model";
 import {matrix,transform} from "./matrix";
 import {writing,typingPath,keyboard,travel} from "./keyboard";
-import {armBones,thought} from "./rig";
+import {armBones,thought,poseRig} from "./rig";
 import type {Pose} from "./motion";
 
 const still:Pose={t:0,ponder:0,work:0,doze:0,wake:0,flop:0,blink:0,look:0,poke:0,swim:0,
@@ -60,5 +60,32 @@ it("presses alternating real keys, lifts both wrists to check, then nods",()=>{
     const phase=stroke(arm.side<0?.146:.318);
     const tip=typingPath(arm,phase,matrix())(1);
     expect(tip.every(Number.isFinite)).toBe(true);
+  }
+});
+
+it("swings the bell four times without resizing it or rocking the keyboard, even in side view",()=>{
+  const board=keyboard[0],model=createModel("FF8811",1);
+  for(const dragX of [-.59,0,.59]){
+    let plane:number[]|undefined;
+    const rolls:number[]=[];
+    for(const workTime of [.212,.549,.886,1.223]){
+      const pose={...still,t:workTime+1,workTime,work:1,dragX};
+      poseRig(model,1,pose,(part,[m])=>{
+        if(part===board){
+          const axes=m.filter((_,i)=>i%4!==3);
+          plane??=axes;
+          expect(axes).toEqual(plane);
+        }
+        if(part.kind===0){
+          for(const i of [0,4,8])expect(Math.hypot(...m.slice(i,i+3))).toBeCloseTo(1,7);
+          rolls.push(Math.asin(m[4])*180/Math.PI);
+        }
+      });
+    }
+    expect(plane).toBeDefined();
+    expect(rolls.map(Math.sign)).toEqual([1,-1,1,-1]);
+    const accent=Math.max(...rolls);
+    expect(accent).toBeGreaterThan(13);
+    expect(accent).toBeLessThan(17);
   }
 });
