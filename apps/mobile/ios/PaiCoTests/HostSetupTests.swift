@@ -905,7 +905,7 @@ extension HostSetupTests {
                 try await screenshot(window, prefix + "-idle")
                 app.workspace.workers = [.init(id: "device", bot_id: bot.id, task: "", status: "running", node_id: "node",
                                                engine: "", log_summary: "", session_id: "another-topic")]
-                XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
+                XCTAssertEqual(app.headerMotion(for: bot.id), .device)
                 app.conversations[0].runtime_activity = .init(running: true, active_turn: false, running_workers: 1,
                                                              active_collaborations: 1, pending_receipts: 0, queued_messages: 0)
                 XCTAssertEqual(app.headerMotion(for: bot.id), .work)
@@ -944,7 +944,7 @@ extension HostSetupTests {
                 try await screenshot(window, name + "-idle")
                 app.workspace.workers = [Worker(id: "device", bot_id: bot.id, task: "", status: "running", node_id: "node",
                                                 engine: "", log_summary: "", session_id: "another-topic")]
-                XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
+                XCTAssertEqual(app.headerMotion(for: bot.id), .device)
                 app.conversations[0].runtime_activity = .init(running: true, active_turn: false, running_workers: 1,
                                                              active_collaborations: 1, pending_receipts: 0, queued_messages: 0)
                 XCTAssertEqual(app.headerMotion(for: bot.id), .work)
@@ -1126,7 +1126,7 @@ extension HostSetupTests {
                 }
                 let count = surface.completed - before
                 print("Portrait \(clip) completed=\(count) interval=\(ContinuousClock.now-start) link=\(surface.drawing) wake=\(surface.sleeping)")
-                if clip == "nap" || clip == "scroll" {
+                if motion == .device || clip == "nap" || clip == "scroll" {
                     XCTAssertFalse(surface.drawing)
                     XCTAssertEqual(count, 0)
                 } else {
@@ -1144,8 +1144,14 @@ extension HostSetupTests {
             app.conversations[0].runtime_activity?.running_workers = 1
             app.workspace.workers = [.init(id: "visit", bot_id: bot.id, task: "整理周末参观计划", status: "running",
                                            node_id: "node", engine: "codex", log_summary: "", session_id: chat.id)]
+            _ = try await awaitPortrait(window) { $0.clock.action == .device && !$0.drawing && $0.submitted == $0.completed }
+            XCTAssertFalse(surface.sleeping)
+            XCTAssertEqual(ChatPanelTab.opening(for: app.chatWork(for: app.conversations[0])), .activity)
+            try await capture("dispatched", .device)
+            app.workspace.workers.removeAll()
+            app.conversations[0].runtime_activity = nil
             _ = try await awaitPortrait(window) { $0.clock.schedule == .idle }
-            try await capture("dispatched", .idle)
+            try await capture("idle", .idle)
             if id == "ella" {
                 _ = try await awaitPortrait(window, seconds: 85) { $0.sleeping && $0.submitted == $0.completed }
                 XCTAssertEqual(surface.clock.pose.doze, 1)
@@ -1287,7 +1293,7 @@ extension HostSetupTests {
             app.conversations = [chat]
             app.workspace.workers = [.init(id: "mac", bot_id: bot.id, task: "检查项目", status: "running",
                                            node_id: "node", engine: "codex", log_summary: "", session_id: chat.id)]
-            XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
+            XCTAssertEqual(app.headerMotion(for: bot.id), .device)
             XCTAssertNil(app.liveChatStreams.waitingRow(in: chat))
             try await screenshot(window, "steps-\(theme)-dispatched")
         }

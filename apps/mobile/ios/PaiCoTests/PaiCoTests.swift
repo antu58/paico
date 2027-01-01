@@ -11232,7 +11232,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         sent.activity_turn_id = "turn"
         chat.messages.append(sent)
         app.conversations = [chat]
-        XCTAssertEqual(app.headerMotion(for: "b"), .idle)
+        XCTAssertEqual(app.headerMotion(for: "b"), .device)
         var reply = ChatMessage(id: "answer", user: false, content: "已开始检查。")
         reply.turn_id = "turn"
         reply.position = 5
@@ -13340,7 +13340,7 @@ final class SoftAvatarTests: XCTestCase {
         app.workspace.workers = [.init(id: "job", bot_id: bot.id, task: "", status: "running", node_id: "n",
                                        engine: "", log_summary: "", session_id: id)]
         await app.receiveWorkspaceEvent(try event("end", "next", 1, status: "failed"))
-        XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
+        XCTAssertEqual(app.headerMotion(for: bot.id), .device)
         app.workspace.workers.removeAll()
         XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
     }

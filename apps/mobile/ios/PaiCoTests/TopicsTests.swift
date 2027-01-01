@@ -532,7 +532,7 @@ import XCTest
         state.conversations.removeLast()
         XCTAssertEqual(state.headerMotion(for: bot), .idle)
         state.conversations[0].runtime_activity = RuntimeActivity(running: true, active_turn: false, running_workers: 1, active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
-        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+        XCTAssertEqual(state.headerMotion(for: bot), .device, "Waiting in Main must not consume a different topic’s running count")
         state.conversations[0].runtime_activity?.running_workers = 0
         state.conversations[0].runtime_activity?.active_collaborations = 1
         XCTAssertEqual(state.headerMotion(for: bot), .work)
@@ -554,7 +554,10 @@ import XCTest
                                to_kind: "device", status: "running", description: "", need_callback: true)
         sent.activity_turn_id = "tools"
         state.conversations[0].messages.append(sent)
-        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+        XCTAssertEqual(state.headerMotion(for: bot), .device)
+        state.conversations[0].messages[0].tool_steps = [.init(id: "live", label: "查询", label_en: "Lookup", status: .running)]
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        state.conversations[0].messages[0].tool_steps = nil
         state.conversations[0].active_turn_id = "receipt"
         XCTAssertEqual(state.headerMotion(for: bot), .ponder)
         state.conversations[0].turn_revision = 7
@@ -617,6 +620,11 @@ import XCTest
                 XCTAssertEqual(rig.beat.show, action == .work ? 1 : 0)
             }
         }
+        member.avatar = photo.replacingOccurrences(of: ":-3300:-1600:", with: ":1250:-2100:")
+        let posed = try XCTUnwrap(member.animation(for: .device))
+        XCTAssertEqual(posed.camera, [1250,-2100])
+        XCTAssertEqual(posed.rgb, 0x388DE4)
+        XCTAssertEqual(posed.ornament, 1)
         member.avatar = photos[SoftAvatarCatalog.ellaID]
         XCTAssertNil(member.animation(for: .work))
         member.avatar = "jelly:1:388DE4:1:0:0:bad"
@@ -628,7 +636,7 @@ import XCTest
                                                        active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
         XCTAssertEqual(state.headerMotion(for: bot), .idle)
         state.conversations[0].runtime_activity?.running_workers = 2
-        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+        XCTAssertEqual(state.headerMotion(for: bot), .device)
         state.conversations[0].runtime_activity?.running_workers = 1
         state.conversations[1].active_turn_id = "thinking"
         var first = waiting
@@ -707,6 +715,88 @@ import XCTest
         }
         XCTAssertTrue(mesh.vertices.contains { $0.normal.w == Float(JellyRig.nearEye) && $0.color.x > 200 })
         XCTAssertTrue(mesh.vertices.contains { $0.normal.w == Float(JellyRig.farEye) && $0.color.x > 200 })
+    }
+
+    func testDeviceHeaderPriority() async throws {
+        let state = try await fixture()
+        var job = Worker(id: "device", bot_id: bot, task: "", status: "running",
+                         node_id: "n", engine: "", log_summary: "", session_id: "old")
+        state.workspace.workers = [job]
+        let device = state.headerMotion(for: bot)
+        var clock = JellyClock(device)
+        clock.tick(1)
+        XCTAssertEqual(clock.schedule, .stop)
+        clock.tick(62.4)
+        XCTAssertEqual(clock.pose.doze, 0)
+        XCTAssertEqual(clock.schedule, .stop)
+        XCTAssertEqual(device, .device)
+        XCTAssertEqual(ChatPanelTab.opening(for: state.chatWork(for: state.conversations[0])), .activity)
+        state.conversations[1].active_turn_id = "waiting"
+        XCTAssertEqual(state.headerMotion(for: bot), .ponder)
+        state.conversations[0].runtime_activity = .init(running: true, active_turn: false, running_workers: 1,
+                                                       active_collaborations: 1, pending_receipts: 0, queued_messages: 0)
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        state.conversations[0].runtime_activity = nil
+        state.conversations[1].active_turn_id = nil
+        state.workspace.workers[0].status = "queued"
+        XCTAssertEqual(state.headerMotion(for: bot), .device)
+        state.workspace.workers[0].status = "succeeded"
+        let idle = state.headerMotion(for: bot)
+        XCTAssertEqual(idle, .idle)
+        clock.update(idle, still: false)
+        clock.tick(59.9)
+        XCTAssertEqual(clock.schedule, .idle)
+        clock.tick(3.5)
+        XCTAssertEqual(clock.pose.doze, 1)
+        job.user_id = "other-owner"
+        state.workspace.workers = [job]
+        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+    }
+
+    func testDevicePortraitRest() throws {
+        let mesh = try JellyMesh()
+        var clock = JellyClock(.work)
+        clock.tick(1)
+        clock.update(.device, still: false)
+        clock.tick(0.8)
+        XCTAssertEqual(clock.schedule, .stop)
+        XCTAssertEqual(clock.pose.work, 0)
+        XCTAssertEqual(clock.pose.blink, 0)
+        let photo = JellyRig(clock.pose, arms: mesh.arms, ornament: 1, camera: [0, 0])
+        XCTAssertEqual(photo.beat.show, 0)
+        // A front-on photo maps native X right and Z up, with all parts at rest.
+        let right = JellyCamera.axes.columns.0 * photo.bones[0]
+        let up = JellyCamera.axes.columns.2 * photo.bones[0]
+        XCTAssertLessThan(simd_length(right - [1,0,0]), 0.0001)
+        XCTAssertLessThan(simd_length(up - [0,1,0]), 0.0001)
+        for i in 1..<JellyRig.deck {
+            XCTAssertLessThan(simd_length(SIMD4<Float>(1,1,1,1) * (photo.bones[i] - photo.bones[0])), 0.0001)
+        }
+        clock.drag([80, 0])
+        clock.tick(0.1)
+        XCTAssertGreaterThan(clock.pose.drag.x, 0)
+        clock.drag(nil)
+        clock.tick(1)
+        XCTAssertEqual(clock.schedule, .stop)
+        XCTAssertEqual(clock.pose.drag, .zero)
+        clock.poke()
+        XCTAssertEqual(clock.schedule, .display)
+        clock.tick(1)
+        XCTAssertEqual(clock.schedule, .stop)
+        clock.update(.device, still: true)
+        XCTAssertEqual(clock.schedule, .stop)
+        clock.update(.device, still: false)
+        XCTAssertEqual(clock.schedule, .stop)
+        clock.update(.idle, still: false)
+        clock.tick(59.9)
+        XCTAssertEqual(clock.schedule, .idle)
+        XCTAssertEqual(clock.pose.doze, 0)
+        clock.tick(3.5)
+        guard case .sleep = clock.schedule else { return XCTFail("Only true idle can nap") }
+        clock.update(.device, still: false)
+        clock.tick(0.8)
+        XCTAssertEqual(clock.pose.doze, 0)
+        XCTAssertEqual(clock.schedule, .stop)
     }
 
     func testHeaderMotionNap() throws {

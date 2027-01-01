@@ -162,9 +162,10 @@ extension Bot {
         guard let avatar, JellyPhoto.image(avatar, ella: protected) != nil else {
             return SoftAvatarCatalog.shared.animation(for: self, activity: activity)
         }
-        let fields = avatar.split(separator: ":", maxSplits: 4)
-        guard let rgb = Int(fields[2], radix: 16), let ornament = Int(fields[3]) else { return nil }
-        return .init(action: activity, rgb: rgb, ornament: ornament)
+        let fields = avatar.split(separator: ":", maxSplits: 6)
+        guard let rgb = Int(fields[2], radix: 16), let ornament = Int(fields[3]),
+              let yaw = Int(fields[4]), let tilt = Int(fields[5]) else { return nil }
+        return .init(action: activity, rgb: rgb, ornament: ornament, camera: [yaw, tilt])
     }
 }
 
@@ -185,8 +186,20 @@ extension AppState {
             $0.executing && (($0.from_bot_id == bot && $0.expectsReply && accepts($0.origin_session_id)) ||
                              ($0.to_bot_id == bot && accepts($0.target_session_id)))
         }) { return .work }
-        var thinking = false
+        // Session summaries include waiting_user. Only the remaining count
+        // represents execution not yet hydrated as a workspace worker.
+        var device = false, thinking = false
+        var waiting: [String: Int] = [:]
+        for row in workspace.workers where row.active && row.bot_id == bot && (row.user_id == nil || row.user_id == owner) {
+            if row.status == "waiting_user" {
+                if let id = row.session_id { waiting[id, default: 0] += 1 }
+            } else if accepts(row.session_id) {
+                device = true
+                break
+            }
+        }
         for chat in conversations where matches(chat) {
+            if (chat.runtime_activity?.running_workers ?? 0) > waiting[chat.id, default: 0] { device = true }
             if (chat.runtime_activity?.active_collaborations ?? 0) > 0 { return .work }
             let entry = liveChatStreams.entry(for: chat)
             guard let turn = activeReply(in: chat) else {
@@ -194,19 +207,25 @@ extension AppState {
                 continue
             }
             let steps = chat.messages.lazy.filter { $0.activity_turn_id == turn }
-            if steps.contains(where: { $0.task_card?.kind == "request" && $0.task_card?.to_kind == "device" }) { continue }
-            let tools = steps.first(where: { $0.tool_steps != nil })?.tool_steps
-            if tools?.last?.status == .running { return .work }
+            if steps.contains(where: { $0.tool_steps?.last?.status == .running }) { return .work }
+            // A dispatch can arrive before the worker. Do not promote older
+            // narration in that turn to work, or mask another topic's turn.
+            if let card = steps.compactMap(\.task_card).last(where: { $0.kind == "request" && $0.to_kind == "device" }) {
+                if ["pending", "queued", "running"].contains(card.status),
+                   !workspace.workers.contains(where: { $0.id == card.id }) { device = true }
+                continue
+            }
             if entry?.stream.turn_id == turn && entry?.visible == true { continue }
-            if tools != nil || steps.contains(where: {
-                $0.role == "assistant" && $0.task_card == nil && $0.question_card == nil && $0.execution_route == nil &&
-                    $0.content.contains { !$0.isWhitespace }
+            if steps.contains(where: {
+                $0.tool_steps != nil || ($0.role == "assistant" && $0.task_card == nil && $0.question_card == nil &&
+                    $0.execution_route == nil && $0.content.contains { !$0.isWhitespace })
             }) { return .work }
             if entry?.stream.turn_id == turn && entry?.showedBody == true { continue }
             if entry == nil && chat.turn_revision != nil && chat.history_pending != true &&
                 !chat.messages.contains(where: { $0.user && $0.turn_id == turn }) { return .work }
             thinking = true
         }
-        return thinking ? .ponder : .idle
+        if thinking { return .ponder }
+        return device ? .device : .idle
     }
 }

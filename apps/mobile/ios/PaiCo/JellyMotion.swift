@@ -1,11 +1,12 @@
 import Foundation
 import simd
 
-enum HeaderMotion: String { case idle = "nap", ponder, work }
+enum HeaderMotion: String { case idle = "nap", device, ponder, work }
 
 struct PortraitMotion: Hashable {
     let action: HeaderMotion
     let rgb, ornament: Int
+    var camera = JellyCamera.standard
 }
 
 func jellyEase(_ a: Float, _ b: Float, _ x: Float) -> Float {
@@ -92,7 +93,7 @@ struct JellyPose {
     var time: Float = 0.26, ponder: Float = 0, work: Float = 0
     var thoughts: Float = 1.76, phrase: Float = 0.146, deploy: Float = 1
     var doze: Float = 0, wake: Float = 0, flop: Float = 0, blink: Float = 0, look: Float = 0
-    var poke: Float = 0, swim: Float = 0, drag: SIMD2<Float> = .zero
+    var poke: Float = 0, swim: Float = 0, drag: SIMD2<Float> = .zero, photo: Float = 0
 }
 
 /// Time advances only on displayed ticks. The one-shot nap wake skips precisely
@@ -103,7 +104,7 @@ struct JellyClock {
     private(set) var time: Float = 0
     private var changed: Float = -1, lastInput: Float = 0, poked: Float = -1
     private var workStart: Float = 0.69, thinkStart: Float = 0.68
-    private var from: SIMD2<Float> = .zero, target: SIMD2<Float> = .zero
+    private var from: SIMD3<Float> = .zero, target: SIMD3<Float> = .zero
     private var heldDoze: Float = 0, released: Float = -1
     private var turn: SIMD2<Float> = .zero, goal: SIMD2<Float> = .zero
     private var dragging = false
@@ -112,13 +113,18 @@ struct JellyClock {
     init(_ action: HeaderMotion, still: Bool = false) {
         self.action = action; self.still = still
         target = Self.weights(action)
-        if still { time = 1 }
+        if still { time = 1; lastInput = time }
     }
 
-    private static func weights(_ action: HeaderMotion) -> SIMD2<Float> {
-        switch action { case .idle: .zero; case .ponder: [1, 0]; case .work: [0, 1] }
+    private static func weights(_ action: HeaderMotion) -> SIMD3<Float> {
+        switch action {
+        case .idle: .zero
+        case .ponder: [1, 0, 0]
+        case .work: [0, 1, 0]
+        case .device: [0, 0, 1]
+        }
     }
-    private var weights: SIMD2<Float> { from + (target - from) * jellyEase(0, 0.52, time - changed) }
+    private var weights: SIMD3<Float> { from + (target - from) * jellyEase(0, 0.52, time - changed) }
     private var nap: Float { action == .idle ? time - lastInput - 60 : -1 }
     private var doze: Float {
         let d = arc(at: nap)
@@ -156,23 +162,25 @@ struct JellyClock {
         if still { return .stop }
         if time < 0.71 || dragging || simd_length(goal - turn) > 0.001 || time - poked < 0.72 ||
             time - changed < 0.52 || time - released < 0.42 { return .display }
+        // Unlike Reduce Motion, the device pose still accepts a poke or drag.
+        if action == .device { return .stop }
         if action != .idle { return time - lastInput < 100 ? .display : .stop }
         if nap < 0 { return .idle }
         if nap >= 3.28 && nap < 5.27 { return .sleep((lastInput + 65.27).nextUp - time) }
         return nap >= 8 ? .stop : .display
     }
     var pose: JellyPose {
-        if still { return JellyPose(ponder: target.x, work: target.y, look: -0.65 * target.x) }
-        let t = time, age = t - poked, p = weights.x
+        if still { return JellyPose(ponder: target.x, work: target.y, look: -0.65 * target.x, photo: target.z) }
+        let t = time, age = t - poked, p = weights.x, photo = weights.z
         func blink(_ v: Float, _ center: Float) -> Float { 1 - jellyEase(0.015, 0.12, abs(v - center)) }
         let normal = max(blink(t.truncatingRemainder(dividingBy: 4.91), 2.26),
                          blink(t.truncatingRemainder(dividingBy: 8.18), 6.42))
-        let eyes = max((1 - p) * normal, blink(nap, 6.21), blink(nap, 6.54), blink(age, 0.18))
+        let eyes = max((1 - p - photo) * normal, blink(nap, 6.21), blink(nap, 6.54), blink(age, 0.18))
         let swim = 2.1 * (1 - jellyEase(-0.04, 0.47, t)) - 0.091 * arc(at: t)(0.34, 0.49, 0.49, 0.71)
         return JellyPose(time: t, ponder: p, work: weights.y, thoughts: max(0, t - thinkStart),
-                         phrase: max(0, t - workStart), deploy: jellyEase(0.26, 0.69, t), doze: doze,
+                         phrase: max(0, (action == .device ? changed : t) - workStart), deploy: jellyEase(0.26, 0.69, t), doze: doze,
                          wake: arc(at: nap)(5.27, 5.47, 5.47, 6.15), flop: sin(t * .pi / 0.34) * (1 - jellyEase(0.22, 0.7, t)),
-                         blink: eyes, look: 0.13 * sin(t * 1.93), poke: age < 0.72 ? sin(age * 16) * exp(-age * 5) * 1.75 : 0,
-                         swim: swim, drag: turn)
+                         blink: eyes, look: (1 - photo) * 0.13 * sin(t * 1.93), poke: age < 0.72 ? sin(age * 16) * exp(-age * 5) * 1.75 : 0,
+                         swim: swim, drag: schedule == .stop ? .zero : turn, photo: photo)
     }
 }

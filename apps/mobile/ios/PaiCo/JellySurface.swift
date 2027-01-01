@@ -226,7 +226,7 @@ private struct JellyCanvas: UIViewRepresentable {
     private func drawPose() {
         guard let config, let renderer, active else { return }
         guard let drawable = canvas.nextDrawable() else { fail("drawable"); return }
-        let rig = JellyRig(clock.pose, arms: renderer.arms, ornament: config.motion.ornament)
+        let rig = JellyRig(clock.pose, arms: renderer.arms, ornament: config.motion.ornament, camera: config.motion.camera)
         let scale = Float(2 * config.size / (canvas.bounds.width * 2.1))
         guard let command = renderer.encode(rig, motion: config.motion, scale: scale, offline: config.offline,
                                             into: drawable.texture, target: &target) else { fail("encode"); return }

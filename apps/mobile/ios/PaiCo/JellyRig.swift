@@ -29,12 +29,26 @@ extension SIMD4 where Scalar == Float {
 }
 
 enum JellyCamera {
-    static let axes: simd_float4x4 = {
-        let yaw: Float = -33 * .pi / 180, tilt: Float = -16 * .pi / 180
+    static let standard = SIMD2<Int>(-3300, -1600)
+    static let axes = view(SIMD2<Float>(standard))
+
+    private static func view(_ angle: SIMD2<Float>) -> simd_float4x4 {
+        let yaw = angle.x * .pi / 18000, tilt = angle.y * .pi / 18000
         return Matrix(SIMD4(cos(yaw), -sin(yaw)*sin(tilt), sin(yaw)*cos(tilt), 0),
                       SIMD4(sin(yaw), cos(yaw)*sin(tilt), -cos(yaw)*cos(tilt), 0),
                       SIMD4(0, cos(tilt), sin(tilt), 0), SIMD4(0, 0, 0, 1))
-    }()
+    }
+
+    // Mesh vertices already live in E. Rotate back through the editor's
+    // model-space pivot without changing the portrait's scale or baseline.
+    static func photo(_ camera: SIMD2<Int>, amount: Float) -> simd_float4x4 {
+        guard amount > 0, camera != standard else { return matrix_identity_float4x4 }
+        var delta = SIMD2<Float>(camera) - SIMD2<Float>(standard)
+        delta.x = delta.x.remainder(dividingBy: 36000)
+        let angle = SIMD2<Float>(standard) + delta * amount
+        let pivot = project([0, 0, 0.5066944 / cos(-16 * Float.pi / 180)])
+        return (view(angle) * axes.transpose).about(pivot)
+    }
     static let facing = axes.transpose.columns.2.xyz
     private static let center = JellyPoint(-4.2643914, -6.5665874, -1.718033) - 8 * facing
     static func project(_ p: JellyPoint) -> JellyPoint { axes.vector(p - center) + [0, 0.084, 0.07] }
@@ -65,7 +79,7 @@ struct JellyRig {
         bones[i] = simd_float3x4(rows.0, rows.1, rows.2)
     }
 
-    init(_ pose: JellyPose, arms: [JellyArm], ornament: Int) {
+    init(_ pose: JellyPose, arms: [JellyArm], ornament: Int, camera: SIMD2<Int> = JellyCamera.standard) {
         let t = pose.time, w = pose.work, p = pose.ponder, d = pose.doze, a = pose.wake
         let h = JellyThought(pose.thoughts, amount: p * (1 - jellyEase(0.84, 0.92, w)))
         let g = JellyBeat(pose.phrase, amount: w * pose.deploy)
@@ -74,21 +88,23 @@ struct JellyRig {
         // The keyboard follows the user's rotation, never the head swing.
         let stage = transform([0, pose.swim + 0.138*w + 0.105*up*w, 0],
                               pitch: pose.drag.y * 0.095 * joint, yaw: pose.drag.x * 0.59 * joint)
+                  * JellyCamera.photo(camera, amount: pose.photo)
+        let drift = 1 - pose.photo
         let hat = ornament == 8 || ornament == 6
         let room: Float = hat ? w : 0, drive = g.drive, impact = g.impact * (1 - drive)
-        let bob = 0.027*sin(t*2.12) + h.glance*0.04 + h.idea*0.057
+        let bob = drift*0.027*sin(t*2.12) + h.glance*0.04 + h.idea*0.057
         let lift = drive * ((hat ? 0.011 : 0.044) - 0.094*g.pulse + 0.023*g.late)
         var y = bob + lift - 0.092*room - 0.033*d + 0.097*a + 0.068*pose.poke*(1 - 0.68*room)
         y += 0.03*p + 0.16*up*p + w*(0.034*g.check - 0.019*impact - 0.031*g.nod)
         var pitch = pose.drag.y*(1-joint)*(1-0.38*p) + 0.24*d + w*(0.102 - 0.136*g.check + 0.079*g.nod + 0.017*impact)
         pitch += drive*(0.094*g.pulse - 0.08 + 0.074*g.check) - 0.05*h.glance - 0.046*pose.flop
         let yaw = pose.drag.x*(1-joint) + 0.024*pose.look + 0.044*w*g.sweep - 0.045*drive*g.late
-        var roll = h.lean*0.21 - h.answer*0.091 - 0.32*d + 0.065*a + 0.014*sin(t*1.36) + pose.poke*0.032
+        var roll = h.lean*0.21 - h.answer*0.091 - 0.32*d + 0.065*a + drift*0.014*sin(t*1.36) + pose.poke*0.032
         roll += g.swing + w*(1-drive)*0.019*(g.left.fall - g.right.fall)
         let body = transform([-0.097*drive*g.lead, y, 0], pitch: pitch, yaw: yaw, roll: roll)
         let bell = stage * body
-        let bounce = 0.02*sin(t*3) + 0.015*g.lag + 0.055*pose.flop - 0.026*pose.poke*(1-0.6*room)
-        var lag = 0.115*g.lag + 0.038*sin(t*2.12-0.7) - pose.flop*0.13 + pose.poke*0.11
+        let bounce = drift*0.02*sin(t*3) + 0.015*g.lag + 0.055*pose.flop - 0.026*pose.poke*(1-0.6*room)
+        var lag = 0.115*g.lag + drift*0.038*sin(t*2.12-0.7) - pose.flop*0.13 + pose.poke*0.11
         lag += w*(0.017*impact - 0.026*g.nod) + d*0.063
 
         var closed = pose.blink*(1-drive*g.check) + drive*(0.12 + 0.385*g.squeeze - 0.12*g.check)
@@ -121,12 +137,13 @@ struct JellyRig {
             let sway = 0.017*sin(phase) + 0.022*d + 0.016*pose.flop*arm.side
             let x = sway + arm.side*0.012 + wake.x + (arm.front ? 0 : -0.087 + 0.088*g.lag)
             let y = 0.018*cos(phase) - 0.026*pose.flop + wake.y, z = -0.011*(1+sin(phase)) - 0.04*a
+            let offset = JellyPoint(x,y,z) * drift
             let typing = arm.front && g.reach > 0 ? Typing(arm, g, desk) : nil
             // Station zero is shared with the rigid bell in every state.
             store(start, bell)
             for k in 1..<Self.joints {
                 let u = Float(k) / Float(Self.joints - 1)
-                var pose = Joint([x,y,z] * (u*u), tangent: [2*x*u, 2*y*u, 2*z*u - arm.length])
+                var pose = Joint(offset * (u*u), tangent: offset * (2*u) - [0,0,arm.length])
                 if let typing {
                     pose.blend(typing.sample(arm, u), amount: g.reach)
                     pose.offset.z -= 0.71*g.reach*(1-g.reach)*jellyEase(0, 0.57, u)
