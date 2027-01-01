@@ -19,10 +19,10 @@
 - [实拍复核] 隔离模拟器用 `xcrun simctl push` 注入合成 APNs 消息，核对派派名称、摘要和系统隐藏预览，点击定位原会话。
 - [自动] `PaiCoTests/MobileExperienceTests/testNotificationClickCompletesOnMainAndRoutesAfterRestoreAndBusy` 验证通知点击抢先回前台 SSE ready 后仍准确定位原会话。
 - [自动] `PaiCoTests/PaiCoTests/testAppIconAssetsAndBundleMetadata` 与 `testBrandIconFollowsColorScheme` 验证应用图标元数据与主题切换。
-- [实拍复核] `PaiCoUITests/PaiCoUITests/testSoftAvatarPickerThemeMatrix`、`testSidebarAlwaysVisibleComposeAndStatusAlignment` 与 `testEmptyPaiBindings` 按需目检头像边缘。技能、连接器空绑定也用纯加号配同色「新建」，验证与移除各自独立的 44 pt 热区和读屏。旧版 `c5ee4149` 图标中心距（iPhone 55 pt、iPad 并排栏 44 pt，整点误差 1 pt）只用于旧按钮回放。
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testSoftAvatarPickerThemeMatrix`、`testSidebarAlwaysVisibleComposeAndStatusAlignment` 与 `testEmptyPaiBindings` 按需目检头像边缘。技能、连接器空绑定也用纯加号配同色「新建」，验证与移除各自独立的 44 pt 热区和读屏。旧版技能和连接器入口若只显示加号，另验两枚图标的中心距（iPhone 55 pt、iPad 并排栏 44 pt，整点误差 1 pt）。
 - [实拍复核] `PaiCoUITests/GlobalSearchUITests/testJumpToMessageInMiddleOfHistory` 确认历史搜索结果定位到中间消息且滚动位置正确。
 - [人工必核] 在 iOS/iPadOS 最低支持系统（17.0）与当前系统分别核验首派创建、拍照编辑头像、取消保存与转屏重开无丢稿。
-- [实拍复核] `PaiCoUITests/PaiCoUITests/testNativeDeviceToolbar` 在 iPhone 浅色无提醒、深色有提醒时逐图核对设备和我的标题居中，两页顶栏均无通知。定稿设备列表空或非空均只留标题，我的右上无占位或读屏按钮。已有设备时顶栏原生＋打开添加并关闭返回，仅适用 iOS 旧版 `c5ee4149`。底栏第三项可进入通知，打开不清除绿点，无待处理时不显示绿点。`PaiCoUITests/PaiCoUITests/testNotificationDismissClearsBadgeWithoutDeletingMember` 核对忽略后回到对话，绿点消失、派派仍在。
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testNativeDeviceToolbar` 在 iPhone 浅色无提醒、深色有提醒时逐图核对设备和我的标题居中，两页顶栏均无通知。定稿设备列表空或非空均只留标题，我的右上无占位或读屏按钮。旧版设备列表非空且顶栏显示原生加号时，另验点加号打开添加设备并关闭返回。底栏第三项可进入通知，打开不清除绿点，无待处理时不显示绿点。`PaiCoUITests/PaiCoUITests/testNotificationDismissClearsBadgeWithoutDeletingMember` 核对忽略后回到对话，绿点消失、派派仍在。
 - [人工必核] iPhone 对话首页右上依次为搜索、新建派派。搜索自动聚焦，打开结果后返回保留筛选和位置。底栏仅对话、设备、通知、我的四项，聊天时隐藏。通知页沿用真实待处理列表，绿点随处理结果更新，打开页面不替用户做决定。iPad 左轨铃铛在头像上方，旋转和分栏不混淆搜索与通知。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testTaskTabs` 逐图检查手机「我的 → 扩展」首行可进任务，待处理标记与列表一致，无任务时入口仍在。打开筛选、详情，返回保留列表位置和筛选，再返回我的。`PaiCoTests/HostSetupTests/testTaskWindowChanges` 逐图检查分栏、窄窗切换保留任务页和详情，任务移出活动列表后只弹回一层，原筛选和搜索仍在。窗口高度缩至 360 pt 后，将侧栏滚到底，通知和头像中心仍可触达。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testTaskRailKeyboard` 在已断开硬件键盘的平板上设置 `TEST_RUNNER_SKIFF_SOFTWARE_KEYBOARD=1`，待软键盘完全展开后逐图检查平板横竖屏任务筛选、输入值保持；左轨可滚动，通知和头像触区在键盘上方，不能只依赖可点击断言。
@@ -36,7 +36,7 @@
 - [自动] `testWorkbenchFitsOnBothSidesOfReservedRegion` 用合成的竖向分隔区验证左右容纳、单侧不足、边缘遮挡与临时键盘高度变化。iPad 实测安全区内 1210 × 782 pt，系统另报贴左 32 × 834 pt 遮挡，不能把贴边条当成内部分隔，正文仍须 874 pt。实际分屏及折叠区另验。
 - [自动] `testRetainedTranscriptRemeasuresDuringTabSwitch` 复放实测事件。第 24 条长回复手势结束后切话题，旧页仍在且没有重新出现事件，正文总高度与底部坐标同时增加 609 pt。沿用原页或进入详情再返回都应保留同段，允许误差 3 pt。主动滚动必须立即接管。
 - [自动] `testChatWindowMatchingFormerTranscriptWidth` 在 382 pt 可用宽度后切到原 613 pt 正文，分别验安全区、真实内容和含安全区的滚动容器。侧边系统区不可算进正文，也不可再扣一次。原容差 1 pt。
-- [自动] `testTopicNavigation` 中的长按关闭横排标签和详情「话题」分页仅回放旧版 `c5ee4149`。保留系统返回、重新进入话题、详情跳转、草稿和键盘检查。系统按钮可能在侧面工具栏，不依赖导航栏的方向。
+- [自动] `testTopicNavigation` 仅在旧版显示横排话题标签时回放长按关闭，仅在详情有「话题」分页时回放该入口。保留系统返回、重新进入话题、详情跳转、草稿和键盘检查。系统按钮可能在侧面工具栏，不依赖导航栏的方向。
 - [人工必核] 定稿从[活动面板](../../../DESIGN.md#聊天顶部与活动)选会话。系统返回后重开原话题，检查草稿和阅读位置，切换键盘不遮挡末行。
 - [自动] `testDetailsUseSpaceAfterNavigationAndFolds`、`testDetailsHaveOnePresenterPerWindow` 验 613/614、1099/1100 pt 和字号、折痕的可用空间，切换时每窗最多一个详情，用户关掉后拉宽不重开。
 - [实拍复核] `testInlineInspector`、`testInspectorLayout` 与 `testInspectorMaterial` 验 1210 pt 默认关闭、左右各自收放，展开时列表和聊天可点。614 pt 居中弹窗左右可见工作台，不能只按中心坐标判断。613、600、510 pt 及 740 pt 大字的底部面板与独立原生参照在窗口坐标系内比较。切到话题后缩窄再放宽，当前页、归档页锚点、草稿、阅读位置与跟随最新均保留。编辑中跨档不丢输入，取消后仅出现一个正确形态的详情，关闭后不反弹。按需抽样中英文、浅深、键盘与大字。
@@ -47,5 +47,5 @@
 - [自动] `testVisibleConversationPrecedesLoading` 在加载开始前就能读到可见会话，旧页异步任务不能重新认领或取消新会话。同话题换视图、跨话题切换均检查所有者、草稿与历史状态。
 - [实拍复核] `testChatWindowBoundaries`、`testChatWindowDetailsContinuity` 从触发前挂显示层采样，分列首个可读帧、650 ms 时刻前后样本和稳定值。迟读不能算按时。1099 → 1100 时记录弹窗退出与正文宽度，保留原断言，延后恢复也算原时刻失败。保留原手势时首行位置记录。用 `testTopicFirstRowAfterScroll` 单独量滚到开头停稳后的首行。
 - [自动] `testChatTopBarGeometry` 用同高按钮和同一正文对照上下排列与系统顶栏。分开记录滚动框、扣除系统内缩后的起点、首行相对按钮下缘的距离。后两项均至少 4 pt，滚动后按钮不移。
-- [实拍复核] `testTopicBarVisibility` 复用多话题和 60 条评审记录，核对下滑前、第一次慢滑和两次到顶时的首行位置与命中。旧版 `c5ee4149` 固定标签和 `testTopicNavigation` 容器 4 pt 断言仅回放旧布局。顶缘质感另按[聊天共通清单](../../chat/checklist.md)人工滚动体验。
+- [实拍复核] `testTopicBarVisibility` 复用多话题和 60 条评审记录，核对下滑前、第一次慢滑和两次到顶时的首行位置与命中。仅在聊天顶部横排话题标签的旧版中，回放标签固定和 `testTopicNavigation` 容器 4 pt 断言。顶缘质感另按[聊天共通清单](../../chat/checklist.md)人工滚动体验。
 - [实拍复核] `testChatWindowFirstFrame` 和 `testChatWindowSceneFirstFrame` 分别从新进程进入模拟宽窗和场景原尺寸，触发前挂上显示采样。按同一单调时钟对齐录屏中的时间标记与读数，保留首个可辨正文帧、650 ms 前后相邻帧、模型实读和稳定复查。另跑 `testSameWindowHotEntry`，冷进后在同一窗口切往短会话，再次定位原第 20 条。分开记录宿主页离开、会话选中、目标正文出现与稳定时刻。标记缺失、跳帧或晚读均单列，不以稳定值替代。

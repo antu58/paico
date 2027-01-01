@@ -129,7 +129,7 @@
 - [自动] #1115 `TestCardDocument`、`TestDeviceDocument` 和 Pi 委派回放：2,197 字原卡拒发无副作用；本轮作品 message_id 或会话附件 ID 随短卡发送，接收轮从实际输入发现读取参数，按 Unicode 游标读到末行。改版不换原文，错任务、过期轮、撤销及跨话题不得读取。跨机或再转交确认一次；设备交付与续办保留完整有界文本，数据库不存第二份，二进制或超限不派发，混合图片仍可用。清空双方历史后来源目录归零；`TestCollaborationPreviewPrivacy` 验证 2,001 字不发卡、2,000 字卡片隐私和详情脱敏。
 
 - [自动] #1063 `TestCollaborationTopicPreview`、`TestWorkspaceDeltaCollaborationAttention` 真实派工、接单、万字回执，主对主零建题，同源话题回读双端预览和空正文锚点，会话与搜索摘要均无行首箭头，进度增量刷新双方，普通消息接管后不再引用旧卡。`TestCollaborationPreviewPrivacy`、Web `Handoff.test.tsx`、Android `MarkdownSummaryTest`、Apple `PaiCoTests` 核对委托脱敏、无安全摘要的旧卡、文件链接跨截断边界和按需展开。`TestCollaborationTopicLinks` 同源派工沿用原话题标题，旧协作话题回放仍核对列表与搜索不残留路径、文件名，纯链接有本地化标题；Android `TopicsTest.emptyCollaborationTitle` 回放同页旧协作空标题。
-- [实拍复核] #1063 `first-person-cards.audit.cjs`、`testFirstPersonCards`、`deviceAndPeerReferences` 按影响选取场景（如 iPad 竖屏收起侧栏），所拍逐张目检。协作话题列表预览和草稿优先仅回放旧版 `c5ee4149`。定稿话题行保留单行标题和状态，不用草稿或交接预览替换标题。聊天[收发记录](../../DESIGN.md#收发记录)收起时只记交接，展开后可查原文、定位原消息，任务动态按可见性与 ID 精确匹配。
+- [实拍复核] #1063 `first-person-cards.audit.cjs`、`testFirstPersonCards`、`deviceAndPeerReferences` 按影响选取场景（如 iPad 竖屏收起侧栏），所拍逐张目检。仅在协作话题行显示正文预览的旧版中，回放输入草稿后优先显示草稿的行为。定稿话题行保留单行标题和状态，不用草稿或交接预览替换标题。聊天[收发记录](../../DESIGN.md#收发记录)收起时只记交接，展开后可查原文、定位原消息，任务动态按可见性与 ID 精确匹配。
 - [自动] #1064 `TestTopicLateReceipt` 归档发起话题，两份回执之间由主人改名。第二份仍进同一新副本，保留新标题，原归档不变。
 
 - [自动] `TestPaiReceiptOwnerExchange` 主人指定简报范围再交给另一派核对，交接前后各插一句。接收派只见委托，原派处理回执时只读到这轮主人的要求和标为不可信的回执，不串前后轮次、不恢复敏感轮次，不增加工具权限。
