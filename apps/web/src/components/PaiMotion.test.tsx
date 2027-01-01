@@ -1,70 +1,16 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { readFileSync, readdirSync } from "node:fs";
-import { createHash } from "node:crypto";
-import { PaiFrames } from "./paiFrames";
+import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { emptySession } from "../api/sessions";
 import type { Session, Workspace } from "../api/models";
 import type { LiveChat } from "../api/chatStreams";
 import { previewSeed } from "../api/seed";
 import { PaiMotion } from "./PaiMotion";
+import { createRenderer } from "./jelly/renderer";
 
-const directory = "../../packages/jelly-avatar/motion/";
-const data = (name: string) => new Uint8Array(readFileSync(directory+name+".pma")).buffer;
-
-it("shares three clips and eight accessory banks, with original cycle lengths and transparent bleed",()=>{
-  const names = ["ponder","work","nap",...Array.from({length:8},(_,i)=>"ornament-"+(i+1))];
-  expect(readdirSync(directory).sort()).toEqual(names.map(n=>n+".pma").sort());
-  expect(names.reduce((total,n)=>total+data(n).byteLength,0)).toBeLessThan(6_000_000);
-  for (const [name,duration] of [["nap",8000],["ponder",7000],["work",4000]] as const) {
-    const body=data(name), frames=new PaiFrames(body,"000000","0");
-    const output=new Uint8ClampedArray(4*frames.width*frames.height);
-    let total=0;
-    for (let i=0;i<frames.count;i++) {
-      const delay=frames.frame(i,output);
-      if (name==="nap" && i===0) expect(delay).toBe(1633);
-      total+=delay;
-    }
-    expect(total).toBe(duration);
-    const results = new Set<string>();
-    for (let j=1;j<=8;j++) {
-      const motion=new PaiFrames(body,"000000",String(j),data("ornament-"+j));
-      motion.frame(0,output);
-      results.add(createHash("sha256").update(output).digest("hex"));
-      motion.frame(frames.count-1,output);
-    }
-    expect(results.size).toBe(8);
-  }
-});
-
-it("preserves HDR eyes, black tentacles, the top of the sail and the panel over the opaque rim",()=>{
-  function frame(name:string,i:number,id="0",color="000000") {
-    const frames=new PaiFrames(data(name),color,id,id==="0"?undefined:data("ornament-"+id));
-    const output=new Uint8ClampedArray(4*frames.width*frames.height);
-    const index=Array.from({length:frames.count},(_,j)=>j).find(j=>frames.view.getUint16(frames.offset(j)+2,true)===i)!;
-    frames.frame(index,output);
-    return (x:number,y:number)=>output.slice(4*(y*frames.width+x),4*(y*frames.width+x+1));
-  }
-  const eye=frame("ponder",14)(96,73);
-  expect(Math.min(...eye.slice(0,3))).toBeGreaterThan(210);
-  const ink=frame("work",4,"7"), orange=frame("work",4,"7","F3892E");
-  expect(ink(118,81)).toEqual(orange(118,81));
-  expect(ink(118,81)[2]).toBeGreaterThan(200);
-  for(const [x,y] of [[58,57],[40,119],[92,112]]){
-    const [r,g,b,a]=ink(x,y);
-    expect(a).toBe(255);
-    expect([r,g]).toEqual([b,b]);
-    expect(orange(x,y)[0]).toBeGreaterThan(r);
-  }
-  const sail=frame("nap",137,"8");
-  expect(sail(83,2)[3]).toBeGreaterThan(180);
-  expect(sail(83,0)[3]).toBeLessThan(60);
-  expect(()=>new PaiFrames(data("work").slice(0,100),"000000","0")).toThrow();
-  expect(()=>new PaiFrames(data("work"),"000000","1")).toThrow();
-});
-
+vi.mock("./jelly/renderer",()=>({createRenderer:vi.fn()}));
 afterEach(()=>{delete document.documentElement.dataset.modalOpen;vi.restoreAllMocks();vi.useRealTimers();vi.unstubAllGlobals();});
 
 async function mount(run:(h:ReturnType<typeof fixture>)=>Promise<void>) {
@@ -78,17 +24,9 @@ function fixture(){
   const cores=vi.spyOn(navigator,"hardwareConcurrency","get").mockReturnValue(8);
   const media=new EventTarget();
   vi.stubGlobal("matchMedia",()=>media);
-  const draws=vi.fn();
-  vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({
-    createImageData:(w:number,h:number)=>({data:new Uint8ClampedArray(w*h*4)}),putImageData:draws,
-  } as unknown as CanvasRenderingContext2D);
-  const requests:string[]=[];
-  const fetch=vi.fn(async (url: URL)=>{
-    const name=url.pathname.split("/").pop()!.split(".")[0];
-    requests.push(name);
-    return {ok:true,arrayBuffer:async()=>data(name)};
-  });
-  vi.stubGlobal("fetch",fetch);
+  vi.stubGlobal("WebGLRenderingContext",class {});
+  const draws=vi.fn(),dispose=vi.fn(),renderer=vi.mocked(createRenderer);
+  renderer.mockReset().mockReturnValue({draw:draws,dispose});
   const host=document.createElement("div"),root=createRoot(host);
   const seed=previewSeed();
   const bot={...seed.bots[0],kind:"secretary" as const,avatar:"mascot:ella"};
@@ -99,10 +37,10 @@ function fixture(){
   const streams=new Map<string,LiveChat>();
   const show=(sessions:Session[]=[main],avatar=bot.avatar,changes:Partial<Workspace>={},offline=false)=>act(async()=>root.render(
     <PaiMotion bot={{...bot,avatar}} state={{...state,...changes}} sessions={sessions} streams={streams} offline={offline}/>));
-  const image=()=>host.querySelector<HTMLElement>(".pai-motion [data-motion]");
+  const image=()=>host.querySelector<HTMLCanvasElement>(".pai-motion canvas");
   const clip=()=>image()?.dataset.motion;
   const advance=(ms:number)=>act(async()=>{await vi.advanceTimersByTimeAsync(ms);});
-  return {root,host,bot,main,topic,work,show,image,clip,advance,cores,media,seed,streams,requests,fetch,draws,runtime};
+  return {root,host,bot,main,topic,work,show,image,clip,advance,cores,media,seed,streams,renderer,dispose,draws,runtime};
 }
 
 it("ignores device-only sessions and ends pondering at the first body, including stream replacement",()=>mount(async h=>{
@@ -159,7 +97,8 @@ it("prioritizes Pai collaboration, isolates accounts and does not restart on top
   const active=image();
   await show([main,topic]);expect(image()).toBe(active);
   await show([topic,work]);expect(clip()).toBe("work");
-  await act(async()=>{document.documentElement.dataset.modalOpen="true";});expect(image()).toBeNull();
+  await act(async()=>{document.documentElement.dataset.modalOpen="true";});
+  expect(image()).toBe(active);
   await act(async()=>{delete document.documentElement.dataset.modalOpen;});expect(clip()).toBe("work");
   await show([work],bot.avatar,{},true);expect(image()).toBeNull();
   await show([work],"mascot:other");expect(image()).toBeNull();
@@ -170,9 +109,10 @@ it("prioritizes Pai collaboration, isolates accounts and does not restart on top
   await show([topic]);
   await act(async()=>{Object.assign(h.media,{matches:true});h.media.dispatchEvent(new Event("change"));});
   expect(image()).toBeNull();
+  expect(h.host.querySelector(".avatar")).toBeTruthy();
 }));
 
-it("stops drawing offscreen and in a hidden tab and waits a full minute after returning",()=>mount(async h=>{
+it("pauses the same canvas without replaying entry or jumping across a background interval",()=>mount(async h=>{
   let intersect:(shown:boolean)=>void;
   vi.stubGlobal("IntersectionObserver",class {
     constructor(receive:(entries:{isIntersecting:boolean}[])=>void) {
@@ -187,54 +127,85 @@ it("stops drawing offscreen and in a hidden tab and waits a full minute after re
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await h.show([h.work]);expect(h.clip()).toBe("work");
+  await h.advance(1200);
+  const active=h.image(), frames=h.draws.mock.calls.length;
+  expect(frames).toBeGreaterThan(10);
+  const before=h.draws.mock.calls.at(-1)![0];
   await act(async()=>intersect(false));
-  const frames=h.draws.mock.calls.length;
   await h.advance(2000);
-  expect(h.clip()).toBeUndefined();
+  await visibility(true);
+  await act(async()=>intersect(true));
+  await h.advance(5000);
   expect(h.draws.mock.calls).toHaveLength(frames);
-  await act(async()=>intersect(true));expect(h.clip()).toBe("work");
-  await visibility(true);expect(h.clip()).toBeUndefined();
-  await h.show();await h.advance(60000);expect(h.clip()).toBeUndefined();
-  await visibility(false);await h.advance(59999);expect(h.clip()).toBeUndefined();
-  await h.advance(1);expect(h.clip()).toBe("nap");
+  await visibility(false);
+  await h.advance(40);
+  expect(h.image()).toBe(active);
+  expect(h.draws.mock.calls[frames][0].t-before.t).toBeLessThan(.05);
+  expect(h.draws.mock.calls[frames][0].swim).toBe(0);
+  expect(h.renderer).toHaveBeenCalledTimes(1);
+  await act(async()=>{document.documentElement.dataset.modalOpen="true";});
+  const covered=h.draws.mock.calls.length;
+  await h.advance(1000);
+  expect(h.draws.mock.calls).toHaveLength(covered);
 }));
 
-it("waits for a decoded nap, stops after one cycle and interrupts the next for a reply",()=>mount(async h=>{
-  let loaded!: () => void;
-  const cold=new Promise<void>(resolve=>{loaded=resolve;});
-  h.fetch.mockImplementationOnce(async()=>{await cold;return {ok:true,arrayBuffer:async()=>data("nap")};});
+it("renders the idle mesh directly, sleeps once and stops scheduling until genuine activity",()=>mount(async h=>{
   await h.show();
-  await h.advance(60000);expect(h.clip()).toBe("nap");
-  await h.advance(1800);expect(h.draws).not.toHaveBeenCalled();
-  await act(async()=>{loaded();});
-  await h.advance(7999);expect(h.clip()).toBe("nap");
-  await h.advance(1);expect(h.image()).toBeNull();
-  await h.advance(60000);expect(h.clip()).toBe("nap");
-  h.fetch.mockRejectedValueOnce(new Error("gone"));
-  await h.show([h.topic]);expect(h.clip()).toBe("ponder");
-  expect(h.host.querySelector(".avatar")).toBeTruthy();
+  expect(h.host.querySelector(".avatar")).toBeNull();
+  await h.advance(1000);
+  expect(h.draws.mock.calls[0][0].swim).toBeGreaterThan(1);
+  const frames=h.draws.mock.calls.length;
+  await h.advance(1000);
+  expect(h.draws.mock.calls.length-frames).toBeLessThanOrEqual(23);
+  expect(h.draws.mock.calls.length-frames).toBeGreaterThanOrEqual(16);
+  await h.advance(62000);
+  expect(h.draws.mock.calls.at(-1)![0].doze).toBeCloseTo(1);
+  const asleep=h.draws.mock.calls.length;
+  await h.advance(900);
+  expect(h.draws.mock.calls).toHaveLength(asleep);
+  await h.advance(4100);
+  const stopped=h.draws.mock.calls.length;
+  expect(stopped).toBeGreaterThan(asleep);
+  await h.show([h.main]);
+  await h.advance(70000);
+  expect(h.draws.mock.calls).toHaveLength(stopped);
+  await h.show([h.topic]);
+  await h.advance(250);
+  const pose=h.draws.mock.calls.at(-1)![0];
+  expect(pose.ponder).toBeGreaterThan(0);
+  expect(pose.ponder).toBeLessThan(1);
+  expect(pose.swim).toBe(0);
 }));
 
-it("plays all clips with a custom colour and returns to the photo immediately on dispatch",()=>mount(async h=>{
-  const {main,topic,work,show,clip,advance,requests,draws,image,runtime}=h;
+it("reuses the renderer across live changes, reloads custom looks and handles context loss",()=>mount(async h=>{
   const photo=JSON.parse(readFileSync("../../server/assets/default-photos.json","utf8"))["mascot:panda"];
   const changed=photo.replace("388DE4:1:","117799:8:");
-  await show([main],changed);
-  await advance(60001);expect(clip()).toBe("nap");
-  await show([topic],changed);expect(clip()).toBe("ponder");
-  expect(image()?.hidden).toBe(false);
-  await show([work],changed);expect(clip()).toBe("work");
-  expect(draws).toHaveBeenCalled();
-  expect(requests.slice(-2)).toEqual(["work","ornament-8"]);
-  await show([work],photo);expect(requests.slice(-2)).toEqual(["work","ornament-1"]);
-  const active=image();
-  await show([topic,work],photo);expect(image()).toBe(active);
-  await show([work,topic],photo);expect(image()).toBe(active);
-  await show([{...main,background_running:true,runtime_activity:{...runtime,running_workers:1}}],photo);
-  expect(image()).toBeNull();
+  await h.show([h.main],changed);
+  await h.advance(900);
+  const canvas=h.image();
+  await h.show([h.topic],changed);
+  await h.show([h.work],changed);
+  await h.advance(700);
+  expect(h.draws.mock.calls.at(-1)![0].work).toBe(1);
+  expect(h.image()).toBe(canvas);
+  expect(h.renderer.mock.calls.map(([,color,id])=>[color,id])).toEqual([["117799",8]]);
+  await h.show([h.work],photo);
+  await h.advance(40);
+  expect(h.renderer.mock.calls.at(-1)?.slice(1)).toEqual(["388DE4",1]);
+  expect(h.dispose).toHaveBeenCalledOnce();
+  await act(async()=>h.image()!.dispatchEvent(new Event("webglcontextlost")));
   expect(h.host.querySelector(".avatar")?.getAttribute("data-avatar-mode")).toBe("photo");
-  for(const preset of ["mascot:product","mascot:design","mascot:D1"]){
-    await show([work],preset);expect(image()?.getAttribute("width")).toBe("208");
-    await show([main],preset);expect(image()).toBeNull();
-  }
+  const calls=h.draws.mock.calls.length;
+  await h.advance(500);
+  expect(h.draws.mock.calls).toHaveLength(calls);
+}));
+
+it("falls back without retry loops if drawing fails",()=>mount(async h=>{
+  h.draws.mockImplementationOnce(()=>{throw Error("unavailable");});
+  await h.show([h.topic]);
+  await h.advance(1000);
+  expect(h.draws).toHaveBeenCalledOnce();
+  expect(h.image()).toBeNull();
+  expect(h.host.querySelector(".avatar")).toBeTruthy();
+  expect(h.dispose).toHaveBeenCalledOnce();
 }));

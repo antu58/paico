@@ -17,7 +17,6 @@ import { composerKey, composerPlatform } from "./composerKeys";
 import { useToast } from "./Toast";
 import { isWorkspaceCard } from "../api/workspaceAction";
 import { WorkspaceActionQuestion } from "./WorkspaceActionQuestion";
-import { PaiMotion } from "./PaiMotion";
 import { memberDisplayName } from "../api/memberNames";
 import {
   TaskQuestion,
@@ -942,8 +941,6 @@ export function BotView({
         </div>
       </div>
   );
-  const portrait = <PaiMotion key={JSON.stringify([state.account?.user_id,bot.bot_id])} bot={bot} state={state}
-    sessions={sessions} streams={streamStore?.current} offline={!!state.offline || disconnected || paiOffline}/>;
   const topics = (close:()=>void) => <TopicPanel botId={bot.bot_id} lang={lang}
     offline={!!(bot.deleting_at || state.offline || state.loading || disconnected)}
     sessions={sessions} bots={state.bots}
@@ -978,9 +975,8 @@ export function BotView({
             <ChatActivity key={JSON.stringify([state.account?.user_id,bot.bot_id])}
               author={author} lang={lang} session={session} items={activities} disabled={composerDisabled || disconnected}
               tasks={tasks} offline={!!state.offline || disconnected} revision={taskRevision} load={attachmentApi.listWorkspaceTasks}
-              openTask={openActivity} topics={topics}>
-              {portrait}
-            </ChatActivity>
+              openTask={openActivity} topics={topics} scroll={scroll}
+              portrait={{bot,state,sessions,streams:streamStore?.current,offline:!!state.offline || disconnected || paiOffline}}/>
             {archived && <small>{zh?"已归档":"Archived"}</small>}
             <PaiStatus bot={bot} lang={lang}/>
           </div>

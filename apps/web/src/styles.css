@@ -1045,24 +1045,22 @@ code {
   justify-content: center;
   border: 0;
   height: auto;
+  /* Keep the 54px control fixed. On flat screens reserve the headroom that
+     the status area gives tall ornaments on cutout displays. */
+  margin-top: max(14px, env(safe-area-inset-top));
   min-height: 54px;
   pointer-events: none;
 }
 .compact-chat-heading button { pointer-events: auto; }
-.pai-motion { --base: 48px; position: relative; display: grid; place-items: center; width: 54px; height: var(--base); }
+.pai-motion { position:relative; display:grid; place-items:center; width:54px; height:54px; pointer-events:none; }
 .pai-motion > canvas {
-  position: absolute;
-  pointer-events: none;
-  bottom: 0;
-  left: 50%;
-  translate: -50% 0;
-  width: calc(var(--base) * 416 / 279);
-  height: calc(var(--base) * 305 / 279);
+  /* 46px on the editor's 2.1-unit reference; extra transparent room for the wrist, keyboard and ornaments. */
+  position:absolute; top:calc(50% - 4px); left:50%; translate:-50% -50%;
+  width:92px; height:92px;
 }
-.pai-motion > canvas[data-motion="work"] {
-  width: calc(var(--base) * 352 / 236);
-  height: calc(var(--base) * 262 / 236);
-}
+.chat-avatar-entry:has(canvas) { cursor:grab; }
+.chat-avatar-entry:has(canvas):active { cursor:grabbing; }
+.chat-avatar-entry, .chat-signal { touch-action:pinch-zoom; user-select:none; -webkit-touch-callout:none; }
 .topbar-actions {
   margin-left: auto;
   display: flex;
@@ -1108,7 +1106,6 @@ code {
 }
 @media (max-width: 767px) {
   .main-area:has(.chat-area:not([hidden])) { margin-top: calc(-1 * env(safe-area-inset-top)); }
-  .chat-area > .compact-chat-heading { margin-top: env(safe-area-inset-top); }
 }
 .chat-scroll:has(+ .composer-wrap) { --bottom-fade: 28px; }
 .chat-scroll {
@@ -4377,12 +4374,10 @@ button.runtime-title:hover { color:var(--text); }
     font-size: 12px;
   }
   .compact-chat-heading .session-channel { max-width: 100%; align-self: center; }
-  .compact-chat-heading .topbar-actions { gap: 0; }
+  .compact-chat-heading .topbar-actions { gap:0; align-self:start; height:54px; }
 }
 
 @media (max-height: 480px) and (max-width: 767px) {
-  .chat-area > .compact-chat-heading { min-height: 53px; }
-  .pai-motion > .avatar { --avatar-size: 38px; }
   .chat-scroll .chat-inner:not(:has(> :is(.empty,.river-empty):only-child)) { padding-bottom: max(24px, var(--overlay-height, 0px)); }
 }
 [data-local-send="failed"] > .user-content { max-width: min(88%, calc(100% - 80px)); }

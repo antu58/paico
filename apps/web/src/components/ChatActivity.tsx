@@ -1,8 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Monitor, Users, X } from "lucide-react";
 import type { Bot } from "../api/models";
 import { DialogSurface, Modal } from "./overlays";
 import { ChatTasks } from "./Tasks";
+import { PaiMotion } from "./PaiMotion";
+import type { Motion } from "./jelly/motion";
 import { Avatar } from "./ui";
 
 export type Activity = {
@@ -31,7 +33,8 @@ function DeviceTime({item,zh}:{item: Activity;zh:boolean}) {
 }
 
 type Props = ComponentProps<typeof ChatTasks> & {
-  author:string; children:ReactNode; items:Activity[]; disabled:boolean;
+  author:string; portrait:ComponentProps<typeof PaiMotion>; items:Activity[]; disabled:boolean;
+  scroll:RefObject<HTMLDivElement|null>;
   topics:(close:()=>void)=>ReactNode;
 };
 
@@ -64,7 +67,50 @@ function ActivityRow({item,zh,disabled,close}: {item:Activity;zh:boolean;disable
   </div>;
 }
 
-export function ChatActivity({author,children,items,topics,disabled,...tasks}:Props) {
+// The overlay is a sibling of the transcript. Forward vertical gestures
+// starting on a control; outside the controls the browser scrolls natively.
+function usePortraitGesture(scroll:Props["scroll"],session?:string){
+  const motion=useRef<Motion|null>(null);
+  const touch=useRef<{id:number;x:number;y:number;top:number;axis?:"x"|"y"}>(undefined);
+  const moved=useRef(false);
+  const pending=useRef<number>(undefined);
+  const cancel=()=>clearTimeout(pending.current);
+  useLayoutEffect(()=>cancel,[session]);
+  function release(event:React.PointerEvent<HTMLButtonElement>){
+    if(touch.current?.id!==event.pointerId)return;
+    if(touch.current.axis==="x")motion.current?.drag(0,0);
+    touch.current=undefined;
+  }
+  const handlers={
+    onWheel(event:React.WheelEvent){
+      if(!event.ctrlKey && !event.shiftKey && scroll.current)
+        scroll.current.scrollTop+=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?scroll.current.clientHeight:1);
+    },
+    onPointerDown(event:React.PointerEvent<HTMLButtonElement>){
+      if(!event.isPrimary || event.button!==0)return;
+      cancel();
+      moved.current=false;
+      touch.current={id:event.pointerId,x:event.clientX,y:event.clientY,top:scroll.current?.scrollTop??0};
+      event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    onPointerMove(event:React.PointerEvent<HTMLButtonElement>){
+      const start=touch.current;
+      if(!start || start.id!==event.pointerId)return;
+      const dx=event.clientX-start.x,dy=event.clientY-start.y;
+      if(!start.axis && Math.hypot(dx,dy)>4){
+        start.axis=Math.abs(dx)>Math.abs(dy)?"x":"y";
+        moved.current=true;
+      }
+      if(start.axis==="y" && scroll.current)scroll.current.scrollTop=start.top-dy;
+      if(start.axis==="x" && event.currentTarget.classList.contains("chat-avatar-entry"))
+        motion.current?.drag(dx,dy);
+    },
+    onPointerUp:release,onPointerCancel:release,onLostPointerCapture:release,
+  };
+  return {handlers,motion,moved,pending,cancel};
+}
+
+export function ChatActivity({author,portrait,scroll,items,topics,disabled,...tasks}:Props) {
   const zh=tasks.lang==="zh";
   const labels=zh?["会话","进行中","任务"]:["Chats","In progress","Tasks"];
   const [tab,select]=useState<number|null>(null);
@@ -72,10 +118,23 @@ export function ChatActivity({author,children,items,topics,disabled,...tasks}:Pr
   const opener=useRef<HTMLButtonElement>(null);
   const id=useId();
   const active=items.length>0;
+  const {handlers,motion,moved,pending,cancel}=usePortraitGesture(scroll,tasks.session?.session_id);
+  const busy=useRef(active);
+  busy.current=active;
   const launch=(event:React.MouseEvent<HTMLButtonElement>)=>{
-    opener.current=event.currentTarget;
-    opener.current.focus({preventScroll:true});
-    select(active?1:0);
+    if(event.detail && moved.current)return;
+    cancel();
+    const button=event.currentTarget;
+    const open=()=>{
+      if(!button.isConnected || document.hidden)return;
+      opener.current=button;
+      button.focus({preventScroll:true});
+      select(busy.current?1:0);
+    };
+    if(event.detail && button===avatar.current && motion.current){
+      motion.current.poke();
+      pending.current=window.setTimeout(open,145);
+    }else open();
   };
   const close=()=>select(null);
   useLayoutEffect(()=>select(null),[tasks.session?.session_id]);
@@ -85,9 +144,9 @@ export function ChatActivity({author,children,items,topics,disabled,...tasks}:Pr
   },[tab]);
   const title=zh?"活动":"Activity";
   return <>
-    <button type="button" className="chat-avatar-entry" ref={avatar} aria-haspopup="dialog" aria-expanded={tab!==null}
-      aria-label={author+" · "+labels[active?1:0]} onClick={launch}>{children}<strong className="sr-only">{author}</strong></button>
-    {active && <button type="button" className="chat-signal" aria-haspopup="dialog" aria-expanded={tab!==null}
+    <button type="button" className="chat-avatar-entry" ref={avatar} {...handlers} aria-haspopup="dialog" aria-expanded={tab!==null}
+      aria-label={author+" · "+labels[active?1:0]} onClick={launch}><PaiMotion {...portrait} control={motion}/><strong className="sr-only">{author}</strong></button>
+    {active && <button type="button" className="chat-signal" {...handlers} aria-haspopup="dialog" aria-expanded={tab!==null}
       onClick={launch}><span>{labels[1]}<i aria-hidden/></span></button>}
     {tab!==null && <DialogSurface className="chat-hub" label={title} close={close}>
       <header>
