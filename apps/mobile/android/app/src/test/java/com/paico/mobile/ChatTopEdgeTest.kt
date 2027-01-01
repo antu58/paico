@@ -3,11 +3,13 @@ package com.paico.mobile
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Test
+import kotlin.math.roundToInt
 
 class ChatTopEdgeTest {
     private fun edge(header: Int, control: Int = 27, pill: Int = Int.MIN_VALUE,
-                     scale: Float = 1f, sdk: Int = 31, hardware: Boolean = true, contrast: Boolean = false) =
-        chatEdgeGeometry(header, control, pill, scale, sdk, hardware, contrast)
+                     scale: Float = 1f, sdk: Int = 31, hardware: Boolean = true, contrast: Boolean = false,
+                     toolbar: Int = header) =
+        chatEdgeGeometry(header, toolbar, control, pill, scale, chatBlurEnabled(sdk, hardware, contrast))
 
     @Test fun toolbarUsesItsOwnCoordinatesNotTheStatusBarOrFold() {
         for (inset in listOf(0, 4, 40)) assertEquals(ChatEdge(27.dp), edge(inset + 54, inset + 27))
@@ -36,6 +38,22 @@ class ChatTopEdgeTest {
         assertEquals(ChatEdge(), edge(54, hardware = false))
         assertEquals(ChatEdge(), edge(54, sdk = 36, contrast = true))
         assertEquals(ChatEdge(8.dp), edge(80, control = 72, pill = 74))
+    }
+
+    @Test fun changingThePillOnlyChangesTheLeadingRowNotTheReadingOrigin() {
+        for (sdk in listOf(30, 31)) for (scale in listOf(1f, 2.625f, 3f)) {
+            val toolbar = (54 * scale).roundToInt()
+            for (extra in listOf(0, 96, 150, 0)) {
+                val header = toolbar + extra
+                val edge = edge(header, toolbar / 2, if (extra == 0) Int.MIN_VALUE else header - extra / 2, scale, sdk, toolbar = toolbar)
+                val origin = header - (edge.overlap.value * scale).roundToInt() + (edge.padding.value * scale).roundToInt()
+                val first = origin + (edge.leading.value * scale).roundToInt()
+                assertEquals(toolbar, origin)
+                assertEquals(header, first)
+                assertTrue(edge.overlap >= edge.extent)
+                assertEquals(sdk < 31, edge.extent == 0.dp)
+            }
+        }
     }
 
     @Test fun adjacentLevelsShareOneFadeWithoutDoublePaintingTheText() {

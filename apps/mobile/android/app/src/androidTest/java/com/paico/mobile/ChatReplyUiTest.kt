@@ -473,8 +473,75 @@ class ChatReplyUiTest {
         shot("markdown-$theme-expanded")
         collapse.performClick()
         last.assertDoesNotExist()
-        history.performScrollToIndex(rows.size)
+        history.performScrollToKey("chat-bottom")
         shot("markdown-$theme-bottom")
+    }
+
+    @Test fun activityKeepsReadingPosition() {
+        val messages = List(38) { i ->
+            Message("assistant", "第 $i 项评审记录。\n\n确认后把检查结果补进下周的计划。", "item$i", createdAt = time)
+        }
+        val worker = Worker("visit", "bot-1", "整理计划", "running", "demo-mac", "codex", session_id = "s-1")
+        var device = false
+        var turn: String? = null
+        open { snapshot ->
+            val main = Conversation("s-1", "bot-1", isMain = true, beforeCursor = "", messages = messages,
+                activeTurnId = turn, runtimeActivity = RuntimeActivity(device || turn != null, turn != null,
+                    if (device) 1 else 0, 0, 0, 0))
+            snapshot.add("sessions", gson.toJsonTree(listOf(main.wire())))
+            snapshot.add("workers", gson.toJsonTree(listOfNotNull(worker.takeIf { device })))
+        }
+        val history = tag("chat-history")
+        val pill = tag("chat-activity")
+        fun bounds(name: String) = tag(name).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+        fun toggle() {
+            val composer = bounds("chat-composer")
+            val previous = reads
+            compose.runOnIdle { device = !device; model.refresh() }
+            waitFor { reads > previous && !model.busy }
+            if (device) pill.assertIsDisplayed() else pill.assertDoesNotExist()
+            assertEquals(composer, bounds("chat-composer"))
+        }
+        fun delta(seq: Int) = compose.runOnIdle {
+            turn = "follow"
+            model.receiveLiveStream(WorkspaceEvent(seq.toString(), "chat.stream.delta", "s-1",
+                json("session_id" to "s-1", "bot_id" to "bot-1", "turn_id" to turn, "seq" to seq,
+                    "delta" to "核对第 $seq 项。\n\n".repeat(4))))
+        }
+        fun y() = bounds("message-item15").top
+        history.performScrollToKey("item13")
+        val reading = y()
+        toggle()
+        assertEquals(reading, y(), 1f)
+        toggle()
+        assertEquals(reading, y(), 1f)
+        history.performTouchInput { down(center); moveBy(Offset(0f, -42.dp.toPx())) }
+        val dragging = y()
+        assertTrue(dragging < reading)
+        toggle()
+        assertEquals(dragging, y(), 1f)
+        history.performTouchInput { moveBy(Offset(0f, -26.dp.toPx())); advanceEventTime(200); up() }
+        val moved = y()
+        assertTrue(moved < dragging)
+        delta(1)
+        assertEquals(moved, y(), 1f)
+        toggle()
+        delta(2)
+        assertEquals(moved, y(), 1f)
+        history.performScrollToIndex(0)
+        val first = bounds("message-item0")
+        toggle()
+        assertTrue(bounds("message-item0").top >= bounds("chat-activity").bottom)
+        toggle()
+        assertEquals(first, bounds("message-item0"))
+        history.performScrollToKey("chat-bottom")
+        val tail = bounds("message-stream-follow").bottom
+        toggle()
+        assertEquals(tail, bounds("message-stream-follow").bottom, 1f)
+        delta(3)
+        assertEquals(tail, bounds("message-stream-follow").bottom, 1f)
+        toggle()
+        assertEquals(tail, bounds("message-stream-follow").bottom, 1f)
     }
 
     @Test fun thousandMessageHistory() {
@@ -525,7 +592,7 @@ class ChatReplyUiTest {
         assertEquals(1000, chat().messages.size)
         assertEquals("", chat().earlierCursor)
         val loaded = Debug.getPss()
-        history.performScrollToIndex(504)
+        history.performScrollToKey("h505")
         tag("message-h506").assertIsDisplayed()
         val node = history.fetchSemanticsNode()
         val position = node.config[SemanticsProperties.VerticalScrollAxisRange]
@@ -565,13 +632,13 @@ class ChatReplyUiTest {
         }
         compose.waitForIdle()
         assertTrue(position.value() > before)
-        history.performScrollToIndex(504)
+        history.performScrollToKey("h505")
         val anchor = tag("message-h506").assertIsDisplayed().fetchSemanticsNode()
         val y = anchor.positionInRoot.y
         sample("reading") { delta(it + 2) }
         assertEquals(y, tag("message-h506").assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 1f)
         shot("thousand-reading")
-        history.performScrollToIndex(1001)
+        history.performScrollToKey("chat-bottom")
         sample("stream") { delta(it + 182) }
         tag("message-stream-history").assertIsDisplayed()
         assertTrue(model.streamRow("s-1")?.text?.endsWith("进度361 ") == true)
@@ -639,7 +706,7 @@ class ChatReplyUiTest {
         tag("message-reply").assertExists()
         assertEquals(before, title.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y)
         shot("markdown-stream-settled")
-        tag("chat-history").performScrollToIndex(rows.size)
+        tag("chat-history").performScrollToKey("chat-bottom")
         compose.onNodeWithText("补齐离线样本后", substring = true).assertIsDisplayed()
         shot("markdown-stream-tail")
     }

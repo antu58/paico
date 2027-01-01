@@ -125,10 +125,11 @@ adb pull "/sdcard/Download/paico-tests/${RUN_DIR##*/}" "$RUN_DIR/android"
 
 - `railOverlay` 核对平板通知和头像菜单的悬停与点按。头像菜单只含账号和设置，从账号页查看用量和扩展、取消退出，偏好设置看语言、外观与字号，更新见关于。返回原话题后核对草稿和侧栏状态。竖向铰链允许双栏时，详情放在右半屏。
 - 离线运行 `./gradlew --offline :app:testUiTestUnitTest --tests com.paico.mobile.PaiMotionTest --tests com.paico.mobile.JellySceneTest`，检查体色、饰品与拍摄角度、四腕绑定、状态优先级、切换、打盹、隐藏及唤醒调度。
-- 单独交接设备后，在开启动画的隔离包用 `ThinkingTimeUiTest#headerMotion` 和 `#portraitSamples` 记录实际提交帧数；分辨连续、约 20 帧挂机与停止，不把测试时钟或目标帧率当实测。核对同派切话题、流式首字和设备派发、换装、后台、六色和八饰品。手动看游入、托腮轻点两次、打字与打盹。工作态每 1.776 秒交替八击，第一、五、八拍抬腕，四次摆头，抬眼后换侧起手；另验 46 dp 原大、侧转和切态，轻拖回正、纵滑、键盘、读屏、关闭动画和省电回退。
+- 单独交接设备后，在开启动画的隔离包用 `ThinkingTimeUiTest#headerMotion` 和 `#portraitSamples` 记录实际提交帧数；分辨连续、约 20 帧挂机与停止，不把测试时钟或目标帧率当实测。仅剩设备时，同一 3D 头像从工作或思考收回原姿，保留机位、体色和饰品；提交帧数稳定，跨过一分钟不打盹。横拖回正再停，点头像可查看及停止设备；另题追问有等待反馈，本轮派工后不添空行。最后一台结束后才开始计时打盹。另测同派切话题、流式首字、换装、后台、六色和八饰品。手动看游入、托腮轻点两次、打字与打盹。工作态每 1.776 秒交替八击，第一、五、八拍抬腕，四次摆头，抬眼后换侧起手；另验 46 dp 原大、侧转和切态，轻拖回正、纵滑、键盘、读屏、关闭动画和省电回退。
+- `ChatReplyUiTest#activityKeepsReadingPosition` 在 1080×2400、420 dpi 的 38 条消息主会话开关设备，核对中段同条消息和输入区的窗口坐标、回顶首行、跟随末条、拖动与流式回复。切换前后不能只比滚动值。
 - `ChatTopEdgeTest` 验证工具栏、来源行及胶囊的相对坐标、失焦过渡和降级。首次打开及回到首项时首行完整清晰；滚动长消息、浅图和深图，检查胶囊中心下方约 6 dp 还有轻微失焦，往上逐渐淡净，无重影或整条底色，返回键清楚。手动对照浅深色、字号、横竖屏、折叠与分栏。用同台设备、同一长会话和滑动路径分别采基线及候选的帧耗时；没有基线不作提速结论。
 - `adaptiveChatWindow` 验证长标题、热区、切换与历史保留，或手机返回列表。按当前窗口传 `viewport`，例如 1280×800dp 用 `tablet`、800×1200 用 `portrait`、720×800 用 `fold`、520×800 用 `split`、360×800 用 `phone`。
-- `tabletResizeKeepsConversationAndDraft` 用横屏 1280×800dp，连续改变宿主宽度，核对焦点、草稿、详情和侧栏，注入水平和竖直分隔位置。铰链硬件上报需另测。自然方向为横屏且自动旋转开启时，`rotateOpenChat` 验证真实旋转并返回。
+- `tabletResizeKeepsConversationAndDraft` 用横屏 1280×800dp，连续改变宿主宽度，核对焦点、草稿、详情和侧栏，注入水平和竖直分隔位置，核对包含 `pai-header` 的会话栏和输入区都在竖铰链右侧。铰链硬件上报需另测。自然方向为横屏且自动旋转开启时，`rotateOpenChat` 验证真实旋转并返回。
 - `ChatActivityUiTest#activityControls`、`TopicsUiTest#navigation` 与 `SessionTabsUiTest#ringRowsAndViewportSpecificSessionTabs` 按手机、分栏、折叠和大字选测。空闲点头像打开会话；当前会话有协作或设备时头像及绿色灯胶囊都开进行中，不计纯思考、待答或队列。核对独立查看与单项停止确认，取消和并发新工作不误停；检查任务含已完成、选中露出、长按或菜单管理、单行标题不带草稿或摘要，切换保留草稿、阅读位置与焦点。离线单测 `ChatPanelTest`、`SessionTabsTest`、`TopicsTest`。
 
 ### Android 宿主 v1 隔离验证

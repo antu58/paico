@@ -199,22 +199,21 @@ internal fun BotScreen(model: AppModel, layout: WorkspaceLayout) {
                 key(setupId) { PaiSetup(model, hosts, setupId) }
             }
         } else if (chatVisible) {
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                var topEdge by remember { mutableStateOf(ChatEdge()) }
-                // The portrait and the empty area around it share the transcript's
-                // vertical scroll state. No extra scroll position or gesture threshold.
-                val scroll = remember { mutableStateOf<LazyListState?>(null) }
+            // The portrait and its surroundings share the transcript's vertical scroll state.
+            val scroll = remember { mutableStateOf<LazyListState?>(null) }
+            ChatColumn(Modifier.weight(1f).fillMaxHeight(), header = { translucent ->
                 val gestures = scroll.value?.let {
                     Modifier.scrollable(it, Orientation.Vertical, reverseDirection = true)
                 } ?: Modifier
-                Box(Modifier.chatHeaderEdge { topEdge = it }.then(gestures)) {
+                Box(gestures) {
                     ChatHeader(model, bot, conversation, wide, paused = covered || model.canvasWindow != null,
-                        translucent = topEdge.extent > 0.dp, inspector = if (canInspect) details else null,
+                        translucent = translucent, inspector = if (canInspect) details else null,
                         back = if (!wide) ::backToList else if (showMemberList) null else ({ collapsed = false }),
                         onDetails = { phoneChat = true; detailsOpen = !details },
                         select = { open(bot.id, it) })
                 }
-                Box(Modifier.weight(1f).fillMaxWidth().testTag("chat-pane")) {
+            }) { topEdge ->
+                Box(Modifier.fillMaxSize().testTag("chat-pane")) {
                     chatState.SaveableStateProvider(conversation?.id ?: "main:${bot.id}") {
                         Chat(model, bot, conversation, wide, topEdge, covered = covered, scroll = scroll)
                     }
@@ -488,7 +487,9 @@ private fun Chat(
         messages.filter { it.role == "user" && it.quote?.content != null }
             .associate { it.quote!!.message_id to it.id }
     }
-    val bottomIndex = messages.size + local.size
+    // chat-top absorbs changes in header height without changing the offset of
+    // a message key, even during a fling, a history prepend or live text growth.
+    val bottomIndex = 1 + messages.size + local.size
     val searchTarget = model.searchMessageTarget?.takeIf { it.sessionId == conversation?.id }
     val list = key(conversation?.id) { rememberLazyListState(if (searchTarget == null) bottomIndex else 0) }
     DisposableEffect(list) {
@@ -506,17 +507,18 @@ private fun Chat(
             return@LaunchedEffect
         }
         val before = row.earlierCursor?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
-        snapshotFlow { !followBottom && list.isScrollInProgress && list.firstVisibleItemIndex == 0 }
+        snapshotFlow { !followBottom && list.isScrollInProgress && list.firstVisibleItemIndex <= 1 }
             .collect { if (it) model.loadHistory(row.id, before = before) }
     }
     LaunchedEffect(conversation?.id, followBottom, window != null, searchTarget, covered) {
         conversation?.let { model.setReadingEarlier(it.id, covered || !followBottom || window != null || searchTarget != null) }
     }
+    val searchInset = with(LocalDensity.current) { (topEdge.leading + 16.dp).roundToPx() }
     LaunchedEffect(searchTarget, searchIndex) {
         if (searchTarget != null && searchIndex >= 0) {
             followBottom = false
             highlighted = null
-            list.animateScrollToItem(searchIndex)
+            list.animateScrollToItem(1 + searchIndex, -searchInset)
             highlighted = searchTarget.messageId
             model.consumeSearchMessageTarget(searchTarget)
         }
@@ -570,11 +572,12 @@ private fun Chat(
                     state = list,
                     contentPadding = PaddingValues(
                         start = if (wide) 24.dp else 14.dp, end = if (wide) 24.dp else 14.dp,
-                        top = topEdge.extent + (if (wide) 20.dp else 16.dp), bottom = 52.dp
+                        top = topEdge.padding + (if (wide) 4.dp else 0.dp), bottom = 52.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    item(key = "chat-top") { Spacer(Modifier.height(topEdge.leading)) }
                     itemsIndexed(messages, key = { index, message ->
                         message.clientMessageId?.takeIf { message.role == "user" && it.isNotBlank() }?.let { "intent:$it:${message.quote?.message_id.orEmpty()}" }
                             ?: message.id.ifBlank { "local-$index" }

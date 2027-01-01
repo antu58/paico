@@ -528,6 +528,8 @@ class SessionTabsUiTest {
         assertEquals(1, reads.get())
     }
 
+    private fun chatBar() = compose.onNode(hasTestTag("page-top-bar") and hasAnyDescendant(hasTestTag("pai-header")))
+
     @Test fun tabletResizeKeepsConversationAndDraft() {
         val model = ViewModelProvider(compose.activity)[AppModel::class.java]
         compose.waitUntil(10_000) { !model.loading && !model.busy }
@@ -583,7 +585,7 @@ class SessionTabsUiTest {
         for (next in listOf(640.dp, 614.dp, 613.dp, 360.dp, 800.dp, 1200.dp)) {
             compose.runOnIdle { width.value = next }
             compose.onNodeWithTag("pai-header").assertTouchTarget()
-            compose.onNodeWithTag("page-top-bar").assertHeightIsEqualTo(54.dp)
+            chatBar().assertHeightIsEqualTo(54.dp)
             input.assertIsDisplayed().assertTextContains(draft)
             compose.onNodeWithTag("composer-send").assertIsDisplayed().assertIsEnabled()
             compose.onNodeWithTag("chat-history").assertIsDisplayed()
@@ -598,8 +600,8 @@ class SessionTabsUiTest {
         toggle.performClick()
         val origin = tag("workspace-rail").fetchSemanticsNode().boundsInRoot.left
         assertTrue(tag("member-list").fetchSemanticsNode().boundsInRoot.right <= origin + 420 * scale + 1)
-        for (name in listOf("chat-pane", "chat-composer", "page-top-bar")) {
-            assertTrue(tag(name).fetchSemanticsNode().boundsInRoot.left >= origin + 440 * scale - 1)
+        for (node in listOf(tag("chat-pane"), tag("chat-composer"), chatBar().assertHeightIsEqualTo(54.dp))) {
+            assertTrue(node.fetchSemanticsNode().boundsInRoot.left >= origin + 440 * scale - 1)
         }
         input.assertTextContains(draft)
         compose.waitForIdle()
@@ -1033,7 +1035,7 @@ class SessionTabsUiTest {
         fun bounds(tag: String) = compose.onNodeWithTag(tag).assertExists().fetchSemanticsNode().boundsInRoot
         fun aligned(expected: Float, actual: Float) = assertEquals(expected, actual, 1f)
         val chat = bounds("chat-pane")
-        val header = bounds("page-top-bar")
+        val header = chatBar().fetchSemanticsNode().boundsInRoot
         val user = bounds("tablet-user-menu-trigger")
         val toggle = bounds("tablet-member-details")
         val bell = bounds("notification-bell")
