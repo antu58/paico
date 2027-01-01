@@ -4229,8 +4229,8 @@ describe("workspace delta and multi-device streaming renderer",()=>{
   it("conversation order keeps unrelated devices out of the foreground, and retires waiting at its own handoff", async()=>{
     const f=fixture();await render();await click(member("开发派派"));await click(findSession("开发派派",streamID));
     const worker={...previewSeed().workers[0],session_id:streamID,status:"running" as const};
-    const update=async (workers:Workspace["workers"],active_turn_id:string|null)=>{
-      f.revise({status:"running",active_turn_id,messages:[userMessage()]}).workers=workers;
+    const update=async (workers:Workspace["workers"],active_turn_id:string|null,messages:Session["messages"]=[userMessage()])=>{
+      f.revise({status:"running",active_turn_id,messages}).workers=workers;
       await f.sendEvent({event_id:at(),type:"worker.updated",user_id:"user-owner",resource_type:"worker",
         resource_id:worker.worker_id,occurred_at:at(),payload:{session_id:streamID}},150);
     };
@@ -4245,9 +4245,14 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await closeHistory();
     expect(host.querySelector(".stream-thinking")).toBeTruthy();
     const card={id:"one",kind:"request",from_kind:"pai",to_kind:"device",status:"running",description:"Inspect",created_at:at(),created_seq:1,need_callback:true} as const;
-    f.revise({messages:[userMessage(),{...finalMessage(),turn_id:undefined,content:"",task_card:card,activity_turn_id:turn}]});
+    const handoff={...finalMessage(),turn_id:undefined,content:"",task_card:card,activity_turn_id:turn};
+    f.revise({messages:[userMessage(),handoff]});
     await f.sendEvent(event("start",0),150);
+    // Another job in this chat cannot retire the foreground turn's waiting row.
     expect(host.querySelector(".stream-thinking")).toBeTruthy();
+    await update([{...worker,worker_id:card.id}],turn,[userMessage(),handoff]);
+    expect(bubbles()).toHaveLength(0);
+    expect(host.querySelector(".stop-response")).toBeTruthy();
     await f.sendEvent(event("delta",1,{delta:"Checking"}));
     expect(bubbles()[0].textContent).toContain("Checking");
     await f.sendEvent(event("end",2,{status:"completed"}));
@@ -4256,6 +4261,10 @@ describe("workspace delta and multi-device streaming renderer",()=>{
     await update([],null);
     expect(bubbles()).toHaveLength(0);
     await update([],"receipt");
+    expect(host.querySelector(".stream-thinking")).toBeTruthy();
+    await update([{...worker,worker_id:card.id}],"receipt",[userMessage(),handoff]);
+    expect(host.querySelector(".stream-thinking")).toBeTruthy();
+    await update([{...worker,worker_id:card.id,status:"completed"}],"receipt",[userMessage(),{...handoff,task_card:{...card,status:"done"}}]);
     expect(host.querySelector(".stream-thinking")).toBeTruthy();
   });
   it.each(["failed","canceled"])("does not revive %s thinking after device work or reconnect", async status=>{

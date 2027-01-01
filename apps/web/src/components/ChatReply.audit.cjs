@@ -927,12 +927,6 @@ async function verify(page,shot) {
     const device=workspace.nodes.at(-1),name=device.is_cloud_pc?t(extension.zh,extension.en):"MacBook Pro";
     const work=loc(".chat-signal");
     const label=t("进行中","In progress");
-    // This fixture keeps dispatch active until stream.end. A handoff changes
-    // the portrait, not ownership of the foreground turn or its stop control.
-    const stillWaiting=async()=>{
-      assert.equal(await bubble.locator(".stream-thinking").count(),1);
-      assert.equal(await bubble.locator(".markdown").count(),0);
-    };
     await dots.waitFor();
     await stop.waitFor();
     await header("ponder");
@@ -945,10 +939,17 @@ async function verify(page,shot) {
     emit("message.created");
     await work.filter({hasText:label}).waitFor();
     assert.equal(await loc(".handoff-card").count(),2);
-    await stillWaiting();
+    assert.equal(await bubble.count(),0);
     await stop.waitFor();
     await header();
     await shot("parallel");
+    await work.click();
+    const panel=loc("dialog.chat-hub[open]");
+    await panel.locator("[data-kind=device]").waitFor();
+    assert.equal(await panel.locator("[data-kind=device]").count(),1);
+    await page.keyboard.press("Escape");
+    await panel.waitFor({state:"detached"});
+    assert.equal(await bubble.count(),0);
     function finish(index) {
       workers[index].status=index?"succeeded":"canceled";
       messages[index+1].task_card.status=index?"done":"canceled";
@@ -963,7 +964,7 @@ async function verify(page,shot) {
     assert.equal(await msg("two").locator(".activity-content").filter({hasText:note}).count(),0);
     await msg("two").locator(".activity-toggle").click();
     assert.equal(await loc(".handoff-card").count(),2);
-    await stillWaiting();
+    assert.equal(await bubble.count(),0);
     await work.filter({hasText:label}).waitFor();
     finish(0);
     await msg("one").locator(".activity-toggle").click();
@@ -971,7 +972,7 @@ async function verify(page,shot) {
     await msg("one").locator(".activity-toggle").click();
     assert.equal(await msg("one").locator(".activity-toggle").getAttribute("aria-label"),title);
     await work.filter({hasText:label}).waitFor();
-    await stillWaiting();
+    assert.equal(await bubble.count(),0);
     await shot("remaining");
     emit("chat.stream.start",{seq:0});
     emit("chat.stream.delta",{seq:1,delta:progress});

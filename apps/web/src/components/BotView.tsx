@@ -66,7 +66,7 @@ import {
   Section,
   Thinking,
 } from "./ui";
-import { activeOutgoingCollaborations, chatMessages, isSystemNote, decisionRef, isActiveWorker } from "../api/sessions";
+import { activeOutgoingCollaborations, chatMessages, isSystemNote, decisionRef, deviceRequestId, isActiveWorker } from "../api/sessions";
 import { DialogSurface, Popover } from "./overlays";
 
 import { type ActivityTarget, CollaborationCard, durationLabel } from "./CollaborationCard";
@@ -584,7 +584,10 @@ export function BotView({
   const turn = running?.ended ? undefined : running?.turn_id;
   const hasBody = running?.reply.trim();
   const working = turn && session && !awaitingDecision(session, turn);
-  const waiting = working && !hasBody;
+  // Only this turn's live handoff replaces its dots. An older job may still
+  // be running while a follow-up waits for its own first token.
+  const waiting = working && !hasBody && !(activeWorkers.length && session.messages.some(m =>
+    m.activity_turn_id === turn && activeWorkers.some(w => w.worker_id === deviceRequestId(m))));
   const paiOffline=usePaiPresence(bot)==="offline";
   const activeTurn = waiting || hasBody ? running?.turn_id : undefined;
   const liveRow = useMemo<Message | undefined>(() => {
