@@ -41,6 +41,8 @@ private val controlCenter = HorizontalAlignmentLine(::maxOf)
 private val pillCenter = HorizontalAlignmentLine(::maxOf)
 private val pillBottom = HorizontalAlignmentLine(::maxOf)
 internal val PillMargin = 4.dp
+private val PillFeather = 6.dp
+private val SampleBelow = 8.dp
 
 internal fun Modifier.chatControl(activity: Boolean = false) = layout { measurable, constraints ->
     val row = measurable.measure(constraints)
@@ -69,8 +71,8 @@ internal fun chatEdgeGeometry(
     val padding = ((bar - control).coerceAtLeast(0) / scale).dp
     if (pill !in (control + 1) until header || pill + 6f * scale >= header)
         return ChatEdge(((header - control) / scale).dp, leading, padding = padding)
-    // Half light at the measured center + 6 dp. Only the lower margin
-    // restores sharp detail; the visible strip belongs to the real list.
+    // Half light at the measured center + 6 dp. Detail recovers separately
+    // so the filter never changes the size of the interactive strip.
     val start = maxOf(control, (2f * (pill + 6f * scale) - header).roundToInt())
     val extent = ((header - start) / scale).dp
     return ChatEdge(extent, leading, overlay = extent, padding = padding)
@@ -129,22 +131,24 @@ internal fun Modifier.chatTopEdge(geometry: ChatEdge, list: LazyListState): Modi
     if (Build.VERSION.SDK_INT < 31 || geometry.extent <= 0.dp) return then(viewport)
     val messages = rememberGraphicsLayer()
     return drawWithCache {
-        val limit = geometry.extent.roundToPx()
-        val inside = geometry.overlay.roundToPx().toFloat()
-        if (size.isEmpty() || limit == 0) return@drawWithCache onDrawWithContent { drawContent() }
-        // The kernel can sample across the seam but cannot paint below it.
-        val sample = IntSize(size.width.toInt(), limit + 8.dp.roundToPx())
+        val fade = geometry.extent.roundToPx()
+        if (size.isEmpty() || fade == 0) return@drawWithCache onDrawWithContent { drawContent() }
+        val start = geometry.overlap.roundToPx() - fade
+        val top = geometry.overlay.roundToPx() - fade
+        val sample = IntSize(size.width.toInt(), fade + SampleBelow.roundToPx())
+        // Reuse the existing sample below the pill. Its last 2 dp are already
+        // the unfiltered source on both sides of the clip. Idle stays above y=0.
+        val bottom = if (geometry.overlay > 0.dp) minOf(size.height, sample.height.toFloat()) else 0f
         val edge = obtainGraphicsLayer().apply {
             clip = true
-            renderEffect = progressiveBlur(limit.toFloat(), density, geometry.overlay.value).asComposeRenderEffect()
+            renderEffect = progressiveBlur(fade.toFloat(), density, geometry.overlay.value).asComposeRenderEffect()
         }
         onDrawWithContent {
             if (!list.canScrollBackward) return@onDrawWithContent drawContent()
-            clipRect(top = inside) { this@onDrawWithContent.drawContent() }
-            val start = geometry.overlap.roundToPx() - limit
+            clipRect(top = bottom) { this@onDrawWithContent.drawContent() }
             edge.record(size = sample) { translate(top = -start.toFloat()) { drawLayer(messages) } }
-            translate(top = inside - limit) {
-                clipRect(bottom = limit.toFloat()) { drawLayer(edge) }
+            translate(top = top.toFloat()) {
+                clipRect(bottom = bottom - top) { drawLayer(edge) }
             }
         }
     }.then(viewport).drawWithContent {
@@ -156,6 +160,7 @@ internal fun Modifier.chatTopEdge(geometry: ChatEdge, list: LazyListState): Modi
 
 // Blend adjacent detail levels in premultiplied color. The sum of their
 // weights also fades the light from an image behind dark navigation icons.
+// y=1 is the header bottom: full opacity, but not yet full detail under a pill.
 internal fun edgeWeight(y: Float, level: Int, overlay: Float = 0f): Float {
     fun smooth(value: Float): Float {
         val t = value.coerceIn(0f, 1f)
@@ -163,8 +168,9 @@ internal fun edgeWeight(y: Float, level: Int, overlay: Float = 0f): Float {
     }
     val visible = smooth(y)
     val blur = if (overlay > 0f) {
-        val margin = (PillMargin.value / overlay).coerceAtMost(.5f)
-        1f - smooth(y * 2f) + smooth((1f - y) / margin)
+        val margin = minOf(PillMargin.value, overlay / 2)
+        val remaining = (1f - y) * overlay + PillFeather.value
+        1f - smooth(y * 2f) + smooth(remaining / (margin + PillFeather.value))
     } else 2f * smooth((1f - y) / .6f)
     val opacity = if (overlay > 0f) visible else visible * visible
     return opacity * (1f - abs(blur - level)).coerceAtLeast(0f)
@@ -172,11 +178,12 @@ internal fun edgeWeight(y: Float, level: Int, overlay: Float = 0f): Float {
 
 @RequiresApi(31)
 private fun progressiveBlur(height: Float, density: Float, overlay: Float): RenderEffect {
+    val reach = if (overlay > 0f) 1f + PillFeather.value / overlay else 1f
     return floatArrayOf(0f, 3f, 8.5f).mapIndexed { level, radius ->
         val input = if (level == 0) RenderEffect.createOffsetEffect(0f, 0f)
             else RenderEffect.createBlurEffect(radius * density, radius * density, Shader.TileMode.CLAMP)
-        val alpha = IntArray(33) { (255f * edgeWeight(it / 32f, level, overlay)).roundToInt() shl 24 }
-        val mask = LinearGradient(0f, 0f, 0f, height, alpha, null, Shader.TileMode.CLAMP)
+        val alpha = IntArray(33) { (255f * edgeWeight(reach * it / 32f, level, overlay)).roundToInt() shl 24 }
+        val mask = LinearGradient(0f, 0f, 0f, height * reach, alpha, null, Shader.TileMode.CLAMP)
         RenderEffect.createBlendModeEffect(input, RenderEffect.createShaderEffect(mask), BlendMode.DST_IN)
     }.reduce { a, b -> RenderEffect.createBlendModeEffect(a, b, BlendMode.PLUS) }
 }

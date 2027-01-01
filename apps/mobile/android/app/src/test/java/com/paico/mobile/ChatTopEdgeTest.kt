@@ -35,7 +35,26 @@ class ChatTopEdgeTest {
                 if (i == 50) assertEquals(.5f, weights.sum(), .001f)
                 previous = weights.sum()
             }
-            assertEquals(1f, edgeWeight(1f, 0, sample.overlay.value), 0f)
+        }
+    }
+
+    @Test fun pillDetailRecoversAcrossTheHeaderBottomBeforeTheClip() {
+        for (span in listOf(24f, 36f, 64f)) {
+            // Distances from the header bottom, not from the 48 dp hit target.
+            fun weight(offset: Float, level: Int) = edgeWeight(1f + offset / span, level, span)
+            assertEquals(0f, weight(-PillMargin.value, 0), 0f)
+            assertTrue(weight(0f, 0) > 0f && weight(0f, 1) > 0f)
+            assertEquals(1f, weight(0f, 0) + weight(0f, 1), .0001f)
+            var last = 0f
+            for (i in 0..24) {
+                val sharp = weight(i * .5f - PillMargin.value, 0)
+                assertTrue(sharp >= last)
+                last = sharp
+            }
+            for (end in listOf(6f, 8f)) {
+                assertEquals(1f, weight(end, 0), .0001f)
+                assertEquals(0f, weight(end, 1), .0001f)
+            }
         }
     }
 
