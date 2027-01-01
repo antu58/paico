@@ -49,6 +49,7 @@ struct ChatTimelineLayout: Equatable, Sendable {
     let bottomY: CGFloat
     var rows = 0
     var updates = 0
+    var firstRow: String?
 
     var outsideViewport: Bool {
         viewportHeight > 0 && contentHeight > 0 && (bottomY <= 0 || bottomY - contentHeight >= viewportHeight)
@@ -217,7 +218,14 @@ final class ChatBottomScroll {
 
     var position: ChatReadingPosition? {
         guard readingHistory else { return nil }
-        return pendingPosition ?? restoring ?? readingAnchor.map {
+        if let saved = pendingPosition ?? restoring { return saved }
+        // A shorter viewport can put the old center several messages past the
+        // start. Only pin the first row when the transcript was flush at the top.
+        if let layout = follow.layout, let first = layout.firstRow,
+           layout.contentHeight > layout.viewportHeight, abs(layout.bottomY - layout.contentHeight) <= 1 {
+            return ChatReadingPosition(row: first, point: .top, layout: layout)
+        }
+        return readingAnchor.map {
             ChatReadingPosition(row: $0, point: readingPoint, layout: follow.layout)
         }
     }
@@ -970,6 +978,7 @@ struct BotChat: View {
         let jump = state.searchMessageJump
         let updates = messages.reduce(0) { $0 + ($1.isSystemNotice ? 1 : 0) }
         let rows = messages.count - updates
+        let firstRowID = messages.first?.timelineKey
         let lastRowID = messages.last?.timelineKey
         let jumpRow = jump.flatMap { target -> String? in
             guard target.sessionID == session.id else { return nil }
@@ -1253,12 +1262,13 @@ struct BotChat: View {
                 .onGeometryChange(for: ChatTimelineLayout.self) { geometry in
                     ChatTimelineLayout(viewportHeight: geometry.bounds(of: .scrollView)?.height ?? 0,
                                        contentHeight: geometry.size.height,
-                                       bottomY: geometry.frame(in: .scrollView).maxY, rows: rows, updates: updates)
+                                       bottomY: geometry.frame(in: .scrollView).maxY, rows: rows, updates: updates,
+                                       firstRow: firstRowID)
                 } action: { layout in
                     guard isCurrent(), !detailsSheet, layout.viewportHeight > 0 else { return }
                     if layout.outsideViewport, visible, !bottomScroll.dragging, state.searchMessageJump == nil {
-                        if bottomScroll.readingHistory, let row = bottomScroll.readingAnchor {
-                            proxy.scrollTo(row, anchor: bottomScroll.readingPoint)
+                        if let position = bottomScroll.position {
+                            proxy.scrollTo(position.row, anchor: position.point)
                         } else { scroll() }
                         return
                     }

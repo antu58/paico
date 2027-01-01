@@ -1293,6 +1293,50 @@ final class ChatTimelineFollowTests: XCTestCase {
         }
     }
 
+    @MainActor func testReadingAtTopSurvivesRotation() {
+        // controls-multi: the portrait center lies in reply 2 on phone, reply 3 on pad.
+        // Only a reader at the leading edge should keep the first question at the top.
+        let unexpected: (String, UnitPoint) -> Void = { _, _ in XCTFail("Unexpected restore") }
+        for phone in [true, false] {
+            let height: CGFloat = phone ? 587 : 967
+            let top: CGFloat = phone ? 282 + 1.0 / 3 : 473.5
+            let span = height - (phone ? 79 + 2.0 / 3 : 80)
+            let reply = phone ? "reply-2" : "reply-3"
+            for offset: CGFloat in [0, 1.0 / 3, 8] {
+                let window = TabletChatWindow()
+                var reader = ChatBottomScroll()
+                window.attach(reader, session: "A")
+                reader.open("A", followLatest: true)
+                reader.resized("A", width: phone ? 402 : 542, restore: unexpected, scroll: { XCTFail() })
+                reader.beginUserScroll("A")
+                reader.update(.init(viewportHeight: height, contentHeight: 2600, bottomY: 2600 - offset,
+                                    firstRow: "question-1"), session: "A", scroll: { XCTFail() })
+                reader.observe("A", row: reply, top: top - offset, span: span, centered: true, restore: unexpected)
+                reader.endUserScroll("A", legacyMomentum: false, scroll: { XCTFail() })
+
+                var targets: [String] = []
+                let restore: (String, UnitPoint) -> Void = { row, point in
+                    targets.append(row)
+                    if offset < 1 { XCTAssertEqual(point, .top) }
+                    else { XCTAssertEqual(point.y * span, top - offset, accuracy: 0.01) }
+                }
+                if phone {
+                    window.resize()
+                    reader = ChatBottomScroll()
+                    window.attach(reader, session: "A")
+                    reader.appeared("A", restore: restore, scroll: { XCTFail() })
+                } else {
+                    window.willReflow()
+                    reader.resized("A", width: 874, restore: restore, scroll: { XCTFail() })
+                }
+                XCTAssertEqual(targets, [offset < 1 ? "question-1" : reply])
+                reader.resume("A")
+                window.willReflow()
+                XCTAssertNil(reader.position, "Following the latest must take priority over the previous top")
+            }
+        }
+    }
+
     @MainActor func testWindowRestoresAtFirstUsableWidth() {
         let window = TabletChatWindow()
         let original = ChatBottomScroll()

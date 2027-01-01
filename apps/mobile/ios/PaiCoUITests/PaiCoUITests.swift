@@ -2385,6 +2385,41 @@ final class PaiCoUITests: XCTestCase {
         assertSession(app, "pattern-review")
     }
 
+    @MainActor func testChatFirstRowOnRotation() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let original = XCUIDevice.shared.orientation
+        defer { app.terminate(); XCUIDevice.shared.orientation = original }
+        XCUIDevice.shared.orientation = .portrait
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-activities", "--preview-zh"]
+        app.launch()
+        let session = app.buttons["skiff-sidebar-session-controls-multi"].firstMatch
+        XCTAssertTrue(session.waitForExistence(timeout: 12))
+        session.tap()
+        let list = app.scrollViews["skiff-chat-message-list"].firstMatch
+        let pill = app.buttons["skiff-chat-activity"].firstMatch
+        let first = list.staticTexts["第1 项的发布说明核对好了吗？"].firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 6))
+        var startGap: CGFloat?
+        for _ in 0..<6 {
+            let before = first.exists ? first.frame.minY : nil
+            list.swipeDown()
+            if let before, first.exists, abs(first.frame.minY - before) <= 1, first.frame.minY >= pill.frame.maxY {
+                startGap = first.frame.minY - pill.frame.maxY
+                break
+            }
+        }
+        guard let gap = startGap else { return XCTFail("First question did not settle below the pill") }
+        XCTAssertLessThan(gap, first.frame.height)
+        for orientation: UIDeviceOrientation in [.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = orientation
+            XCTAssertEqual(app.frame.width > app.frame.height, orientation.isLandscape)
+            XCTAssertTrue(first.waitForExistence(timeout: 5))
+            XCTAssertTrue(list.frame.contains(first.frame))
+            XCTAssertEqual(first.frame.minY - pill.frame.maxY, gap, accuracy: 1)
+        }
+    }
+
     @MainActor func testChatLandscapeDetails() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("iPhone landscape split") }
         continueAfterFailure = false
