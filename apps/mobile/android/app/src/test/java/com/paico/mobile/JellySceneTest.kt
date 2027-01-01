@@ -1,0 +1,134 @@
+package com.paico.mobile
+
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Test
+
+class JellySceneTest {
+    private val packed by lazy {
+        File("../../../../packages/jelly-avatar/editor.html").inputStream().use { jellyGeometry(it) }
+    }
+
+    @Test fun editorMeshesFitGpuBuffersAndEachAccessoryHasAContactMap() {
+        for (id in 0..8) {
+            val scene = JellyScene(packed, PaiAppearance(0x117799, id))
+            assertEquals(2, scene.arms.count { it.front })
+            assertEquals(2, scene.arms.count { !it.front })
+            assertEquals(1, scene.arms.count { it.cradle })
+            assertEquals(2, scene.meshes.count { it.kind == 2 })
+            assertEquals(id != 0, scene.meshes.any { it.kind == id + 2 && it.kind > 2 })
+            val bell = scene.meshes.single { it.kind == 0 }
+            assertEquals(id != 0, bell.vertices.asList().chunked(JellyMesh.stride).any { it[9] < 1f })
+            for (mesh in scene.meshes) {
+                assertTrue(mesh.vertices.all(Float::isFinite))
+                assertTrue(mesh.indices.all { (it.toInt() and 65535) < mesh.vertices.size / JellyMesh.stride })
+            }
+        }
+    }
+
+    @Test fun bindsDoNotSlideOrScaleWhenChangingPoseOrDragging() {
+        val scene = JellyScene(packed, PaiAppearance(0, 0))
+        val clock = JellyTimeline(null)
+        for (mode in listOf(PaiMotion.Ponder, PaiMotion.Work, null)) {
+            clock.pose(mode)
+            repeat(95) {
+                clock.step(.05f)
+                scene.animate(clock)
+                for (arm in scene.arms) {
+                    val bones = arm.bones
+                    for (j in 0..15) assertEquals(if (j % 5 == 0) 1f else 0f, bones[j], .0001f)
+                    assertTrue(bones.all(Float::isFinite))
+                }
+            }
+            clock.drag(.32f, .13f)
+        }
+    }
+
+    @Test fun activeUsesEachPulseIdleIsThrottledAndSleepIsOneWakeup() {
+        val clock = JellyTimeline(null)
+        assertEquals(0L, clock.delayMillis)
+        repeat(25) { clock.step(.05f) }
+        assertTrue(clock.delayMillis!! in 32L..50L)
+        repeat(1250) { clock.step(.05f) }
+        assertTrue(clock.delayMillis!! > 1000)
+        clock.wakeFromSleep()
+        assertFalse(clock.sleeping)
+        repeat(60) { clock.step(.05f) }
+        assertNull(clock.delayMillis)
+        clock.poke()
+        assertEquals(0L, clock.delayMillis)
+        clock.pose(PaiMotion.Work)
+        repeat(150) { clock.step(1f / 120) }
+        assertEquals(1f, clock.work, .001f)
+        assertEquals(0L, clock.delayMillis)
+        assertEquals(0f, clock.swim, .001f)
+    }
+
+    @Test fun keyboardSharesTheStageAndOnlyItsTwoFrontFingertipsPressTheAssignedKeys() {
+        val clock = JellyTimeline(PaiMotion.Work)
+        val scene = JellyScene(packed, PaiAppearance(0x6068DE, 1))
+        val hits = mutableListOf<Int>()
+        var last = 0
+        repeat(360) {
+            clock.step(.01f)
+            scene.animate(clock)
+            val writing = clock.typing
+            val pressed = when {
+                writing.left.press > .9f -> -1
+                writing.right.press > .9f -> 1
+                else -> 0
+            }
+            if (pressed != 0 && last != pressed) hits += pressed
+            last = pressed
+            if (it == 122) clock.drag(.56f, .20f)
+            if (pressed == 0) return@repeat
+            for (mesh in scene.meshes.filter { it.arm?.front == true }) {
+                val arm = checkNotNull(mesh.arm)
+                val side = if (arm.cradle) -1 else 1
+                val contact = scene.deck.inverse() * scene.body
+                val v = mesh.vertices
+                val b = arm.bones
+                var nearest = Float.POSITIVE_INFINITY
+                for (i in v.indices step JellyMesh.stride) {
+                    if (v[i+10] != 15f) continue
+                    fun axis(a: Int) = b[240+a]*v[i] + b[244+a]*v[i+1] + b[248+a]*v[i+2] + b[252+a]
+                    val tip = contact * Point3(axis(0), axis(1), axis(2))
+                    nearest = minOf(nearest, tip.z)
+                }
+                if (side == pressed) assertEquals(.036f - TRAVEL, nearest, .01f)
+                else assertTrue(nearest > .08f)
+            }
+        }
+        assertEquals(listOf(-1,1,-1,1,-1,1), hits)
+        assertTrue(clock.typing.check > .9f)
+    }
+
+    @Test fun photoKeepsItsCameraAndBadEditorDataFailsClosed() {
+        val header = java.util.Base64.getEncoder().encodeToString(
+            java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAIAAAACA") + ByteArray(40))
+        val saved = Bot("pai","Pai", avatar = "jelly:1:138883:7:1630:-3410:$header")
+        assertEquals(PaiAppearance(0x138883, 7, 1630, -3410), SoftAvatarCatalog.preview().appearance(saved))
+        assertTrue(runCatching { jellyGeometry("no asset".byteInputStream()) }.isFailure)
+        assertTrue(runCatching { JellyScene(packed.copyOf(200), PaiAppearance(0x138883, 7)) }.isFailure)
+    }
+
+    @Test fun interruptionsBlendFromTheLastPoseAndDoNotReplaySwim() {
+        val clock = JellyTimeline(PaiMotion.Ponder)
+        repeat(45) { clock.step(.04f) }
+        clock.pose(PaiMotion.Work)
+        repeat(5) { clock.step(.05f) }
+        val w = clock.work
+        assertTrue(w in .1f.. .9f)
+        clock.pose(PaiMotion.Ponder)
+        clock.step(0f)
+        assertEquals(w, clock.work, .001f)
+        clock.drag(.5f, .25f)
+        repeat(50) { clock.step(.02f); clock.pose(PaiMotion.Ponder) }
+        assertEquals(.5f, clock.yaw, .001f)
+        clock.release()
+        repeat(50) { clock.step(.02f) }
+        assertEquals(0f, clock.yaw, .001f)
+        assertEquals(0f, clock.swim, .001f)
+        assertTrue(clock.thinkTime > 1f)
+    }
+}

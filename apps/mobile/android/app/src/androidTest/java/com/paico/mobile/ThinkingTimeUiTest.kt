@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -92,61 +94,56 @@ class ThinkingTimeUiTest {
             "message_limit=48&after_cursor=p6"), pages)
     }
 
-    @Test fun portraitSamples() {
-        val assets = compose.activity.assets
-        fun open(motion: PaiMotion, color: Int, id: Int): PaiFrames {
-            fun pack(name: String) = assets.open("motion/$name.pma").use { it.readBytes() }
-            return PaiFrames(pack(motion.name.lowercase()), PaiAppearance(color, id),
-                if (id == 0) null else pack("ornament-$id"))
-        }
-        // Measure one live clip at a time, before holding any contact-sheet images.
-        for (motion in PaiMotion.entries) {
-            val before = android.os.Debug.getPss()
-            val start = System.nanoTime()
-            open(motion, 0, 1).use { frames ->
-                val loaded = System.nanoTime()
-                val samples = LongArray(frames.count) { i ->
-                    val now = System.nanoTime()
-                    frames.frame(i)
-                    PaiPortrait(frames, motion)
-                    (System.nanoTime() - now) / 1000
-                }
-                val first = samples.first()
-                samples.sort()
-                android.util.Log.i("PaiFrames", "$motion frames=${samples.size} loadUs=${(loaded-start)/1000} firstUs=$first " +
-                    "p50Us=${samples[samples.size/2]} p95Us=${samples[samples.size*95/100]} maxUs=${samples.last()} " +
-                    "pssKiB=$before..${android.os.Debug.getPss()}")
+    private fun texture(): JellyTexture? {
+        fun find(view: View): JellyTexture? {
+            if (view is JellyTexture) return view
+            if (view is ViewGroup) for (index in 0 until view.childCount) {
+                find(view.getChildAt(index))?.let { return it }
             }
+            return null
         }
-        var rows by mutableStateOf<List<List<PaiPortrait>>>(emptyList())
+        return compose.runOnUiThread { find(compose.activity.window.decorView) }
+    }
+
+    @Test fun portraitSamples() {
+        var look by mutableStateOf(PaiAppearance(0x6068DE, 0))
+        var motion by mutableStateOf<PaiMotion?>(null)
+        var active by mutableStateOf(true)
         var dark by mutableStateOf(false)
+        var failed by mutableStateOf(false)
         compose.setContent {
             LinearTheme(dark) {
-                Column(Modifier.fillMaxSize().background(linear.canvas).statusBarsPadding(),
-                    horizontalAlignment = Alignment.CenterHorizontally) {
-                    for (items in rows) Row {
-                        for (image in items) Box(Modifier.size(84.dp, 63.dp), contentAlignment = Alignment.BottomCenter) {
-                            image.Draw()
-                        }
+                Box(Modifier.fillMaxSize().background(linear.canvas), contentAlignment = Alignment.Center) {
+                    key(look) {
+                        val diameter = with(LocalDensity.current) { 46.dp.toPx() }
+                        AndroidView(factory = { JellyTexture(it, look, motion) { failed = true } },
+                            modifier = Modifier.size(88.dp)) { it.update(motion, active, diameter) }
                     }
                 }
             }
         }
-        // Real display sizes. Rows are body colours and columns are none, headset, glasses, boat.
-        for ((motion, index) in listOf(PaiMotion.Ponder to 7, PaiMotion.Work to 2, PaiMotion.Nap to 55)) {
-            val samples = listOf(0x6068DE, 0xF3892E, 0x388DE4, 0x138883, 0xEA86AE, 0).map { color ->
-                listOf(0, 1, 7, 8).map { id ->
-                    open(motion, color, id).use {
-                        it.frame(index)
-                        PaiPortrait(it, motion)
-                    }
-                }
+        val colors = listOf(0x6068DE, 0xF3892E, 0x388DE4, 0x138883, 0xEA86AE, 0)
+        for (id in 0..8) {
+            compose.runOnIdle { look = PaiAppearance(colors[id % colors.size], id); dark = id % 2 != 0 }
+            compose.waitUntil(8_000) { failed || (texture()?.frames ?: 0) >= 2 }
+            check(!failed)
+            val renderer = checkNotNull(texture())
+            for (mode in listOf(null, PaiMotion.Ponder, PaiMotion.Work)) {
+                compose.runOnIdle { motion = mode }
+                val count = renderer.frames
+                val start = System.nanoTime()
+                compose.waitUntil(8_000) { failed || renderer.frames >= count + 24 }
+                check(!failed)
+                android.util.Log.i("PaiPortrait", "look=$id motion=$mode swaps=${renderer.frames - count} " +
+                    "elapsedUs=${(System.nanoTime()-start)/1000} pssKiB=${android.os.Debug.getPss()}")
             }
-            for (night in listOf(false, true)) {
-                compose.runOnIdle { rows = samples; dark = night }
-                compose.waitForIdle()
-                captureUxScreenshot("samples-${if (night) "dark" else "light"}-${motion.name.lowercase()}")
-            }
+            compose.runOnIdle { active = false }
+            compose.waitUntil(4_000) { renderer.parked }
+            val stopped = renderer.frames
+            repeat(4) { compose.waitForIdle() }
+            assertEquals(stopped, renderer.frames)
+            compose.runOnIdle { active = true }
+            compose.waitUntil(4_000) { renderer.frames > stopped }
         }
     }
 
@@ -198,16 +195,17 @@ class ThinkingTimeUiTest {
         compose.waitUntil(10_000) { model.preview && !model.busy }
         compose.runOnIdle { model.changeLanguage(Language.zh); model.openChat("secretary", "main") }
         fun await(clip: String, shot: String = clip) {
-            compose.waitUntil(6_000) { compose.onAllNodesWithTag("pai-motion-$clip").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("pai-motion-$clip").assertIsDisplayed()
-            captureUxScreenshot("motion-$shot")
+            compose.waitUntil(8_000) { (texture()?.frames ?: 0) > 0 &&
+                compose.onAllNodesWithTag("pai-motion-$clip", true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("pai-motion-$clip", true).assertIsDisplayed()
+            android.util.Log.i("PaiPortrait", "state=$shot swaps=${texture()?.frames}")
         }
         compose.onNodeWithTag("pai-header").assertIsDisplayed()
         fun idle(phase: String) {
-            compose.waitUntil(6_000) { !model.busy && compose.onAllNodesWithTag("pai-motion-Work").fetchSemanticsNodes().isEmpty() }
+            compose.waitUntil(6_000) { !model.busy && compose.onAllNodesWithTag("pai-motion-Work", true).fetchSemanticsNodes().isEmpty() }
             assertEquals(avatar, model.workspace.secretary?.avatarId)
-            compose.onNodeWithTag("pai-motion-Ponder").assertDoesNotExist()
-            captureUxScreenshot("motion-$phase")
+            compose.onNodeWithTag("pai-motion-Ponder", true).assertDoesNotExist()
+            await("Idle", phase)
         }
         idle("before")
         compose.runOnIdle { device = true; model.refresh() }
@@ -216,22 +214,22 @@ class ThinkingTimeUiTest {
         await("Work", "active")
         compose.runOnIdle { collaboration = false; model.refresh() }
         idle("after")
-        compose.mainClock.advanceTimeBy(60_100)
-        await("Nap")
+        val originalView = checkNotNull(texture())
+        compose.waitUntil(6_000) { originalView.frames > 1 }
         compose.runOnIdle {
             model.receiveLiveStream(WorkspaceEvent("1", "chat.stream.start", "other",
                 json("session_id" to "other", "bot_id" to "secretary", "turn_id" to "reply", "seq" to 0)))
         }
-        compose.onNodeWithTag("pai-motion-Nap").assertDoesNotExist()
+        check(originalView === texture())
         await("Ponder")
-        val node = compose.onNodeWithTag("pai-motion-Ponder").fetchSemanticsNode().id
+        val node = compose.onNodeWithTag("pai-motion-Ponder", true).fetchSemanticsNode().id
         compose.runOnIdle { model.openChat("secretary", "other") }
-        assertEquals(node, compose.onNodeWithTag("pai-motion-Ponder").fetchSemanticsNode().id)
+        assertEquals(node, compose.onNodeWithTag("pai-motion-Ponder", true).fetchSemanticsNode().id)
         compose.runOnIdle {
             model.receiveLiveStream(WorkspaceEvent("2", "chat.stream.delta", "other",
                 json("session_id" to "other", "bot_id" to "secretary", "turn_id" to "reply", "seq" to 1, "delta" to "已")))
         }
-        compose.onNodeWithTag("pai-motion-Ponder").assertDoesNotExist()
+        compose.onNodeWithTag("pai-motion-Ponder", true).assertDoesNotExist()
         compose.runOnIdle {
             model.receiveLiveStream(WorkspaceEvent("3", "chat.stream.end", "other",
                 json("session_id" to "other", "bot_id" to "secretary", "turn_id" to "reply", "seq" to 2, "status" to "completed")))
@@ -239,7 +237,9 @@ class ThinkingTimeUiTest {
         compose.runOnIdle { collaboration = true; model.refresh() }
         await("Work")
         compose.runOnIdle { model.setActive(false) }
-        compose.onNodeWithTag("pai-motion-Work").assertDoesNotExist()
+        compose.onNodeWithTag("pai-motion-Work", true).assertDoesNotExist()
+        compose.waitUntil(6_000) { originalView.parked }
+        assertEquals(originalView, texture())
         compose.runOnIdle {
             avatar = "mascot:lion"
             model.setActive(true)
@@ -263,15 +263,14 @@ class ThinkingTimeUiTest {
         idle("headphones-before")
         compose.runOnIdle { collaboration = true; model.refresh() }
         await("Work", "headphones-active")
-        val header = compose.onNodeWithTag("pai-motion-Work")
+        val header = compose.onNodeWithTag("pai-motion-Work", true)
         val instance = header.fetchSemanticsNode().id
-        val first = header.captureToImage().asAndroidBitmap()
-        compose.mainClock.advanceTimeBy(1_100)
-        check(!first.sameAs(header.captureToImage().asAndroidBitmap()))
-        captureUxScreenshot("motion-headphones-next")
+        val view = checkNotNull(texture())
+        val first = view.frames
+        compose.waitUntil(6_000) { view.frames > first + 2 }
         compose.runOnIdle { model.openChat("secretary", "other") }
         assertEquals(instance, header.fetchSemanticsNode().id)
-        captureUxScreenshot("motion-headphones-topic")
+        check(view === texture())
         compose.runOnIdle { collaboration = false; model.refresh() }
         idle("headphones-after")
         compose.runOnIdle { model.openChat("secretary", "main") }
@@ -292,19 +291,10 @@ class ThinkingTimeUiTest {
         """.trimIndent())
         compose.waitUntil(10_000) { !captureBlack && black.startsWith("jelly:1:000000:7:") }
         for (id in listOf("ella", "visual-orange", "panda", "lion", "rabbit", "black")) {
-            fun capture(clip: String) {
-                if (clip in listOf("work", "ponder", "nap")) {
-                    val tag = "pai-motion-" + clip.replaceFirstChar { it.uppercase() }
-                    compose.waitUntil(10_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
-                    compose.onNodeWithTag(tag).assertIsDisplayed()
-                    compose.mainClock.advanceTimeBy(if (clip == "nap") 3_500 else 1_300)
-                } else {
-                    for (name in PaiMotion.entries) compose.onNodeWithTag("pai-motion-$name").assertDoesNotExist()
-                }
+            fun preview(clip: String) {
                 for (night in listOf(false, true)) {
                     compose.runOnIdle { dark = night }
-                    compose.waitForIdle()
-                    captureUxScreenshot("${if (night) "dark" else "light"}-$id-$clip")
+                    await(clip, "${if (night) "dark" else "light"}-$id-$clip")
                 }
             }
             compose.runOnIdle {
@@ -314,16 +304,14 @@ class ThinkingTimeUiTest {
                 model.refresh()
             }
             compose.waitUntil(6_000) { !model.busy && model.workspace.secretary?.avatarId == avatar }
-            capture("ponder")
+            preview("Ponder")
             compose.runOnIdle { thinking = false; collaboration = true; model.refresh() }
-            capture("work")
+            preview("Work")
             compose.runOnIdle { collaboration = false; device = true; model.refresh() }
-            compose.waitUntil(6_000) { !model.busy && compose.onAllNodesWithTag("pai-motion-Work").fetchSemanticsNodes().isEmpty() }
-            capture("dispatched")
+            compose.waitUntil(6_000) { !model.busy && compose.onAllNodesWithTag("pai-motion-Work", true).fetchSemanticsNodes().isEmpty() }
+            preview("Idle")
             scrollToFade()
-            capture("scroll")
-            compose.mainClock.advanceTimeBy(60_100)
-            capture("nap")
+            compose.onNodeWithTag("chat-history").assertIsDisplayed()
         }
     }
 

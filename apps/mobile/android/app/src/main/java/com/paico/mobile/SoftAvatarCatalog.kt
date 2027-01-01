@@ -8,7 +8,7 @@ import android.util.LruCache
 import com.google.gson.JsonParser
 import java.util.Base64
 
-internal data class PaiAppearance(val rgb: Int, val ornament: Int)
+internal data class PaiAppearance(val rgb: Int, val ornament: Int, val yaw: Int = -3300, val tilt: Int = -1600)
 
 internal class SoftAvatarCatalog private constructor(
     val legacy: Map<String, String>, val defaultId: String,
@@ -42,8 +42,8 @@ internal class SoftAvatarCatalog private constructor(
     fun appearance(member: Bot): PaiAppearance? {
         val photo = member.avatar
         if (jellyPhoto(photo, member.protected) != null) {
-            val (_, _, hex, accessory) = photo.split(':', limit = 5)
-            return PaiAppearance(hex.toInt(16), accessory.toInt())
+            val fields = photo.split(':', limit = 7)
+            return PaiAppearance(fields[2].toInt(16), fields[3].toInt(), fields[4].toInt(), fields[5].toInt())
         }
         val id = preset(member) ?: return null
         if (id == ELLA_ID && !member.protected) return null

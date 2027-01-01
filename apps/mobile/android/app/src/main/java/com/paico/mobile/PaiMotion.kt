@@ -1,29 +1,32 @@
 package com.paico.mobile
 
 import android.app.ActivityManager
-import android.content.res.AssetManager
-import android.graphics.Bitmap
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.PowerManager
-import android.os.SystemClock
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.abs
+import kotlin.math.tanh
 
-internal enum class PaiMotion { Work, Ponder, Nap }
+internal enum class PaiMotion { Work, Ponder }
 
 internal fun paiMotion(
     bot: String, owner: String?, sessions: List<Conversation>, workspace: Workspace,
@@ -68,82 +71,92 @@ internal fun paiMotion(
 }
 
 @Composable
-internal fun PaiHeaderAvatar(model: AppModel, member: Bot, paused: Boolean) = key(model.topics, model.workspaceAccount?.user_id, member.id, member.avatar, member.avatar_filename, member.protected) {
+internal fun portraitMotionEnabled(): Boolean {
     val context = LocalContext.current
-    val name = model.memberName(member)
-    val focused = LocalWindowInfo.current.isWindowFocused
-    val appearance = remember { model.softAvatarCatalog.appearance(member) }
-    val allowed = remember { appearance != null &&
-        context.getSystemService(ActivityManager::class.java)?.isLowRamDevice != true }
-    val active = allowed && !paused && model.foreground && focused && model.hosts?.sync?.isOffline(member) != true &&
-        !model.globalSearchOpen && model.taskDetail == null && model.railMenu == null
     val scale = rememberCoroutineScope().coroutineContext[MotionDurationScale]
-    val enabled = active && scale?.scaleFactor != 0f && remember(active) {
-        context.getSystemService(PowerManager::class.java)?.isPowerSaveMode != true
-    }
-    Box(Modifier.size(84.dp, 63.dp).testTag("pai-header").paiStatus(model, member)
-        .semantics { contentDescription = name }, contentAlignment = Alignment.BottomCenter) {
-        val image = if (enabled && appearance != null) {
-            val activity by remember {
-                derivedStateOf {
-                    paiMotion(member.id, model.workspaceAccount?.user_id, model.book.sessions, model.workspace) { chat ->
-                        model.streamRow(chat.id)
-                        model.liveChatStreams
-                    }
-                }
-            }
-            key(activity) { portrait(context.assets, appearance, activity ?: PaiMotion.Nap) }
-        } else null
-        if (image != null) {
-            image.Draw()
-        } else Box(Modifier.size(84.dp, 56.dp), contentAlignment = Alignment.Center) {
-            Avatar(model, member, 48.dp)
+    val power = remember(context) { context.getSystemService(PowerManager::class.java) }
+    var saving by remember(power) { mutableStateOf(power?.isPowerSaveMode == true) }
+    DisposableEffect(context) {
+        val listener = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { saving = power?.isPowerSaveMode == true }
         }
+        context.registerReceiver(listener, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        onDispose { context.unregisterReceiver(listener) }
     }
+    return !saving && scale?.scaleFactor != 0f
 }
 
-internal class PaiPortrait(frames: PaiFrames, private val motion: PaiMotion) {
-    private val bitmap = Bitmap.createBitmap(frames.pixels, frames.width, frames.height, Bitmap.Config.ARGB_8888).asImageBitmap()
-    private val aspect = frames.aspect
-    private val extent = frames.extent
+private class PortraitHandle {
+    var texture: JellyTexture? = null
+}
 
-    @Composable fun Draw() {
-        Image(bitmap, null, contentScale = ContentScale.FillBounds,
-            modifier = Modifier.size(56.dp * aspect, 56.dp * extent).testTag("pai-motion-$motion"))
+/** Do not consume down or vertical motion. Once a horizontal drag wins, cancel
+ * the click recognizer before it sees up, including on a quick return to center. */
+private fun Modifier.turnPortrait(handle: PortraitHandle) = pointerInput(handle) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var dragging = false
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val move = event.changes.singleOrNull { it.id == down.id } ?: break
+                if (!move.pressed || move.isConsumed) break
+                val delta = move.position - down.position
+                if (!dragging) {
+                    if (delta.getDistance() < viewConfiguration.touchSlop) continue
+                    if (abs(delta.y) >= abs(delta.x)) break
+                    dragging = true
+                }
+                move.consume()
+                handle.texture?.drag(.59f * tanh(delta.x / 70.dp.toPx()), .35f * tanh(delta.y / 60.dp.toPx()))
+            }
+        } finally {
+            if (dragging) handle.texture?.releaseDrag()
+        }
     }
 }
 
 @Composable
-private fun portrait(assets: AssetManager, look: PaiAppearance, motion: PaiMotion): PaiPortrait? {
-    val image by produceState<PaiPortrait?>(null) {
-        val nap = motion == PaiMotion.Nap
-        fun read(name: String) = assets.open("motion/$name.pma").use { it.readBytes() }
-        try {
-            do {
-                if (nap) delay(60_000)
-                withContext(Dispatchers.Default) {
-                    PaiFrames(read(motion.name.lowercase()), look,
-                        if (look.ornament > 0) read("ornament-${look.ornament}") else null)
-                }.use { frames ->
-                    do {
-                        for (index in 0 until frames.count) {
-                            val start = SystemClock.uptimeMillis()
-                            val (next, duration) = withContext(Dispatchers.Default) {
-                                val ms = frames.frame(index)
-                                PaiPortrait(frames, motion) to ms
-                            }
-                            value = next
-                            delay(maxOf(1, start + duration - SystemClock.uptimeMillis()))
-                        }
-                    } while (!nap)
-                }
-                value = null
-            } while (nap)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            value = null // A missing or incomplete pack keeps the original photo.
+internal fun PaiHeaderAvatar(
+    model: AppModel, member: Bot, paused: Boolean, diameter: Dp = 46.dp,
+    action: String? = null, open: (() -> Unit)? = null
+) = key(model.topics, member.id) {
+    val context = LocalContext.current
+    val name = model.memberName(member)
+    val appearance = remember(member.avatar, member.avatar_filename, member.protected) {
+        model.softAvatarCatalog.appearance(member)
+    }
+    val supported = remember(context) { context.getSystemService(ActivityManager::class.java)?.isLowRamDevice != true }
+    val active = !paused && model.foreground && LocalWindowInfo.current.isWindowFocused &&
+        !model.globalSearchOpen && model.taskDetail == null && model.railMenu == null
+    val motion by remember {
+        derivedStateOf {
+            paiMotion(member.id, model.workspaceAccount?.user_id, model.book.sessions, model.workspace) { chat ->
+                model.streamRow(chat.id)
+                model.liveChatStreams
+            }
         }
     }
-    return image
+    val handle = remember { PortraitHandle() }
+    val hit = if (open == null) Modifier else Modifier.clickable(
+        role = Role.Button, onClickLabel = action, indication = null, interactionSource = null
+    ) { handle.texture?.poke(); open() }
+    Box(Modifier.size(76.dp, 48.dp).testTag("pai-header").paiStatus(model, member)
+        .semantics { contentDescription = name }.turnPortrait(handle).then(hit),
+        contentAlignment = Alignment.Center) {
+        val drawing = Modifier.offset(y = (-4).dp)
+        var failed by remember(appearance) { mutableStateOf(false) }
+        if (!failed && supported && appearance != null && model.hosts?.sync?.isOffline(member) != true &&
+            LocalView.current.isHardwareAccelerated && portraitMotionEnabled()) {
+            key(appearance) {
+                val px = with(LocalDensity.current) { diameter.toPx() }
+                val tag = if (active) "pai-motion-${motion?.name ?: "Idle"}" else "pai-motion-paused"
+                AndroidView(factory = {
+                    JellyTexture(it, appearance, motion) { failed = true }.also { view -> handle.texture = view }
+                }, modifier = drawing.requiredSize(88.dp).testTag(tag), onRelease = {
+                    if (handle.texture === it) handle.texture = null
+                }) { it.update(motion, active, px) }
+            }
+        } else Avatar(model, member, diameter, drawing.testTag("pai-still"))
+    }
 }
