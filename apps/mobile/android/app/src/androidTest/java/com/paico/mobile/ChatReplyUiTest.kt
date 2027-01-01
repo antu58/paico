@@ -5,6 +5,7 @@ import android.os.Debug
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.MotionEvent
+import androidx.activity.compose.setContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -477,19 +478,21 @@ class ChatReplyUiTest {
         shot("markdown-$theme-bottom")
     }
 
-    @Test fun activityKeepsReadingPosition() {
+    private inner class ActivityChat {
         val messages = List(38) { i ->
             Message("assistant", "第 $i 项评审记录。\n\n确认后把检查结果补进下周的计划。", "item$i", createdAt = time)
         }
         val worker = Worker("visit", "bot-1", "整理计划", "running", "demo-mac", "codex", session_id = "s-1")
         var device = false
         var turn: String? = null
-        open { snapshot ->
-            val main = Conversation("s-1", "bot-1", isMain = true, beforeCursor = "", messages = messages,
-                activeTurnId = turn, runtimeActivity = RuntimeActivity(device || turn != null, turn != null,
-                    if (device) 1 else 0, 0, 0, 0))
-            snapshot.add("sessions", gson.toJsonTree(listOf(main.wire())))
-            snapshot.add("workers", gson.toJsonTree(listOfNotNull(worker.takeIf { device })))
+        init {
+            open { snapshot ->
+                val main = Conversation("s-1", "bot-1", isMain = true, beforeCursor = "", messages = messages,
+                    activeTurnId = turn, runtimeActivity = RuntimeActivity(device || turn != null, turn != null,
+                        if (device) 1 else 0, 0, 0, 0))
+                snapshot.add("sessions", gson.toJsonTree(listOf(main.wire())))
+                snapshot.add("workers", gson.toJsonTree(listOfNotNull(worker.takeIf { device })))
+            }
         }
         val history = tag("chat-history")
         val pill = tag("chat-activity")
@@ -508,6 +511,72 @@ class ChatReplyUiTest {
                 json("session_id" to "s-1", "bot_id" to "bot-1", "turn_id" to turn, "seq" to seq,
                     "delta" to "核对第 $seq 项。\n\n".repeat(4))))
         }
+    }
+
+    @Test fun activityNearTop() = with(ActivityChat()) {
+        if (InstrumentationRegistry.getArguments().getString("viewport") == "fold") {
+            compose.runOnIdle {
+                compose.activity.setContent {
+                    LinearTheme(false) { AppShell(model, WorkspaceFold(true, 420.dp, 440.dp)) }
+                }
+            }
+            waitFor { model.viewedConversation == "s-1" }
+            val origin = bounds("workspace-rail").left
+            assertTrue(bounds("member-list").right <= origin + 420 * compose.density.density + 1)
+            assertTrue(bounds("chat-pane").left >= origin + 440 * compose.density.density - 1)
+        }
+        // A clipped rectangle follows the mask, not the message. Compare the
+        // actual layout positions of both rows, even when the first is partly hidden.
+        fun positions() = List(2) { i ->
+            tag("message-item$i").assertIsDisplayed().fetchSemanticsNode().positionInWindow.y
+        }
+        fun checkPosition(expected: List<Float>) {
+            val actual = positions()
+            for (i in actual.indices) assertEquals("item$i device=$device", expected[i], actual[i], 1f)
+        }
+        fun cycle() {
+            val before = positions()
+            repeat(2) { toggle(); checkPosition(before) }
+        }
+        history.performScrollToIndex(0)
+        val idle = positions()
+        toggle()
+        val busy = positions()
+        assertTrue(busy[0] >= bounds("chat-activity").bottom)
+        val rise = busy[0] - idle[0]
+        assertTrue(rise > 0f)
+        // Previously the placeholder also owned the inter-item gap, but
+        // not the wide pane's additional outer padding.
+        val gap = with(compose.density) { 16.dp.roundToPx().toFloat() }
+        for (start in listOf(busy, idle)) {
+            val boundary = if (device) rise + gap else gap
+            for (distance in listOf(1f, rise - 1, rise, rise + 2, boundary - 1, boundary, boundary + 1)) {
+                history.performScrollToIndex(0)
+                checkPosition(start)
+                history.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, distance) }
+                checkPosition(start.map { it - distance })
+                cycle()
+            }
+            history.performScrollToIndex(0)
+            val drag = rise + android.view.ViewConfiguration.get(compose.activity).scaledTouchSlop
+            history.performTouchInput {
+                down(Offset(width * .75f, height * .69f))
+                moveBy(Offset(0f, -drag))
+            }
+            val held = positions()
+            assertTrue(held[1] < start[1])
+            cycle()
+            val step = with(compose.density) { 8.dp.roundToPx().toFloat() }
+            history.performTouchInput { moveBy(Offset(0f, -step)) }
+            checkPosition(held.map { it - step })
+            history.performTouchInput { advanceEventTime(200); up() }
+            history.performScrollToIndex(0)
+            toggle()
+        }
+        checkPosition(busy)
+    }
+
+    @Test fun activityKeepsReadingPosition() = with(ActivityChat()) {
         fun y() = bounds("message-item15").top
         history.performScrollToKey("item13")
         val reading = y()

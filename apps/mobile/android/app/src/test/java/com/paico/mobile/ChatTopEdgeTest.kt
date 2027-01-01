@@ -13,7 +13,7 @@ class ChatTopEdgeTest {
 
     @Test fun toolbarUsesItsOwnCoordinatesNotTheStatusBarOrFold() {
         for (inset in listOf(0, 4, 40)) assertEquals(ChatEdge(27.dp), edge(inset + 54, inset + 27))
-        assertEquals(ChatEdge(10.dp), edge(74, 64)) // source below the toolbar
+        assertEquals(ChatEdge(10.dp, 20.dp, padding = 0.dp), edge(74, 64, toolbar = 54)) // source below the toolbar
         assertEquals(ChatEdge(27.dp), edge(162, 81, scale = 3f))
     }
 
@@ -48,7 +48,23 @@ class ChatTopEdgeTest {
         assertEquals(0.dp, edge(90, pill = 72, sdk = 30, toolbar = 54).overlay)
     }
 
-    @Test fun changingThePillOnlyChangesTheLeadingRowNotTheReadingOrigin() {
+    @Test fun nativeViewportDoesNotMoveEvenBeforeTheFirstMessageReachesTheToolbar() {
+        for ((scale, bar, pill) in listOf(Triple(2.625f, 142, 96), Triple(1f, 54, 36))) {
+            for (sdk in listOf(30, 31)) {
+                for (source in listOf(0, (20 * scale).roundToInt())) {
+                    val header = bar + source
+                    val control = if (source == 0) bar / 2 else bar + source / 2
+                    val idle = edge(header, control, scale = scale, sdk = sdk, toolbar = bar)
+                    val busy = edge(header + pill, control, header + pill / 2, scale, sdk, toolbar = bar)
+                    assertEquals(header - (idle.overlap.value * scale).roundToInt(),
+                        header + pill - (busy.overlap.value * scale).roundToInt())
+                    assertEquals(idle.padding, busy.padding)
+                }
+            }
+        }
+    }
+
+    @Test fun changingThePillKeepsTheReadingOriginAtTheToolbar() {
         for (sdk in listOf(30, 31)) for (scale in listOf(1f, 2.625f, 3f)) {
             val toolbar = (54 * scale).roundToInt()
             for (extra in listOf(0, 96, 150, 0)) {

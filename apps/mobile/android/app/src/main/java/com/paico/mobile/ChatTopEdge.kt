@@ -49,11 +49,12 @@ internal fun Modifier.chatControl(activity: Boolean = false) = layout { measurab
     layout(row.width, row.height, lines) { row.place(0, 0) }
 }
 
-internal data class ChatEdge(val extent: Dp = 0.dp, val leading: Dp = 0.dp, val overlay: Dp = 0.dp) {
-    // The extra header rows scroll away as a keyed leading item. For every
-    // other key the list origin is header - overlap + padding = toolbar bottom.
-    val overlap get() = maxOf(extent, leading)
-    val padding get() = overlap - leading
+internal data class ChatEdge(
+    val extent: Dp = 0.dp, val leading: Dp = 0.dp, val overlay: Dp = 0.dp, val padding: Dp = extent
+) {
+    // Leave the native list at the toolbar (including its blur sample)
+    // when the pill changes the interactive part of the viewport.
+    val overlap get() = leading + padding
 }
 
 internal fun chatBlurEnabled(sdk: Int, hardware: Boolean, highContrast: Boolean) =
@@ -62,15 +63,17 @@ internal fun chatBlurEnabled(sdk: Int, hardware: Boolean, highContrast: Boolean)
 internal fun chatEdgeGeometry(
     header: Int, toolbar: Int, control: Int, pill: Int, scale: Float, blur: Boolean
 ): ChatEdge {
-    val leading = if (toolbar in 1..header) ((header - toolbar) / scale).dp else 0.dp
+    val bar = toolbar.takeIf { it in 1..header } ?: header
+    val leading = ((header - bar) / scale).dp
     if (!blur || control !in 1 until header) return ChatEdge(leading = leading)
+    val padding = ((bar - control).coerceAtLeast(0) / scale).dp
     if (pill !in (control + 1) until header || pill + 6f * scale >= header)
-        return ChatEdge(((header - control) / scale).dp, leading = leading)
+        return ChatEdge(((header - control) / scale).dp, leading, padding = padding)
     // Half light at the measured center + 6 dp. Only the lower margin
     // restores sharp detail; the visible strip belongs to the real list.
     val start = maxOf(control, (2f * (pill + 6f * scale) - header).roundToInt())
     val extent = ((header - start) / scale).dp
-    return ChatEdge(extent, leading, overlay = extent)
+    return ChatEdge(extent, leading, overlay = extent, padding = padding)
 }
 
 // Measure before composing the transcript: a post-layout height callback would
@@ -118,7 +121,6 @@ private fun highContrastText(): Boolean {
 // through the filter, never as a sharp duplicate under the filtered layer.
 @Composable
 internal fun Modifier.chatTopEdge(geometry: ChatEdge, list: LazyListState): Modifier {
-    if (geometry.overlap <= 0.dp) return this
     val viewport = Modifier.clipToBounds().layout { measurable, constraints ->
         val extra = geometry.overlap.roundToPx() - geometry.overlay.roundToPx()
         val content = measurable.measure(constraints.offset(vertical = extra))

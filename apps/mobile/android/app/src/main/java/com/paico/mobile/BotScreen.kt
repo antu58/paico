@@ -487,11 +487,19 @@ private fun Chat(
         messages.filter { it.role == "user" && it.quote?.content != null }
             .associate { it.quote!!.message_id to it.id }
     }
-    // chat-top absorbs changes in header height without changing the offset of
-    // a message key, even during a fling, a history prepend or live text growth.
-    val bottomIndex = 1 + messages.size + local.size
+    val bottomIndex = messages.size + local.size
     val searchTarget = model.searchMessageTarget?.takeIf { it.sessionId == conversation?.id }
     val list = key(conversation?.id) { rememberLazyListState(if (searchTarget == null) bottomIndex else 0) }
+    // Keep the first real message as the key, including in the first few
+    // pixels of a drag. Only a list resting at its start needs fresh clearance.
+    val atStart by remember(list) {
+        derivedStateOf {
+            !list.isScrollInProgress && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
+        }
+    }
+    var savedLeading by rememberSaveable(conversation?.id) { mutableFloatStateOf(topEdge.leading.value) }
+    val leading = if (atStart) topEdge.leading else savedLeading.dp
+    if (atStart && savedLeading != leading.value) SideEffect { savedLeading = leading.value }
     DisposableEffect(list) {
         scroll.value = list
         onDispose { if (scroll.value === list) scroll.value = null }
@@ -507,18 +515,18 @@ private fun Chat(
             return@LaunchedEffect
         }
         val before = row.earlierCursor?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
-        snapshotFlow { !followBottom && list.isScrollInProgress && list.firstVisibleItemIndex <= 1 }
+        snapshotFlow { !followBottom && list.isScrollInProgress && list.firstVisibleItemIndex == 0 }
             .collect { if (it) model.loadHistory(row.id, before = before) }
     }
     LaunchedEffect(conversation?.id, followBottom, window != null, searchTarget, covered) {
         conversation?.let { model.setReadingEarlier(it.id, covered || !followBottom || window != null || searchTarget != null) }
     }
-    val searchInset = with(LocalDensity.current) { (topEdge.leading + 16.dp).roundToPx() }
+    val searchOffset = with(LocalDensity.current) { (leading - topEdge.leading).roundToPx() }
     LaunchedEffect(searchTarget, searchIndex) {
         if (searchTarget != null && searchIndex >= 0) {
             followBottom = false
             highlighted = null
-            list.animateScrollToItem(1 + searchIndex, -searchInset)
+            list.animateScrollToItem(searchIndex, if (searchIndex == 0) 0 else searchOffset)
             highlighted = searchTarget.messageId
             model.consumeSearchMessageTarget(searchTarget)
         }
@@ -572,12 +580,11 @@ private fun Chat(
                     state = list,
                     contentPadding = PaddingValues(
                         start = if (wide) 24.dp else 14.dp, end = if (wide) 24.dp else 14.dp,
-                        top = topEdge.padding + (if (wide) 4.dp else 0.dp), bottom = 52.dp
+                        top = topEdge.padding + leading + (if (wide) 20.dp else 16.dp), bottom = 52.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    item(key = "chat-top") { Spacer(Modifier.height(topEdge.leading)) }
                     itemsIndexed(messages, key = { index, message ->
                         message.clientMessageId?.takeIf { message.role == "user" && it.isNotBlank() }?.let { "intent:$it:${message.quote?.message_id.orEmpty()}" }
                             ?: message.id.ifBlank { "local-$index" }
