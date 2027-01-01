@@ -1,5 +1,7 @@
 # 会话对话、排队打断、引用待答、附件与画布 · Android
 
+按[共通清单](../checklist.md)定点选测。旧版仅指 `c5ee4149` 的回放，脚本里的旧入口不作为定稿判据。按需取图，所取每张都目检。渐隐和模糊仅人工滚动体验，触控、读屏、滚动位置和帧耗时独立核验。
+
 [模块索引与前置](../index.md) · [测试总索引](../../index.md)
 
 - [自动] #1084 `MarkdownSummaryTest` 核对设备原话与整理反馈同屏时来源不同，展开只引用各自正文，不混入设备执行成败。
@@ -8,11 +10,11 @@
 
 原生工程位于 `apps/mobile/android/`，须分别核验手机竖屏/横屏与平板形态。
 
-- [实拍复核] #1029 `ChatReplyUiTest#messageReaderLight`、`#messageReaderDark` 在手机、135% 字号窄屏和平板检查 8/9 行边界、失败气泡附件及重试、渐隐、选字时直接复制全文、选字菜单退出、隔离剪贴板原文和提示。全屏表格与阅读页逐层返回，检查原气泡位置与热区。
+- [实拍复核] #1029 `ChatReplyUiTest#messageReaderLight`、`#messageReaderDark` 在手机、135% 字号窄屏和平板检查 8/9 行边界、失败气泡附件及重试、选字时直接复制全文、选字菜单退出、隔离剪贴板原文和提示。全屏表格与阅读页逐层返回，检查原气泡位置与热区。
 - [自动] #1042 `ApprovalContractTest.paiProposalNeverResubmitsProfile`：仅待决创建卡进入「需要你」，结算后移除；预览和确认只提交原卡引用、版本与决定。
 - [自动] #1032 `SyncDeltaTest.toolSteps*` 回放同轮连续三次工具调用。系统事件只触发会话增量，不额外请求任务列表。原地更新同一条内部步骤记录，重复、旧版本、异常字段和跨会话数据不串入，旧版历史遇到排队追问时保持原轮顺序。步骤不结束前台轮，不再显示思考三点，派发设备后头像回到静止。千条历史沿用旧消息对象。
 - [实拍复核] #1032 `ChatReplyUiTest#toolStepsLight`、`#toolStepsDark` 逐图检查运行和结束后均无工具步骤行或进度卡，收发单行与最终正文独立，深浅色、宽窄屏下无重复、遮挡或参数。排除预览中同一派派在其他会话的待回执协作，验证单独派工后头像挂机。`PaiMotionTest.targetCollaborationCanPrecedeItsSessionButCannotCrossAccounts` 单独验证仍在协作时保持干活态。
-- [实拍复核] #1020 `ChatReplyUiTest#markdownReplyLight` 和 `#markdownReplyDark` 使用[共用长回复](../../fixtures/chat/markdown/reply.md)。核对手机正文 14 sp、平板 15 sp 与 1.78 倍行距，窄屏和大字下逐图检查用户气泡与回复的区别、标题和嵌套列表、路径换行、引用、代码及数字列，核对隔离剪贴板和表格横滑、放大、关闭、展开再收起。
+- [实拍复核] #1020 `ChatReplyUiTest#markdownReplyLight` 和 `#markdownReplyDark` 使用[共用长回复](../../fixtures/chat/markdown/reply.md)。核对手机和平板回复正文 16/26 sp、小标题不低于正文，窄屏和大字下逐图检查用户气泡与回复的区别、标题和嵌套列表、路径换行、引用、代码及数字列，核对隔离剪贴板和表格横滑、放大、关闭、展开再收起。
 - [实拍复核] #1094d `ChatReplyUiTest#timestampsLight` 与 `#timestampsDark` 先点用户消息回复，取消后点派派回复，检查时间、复制和引用各自可触达，引用发送后能回到原处。
 - [自动] #1020 `ChatReplyUiTest#markdownFirstHeading` 检查首个二级标题无额外顶距、免线、长表头单行，粗体和行内代码百分数右对齐且无多余空行。`#markdownStream` 手机、平板都先验证已离开末尾，逐帧追加代码和表格，记录帧间隔和内容高度，断言上翻后和流式结束时阅读位置不变、末段不重不漏。`SyncDeltaTest.streamParser*` 逐字对照完整解析，核对已闭合块复用、改写重置、列表续写、围栏和跨段引用，`AuditClosureTest.tableCopyIncludesAllFoldedRows` 核对数字判定和完整表格。
 - [实拍复核] `ChatReplyUiTest#publicSteps` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。
@@ -22,18 +24,18 @@
 - [自动] `ModelPickerTest#fastIcon` 与 `SessionTabsTest.fourRingStatesUseCorrectPrioritySweepAndThemeColors` 验证速度档位闪电标与浅深主题状态环色值。
 - [自动] `MessageResourcePreviewTest` 在临时快照核对文件原始字节、取消和旧版本冲突。`CanvasGatewayTest` 在独立网关回读交互画布和静态快照，核对可用控件与只读边界。
 - [实拍复核] `ChatReplyUiTest#pendingLight`、`ChatReplyUiTest#pendingDark`、`ChatReplyUiTest#failureLight`、`ChatReplyUiTest#deviceLight` 与 `ChatReplyUiTest#repeatMessageCopy` 用断言核对五击防重、待答消退、单条失败原因与连续复制提示，按需查看提示排版。
-- [实拍复核] `UnusedSessionUiTest#optimisticSendFailureRetryAndTargetedRefresh`、`ReferenceReceiptUiTest#executionCardActions` 与 `RunningBookmarkUiTest#rotatePhoneSheet` 核对失败重发、展开设备收发行可见双方与模型档位、手机横屏运行浮层。
+- [实拍复核] `UnusedSessionUiTest#optimisticSendFailureRetryAndTargetedRefresh`、`ReferenceReceiptUiTest#executionCardActions` 与 `RunningBookmarkUiTest#rotatePhoneSheet` 核对失败重发、展开设备收发行可见双方与模型档位、手机横屏的进行中面板。
 - [实拍复核] `MessageResourceUiTest` 单选 `retryMove` / `switchVersion` 并联调 `fixtureDownload` / `fixtureCancel`，核对保存长度与原卡更新。
 - [人工必核] 在 20 会话、每会话 80 条混合消息的隔离样本下切换会话与连续输入，确认列表预览实时更新、不重排会话且无明显卡顿。
-- [实拍复核] `SessionTabsUiTest#foldInspectorRoundTrip` 在 1280×800dp 依次模拟外屏、内屏和窄窗。详情打开时往返，逐图核对右栏、居中对话框与底部面板互换、二级编辑返回、话题标签及已归档筛选、阅读位置、草稿和原生返回层级，连接器只加载一次。外屏已返回列表时展开再合拢仍停在列表。用 `#widthAndTextScale` 核对 510、613、614、669、834、1000、1099、1100、1210 dp 与大字切换，正文和选中标签不被列表遮挡。用 `#inspectorInteraction` 检查右栏开合、左列表收放、话题切换、系统返回和再次变宽不反弹。用 `#tabletResizeKeepsConversationAndDraft`、`#rotateOpenChat` 逐图核对横竖屏、分隔铰链、键盘焦点与输入区不越界，软键盘展开后左轨可滚到底且账号按钮完整可见。
+- [实拍复核] `SessionTabsUiTest#foldInspectorRoundTrip` 在 1280×800dp 依次模拟外屏、内屏和窄窗。详情打开时往返，逐图核对右栏、居中对话框与底部面板互换、二级编辑返回、会话选择及独立归档页返回位置、阅读位置、草稿和原生返回层级，连接器只加载一次。外屏已返回列表时展开再合拢仍停在列表。用 `#widthAndTextScale` 核对 510、613、614、669、834、1000、1099、1100、1210 dp 与大字切换，正文和选中话题不被列表遮挡。用 `#inspectorInteraction` 检查右栏开合、左列表收放、话题切换、系统返回和再次变宽不反弹。用 `#tabletResizeKeepsConversationAndDraft`、`#rotateOpenChat` 逐图核对横竖屏、分隔铰链、键盘焦点与输入区不越界，软键盘展开后左轨可滚到底且账号按钮完整可见。
 - [人工必核] 用真实折叠机在编辑草稿、浏览历史和展开信息时折叠并展开，检查系统姿态上报、内外屏交接、手势导航和键盘，外屏与同尺寸手机布局一致，返回会话不重发请求。
 
 ## 会话标题
 
-- [实拍复核] 用 `SessionTitleUiTest#darkEnglish` 和 `MemoryUpdateUiTest#conversationPills` 在 360 dp / 1.3 倍与 320 dp / 2 倍英文大字下复核 Feishu 来源可见，派派名可读屏识别，顶栏仅保留返回和详情，编辑标题从详情的话题菜单进入。
+- [实拍复核] 用 `SessionTitleUiTest#darkEnglish` 和 `MemoryUpdateUiTest#conversationPills` 在 360 dp / 1.3 倍与 320 dp / 2 倍英文大字下复核 Feishu 来源可见，派派名可读屏识别，顶栏仅保留返回和详情，编辑标题从会话行菜单进入。
 - [自动] 在 Android 工程运行 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.SessionTitleTest`，核对首尾去空白、换行、组合表情按码点计数、1/60/61 边界、未改动禁保存、未创建和删除中的会话无入口。重生成后可撤销，取消、手改、关闭时回环服务读到断开，迟到结果和身份变化不能回填。生成只发空对象，保存只发标题，两者不重放，错误保留输入。
 - [实拍复核] 用 [隔离包](../../../apps/mobile/android/README.md#定向截图) 分别运行 `SessionTitleUiTest#lightChinese`、`SessionTitleUiTest#darkEnglish`，以可见快捷会话和另一条待处理会话为样本，手机和平板逐张核对列表长按不跳转、原生顶栏、单行输入、计数与键盘无遮挡，生成时橙环和取消清晰，候选可微调，冲突保留输入和最新标题，保存后仍在原会话。
-- [人工必核] 以隔离账号从列表长按、详情话题菜单编辑，检查 TalkBack 动作和播报、窄屏大字和中文输入法选词。另端改名后核对同步原位刷新，显式覆盖前不写入；删除、撤权或换账号后旧请求不可写回。比较消息、未读、滚动、草稿、标签及顺序均不变。
+- [人工必核] 以隔离账号从列表长按、活动内的会话行菜单编辑，检查 TalkBack 动作和播报、窄屏大字和中文输入法选词。另端改名后核对同步原位刷新，显式覆盖前不写入；删除、撤权或换账号后旧请求不可写回。比较消息、未读、滚动、草稿、选中项及顺序均不变。
 
 ## 会话整理与记忆更新
 
@@ -59,11 +61,11 @@
 
 ## 主会话与话题
 
-- [实拍复核] `TopicsUiTest#navigation` 逐张核对手机浅深色聊天页。右上横向三点无内圈，读屏保留详情名称，点按直接进派派详情，返回仍选中原话题。无话题不留空行，单个和多个长标题话题横滚时主会话固定，长按标题或读屏动作可关闭，热区至少 48 dp。上下滚动长 Markdown 列表，导航与标签之间无半截线，标签下留白固定，消息不穿透、无双线，关闭重开后草稿仍在。
-- [自动] `TopicsTest` 验证仅首次预置最近四条、同名与第五条按编号独立打开、主会话固定、关闭当前回最近访问、全关后刷新不重开、移除会话清理。独立状态槽优先需要你，再显示进行中，最后显示未读。
-- [实拍复核] 隔离包 `TopicsUiTest#navigation` 在中英深浅、手机大字、平板及折叠内外屏逐张检查头像与灰色 # 分层、标题左齐、单行选中、绿色未读点、芒果橙环和柔红需要你。主行无草稿标，话题只有空闲且含非空文字时显示草稿，附件与空白不显示。初进主会话即可切换，主标签固定，话题横滑且不超过 200 dp，点击热区至少 48 dp，横滑边缘无常驻关闭钮，标签无状态和分隔线。手机无话题隐藏标签行，宽屏仅留详情按钮，检查草稿与阅读位置、通知入口和系统返回。
-- [人工必核] 用 0/1/4/5+ 话题从主行、搜索、通知、拆分、详情进入并切回；关闭非当前话题不改变选中、草稿、未读、流式或任务，关闭当前回最近打开项，刷新不弹回，列表和详情均可重开。查看旧话题不重排，归档或删除当前话题回主会话，侧栏补位，主动打开已归档话题只读，切号或删派无残留。折叠模拟与真机分别核查横滑不误关、系统返回、键盘与分栏。
-- [实拍复核] `TopicsUiTest` 核对手机与平板详情列表，结构化背景卡显示摘要，兼容正文不泄露，深浅色系统状态栏图标均清晰可辨。
+- [实拍复核] `TopicsUiTest#navigation` 按需抽查手机聊天页。右上横向三点无内圈，读屏保留详情名称，点按直接进派派详情，返回仍选中原话题。按[共通用例](../checklist.md#主会话与话题)从空闲头像开会话，忙时头像和胶囊都开进行中。主会话置顶，长标题单行，管理可长按或用 TalkBack 操作，热区至少 48 dp。检查轻引用定位与取消，关面板再开保留草稿。
+- [自动] 仅旧版横排标签回放。`TopicsTest` 验证仅首次预置最近四条、同名与第五条按编号独立打开、主会话固定、关闭当前回最近访问、全关后刷新不重开、移除会话清理。独立状态槽优先需要你，再显示进行中，最后显示未读。
+- [实拍复核] 隔离包 `TopicsUiTest#navigation` 按影响抽样中英、深浅、大字或折叠屏，检查头像与灰色 # 分层、标题左齐、单行选中、绿色未读点、芒果橙环和柔红需要你。主行和话题不加草稿标记。状态只取需要你、进行中、未读、空中的第一项。普通话题与归档均无次行，检查草稿与阅读位置、通知入口和系统返回。
+- [人工必核] 用 0/1/4/5+ 话题从主行、搜索、通知、拆分、活动进入并切回。关闭活动不改变选中、草稿、未读、流式或任务。查看旧话题不重排，归档或删除当前话题回主会话，侧栏补位，从会话末尾进独立归档页只读，返回保留锚点，切号或删派无残留。按影响选折叠模拟或真机核查滑动不误触、系统返回、键盘与分栏。
+- [实拍复核] `TopicsUiTest` 核对手机与平板会话列表，结构化背景卡显示摘要，兼容正文不泄露，深浅色系统状态栏图标均清晰可辨。
 - [自动] `TopicsTest` 覆盖话题分页、归档、Unicode 码点、乱序消息和过期回执，`MemberConnectorsUiTest#webhookUsesMainWithoutChangingExistingMode` 验证编辑连接器不重写旧会话模式。
 
 ## 文件引用与全屏预览
@@ -89,13 +91,13 @@
 - [自动] `ModelPickerTest#readUsesHostCatalogAndNullOverrideIsExplicit` 核验仅声明 `priority` 的目录仍提供标准和快速，旧快速选择按 `fast` 读入。
 - [人工必核] 历史快速配置配合只含旧快速别名的目录，核验显示快速、保存回读为 `fast`。切换模型默认标准，快速选中前后均能看到「快速模式会加快用量／额度消耗」。真实缺少能力时不能选择快速。
 
-- [人工必核] 主动粘贴 1999、2000、2001 码点，含中文、组合字符、emoji、换行和空白。逐张复核深浅色、窄宽屏、连续粘贴、混合文件优先、限额、草稿选区、离线重试、取消移除、预览及仅附件发送，核对当前实体与云宿主字节和切换隔离。
+- [人工必核] 按[粘贴与长正文](../checklist.md#粘贴与长正文)分别验 2000 和 2001 码点、文件优先与键入长文。核对系统粘贴、输入法选区与返回后草稿。只在排版受影响时按需取图，所取每张均目检。
 
 ## 沉浸对话
 
 - [实拍复核] `ThinkingTimeUiTest#headerMotion` 使用开启动画的模拟器，以测试时钟推进到打盹、另一话题来信、工作接手，逐图核对三段透明动画与换话题保持同一播放控件，后台停止。再切换为服务端 `mascot:panda` 耳机 3D 照片，逐图核对静止、另一会话执行、操作电脑不同帧、切话题不重播及任务结束恢复静止。保留原颜色和饰品，旧标识静止和工作时都用对应的立体形象。
 - [自动] `PaiMotionTest` 和 `JellyPhotoTest` 核对跨话题的协作、工具步骤和后台轮次优先于首字前思考，单独设备派发、运行和待批均保持空闲。已结束的消息流移除后，过期摘要不能重启思考。未载入的协作按两端派派与回执要求判断，已知会话冲突时不跨账号或派派。切换照片、旧预设与自定义体色时，伞盖和触手沿用同一着色规则。
-- [实拍复核] `TopicsUiTest#navigation` 逐图检查上方派派和下方标签居中，单主会话隐藏标签、长按关闭及草稿复原。正文、用户气泡与输入框两缘齐平，底部渐隐，不留重复署名空位，浅深色均无彩色聚焦光圈。
+- [实拍复核] `TopicsUiTest#navigation` 检查顶部头像和进行中胶囊，切换会话后草稿复原。正文、用户气泡与输入框两缘齐平，不留重复署名空位，浅深色均无彩色聚焦光圈。
 - [人工必核] 空闲一分钟后仅播放一轮打盹，工作即时打断。切话题不从头播放，系统减少动画、退后台、离线时回到真实静态头像，回前台按最新状态展示。
 - [实拍复核] `ThinkingTimeUiTest#waitingForReply` 与 `SessionTabsUiTest#rotateOpenChat` 使用同一派派的主会话和话题，检查计时、切换和旋转后主会话固定可达。`ThinkingTimeUiTest#headerMotion` 核对首字与设备派发后停止思考，各配色与饰品均播放三态，黑色触手无偏色，惊醒时帆尖完整。`ThinkingTimeUiTest#portraitSamples` 记录同帧六色四款组合、解码耗时与进程内存。深浅主题下检查滚动列表的上下缘。
 
@@ -103,7 +105,7 @@
 
 - [自动] `NotificationsTest`、`SyncDeltaTest` 验证未见旧轮、重连等待采样、后台设备与前台交错、按服务端位置排序、停止后不复活，`GlobalSearchTest` 验证按原消息 ID 定位，历史窗口与未读互不覆盖。
 - [实拍复核] `ThinkingTimeUiTest#messageWindowKeepsLiveTail` 在真实列表来回跳转，历史前后各加载一页后回到最新，确认只发三次定位与翻页请求，原有最新消息仍在。
-- [自动] `SyncDeltaTest#activitySnapshotOutranksALateWorker` 和 `SessionTabsUiTest#ringRowsAndViewportSpecificSessionTabs` 区分原会话活动与旧设备列表，检查主会话、最近话题、并行未读与运行、待确认、详情标读、固定标签与深浅主题。外部来信不充当内部话题。
+- [自动] `SyncDeltaTest#activitySnapshotOutranksALateWorker` 和 `SessionTabsUiTest#ringRowsAndViewportSpecificSessionTabs` 区分原会话活动与旧设备列表，检查主会话、最近话题、并行未读与运行、待确认、详情标读、深浅主题。固定标签仅适用旧版。外部来信不充当内部话题。
 
 ## 存储与缓存
 

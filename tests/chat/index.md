@@ -1,6 +1,6 @@
 # 会话对话、排队打断、引用待答、附件与画布（chat）
 
-长文本主动粘贴与宿主附件见[共通清单](checklist.md)。在一次性 PostgreSQL 上使用 `go test -count=1 ./server -run '^TestOwnerCanvasRevision$'` 验证连续改稿、脱敏及越界拒绝。
+长文本主动粘贴与宿主附件见[粘贴与长正文](checklist.md#粘贴与长正文)。在一次性 PostgreSQL 上使用 `go test -count=1 ./server -run '^TestOwnerCanvasRevision$'` 验证连续改稿、脱敏及越界拒绝。
 
 [总索引](../index.md) · [公共环境](../shared/environment.md) · [共通测试清单](checklist.md)
 
@@ -15,7 +15,7 @@
 | 全端共通 | [共通契约](checklist.md) | 编号问答 `Q-1`–`Q-4`、dev 定向问答、排队/打断后端契约、附件、画布 v1、对话 AI 行为评测 |
 | Web / Electron | [浏览器与桌面](checklists/web-desktop.md) | 引用与待答单动作、连续复制提示、消息资源预览、执行卡展开、失败重发与桌面时间格式化 |
 | iOS / iPadOS | [Apple 端](checklists/ios.md) | 流正文隔离、长历史发送白屏（#648）、软键盘下翻历史（#652）、引用草稿与时间跨日 |
-| Android | [Android](checklists/android.md) | 手机运行状态浮层、弱网/丢回执精确对账、引用待答、消息资源联调与连续复制 |
+| Android | [Android](checklists/android.md) | 手机活动与待发队列、弱网/丢回执精确对账、引用待答、消息资源联调与连续复制 |
 
 ## 专属前置
 
@@ -29,7 +29,7 @@
 
 | 行为与脚本 | 命令或入口 | 核验要点 |
 | --- | --- | --- |
-| 聊天内嵌图与首图命中 | `npm --prefix apps/web test -- ChatAttachments.test.tsx -t "chat Markdown"`、`PaiCoUITests/PaiCoUITests/testChatImagePreview` | Web、Electron 仅为本站附件取图并释放地址。iPad 横屏首图中心在话题栏下沿仍可直接点击。 |
+| 聊天内嵌图与首图命中 | `npm --prefix apps/web test -- ChatAttachments.test.tsx -t "chat Markdown"`、`PaiCoUITests/PaiCoUITests/testChatImagePreview` | Web、Electron 仅为本站附件取图并释放地址。iPad 横屏首图中心在顶栏控件下沿仍可直接点击。 |
 | 存储与缓存 | `go test -race -count=1 ./server ./node-runner ./packages/host -run '^Test(SessionCache.*\|SessionHistory.*\|ChatUpload.*\|SessionAttachmentsPostgres\|P2PTransferEndToEnd)$'`、`npm --prefix apps/web test -- SessionCache.test.tsx mediaCache.test.ts`、`node --test apps/desktop/test/media-cache.test.cjs`、`SKIFF_QA_CASE=electron-1240-light python3 tests/run.py tests/chat/ui/session-cache.audit.cjs`、`SKIFF_QA_CASE=chrome-390-light python3 tests/run.py tests/chat/ui/session-cache.audit.cjs`、iOS `PaiCoTests/SessionCacheTests`、`TopicsTests/testSessionCleanupIsBoundToPreviewAndCurrentAccount` 与 `PaiCoUITests/testSessionCacheLight` 或 `testSessionCacheDark`、Android `SessionCacheTest` 与 `SessionCacheUiTest#light` 或 `#dark` | 使用隔离 PG、Redis、合成文件和原生设备。设置 `SKIFF_TEST_P2P_HEADLESS=1` 复测无头节点。Chrome 390、820、1360 或 Electron 1240，light 或 dark 各定点实拍 |
 | 长表格与列表流式更新 | `npm --prefix apps/web test -- BotView.test.tsx chatStreams.test.ts`，`python3 tests/run.py tests/chat/ui/reply.audit.cjs chrome light 1280 zh long-stream` 或 `electron dark 1152 en long-stream` | 分片渲染、贴底、上翻和最终交互 |
 | 输入框粘贴文件 | `npm --prefix apps/web test -- App.test.tsx -t 'desktop local file references|keeps archive read-only'`、`npm --prefix apps/web test -- ChatAttachments.test.tsx`。构建桌面端，设置本机 Vite preview 模式的 SKIFF_QA_URL 和 Playwright 的 NODE_PATH 后执行 `python3 tests/run.py tests/chat/ui/paste-files.audit.cjs` | 仅合成粘贴事件与临时文件，系统快捷键和文件管理器另核 |
@@ -56,7 +56,7 @@
 | 派派回复排版与流式更新 | `python3 tests/run.py tests/chat/ui/reply.audit.cjs chrome light 390 zh markdown` 或 `electron dark 1152 en markdown`。iOS 选 `PaiCoUITests/PaiCoUITests/testMarkdownReplyLight`、`testMarkdownReplyDark` 和 `PaiCoTests/HostSetupTests/testMarkdownReplyStream`。Android 选 `ChatReplyUiTest#markdownReplyLight`、`#markdownReplyDark` 和 `#markdownStream` | [长回复样本](../fixtures/chat/markdown/reply.md)，逐端核对正文、代码、滚动与表格，流式回放只走本机合成数据 |
 | 消息表格 | `SKIFF_QA_CASE=light-390 python3 tests/run.py tests/chat/ui/markdown-table.audit.js` | 预览环境，深浅主题与 390 / 1440 宽。核对短词、单行长表头、横滑、折叠与全屏 |
 | 引用、消息资源与连续复制 UI | `python3 tests/run.py tests/chat/ui/reply.audit.cjs chrome light 390 zh question`、`python3 tests/run.py tests/chat/ui/message-resource.audit.cjs chrome light transfer/retry`、`python3 tests/run.py tests/chat/ui/repeat-copy.audit.cjs electron dark` | 单动作核对竞态、丢回执、移动重试、SVG 源码隔离与连续复制 |
-| 排队、执行卡、选模与附件 UI | `tests/chat/ui/chat-queue-browser.audit.cjs`、`tests/chat/ui/first-person-cards.audit.cjs`、`tests/chat/ui/session-switch-browser.audit.cjs`、`tests/chat/ui/chat-viewport-browser.audit.cjs`、`tests/chat/ui/unused-session-browser.audit.cjs`、`tests/chat/ui/history-feedback-browser.audit.cjs`、`tests/chat/ui/message-time.audit.cjs`、`tests/chat/ui/desktop-message-time.audit.cjs`、`tests/chat/ui/session-rings.audit.js`、`tests/chat/ui/chat-attachments.audit.js`、`tests/chat/ui/verify_attachments_browser.py`（辅助 `tests/chat/ui/verify_attachments_browser.cjs`）、`tests/chat/ui/verify_reset_cards_browser.cjs` | 覆盖运行状态浮层、展开执行卡、选模与速度标、失败重发、跨日时间与重置卡 |
+| 排队、执行卡、选模与附件 UI | `tests/chat/ui/chat-queue-browser.audit.cjs`、`tests/chat/ui/first-person-cards.audit.cjs`、`tests/chat/ui/session-switch-browser.audit.cjs`、`tests/chat/ui/chat-viewport-browser.audit.cjs`、`tests/chat/ui/unused-session-browser.audit.cjs`、`tests/chat/ui/history-feedback-browser.audit.cjs`、`tests/chat/ui/message-time.audit.cjs`、`tests/chat/ui/desktop-message-time.audit.cjs`、`tests/chat/ui/session-rings.audit.js`、`tests/chat/ui/chat-attachments.audit.js`、`tests/chat/ui/verify_attachments_browser.py`（辅助 `tests/chat/ui/verify_attachments_browser.cjs`）、`tests/chat/ui/verify_reset_cards_browser.cjs` | 覆盖旧版 `c5ee4149` 运行状态浮层、展开执行卡、选模与速度标、失败重发、跨日时间与重置卡 |
 | 服务端对话/画布/模型单测 | `go test -race -count=1 ./server ./packages/canvas ./packages/host ./node-runner -run '^Test(ArtifactPreview\|Quoted.*\|ChatIntentReceipt\|ExactClientMessage\|Foreground.*\|Canvas.*\|HostModelSelection\|HostManagedModelSelection\|PiDualProviderLoopback\|HostFailureReasons\|HostTurnFailure\|SessionAttachmentsPostgres\|ChatUploadCleanup)$'` | 覆盖引用竞态、幂等键、画布版本冲突、双供应商回环与失败归因 |
 | 无工具答复 | `node --test --test-name-pattern='#1047' runtime/bot-runtime/host.test.mjs` | 建派、标题、选句、回执和空授权会话的正文交付与工具隔离 |
 | 推理中正文 | `go test -race ./server -run TestLiveStepClient`、`node --test runtime/bot-runtime/host-pi.test.mjs` | 同步屏障前的首段、同泡追加与工具隔离 |
@@ -67,7 +67,7 @@
 
 #1033 在隔离 PostgreSQL 运行 `go test -race -count=1 -v ./server -run '^Test(TopicSplit.*|TopicTrajectory|ScenarioTopicSplitCollaborationIsolation|SessionAttachmentsPostgres|MessageWindow)$'`。逐端回放按[四端清单](checklist.md#主会话与话题)检查。
 
-Web 和桌面先分别构建，运行 `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx` 与 `python3 tests/run.py tests/chat/ui/topics.audit.cjs`。使用隔离回环服务、合成账号及真实 Chrome 和 Electron 测试目录，核验分页、状态、原卡和仅发起端跳转。Apple 指定 `-only-testing:PaiCoTests/TopicsTests`，Android 运行 `:app:testDebugUnitTest --tests com.paico.mobile.TopicsTest` 和隔离包 `com.paico.mobile.TopicsUiTest`，设备按公共环境逐台回收。手机聊天顶部单独核验可用 `PAICO_PHONE_ONLY=1 python3 tests/run.py tests/chat/ui/topics.audit.cjs`、`-only-testing:PaiCoUITests/PaiCoUITests/testTopicNavigation` 和 `TopicsUiTest#navigation`。
+Web 和桌面先分别构建，运行 `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx` 与 `python3 tests/run.py tests/chat/ui/topics.audit.cjs`。使用隔离回环服务、合成账号及真实 Chrome 和 Electron 测试目录，核验分页、状态、原卡和仅发起端跳转。Apple 指定 `-only-testing:PaiCoTests/TopicsTests`，Android 运行 `:app:testDebugUnitTest --tests com.paico.mobile.TopicsTest` 和隔离包 `com.paico.mobile.TopicsUiTest`，设备按公共环境逐台回收。下列入口中的横排标签检查只适用于旧版 `c5ee4149`，活动、独立归档和轻引用按共通清单定点验收。手机聊天顶部单独核验可用 `PAICO_PHONE_ONLY=1 python3 tests/run.py tests/chat/ui/topics.audit.cjs`、`-only-testing:PaiCoUITests/PaiCoUITests/testTopicNavigation` 和 `TopicsUiTest#navigation`。
 
 #1033 定点执行 `SKIFF_QA_CASE=<状态> python3 tests/run.py tests/chat/ui/topics.audit.cjs`。`chrome-1210-light-zh`、`chrome-393-dark-zh`、`electron-1210-dark-zh` 核对拆题时设备归属、回执、转题预览与文件字节。`chrome-1180-dark-zh`、`electron-1180-light-zh` 从最近 30 条向上翻 21 页至 1,000 条，记录帧间隔、堆内存、节点和旧正文变更。iOS 运行 `TopicsTests/testLongSplitLight`、`testLongSplitDark` 和 `testThousandMessageHistory`，Android 运行 `TopicsUiTest#transferAttachments` 和 `ChatReplyUiTest#thousandMessageHistory`。以相同设备和数据复测，逐帧核对拆分瞬间，分别记录滚动、阅读和跟随状态下的帧间隔、内存及渲染次数。
 

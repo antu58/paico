@@ -8,10 +8,11 @@
 本清单覆盖跨端共通的工作台同步、首派创建、通知语义与事件总线契约；四端 UI 与平台交互差异见分端清单。
 
 - [自动] #1084 `TestWorkerRuntimeStop`。同话题按设备合并在跑和排队工作，只停止当前所见，晚到命令不影响另一次派工、其他话题或待答原卡。多台语义不明须先问。
-- [实拍复核] #1084 `tests/tasks/ui/worker-cancel-browser.audit.cjs`、`PaiCoUITests/testCurrentConversationWorkAndBlankTap` 与 `ChatActivityUiTest`。Web、Electron、iOS、Android 核对输入框上方工作台数、桌面居中弹窗、手机底部面板、名称、运行时长与停止按钮。停止一台保留另一台，零台收起，工作区靠事件刷新。
+- [实拍复核] #1084 `tests/tasks/ui/worker-cancel-browser.audit.cjs`、`PaiCoUITests/testCurrentConversationWorkAndBlankTap` 与 `ChatActivityUiTest`。按[聊天共通清单](../chat/checklist.md)从头像或「进行中」胶囊打开，核对设备去重台数、协作与待发队列并存、桌面居中弹窗、手机底部面板、名称、运行时长与停止按钮。停止一台保留另一台，零台隐藏设备计数，工作区靠事件刷新。
 
 - [自动] #1040 `TestStreamProxyAbort` 和 `TestSSEIdleWriteDeadline` 用回环 HTTP 代理中途断流、空闲超过单帧写入期限后再发心跳。已开流不得追加 JSON 或第二个响应头，空闲等帧不触发写超时。`App.test.tsx` 回放窗口可见且连接完好时反复聚焦、后台恢复和离线重连，只有恢复时重开订阅。`page-server.test.cjs` 用真实桌面转发器中断已开流的网关响应，页面读取立即失败，不能等到看门狗超时。
-- [实拍复核] #1010 `PaiCoUITests/GlobalSearchUITests/testRiverEmptyAndNoMatches` 打开派派信息，核对名称和简介、单行对话模型、更多菜单更换头像及取消、技能和连接器的加号与移除图标及读屏名称。核对未选会话、空通知、无搜索结果的沿河插画和主题切换。手机无派派时只显示一张插画，桌面列表和详情各一张。Android 平板核对中英文模型和档位、主会话空态，无话题加载错误。
+- [实拍复核] #1010 `PaiCoUITests/GlobalSearchUITests/testRiverEmptyAndNoMatches` 打开派派信息，核对名称和简介、单行对话模型、点详情头像拍照及取消。各端派派信息内技能、连接器、设备等添加都用同色纯加号配「新建」，无框、底或投影，移除另有独立热区，读屏分别点名对象。核对未选会话、空通知、无搜索结果的沿河插画和主题切换。手机无派派时只显示一张插画，桌面列表和详情各一张。Android 平板核对中英文模型和档位、主会话空态，无话题加载错误。
+- [人工必核] 定稿按[设备页](../../DESIGN.md#设备存储与更新)验空列表和已有设备，列表顶栏只留标题，空态的接入引导和列表末尾可用的「添加设备」及已授权扩展独立可达。旧版 `c5ee4149` 的派派信息更多菜单拍照与 iOS 非空设备列表顶栏加号仅供该版回放。
 - [自动] `TestJellyFirstPai` 首派专用入口接受艾拉色照片，普通创建保留专属色限制，可用普通照片。
 - [自动] `TestPaiBootstrapAndCleanup` 与 `tests/shared/test_e2e_harness.py`：普通建派要求用途和幂等键，重放复用原派，初始化失败不开始对话；清场仅回收本次资源。首派仍走独立入口。
 - [自动] `TestNotificationSummary`、`TestNoticeGroupingAndTwoMinuteFallback` 校验普通正文不生成提醒，重要结果与原卡同轮合并，校验首段、Markdown、中文与组合 emoji 截断、图片和文件、空白与敏感信息回退，推送、桌面和重连摘要一致，待决卡优先。
@@ -37,7 +38,7 @@
 - [自动] `TestBotAvatarWritesAndSequentialAllocation`、`TestEllaCreatePaiInOwnerTurn`、`TestOrdinaryPaiCreatesAfterApproval`、`TestPaiBootstrapAndCleanup`：首派、手建与 `pais.create` 省略头像持久化立体成片，保留顺序、历史别名、删除复用及显式头像，初始化失败重试后成片不变。
 - [自动] `TestAvatarSeedAssetsAndPermissions` 与 `TestRetiredAvatarsAreReadOnly` 验证头像文件私有鉴权、越权拦截及历史预设只读保护。
 - [自动] `packages/flat-avatars/verify-assets.mjs`、`TestAvatarCatalogReadinessAndPool` 核对 32 款 E 机位立体成片、20 个旧别名、服务端种子和客户端副本一致，拒绝旧平面图。
-- [自动] `SoftAvatarTests/testHeaderMotionStreamEnd`、`TopicsTests/testHeaderMotion` 验证标题头像按当前派派汇总。回复取消、失败和完成均应结束思考，旧结束事件不影响新轮，设备作业只在运行条显示，不能维持工作动画。
+- [自动] `SoftAvatarTests/testHeaderMotionStreamEnd`、`TopicsTests/testHeaderMotion` 验证标题头像按当前派派汇总。回复取消、失败和完成均应结束思考，旧结束事件不影响新轮，设备作业只在「进行中」显示，不能维持工作动画。
 - [自动] `SoftAvatarTests/testMissingPresetPNGsUseMatchingBundledThumbnail`、`SoftAvatarCatalogTest` 和 `npm --prefix apps/web test -- src/App.test.tsx -t "legacy coral"` 验证两种尺寸失效仍能恢复对应立体预设。
 - [人工必核] 混排 mascot:design、mascot:product、旧别名、空值、缺参数和自定义耳机。预置旧文件缓存，检查冷启、重连、断网、资源失败、编辑取消与历史引用。列表、聊天、任务、搜索、详情、选择与通知同色同饰品，用户照片、上传图和品牌不变。
 - [人工必核] 在隔离双设备环境下确认工作台与节点列表全程由独立 SSE 驱动、无前端 `setInterval` 轮询；同号第二节点两轮上下线后四次增量完整无闪烁。
@@ -52,7 +53,7 @@
 - [自动] `npm --prefix apps/web test -- PaiMotion` 验证三套可换色身体与八组独立贴片。逐帧核对时长、原点与上扩，伞盖和触手同源着色，恢复眼白高光与电脑原色。圆镜遮眼，工作屏幕遮镜框，实心处换体色不漏色。
 - [人工必核] Electron 1291×872、2 倍屏同帧原图及 1:1 裁切核对细节和整窗中点，另查 1 倍与高密度、深浅主题、切话题、隐藏、离线、减少动态与实播节奏。
 - [自动] `PaiMotion.test.tsx`、`TopicsTests/testHeaderMotion` 与 `PaiMotionTest` 核对同派派各话题。协作、公开工具步骤与本派派后台轮次优先，首个正文前思考，首字或同轮设备派发后退出思考。单独的设备排队、运行、等决定、待收回执与已删除或归属不符的会话均不触发工作。
-- [实拍复核] `tests/chat/ui/topics.audit.cjs`、`HostSetupTests/testPortraitActivity`、`ThinkingTimeUiTest#headerMotion` 在 Chrome、Electron、iPhone、iPad 和 Android 手机的深浅主题中，检查预设和拍照形象的思考、工作与空闲打盹。核对紫、橙、蓝、绿、粉和纯黑的触手，耳机头梁、圆镜镜腿和惊醒时帆尖完整不漂，派出设备后立刻恢复原照。滚动时上缘渐隐、首条与末条完整可点。
+- [实拍复核] `tests/chat/ui/topics.audit.cjs`、`HostSetupTests/testPortraitActivity`、`ThinkingTimeUiTest#headerMotion` 在 Chrome、Electron、iPhone、iPad 和 Android 手机的深浅主题中，检查预设和拍照形象的思考、工作与空闲打盹。核对紫、橙、蓝、绿、粉和纯黑的触手，耳机头梁、圆镜镜腿和惊醒时帆尖完整不漂，派出设备后立刻恢复原照。滚动时首条与末条完整可点。
 - [人工必核] 对照默认派派与不同颜色、饰品、角度的头像，切换账号、离线与回前台，确认只在形象可用且可见时播放，低性能、减少动态效果与解码失败时仍能辨认本派派。
 - [人工必核] 大屏从非首页或聊天草稿打开通知和我的，一级点空白退出，二级点空白保持，返回恢复页面、侧栏、选中话题、滚动与草稿。切换二级项目不重复移动，处理待办直达原卡。核对深浅色、中英文、大字、窄分屏及设备、模型、派派详情的操作与确认。
 

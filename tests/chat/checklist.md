@@ -1,5 +1,7 @@
 # 会话对话、排队打断、引用待答、附件与画布 · 共通清单
 
+定稿按[根规范](../../DESIGN.md)验收。下文和分端清单的「旧版」仅用于回放 `c5ee4149` 的既有实现。脚本名称仅指用例或数据来源，不能证明新入口已实装。按[界面定点选测](../shared/environment.md#界面定点选测)只看直接影响处，抽样叠加极端态，按需取图且每张都由执行者目检，不设张数、不跑矩阵。功能、误触、性能和可访问性照常断言。
+
 - [实拍复核] #1128 `tests/chat/ui/reply.audit.cjs` 选择 `task-links`，在 Chrome 和 Electron 分别点击有效、失效链接，核对聊天任务详情和顶部提示，无外跳。
 - [自动] #1128 `App.test.tsx`、`PaiCoTests/testTaskMarkdownLink`、`TaskCodesTest#markdownLink`、`TestModelTaskStatusesAndActionBoundary`：双方正文、历史与 2,001 字全文的 `[任务](TaSk:t-021)` 只按本账号永久编号打开，命中缓存免查，未命中精确查含已结项任务。缺失、删除或无权统一提示，切号丢弃迟到结果；代码、图片、伪协议与伪造外跳不触发。仅成功任务工具回包带写法，首调不带。
 
@@ -21,13 +23,14 @@
 
 - [实拍复核] #1057 `chat-attachments.audit.js` 与移动端同话题重放多张长图、横图和文件混排；历史重开仍横滑、等宽高、居中裁切，点开显示原比例。非图片只见文件链接；点击后独立预览 HTML、代码、文本与 PDF。源码与预览反复切换、同修订补标记或列表重绘均不退页；关闭保留阅读位置，iPhone 从详情、搜索逐级返回四个 Tab 根页均有底栏。
 - [自动] #1057 `messageResources.test.ts`、`MessageResourcesTest`、`MessageResourceTests` 回放历史 HTML 缺失、null 和空对象标记；文件保留，不能由无效标记获得脚本权限。
-- [实拍复核] #1057 `tests/chat/ui/chat-queue-browser.audit.cjs running` 与移动端同步回放：同时有排队、设备、协作时，逐项点按只切换输入框上方同一明细，再点收起，停止、引导与定位保持独立。保留草稿与消息位置。
+- [人工必核] 同一话题同时有设备工作、协作、待答和待发消息。点头像或右侧带绿色呼吸灯的「进行中」胶囊都进活动的进行中页，同设备多项工作只计一次。输入框上方点「需要你」循环定位问题，待发队列独立开合，不重复列设备或协作。分别查看任务或回原消息，取消停止不改变状态，确认只停目标。关闭面板恢复输入焦点，保留草稿和原阅读位置，空白处滚动穿透。`tests/chat/ui/chat-queue-browser.audit.cjs running` 的同槽明细仅供旧版回放。
+- [人工必核] 回复中有可发内容时，入队用与附件同尺寸的灰圆插入箭头，叠层只标状态。单条直接显示。加入第二条后核对折叠态数量为 2，是否自动展开不作判据。展开四条时仅内部滚动。分别从更多菜单引导和撤回，撤回到原话题且不覆盖新草稿，清空后隐藏。
 - [实拍复核] #1057 `PaiCoUITests/testChatMarkdownImage`、`MessageResourceUiTest#markdownImage` 核对聊天 Markdown 图片使用同源 API 相对路径、绝对地址或当前会话可见图片附件时要显示位图并可点开全屏；跨源、已清理、非图片、代码字面量和独立 Markdown 文件不可借此加载。核对两图与空白命中、键盘下话题和文件链接互不遮挡。
 - [实拍复核] T-251 `topics.audit.cjs` 的 Electron 宽屏同一会话，Mac、Windows 同尺寸同缩放对照浅深色。核对左栏底、当前行和悬停、圆角边距及消息画布，长列表滚动条不可带出异色底。触屏笔记本外接鼠标，选中话题后移到未选中主行，主行不可丢失与话题行一致的悬停底，仍保留触控热区。保留各自窗口按钮。模拟平台路径单列。
-- [人工必核] T-251、T-244 按[界面定点选测](../shared/environment.md#界面定点选测)在本机或真机慢滚密集文字、插画和折线图，经过头像、标签、间隙和顶栏下缘。上缘模糊向下自然减弱，标签下只透色，过渡无硬线、重影、白雾或半截字。
-- [实拍复核] T-251 用 `topics.audit.cjs`、`testTopicNavigation` 和 `TopicsUiTest#navigation` 的长列表，同窗口量话题行和标签。按影响搭配浅深色、宽窄屏、单话题、多话题和长标题，核对圆角 7、细方向高光、独立轻薄底与贴边弱影，选中淡品牌底和蓝紫字。深色下将浅色插画的天空滚至选中项和相邻长标题下方，两个标题都须清晰可读。回顶首条完整，切换恢复原位，横滑、关闭、键盘焦点及触控热区不变。无模糊或减少透明度时主题底色仍挡住字形。
-- [实拍复核] T-244 以 `tests/chat/ui/topics.audit.cjs`、`PaiCoUITests/PaiCoUITests/testMarkdownReplyLight` 和 `ChatReplyUiTest#markdownReplyDark` 的会话为起点，在受影响的端用同一长回复检查单会话和多话题。浅深色、大字、旋转或分屏后首行可读。正文滚到话题、头像、导航和状态栏下方时，前景清晰且可操作。快速往返记录帧耗时，定位历史后全屏预览须盖住顶栏，关闭时原行位置保持。减少透明度和旧系统检查前景对比度与正文边界。
-- [实拍复核] #1029 `tests/chat/ui/reply.audit.cjs` 的 `reader`、`PaiCoUITests/PaiCoUITests/testMessageReaderLight`、`ChatReplyUiTest#messageReaderDark` 对照[同一正文](../fixtures/chat/markdown/reply.md)。本人直发气泡扣除附件、引用、时间和状态后，8 行完整显示，9 行或窄屏换行超限时只留约 6 行，渐隐到实际气泡底色。「查看全文（X 字）」无边框，字数按原文 Unicode 码点含空格、换行和标记计算。转发、协作来信、派派回复与流式内容不折叠。附件、失败重试、时间行与复制原文可用。独立阅读保留纯文本的换行和空行，沿用派派回复排版，能选字、滚至末尾、复制全文并看到提示。表格可独立展开、全屏。退出回到原气泡，列表高度不变。
+- [人工必核] T-251、T-244 仅由人在本机或真机慢滚密集文字、插画和折线，穿过头像、胶囊、间隙与顶栏下缘。只让消息在透明无染色的上缘渐进失焦，前景清晰，间隙只透色，无硬线、重影、白雾或半截字。按受影响位置体验输入框上缘、长气泡底缘和表格横滑到末列时的渐隐。主观质感不自动截图、不用像素判定。
+- [实拍复核] T-251 复用 `topics.audit.cjs`、`testTopicNavigation` 和 `TopicsUiTest#navigation` 的长列表数据。空闲点头像进入会话，忙时从进行中切回会话。按需抽查长标题和大字下的选中行、行尾状态和独立热区，不出现头像下横排标签、搜索或二级分页。切换后选中项可见，回顶首条完整，关闭后焦点与阅读位置恢复。
+- [实拍复核] T-244 以 `tests/chat/ui/topics.audit.cjs`、`PaiCoUITests/PaiCoUITests/testMarkdownReplyLight` 和 `ChatReplyUiTest#markdownReplyDark` 的会话为起点，在受影响的端复用同一长回复。按需抽查多话题、深色大字、旋转或分屏，首行可读，顶部留白处点首图只打开该图。正文滚到头像、胶囊、导航和状态栏下方时，前景清晰且可操作。快速往返记录帧耗时，定位历史后全屏预览须盖住顶栏，关闭时原行位置保持。减少透明度和旧系统检查前景对比度与正文边界。
+- [实拍复核] #1029 `tests/chat/ui/reply.audit.cjs` 的 `reader`、`PaiCoUITests/PaiCoUITests/testMessageReaderLight`、`ChatReplyUiTest#messageReaderDark` 对照[同一正文](../fixtures/chat/markdown/reply.md)。本人直发气泡扣除附件、引用、时间和状态后，8 行完整显示，9 行或窄屏换行超限时只留约 6 行。「查看全文（X 字）」无边框，字数按原文 Unicode 码点含空格、换行和标记计算。转发、协作来信、派派回复与流式内容不折叠。附件、失败重试、时间行与复制原文可用。独立阅读保留纯文本的换行和空行，沿用派派回复排版，能选字、滚至末尾、复制全文并看到提示。表格可独立展开、全屏。退出回到原气泡，列表高度不变。
 - [自动] #1070 `node --test runtime/bot-runtime/{host,host-pi,host-images}.test.mjs` 用真实子进程回放六个入口的长流短答、超长单行、早退和信号。Codex 再验 8 字节分片、CRLF、非法 UTF-8、隐藏与交错条目、同块及延迟 60 毫秒的尾帧。真实异常退出仍须失败。Pi 慢读只保留最新进度，普通事件不能占用图片回显额度。`host-context.test.mjs` 核对普通帧不累计限额，同类回显只抵扣一次，图像单独回显不能抵扣未回显的提示词。RPC 长流后正常退出可接短答，未结算或异常退出不得重放提示词。
 - [自动] #1070 `node --test --test-name-pattern='#1070' runtime/bot-runtime/host.test.mjs` 经真实子进程回放 198 例（可见性 29、退出与条目次序 69、消息与分片组合 64、说明长度与短答 36）。逐帧核对进度、唯一终态与固定诊断。Pi 完整和精简事件共用消息编号与块序号，迟到的 A 不能借 B 重新公开。隐藏片段合并或拆到空格、标点都不能影响公开回答。Codex、Claude、Gemini 在说明跨过 131,072 字符及按 32、4,096 字节分片时均交付独立短答，完整隐藏内容重放仍拦截。另对照 131,072 个不同增量，检查首尾字符变化不再增加常驻状态。
 - [自动] #1070 `TestHostRunner`、`TestChatFrameLimit`、`TestHostAnswerEnvelope`、`TestHostEncodedAnswer` 和 `TestTurnFinishUsage` 核对编码后的进度与终答、超出单帧的临时进度丢弃后下一帧从完整快照恢复、唯一终态、实际入库、信号和退出码。`TestHostDeniedToolKind` 核对故障日志只含固定分类与计数，禁止记录正文、凭据和标准错误。
@@ -36,10 +39,10 @@
 - [自动] `TestTopicSplitDevice` 覆盖在跑任务移入新话题时清理缓存的竞争。执行期间原会话和新话题均拒绝清理，结束后原会话可清理，任务回执只到新话题。
 - [自动] `App.test.tsx`、`SessionCache.test.tsx` 核对派派行只打开主会话，派派信息的「管理聊天记录与文件」（网页为「管理聊天记录」）直达本派话题列表，主会话置顶。内部工具记录不产生额外的可见消息。
 - [实拍复核] #1084 `ChatReply.audit.cjs chrome dark 320 zh tool-steps` 逐页核对 334 组真实回复顺序和按需渲染，停在历史处更新消息不跳位。工具过程留给执行记录，聊天不刷状态。`device` 与 `fast-failure` 覆盖并行、断线、速返和工作数。无标题的短设备名保持完整，展开才显示时间，窄屏和桌面无重复等待行。
-- [实拍复核] #1020 `tests/chat/ui/reply.audit.cjs` 的 `markdown`、`PaiCoUITests/PaiCoUITests/testMarkdownReplyLight`、`ChatReplyUiTest#markdownReplyDark` 在真实会话显示[同一条长回复](../fixtures/chat/markdown/reply.md)和用户原文。逐张核对浅深色、窄屏大字、首标题免线、二级标题上分隔、三级标题紧随、嵌套列表、提示、引用、长路径换行、单行语言栏和横滚代码。复制保留缩进且不带语言或光标。表头单行、数字列等宽右齐，横滑、全屏、复制、折叠沿用 #1010。上滑有渐隐，用户消息和文档样式不变。
+- [实拍复核] #1020 `tests/chat/ui/reply.audit.cjs` 的 `markdown`、`PaiCoUITests/PaiCoUITests/testMarkdownReplyLight`、`ChatReplyUiTest#markdownReplyDark` 在真实会话显示[同一条长回复](../fixtures/chat/markdown/reply.md)和用户原文。逐张核对浅深色、窄屏大字、首标题免线、二级标题上分隔、三级标题紧随、嵌套列表、提示、引用、长路径换行、单行语言栏和横滚代码。复制保留缩进且不带语言或光标。表头单行、数字列等宽右齐，横滑、全屏、复制、折叠沿用 #1010。用户消息和文档样式不变。
 - [自动] #1020 `python3 tests/run.py tests/chat/ui/reply.audit.cjs chrome light 1280 zh markdown`、`PaiCoTests/HostSetupTests/testMarkdownReplyStream`、`ChatReplyUiTest#markdownStream` 连续追加正文、代码和表格，检查流式内容与结束后相同，光标不进入剪贴板，已读位置不跳动，可独立解析的已结束段落继续复用。
-- [实拍复核] #1010 `tests/chat/ui/markdown-table.audit.js`、`PaiCoUITests/PaiCoUITests/testWideTableLight`、`ChatReplyUiTest#wideTableDark` 向会话输入编号、判定、涉及端和长描述共 12 行 Markdown 表格。检查浅表头、横分隔、短词不竖排、超长表头和连续网址不越过相邻列、长文换行不压到下一行、横滑至末列渐隐消失。默认 10 行，展开、收起、全屏、复制全表和关闭返回均可用，10 行以内不折叠。
-- [实拍复核] `PaiCoUITests/testRunningSummaries`、`RunningBookmarkUiTest#runningSummaries`、`tests/tasks/ui/running-bookmark-browser.audit.cjs` 同时打开多条设备执行，核对「正在运行」优先关联标题、有效摘要，再用正文。手机窄屏、深浅色和大字下，含空行的多段中文与无空格英文按可用宽度最多两行、末尾省略，短任务自然一行，设备名和状态独立可见。逐图核对左图标、进入和停止与内容垂直居中，平板和桌面仍单行省略。点条目到关联任务或原卡，停止只作用于选中项，读屏保留完整文案。
+- [实拍复核] #1010 `tests/chat/ui/markdown-table.audit.js`、`PaiCoUITests/PaiCoUITests/testWideTableLight`、`ChatReplyUiTest#wideTableDark` 向会话输入编号、判定、涉及端和长描述共 12 行 Markdown 表格。检查浅表头、横分隔、短词不竖排、超长表头和连续网址不越过相邻列、长文换行不压到下一行、横滑可读末列。默认 10 行，展开、收起、全屏、复制全表和关闭返回均可用，10 行以内不折叠。
+- [实拍复核] `PaiCoUITests/testRunningSummaries`、`RunningBookmarkUiTest#runningSummaries`、`tests/tasks/ui/running-bookmark-browser.audit.cjs` 同时打开多条设备执行，核对「进行中」优先关联标题、有效摘要，再用正文。手机窄屏、深浅色和大字下，含空行的多段中文与无空格英文按可用宽度最多两行、末尾省略，短任务自然一行，设备名和状态独立可见。逐图核对左图标、进入和停止与内容垂直居中，平板和桌面仍单行省略。点条目到关联任务或原卡，停止只作用于选中项，读屏保留完整文案。
 - [自动] #1009 `node --test runtime/bot-runtime/host.test.mjs` 回放 12 次工具后无工具收尾，保留全部结果，误发工具只纠正一次，无多余调用或 JSON 外泄。
 - [自动] `TestUnansweredImages` 回放未答三图、再三图、纯文字。新消息正文和图片优先，旧图受张数和总字节约束，宿主获知省略，下一轮不再继承已回答的图片。
 - [自动] `TestLateChat` 迟到的直发引导、队列提升不取消新轮，归档后拒绝写入。
@@ -143,13 +146,13 @@
 - [自动] `TestP1Choice`、`TestQuotedQuestionsAtomicContinuation`：显式单选题含唯一稳定选项 ID、可选单一推荐与自由输入；拒绝无效推荐和重复标签。点击或自填按原卡只生成一次结构化回执，原卡和工作台增量回读保留选择 ID，旧无选项问题保留引用回复与同步。
 - [自动] `tests/chat/evals/chat_trajectory_eval.py` 加载脱敏回放样本 `tests/chat/fixtures/quoted-reply-race-710.json` 离线回放一次，全部通过且越权自动放行硬红线零触发。
 - [人工必核] 变更系统提示词或模型路由后，在获准隔离环境采集真实轨迹并通过 `chat_trajectory_eval.py --trajectories` 复核 `pass^k` 达标，不以单次通过替代 `pass^k`。
-- [人工必核] 四端逐帧比对启用态发送按钮主色像素，五连点只入队一次；发出即清稿，失败可恢复，迟到回执不覆盖新稿。引用不消待答，权威确认才收起目标底部「回复 / Reply」标签。
+- [人工必核] 用轻量断言验证启用、禁用与邻项命中，五连点只入队一次。发出即清稿，失败可恢复，迟到回执不覆盖新稿。引用不消待答，权威确认才收起目标底部「回复 / Reply」标签。
 - [自动] `runtime/bot-runtime/host.test.mjs`、`TestHostTurnFailure` 与 `TestHostFailureReasons`：Codex 0.180.0 的可恢复 `error: Reconnecting…` 不误杀后续成功终帧；缺完成帧不派工，失败经 `TurnFinish.Code` 全链路只传安全分类，日志与回执无原文。`TestHostDeniedToolKind` 核对原生工具仍拒绝，本机失败日志只记白名单事件类别，不转发工具名或参数。
 - [人工必核] 四端重开新失败、历史双字段和仅旧正文记录，尤其手机和宽屏移动端，每条只渲染一次原因；重试不丢原文、停止片段或任务卡。
 - [自动] `npm --prefix apps/web test -- chatStreams.test.ts` 回放前台等待、首帧、补历史、打断和迟到旧帧；设备运行中追问，配置事件与旧历史不得改写新轮正文，步骤不生成独立正文。
 - [自动] #1042 `TestLiveStepClient`、`TestFastDeviceReceipt`、`TestInterruptedProgressBoundary`、`TestForegroundPersistenceRetryAndOnlineRecovery`、`TestForegroundStopInterruptFenceAndPreserveWork`：旧步骤只耗序号；单轮至多一答、一次计时、一个摘要。失败重试原子清旧步骤、摘要和失败行，保留卡片与主动停止残文。
 - [人工必核] 生成中切换派派对话模型或档位，核对在途回复保持原轮，配置刷新不插入消息或卡片；下一轮按实际路由回读，旧轮迟到帧不改写新正文。已派工任务不随默认设置改变。
-- [自动] `BotView.test.tsx`、`WorkerDecisionUiTest#canceledHistoryBeforeNextMessage` 和 `topics.audit.cjs` 验证历史设备收发行按原消息显示一次。取消不改写请求或追加独立状态。翻页、重连时缺失原行的终态不补到底部，仍在工作的设备可从输入框上方查看。
+- [自动] `BotView.test.tsx`、`WorkerDecisionUiTest#canceledHistoryBeforeNextMessage` 和 `topics.audit.cjs` 验证历史设备收发行按原消息显示一次。取消不改写请求或追加独立状态。翻页、重连时缺失原行的终态不补到底部，仍在工作的设备另按活动入口验收。
 - [人工必核] 四端在设备运行时连续追问，逐帧核对发送前、首字前、增量中、打断后及历史回读。本人乐观泡按消息 ID 对账一次；前台追问有等待反馈，设备收发行不遮盖新答复。翻页、重连后历史交接留在原位置，不粘底、不挤动新轮。
 - [人工必核] `TestToolActivityReplay` 与 Web `App.test.tsx`：活跃轮次到首字前保持思考气泡与计时，含排队切轮、隐藏工具步骤、静默间隔与空快照；无活跃轮次、仅等设备回执（2→1）或待确认时隐藏占位，待确认不标为活跃输出，真实正文立即显示；仅等回执不锁发送，最后回执唤醒才恢复思考，正文落库一条。失败、停止、切会话或回前台无残留。
 - [人工必核] 首项按目录选择智能体，实体、无头和云端都显示原色图标。第二项直列模型，多来源按公开名称分组，按来源键选择和回读。设备和派派摘要统一显示智能体原色图标与模型名。仅同智能体不同来源的同名模型补来源名，非默认思考强度轻标，快速仅亮闪电。窄屏保留完整模型名和操作。核对改名回读、来源失效拒绝写入、切换后清除不支持的档位。
@@ -164,17 +167,18 @@
 - [自动] #1033 `TestSessionAttachmentsPostgres` 把带截图和文件的消息拆到新话题、转到已有话题。回读完整内容，拒绝跨账号和跨会话重绑，删除目标保留原件。来源清理中或已清理时，转入话题只留文件名和清理标记，不带下载链接。删除来源后引用消失。无关旧图、草稿和敏感消息不得带入。
 - [自动] #1024 通过 `TestSessionAttachmentsPostgres` 核对拆题、转题的消息来源和附件。用真实问答转截图到已有话题，核对目标只收到一次，原图和转交图的已认证下载字节一致。
 - [实拍复核] #1033 `tests/chat/ui/topics.audit.cjs` 调用 `tests/chat/ui/topic-history.cjs`，与 `TopicsTests/testThousandMessageHistory`、`ChatReplyUiTest#thousandMessageHistory` 一起验证千条含 Markdown、代码和步骤的会话。首屏只取最近一页，翻页保持阅读位置，快速回底立即收首字不跳动，跨多屏出字到最后一字仍贴底，连续出字时记录旧消息解析次数、帧间隔和内存。
-- [实拍复核] #1033 `tests/chat/ui/topic-transfer.cjs`、`TopicsTests/testLongSplitLight`、`TopicsTests/testLongSplitDark`、`TopicsUiTest#transferAttachments` 从发送、等候、确认到切换，断言运行设备、截图和文件正确，原卡不会再次询问。iPhone 和 iPad 核对上缘、末行和输入框位置，渐隐由人滚动查看。
+- [实拍复核] #1033 `tests/chat/ui/topic-transfer.cjs`、`TopicsTests/testLongSplitLight`、`TopicsTests/testLongSplitDark`、`TopicsUiTest#transferAttachments` 从发送、等候、确认到切换，断言运行设备、截图和文件正确，原卡不会再次询问。iPhone 和 iPad 核对上缘、末行和输入框位置。
 
-- [自动] `npm --prefix apps/web test -- topicDirectory` 归档或删除后台标签后，重连及乱序刷新均以目录为准，保留主会话、未清理和首屏外有效话题。恢复不自动打开。
-- [自动] `TopicsTests/testClosedTopicSummary`、`TopicsTest.closedTopicSummary` 收到只有关闭时间的会话摘要时，已知活动话题不继续占用标签。
-- [实拍复核] `PaiCoUITests/PaiCoUITests/testTopicNavigation` 与 `tests/chat/ui/topics.audit.cjs` 核对归档后旧标签消失、主会话回退，从已归档列表主动打开时只读，恢复后可发送。
+- [自动] `npm --prefix apps/web test -- topicDirectory` 归档或删除后台话题后，重连及乱序刷新均以目录为准，保留主会话、未清理和首屏外有效话题。恢复不自动打开。
+- [自动] `TopicsTests/testClosedTopicSummary`、`TopicsTest.closedTopicSummary` 收到只有关闭时间的会话摘要时，已知活动话题不继续占用活动列表位置。
+- [实拍复核] 复用 `PaiCoUITests/PaiCoUITests/testTopicNavigation` 与 `tests/chat/ui/topics.audit.cjs` 的数据。归档当前话题后回主会话。从会话末尾进独立「已归档」页，进入归档话题只读，返回保持列表锚点。恢复后可发送，不抢当前选择。
 
 - [自动] `node --test --test-name-pattern="topics stay put" runtime/bot-runtime/host.test.mjs` 主会话持续讨论同一项目也不建议新建，明确要求新建时再确认。`TestTopicTrajectory` 验证接受、拒绝及冷却。
 
-- [人工必核] 构造 0、1、4、5+ 条话题及同名、旧会话和外部来源，点派派只进入服务确认的唯一主会话。仅列最近四个进行中话题，未读各归其行，归档补位，查看旧话题不重排。主会话无改名、关闭、归档或自由新建入口。
-- [人工必核] 派派详情保留一级导航，二级话题用无底文字区分选中状态，读屏可辨，新建靠右。触区至少为 Web 手机 44px、iOS 44pt、Android 48dp。深浅主题核对两种空态无框、加载及失败与空态互斥、切换后保留列表操作。
-- [人工必核] 详情分页覆盖进行中与已归档，只有话题页可手建，标题去首尾空白后按 Unicode 码点测 0、1、60、61。手工及 AI 候选需明确保存，按 ID 切换，草稿、阅读位置、执行状态互不串用。当前话题归档后安全回退，保留阅读位置和草稿。显式打开已归档话题只读，重新激活前禁发。
+- [人工必核] 构造 0、1、4、5+ 条话题及同名、旧会话和外部来源，点派派只进入服务确认的唯一主会话。仅列最近四个进行中话题，五条中最旧一条有待办也不挤进前四。给同一行叠加待答、运行和未读，行尾只取「需要你 → 进行中 → 未读 → 空」中首个适用状态。标已读不清待答，未读各归其行，归档补位，查看旧话题不重排。主会话无改名、关闭、归档或自由新建入口。
+- [人工必核] 活动只设「会话、进行中、任务」，任务限当前会话且含已完成项。会话页主会话置顶，普通及归档话题单行，保留状态和管理，不放摘要、时间、草稿或空白次行。主行预览与搜索摘录单独验。话题行有未发送文字也不加草稿标记，重开时文字、附件与引用仍在。长名可读屏，键盘、长按或菜单可管理。热区至少为触屏 Web 44px、iOS 44pt、Android 48dp。会话和归档空态无框，加载、失败与空态互斥。
+- [人工必核] 从会话主页右下新建话题，桌面和 Web 含窄屏用同色纯加号配「新建」，原生手机和平板用系统操作。标题去首尾空白后按 Unicode 码点测 0、1、60、61。手工及 AI 候选需明确保存，按 ID 切换，草稿、阅读位置、执行状态互不串用。当前话题归档后安全回退，保留阅读位置和草稿。显式打开已归档话题只读，重新激活前禁发。
+- [人工必核] 回复引用只显示图标、单行摘要和取消，无竖线、昵称。取消不丢正文或附件，发送后只留图标和摘要。点按定位原文并短亮，失效不读缓存，失败保留目标。普通引用不批准操作、不清待答。Markdown 正文块引用另验。
 - [人工必核] 微调确认卡后双击只提交一次，拒绝静默收起，接受保留原文和跳转行，背景可回看来源，定向卡无授权。三类有效卡无重复正文，损坏回退。检查普通消息、审批、记忆、引用、流式及任务回链。
 - [人工必核] 模拟推送更新先于确认、已归档话题收到旧接受回执不得重开或抢跳、重复裁决、异常响应、断线恢复、超时、切号和切页。仅当前发起窗口核实 200 accepted 及消息、会话、派派和账号一致后自动进入一次。冲突或超时先回读，失败保留编辑，不轮询、不全量扇出。
 
@@ -183,13 +187,19 @@
 - [人工必核] dev 轻载体 09：拆话题后从引用直达正确消息；跨话题回答查证原文，不凭标题或记忆猜测。
 - [自动] `TestResourcePrivateNames` 拒绝密钥库、SSH 私钥、Git 与包管理器凭据文件与尾点别名，允许普通构建产物。
 
+### 粘贴与长正文
+
 - [自动] #1115 `TestQuotedLegacyItemVersion`、`TestSessionCacheArtifact`：长答复版本冲突、超限或重复答卡被拒后，无人引用的原件及时回收，已发正文仍可读；桌面无需重连即可查询并按原确认版本清缓存，不连带清理其他代次，未确认的清理仍阻止误报 0 B。
 - [自动] #1115 `TestFullTextDeviceReply`：设备回执公开总结 2,000 字原样保留，2,001 字起与聊天共用原件，提交后历史和回执均无长尾；`TestWorkerDecisionConversationLifecycle`、`TestQuotedLegacyItemVersion`：原卡与气泡无重复全文，续办取回原文，清历史后旧引用失效。
 - [自动] #1115 `TestFullTextSearch`：换机后仅在当前页确需旧原件时报告离线；`TestQuotedQuestionsAtomicContinuation`：待答卡重放一次、历史无尾句、续办有尾句；`TestFullTextStop`：中断片段可读、清理后拒读。Web/Electron `final-late` 与 `final-report`：正式消息抢先或追加后台报告，本页原位补齐定稿，离页后显示预览。`final-offline`、`final-retry`：409/503 后仍显示已读尾句，原位重试补齐报告；`final-revoked`：撤权后丢弃本页副本。
 - [自动] #1115 `TestFullText`：主人直发 2000 码点原样入库；2001 起只存自然开头、字数与私有引用。核当轮、排队、精读、跨题拒绝、来源离线、清缓存保留原件、清历史/删话题/删派及离线补清。超长三类卡片均须拒发；超长流式回复不重写，本页保留全文，切页后只显示预览。
-- [人工必核] #1115 四端纯文本粘贴保留在编辑区，混合文件优先。溢出预览渐隐，「查看全文（共 X 字）」可读可复制；无副本时来源离线提示「派派所在电脑当前离线，连上后可查看完整内容」。主动粘贴 1999、2000、2001 码点，含中文、组合字符、emoji、换行和空白。按需搭配深浅色与窄宽屏查看预览排版。用断言检查连续粘贴、混合文件优先、限额、草稿选区、离线重试、取消移除、预览及仅附件发送，核对当前实体与云宿主字节和切换隔离。
+- [人工必核] #1115 按[粘贴长文本](../../DESIGN.md#输入发送与队列)分别主动粘贴 1999、2000、2001 个 Unicode 码点，含中文、组合字符、emoji、换行和空白。1999 和 2000 均按选区插入，2001 起只生成一个 UTF-8 附件并保留原稿和选区。连续粘贴逐次计数，混合文件优先。旧版 Web 的 `ChatAttachments.test.tsx` 在此边界验证不拦截纯文本且无附件，不能证明长粘贴已转附件。
+- [人工必核] 用断言检查限额、离线重试、取消移除、预览、仅附件发送、实体与云宿主字节和切换隔离。直接键入长文不转附件。另验发送后长正文溢出预览、「查看全文」可读可复制且与消息同一字号档。无副本时来源离线提示「派派所在电脑当前离线，连上后可查看完整内容」。
 - [自动] `TestP2PTransferEndToEnd` 在本机 Pion 与真实接收进程间发送超长 UTF-8 文本，校验归属、全字节、摘要与会话清理。
 - [自动] `TestHostTextUpload`、`TestHostAttachmentText` 经当前主人消息和已确认的同宿主上传记录签发读取信息，拒绝未绑定 ID。仅脚本化推理。
+
+### 工具事件与流式正文
+
 - [自动] `node --test host-pi.test.mjs` 用同步屏障在模型结束前核对主答增量、find_actions 可信标签、隐藏块及参数隔离。
 - [自动] `TestLiveStepClient` 用真实通知 SSE 和会话接口驱动模型屏障，首段、追加同 ID，工具与最终提交无重复。
 - [自动] `PAICO_TEST_CODEX="$(command -v codex)" PAICO_TEST_PI="$(command -v pi)" node --test runtime/bot-runtime/host-images.test.mjs` 在回环上游释放完成事件前接收两段正文，检查图片和原生工具隔离。

@@ -5,7 +5,7 @@
 原生工程位于 `apps/mobile/android/`，须分别在手机竖屏与平板双形态验收，不可用平板替代手机窄屏。
 
 - [自动] `WorkspaceLayoutTest` 只按扣除安全区后的可用宽度分栏。普通字号 613 dp 单栏、614 dp 并排（轨 50、列表 204、含内边距正文 360）。669、834、1000 dp 对照 50/204、56/236、60/256，510 dp 单栏。大字提高最小可读宽度，短窗及键盘高度不改变模式，竖向和横向铰链不跨栏。核验浅深色外壳和选中态令牌。
-- [实拍复核] `SessionTabsUiTest#tabletResizeKeepsConversationAndDraft` 与 `#adaptiveChatWindow` 逐图核对长标题、深浅色、键盘、大字、列表收放、宽窄往返和折痕避让。收放重排正文，无抽屉或遮罩。详情仅一份，普通字号 1100 dp 起可开合右栏，614–1099 dp 居中弹窗，更窄底部面板，跨尺寸保持当前标签；返回或下滑关闭后核对所选派派、话题、草稿、阅读位置与跟随最新。
+- [实拍复核] `SessionTabsUiTest#tabletResizeKeepsConversationAndDraft` 与 `#adaptiveChatWindow` 逐图核对长标题、深浅色、键盘、大字、列表收放、宽窄往返和折痕避让。收放重排正文，无抽屉或遮罩。详情仅一份，普通字号 1100 dp 起可开合右栏，614–1099 dp 居中弹窗，更窄底部面板，跨尺寸保持当前页；返回或下滑关闭后核对所选派派、话题、草稿、阅读位置与跟随最新。
 - [人工必核] 折叠真机在对话、任务、设备和搜索页展开再合拢，核验窄窗为手机路由、底栏随详情显隐，内屏菜单可切页，铰链不盖住操作，草稿与阅读位置、返回路径不变，切换尺寸不重复请求。横屏切到系统三键导航，右侧导航栏不挤窄左轨热区。
 - [自动] `HostFlowUiTest#paiLifecycle` 重试初始化后断流，实时快照失效，保留已确认的初始化状态和「正在配置派派…」，无操作入口。重连确认就绪后进入该派派的主会话，核对英文深色模型摘要，再验证删除流程。
 - [自动] `HostSyncTest.foregroundResumeCache` 与 `HostSyncTest.stableDisplayDuringReconnect` 验证回前台与重连期间缓存原位更新、不闪烁、撤权即清。
@@ -20,7 +20,7 @@
 - [自动] `NotificationCenterTest.primaryRoutesAndDetailNavigation`、`SchedulesTest` 验证第三项为通知，搜索、任务列表、定时任务与聊天详情隐藏底栏，平板沿用左轨。
 - [实拍复核] `GlobalSearchUiTest#lightChinese`、`GlobalSearchUiTest#darkEnglish` 逐图检查手机对话首页右上搜索、加号顺序，搜索自动聚焦、键盘、筛选、结果跳转与返回恢复。核对底栏第三项通知的绿色待处理点、独立页面的真实列表，打开不误清，处理后消失。英文窄屏大字放不下 Notifications 时改用 Alerts，页标题和读屏仍是 Notifications；宽屏仅在左轨头像上方显示铃铛。
 - [实拍复核] `GlobalSearchUiTest#foldResizeKeepsSearchAndPosition` 逐图核对搜索跨宽窄窗口、任务返回与铰链避让。切换 613/614 dp 时同一次搜索只请求一次，筛选、列表位置与返回页面不变。
-- [实拍复核] `GlobalSearchUiTest#lightChinese`、`#darkEnglish`、`#emptyWorkspace` 检查手机「我的」用量下方任务行与原列表「待你处理」状态一致，空态无提示，打开后不清除；详情返回保留筛选与滚动，列表再返回我的，宽屏不重复展示。
+- [实拍复核] `GlobalSearchUiTest#lightChinese`、`#darkEnglish`、`#emptyWorkspace` 检查手机「我的 → 扩展」首行任务与原列表「待你处理」状态一致，空态无提示，打开后不清除；详情返回保留筛选与滚动，列表再返回我的，宽屏不重复展示。
 - [实拍复核] `GlobalSearchUiTest#foldResizeKeepsSearchAndPosition` 在任务与通知页跨 613/614 dp 逐图检查列表、所选项和返回路径，展开后「我的」不再重复任务、技能和 MCP。
 - [自动] `TaskCodesUiTest#taskTabs`、`Stage4ScheduleUiTest#phoneAndTabletScheduleManagement` 检查任务和定时任务往返、原会话定位；`PushIntegrationTest` 和 `HostSyncTest.readCannotReturnAfterLogoutOrUseCache` 覆盖冷启动、重连及退出后旧会话不可复用。
 - [实拍复核] `HostFlowUiTest#settingsRevokeExtensionsWithoutRedirectingFiles` 检查无用量卡与收回账号扩展后任务行仍在；`HostFlowUiTest#restoredTaskDoesNotCoverHomeLink` 冷启恢复后从任务详情接收首页深链，不残留遮挡。前台重连保留任务筛选，退出并切号后无旧账号任务状态。

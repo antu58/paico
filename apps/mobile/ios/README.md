@@ -16,12 +16,16 @@ Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视
 
 ## 常用功能
 
-- 邀请码模式下，新用户完成身份验证后会看到「输入邀请码完成注册」。从 `skiff://login?invite=…` 打开 App 时会预填邀请码。已有账号直接登录。在「账号中心 → 我的邀请码」可领取个人码、复制分享链接和查看邀请记录。
-- 启动时匿名检查更新，也可在 iPhone「我的 → 偏好设置 → 更新」或 iPad「我的 → 设置 → 通用 → 更新」主动检查。默认只查正式版。开启「接收 Beta 版更新」后同时查正式版与 Beta 版，先比较版本号，再比较构建号，相同时优先正式版。登录前可直接前往商店或下载页，登录后可在通知中心查看。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
+下列[界面定稿](../../../DESIGN.md#聊天顶部与活动)用于验收，具体入口以所用构建为准。旧版 `c5ee4149` 的顶部横排话题、详情「话题」分页、更多菜单拍照和已有设备时的设备页顶栏加号仅用于该版回放。
 
-- 点派派进入主会话，点下方标题进入最近的话题。长按顶部话题可以改名或关闭标签，关闭不删除话题。在手机点右上角「···」，在 iPad 宽窗点右上角侧栏按钮。通过「派派详情 → 话题」查看全部话题、新建、归档或重新激活。主会话里的拆分建议可先改标题，确认后会打开新话题，也可以留在主会话。
+- 邀请码模式下，新用户完成身份验证后会看到「输入邀请码完成注册」。从 `skiff://login?invite=…` 打开 App 时会预填邀请码。已有账号直接登录。在「账号中心 → 我的邀请码」可领取个人码、复制分享链接和查看邀请记录。
+- 启动时匿名检查更新，定稿从「关于 → 派派协作」主动检查。默认只查正式版。开启「接收 Beta 版更新」后同时查正式版与 Beta 版，先比较版本号，再比较构建号，相同时优先正式版。登录前可直接前往商店或下载页，登录后可在通知中心查看。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
+
+- 定稿从列表点派派进入主会话，下方按最近消息列至多四个进行中话题。聊天空闲点头像进会话，右下新建，末尾进独立已归档页。话题和归档行只占一行，返回保留位置与草稿。忙时点头像或「进行中」胶囊查看设备与协作，待发队列留在输入框上方。
+- 派派信息定稿点详情头像拍照，添加用同色纯加号配「新建」。绑定或更换手机号从账号中心手机号行进入。设备列表顶栏只留标题。
+- iPhone 从聊天右上「···」进派派信息，iPad 宽窗用侧栏按钮。主会话里的拆分建议可先改标题，确认后会打开新话题，也可以留在主会话。
 - 搜索消息、会话和任务，支持范围和派派筛选。渠道仅筛选消息与会话。输入完整任务编号（如 t-001）可以直达已完成或已取消的任务，返回时保留筛选和阅读位置。
-- iPhone 和 iPad 窄窗从「我的 → 任务」进入列表，iPad 宽窗直接点左栏「任务」。有待办时，手机任务行显示「待你处理」。新建任务后可以暂不分派。在任务详情中查看动态，回到原会话逐卡确认。重新打开任务保留原编号。
+- iPhone 和 iPad 窄窗按定稿从「我的 → 扩展 → 任务」进入列表，iPad 宽窗直接点左栏「任务」。有待办时，手机任务行显示「待你处理」。新建任务后可以暂不分派。在任务详情中查看动态，回到原会话逐卡确认。重新打开任务保留原编号。
 - 开通云电脑后，可在设备详情查看个人云空间、设置默认对话和执行模型、管理环境变量与 GitHub 授权。
 - 派派「信息」直接显示并预选生效的对话模型，改选保存只影响该派派。思考强度和速度只在模型提供相应档位时显示。
 - 在手机「我的 → 扩展」或 iPad 主导航的「技能」下方管理账号级 MCP 服务，无需云节点。时区自动跟随系统，已指定时区的定时任务保持原设置。
@@ -33,6 +37,8 @@ Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视
 `AppState` 通过 [WorkspaceRepository](PaiCo/WorkspaceRepository.swift) 访问当前账号数据。[RemoteWorkspaceRepository](PaiCo/RemoteWorkspaceRepository.swift) 处理真实请求；[PreviewRepository](PaiCo/PreviewRepository.swift) 隔离每次预览的队列与状态，[Fixtures](PaiCo/PreviewRepository+Fixtures.swift) 提供示例数据。任务与决策分别见 [AppState+Tasks](PaiCo/AppState+Tasks.swift) 和 [AppState+Decisions](PaiCo/AppState+Decisions.swift)。
 
 ## 签名与测试
+
+按[界面定点选测](../../../tests/shared/environment.md#界面定点选测)只选直接受影响的场景，抽样叠加极端态。下列设备、主题和截图名供选测，按需取图，执行者逐张目检。渐隐与模糊只由人在真机滚动体验，不自动截图或按像素判定。命中、焦点、读屏和性能保留独立检查。定稿例见[聊天清单](../../../tests/chat/checklist.md)。
 
 真机调试在本机选择签名团队和可用的 Bundle ID。APNs 需要启用 Push Notifications；正式应用通过 TestFlight / App Store 分发。不要提交本机配置、签名身份或证书。
 
@@ -75,8 +81,8 @@ Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视
 
 宿主定向测试用独立包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.host713`，在空闲的 iPhone 和 iPad 模拟器上串行运行，使用合成数据，不连接真实宿主。
 
-- `-only-testing:PaiCoTests/HostSetupTests` 检查新建静态预览资源、输入校验和同请求复用幂等键。单跑 `testPaiLifecycleAppearance` 实拍空态、创建、配置、详情、话题和生效模型，按像素检查两页卡片左右各 16 pt，包括 iPad 分栏。截图随测试结果保存。
-- `-only-testing:PaiCoTests/TopicsTests` 使用隔离服务响应验证主会话、话题分页、归档、拆分回执、跨端更新及换号。单跑 `testAppearance` 收集主会话、话题和卡片的中英深浅色截图。
+- `-only-testing:PaiCoTests/HostSetupTests` 检查新建静态预览资源、输入校验和同请求复用幂等键。单跑 `testPaiLifecycleAppearance` 实拍空态、创建、配置、详情、话题和生效模型，核对卡片左右各 16 pt 和 iPad 分栏。截图随测试结果保存。
+- `-only-testing:PaiCoTests/TopicsTests` 使用隔离服务响应验证主会话、话题数据分页、归档、拆分回执、跨端更新及换号。按需用 `testAppearance` 抽查主会话、话题或卡片。
 - `-only-testing:PaiCoTests/MemoryUpdateTests` 验证工作台、派派资料与通知不保留记忆正文和摘要，技能、会话与草稿不受影响。选测 `PaiCoTests/HostSetupTests/testMemoryUpdateAppearance` 在隔离包名 `SKIFF_BUNDLE_ID=com.paico.app.uitest.memory857` 下检查会话内更新提示。
 - `-only-testing:PaiCoTests/ModelSettingsTests` 验证按来源和用途筛选目录、两项默认值互不覆盖、可选档位校验、恢复继承与派派请求版本。
 - `-only-testing:PaiCoTests/HostWorkspaceTests` 读取共享 `host-v1` HTTP、SSE 和错误向量，以 URLProtocol 隔离回环检查会话恢复、断流重连、新建、配置重试、删除最后一位和回执丢失、草稿隔离、过期配置、扩展授权及记忆时间。信息页只显示记忆最后更新时间，主人在对话中让派派维护记忆。宿主 WebSocket 帧由节点端验证。
@@ -90,7 +96,7 @@ Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视
 
 派派头像沿用上述串行命令和隔离包名。Xcode 直接打包仓库的 `packages/jelly-avatar/editor.html`，无需额外复制或联网。历史编号和文件名只用于识别同款立体预设。列表优先显示已保存的照片，预设图片缺失时尝试另一尺寸和同款缩略图。[聊天头像](../../../packages/jelly-avatar/README.md#聊天顶部动画)按派派汇总会话。所有有效形象按当前颜色和饰品播放思考、工作和打盹。仅设备在忙时恢复静态成片。离线、后台、低电量模式或减弱动态效果时不播放。
 
-用隔离包串行选测 `PaiCoTests/TopicsTests/testHeaderMotion`、`testHeaderMotionNap` 和 `PaiCoTests/HostSetupTests/testThinkingAppearance` 核对同派派跨话题执行优先、单轮打盹中断、中文英文和大字。另选 `PaiCoTests/HostSetupTests/testPortraitActivity` 和 `testPortraitSamples` 在两台设备串行拍摄各形象三态、多色触手、设备派发、深浅主题与滚动渐隐。iPad 选 `PaiCoUITests/PaiCoUITests/testTabletFocusMenu`、`testTopicNavigation` 和 `testInlineInspector` 核对通知、我的、返回后的草稿与详情栏。iPhone 选 `testTopicNavigation` 和 `testPhonePaiInformation` 核对话题菜单、原生返回及信息页。
+用隔离包串行选测 `PaiCoTests/TopicsTests/testHeaderMotion`、`testHeaderMotionNap` 和 `PaiCoTests/HostSetupTests/testThinkingAppearance` 核对同派派跨话题执行优先、单轮打盹中断、中文英文和大字。另选 `PaiCoTests/HostSetupTests/testPortraitActivity` 和 `testPortraitSamples` 按需抽查三态、多色触手和设备派发。iPad 选 `PaiCoUITests/PaiCoUITests/testTabletFocusMenu`、`testTopicNavigation` 和 `testInlineInspector` 核对通知、我的、返回后的草稿与详情栏。iPhone 选 `testTopicNavigation` 和 `testPhonePaiInformation` 核对话题菜单、原生返回及信息页。
 
 - `-only-testing:PaiCoTests/TopicsTests/testLegacyPortraitIdentity`、`testCustomHeaderMotion`、`testHeaderMotion` 和 `PaiCoTests/SoftAvatarTests/testMissingPresetPNGsUseMatchingBundledThumbnail` 核对历史文件、分层帧、高密度屏与静态资源缺失。
 - `-only-testing:PaiCoTests/HostSetupTests/testChatIdentity` 用合成照片和带耳机预设实拍列表、消息及信息名片。检查在线、离线、断流和恢复后的灰阶、长名、草稿和聊天顶部头像。消息不重复显示双方头像。选 `PaiCoTests/HostWorkspaceTests/testStableDisplayDuringReconnect` 核对断流回读、高频同步、重连、换宿主及换号。选 `PaiCoUITests/PaiCoUITests/testSidebarB2SparseReadOnlyAppearance` 与 `testSidebarAlwaysVisibleComposeAndStatusAlignment` 检查头像、名称、空白区进入主会话，话题状态和未读标记各自独立。
@@ -106,9 +112,9 @@ Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视
 
 iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包名（如 `SKIFF_BUNDLE_ID=com.paico.app.uitest`），按需替换上面的 `-only-testing:PaiCoTests`。
 
-- `-only-testing:PaiCoTests/PaiCoTests/testChatWindowContinuity` 在同一宿主窗口切换 1000、740、510、600、960 pt，检查当前会话、历史阅读位置和草稿，并截图长标题与多标签。
+- `-only-testing:PaiCoTests/PaiCoTests/testChatWindowContinuity` 在同一宿主窗口切换 1000、740、510、600、960 pt，检查当前会话、历史阅读位置和草稿，按需抽查长标题。
 - `-only-testing:PaiCoUITests/NavigationIconUITests/testNavigationIconMatrix` 核对中英深浅主题下 iPhone 底栏仅有「对话、设备、通知、我的」，iPad 左栏依次为搜索、对话、设备、任务、技能、MCP 服务，通知在头像上方。核对选中图标与触区。用 `PaiCoTests/HostSetupTests/testInspectorLayout` 检查三栏、双栏和独立详情断点，用 `PaiCoUITests/PaiCoUITests/testInlineInspector` 和 `testCompactInspectorBack` 实拍横竖屏、草稿和返回。
-- `-only-testing:PaiCoUITests/PaiCoUITests/testChatSidebarAndTabTargets` 验证横竖屏、明暗主题、折展与标签热区。`testCompactChatDrawer` 在隔离预览中限定 600 pt，验证浮层选取、横滚与草稿。
+- `-only-testing:PaiCoUITests/PaiCoUITests/testChatSidebarAndTabTargets` 仅在旧版回放横竖屏、明暗主题、折展与标签热区。`testCompactChatDrawer` 在隔离预览中限定 600 pt，验证浮层选取、横滚与草稿。
 - 账号安全用隔离包名和离线预览，在 iPhone 和 iPad 串行选测 `-only-testing:PaiCoUITests/PaiCoUITests/testAccountSignOutAndDeletionSafety`。核对设置、账号中心、退出取消与确认、双语注销提醒和短语改错、二次取消及错误验证码。用 `-only-testing:PaiCoTests/PaiCoTests/testAccountDeletionPhrase` 和 `-only-testing:PaiCoTests/PaiCoTests/testStage3ContactChangeAndDeletionPreviewContract` 验证逐字匹配与模拟请求约定。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testTabletAvatarMenuAccountAndCancelLogout` 验证头像菜单、设置进入账号中心和取消退出。
 
