@@ -201,13 +201,13 @@ internal fun BotScreen(model: AppModel, layout: WorkspaceLayout) {
         } else if (chatVisible) {
             // The portrait and its surroundings share the transcript's vertical scroll state.
             val scroll = remember { mutableStateOf<LazyListState?>(null) }
-            ChatColumn(Modifier.weight(1f).fillMaxHeight(), header = { translucent ->
-                val gestures = scroll.value?.let {
-                    Modifier.scrollable(it, Orientation.Vertical, reverseDirection = true)
-                } ?: Modifier
-                Box(gestures) {
+            val gestures = scroll.value?.let {
+                Modifier.scrollable(it, Orientation.Vertical, reverseDirection = true)
+            } ?: Modifier
+            ChatColumn(Modifier.weight(1f).fillMaxHeight(), gestures, header = { translucent ->
+                Box {
                     ChatHeader(model, bot, conversation, wide, paused = covered || model.canvasWindow != null,
-                        translucent = translucent, inspector = if (canInspect) details else null,
+                        translucent = translucent, gestures = gestures, inspector = if (canInspect) details else null,
                         back = if (!wide) ::backToList else if (showMemberList) null else ({ collapsed = false }),
                         onDetails = { phoneChat = true; detailsOpen = !details },
                         select = { open(bot.id, it) })

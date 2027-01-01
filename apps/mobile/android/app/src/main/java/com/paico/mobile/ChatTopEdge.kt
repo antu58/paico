@@ -7,6 +7,7 @@ import android.graphics.Shader
 import android.os.Build
 import android.view.accessibility.AccessibilityManager
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -25,6 +26,7 @@ import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -37,15 +39,17 @@ import kotlin.math.roundToInt
 private val toolbarBottom = HorizontalAlignmentLine(::minOf)
 private val controlCenter = HorizontalAlignmentLine(::maxOf)
 private val pillCenter = HorizontalAlignmentLine(::maxOf)
+private val pillBottom = HorizontalAlignmentLine(::maxOf)
+internal val PillMargin = 4.dp
 
 internal fun Modifier.chatControl(activity: Boolean = false) = layout { measurable, constraints ->
     val row = measurable.measure(constraints)
-    val lines: Map<AlignmentLine, Int> = if (activity) mapOf(pillCenter to row.height / 2)
+    val lines: Map<AlignmentLine, Int> = if (activity) mapOf(pillCenter to row.height / 2, pillBottom to row.height)
         else mapOf(controlCenter to row.height / 2, toolbarBottom to row.height)
     layout(row.width, row.height, lines) { row.place(0, 0) }
 }
 
-internal data class ChatEdge(val extent: Dp = 0.dp, val fade: Dp = extent, val leading: Dp = 0.dp) {
+internal data class ChatEdge(val extent: Dp = 0.dp, val leading: Dp = 0.dp, val overlay: Dp = 0.dp) {
     // The extra header rows scroll away as a keyed leading item. For every
     // other key the list origin is header - overlap + padding = toolbar bottom.
     val overlap get() = maxOf(extent, leading)
@@ -60,28 +64,37 @@ internal fun chatEdgeGeometry(
 ): ChatEdge {
     val leading = if (toolbar in 1..header) ((header - toolbar) / scale).dp else 0.dp
     if (!blur || control !in 1 until header) return ChatEdge(leading = leading)
-    if (pill !in (control + 1) until header) return ChatEdge(((header - control) / scale).dp, leading = leading)
-    // At center + 6 dp only a trace of the medium blur remains. Leave the
-    // remainder of the hit area clear, even when the line height grows.
-    val start = maxOf(control.toFloat(), pill - 14f * scale)
-    val end = minOf(header.toFloat(), pill + 10f * scale)
-    return ChatEdge(((header - start) / scale).dp, ((end - start) / scale).dp, leading)
+    if (pill !in (control + 1) until header || pill + 6f * scale >= header)
+        return ChatEdge(((header - control) / scale).dp, leading = leading)
+    // Half light at the measured center + 6 dp. Only the lower margin
+    // restores sharp detail; the visible strip belongs to the real list.
+    val start = maxOf(control, (2f * (pill + 6f * scale) - header).roundToInt())
+    val extent = ((header - start) / scale).dp
+    return ChatEdge(extent, leading, overlay = extent)
 }
 
 // Measure before composing the transcript: a post-layout height callback would
 // publish the new viewport with the old inset for one frame.
 @Composable
 internal fun ChatColumn(
-    modifier: Modifier, header: @Composable (Boolean) -> Unit, pane: @Composable (ChatEdge) -> Unit
+    modifier: Modifier, gestures: Modifier, header: @Composable (Boolean) -> Unit, pane: @Composable (ChatEdge) -> Unit
 ) {
     val hardware = LocalView.current.isHardwareAccelerated
     val blur = chatBlurEnabled(Build.VERSION.SDK_INT, hardware, hardware && highContrastText())
     SubcomposeLayout(modifier) { constraints ->
         val bar = subcompose("header") { header(blur) }.single().measure(constraints.copy(minHeight = 0))
-        val edge = chatEdgeGeometry(bar.height, bar[toolbarBottom], bar[controlCenter], bar[pillCenter], density, blur)
-        val chat = subcompose("pane") { pane(edge) }.single().measure(constraints.offset(vertical = -bar.height))
-        layout(chat.width, bar.height + chat.height) {
-            chat.place(0, bar.height)
+        // The independent 48 dp target borrows the gap before the first row.
+        // Neither it nor the shadow changes the measured visual boundary.
+        val bottom = bar[pillBottom].takeIf { it in 1..bar.height } ?: bar.height
+        val edge = chatEdgeGeometry(bottom, bar[toolbarBottom], bar[controlCenter], bar[pillCenter], density, blur)
+        val paneTop = bottom - edge.overlay.roundToPx()
+        val chat = subcompose("pane") { pane(edge) }.single().measure(constraints.offset(vertical = -paneTop))
+        // Catch swipes in empty space only above the exposed transcript. A
+        // scrollable on the whole header eats taps meant for its sibling.
+        val blank = subcompose("blank") { Spacer(gestures) }.single().measure(Constraints.fixed(bar.width, paneTop))
+        layout(chat.width, paneTop + chat.height) {
+            blank.place(0, 0)
+            chat.place(0, paneTop)
             bar.place(0, 0, zIndex = 1f)
         }
     }
@@ -101,12 +114,13 @@ private fun highContrastText(): Boolean {
     return enabled
 }
 
-// Keep the touch viewport below the controls. Only the measured blur sample can paint above it.
+// Record only the transcript. Its interactive top strip is painted once
+// through the filter, never as a sharp duplicate under the filtered layer.
 @Composable
 internal fun Modifier.chatTopEdge(geometry: ChatEdge, list: LazyListState): Modifier {
     if (geometry.overlap <= 0.dp) return this
     val viewport = Modifier.clipToBounds().layout { measurable, constraints ->
-        val extra = geometry.overlap.roundToPx()
+        val extra = geometry.overlap.roundToPx() - geometry.overlay.roundToPx()
         val content = measurable.measure(constraints.offset(vertical = extra))
         layout(content.width, content.height - extra) { content.place(0, -extra) }
     }
@@ -114,19 +128,20 @@ internal fun Modifier.chatTopEdge(geometry: ChatEdge, list: LazyListState): Modi
     val messages = rememberGraphicsLayer()
     return drawWithCache {
         val limit = geometry.extent.roundToPx()
+        val inside = geometry.overlay.roundToPx().toFloat()
         if (size.isEmpty() || limit == 0) return@drawWithCache onDrawWithContent { drawContent() }
         // The kernel can sample across the seam but cannot paint below it.
         val sample = IntSize(size.width.toInt(), limit + 8.dp.roundToPx())
         val edge = obtainGraphicsLayer().apply {
             clip = true
-            renderEffect = progressiveBlur(geometry.fade.toPx(), density).asComposeRenderEffect()
+            renderEffect = progressiveBlur(limit.toFloat(), density, geometry.overlay.value).asComposeRenderEffect()
         }
         onDrawWithContent {
-            drawContent()
-            if (!list.canScrollBackward) return@onDrawWithContent
+            if (!list.canScrollBackward) return@onDrawWithContent drawContent()
+            clipRect(top = inside) { this@onDrawWithContent.drawContent() }
             val start = geometry.overlap.roundToPx() - limit
             edge.record(size = sample) { translate(top = -start.toFloat()) { drawLayer(messages) } }
-            translate(top = -limit.toFloat()) {
+            translate(top = inside - limit) {
                 clipRect(bottom = limit.toFloat()) { drawLayer(edge) }
             }
         }
@@ -139,22 +154,26 @@ internal fun Modifier.chatTopEdge(geometry: ChatEdge, list: LazyListState): Modi
 
 // Blend adjacent detail levels in premultiplied color. The sum of their
 // weights also fades the light from an image behind dark navigation icons.
-internal fun edgeWeight(y: Float, level: Int): Float {
+internal fun edgeWeight(y: Float, level: Int, overlay: Float = 0f): Float {
     fun smooth(value: Float): Float {
         val t = value.coerceIn(0f, 1f)
         return t * t * (3f - 2f * t)
     }
     val visible = smooth(y)
-    val blur = 2f * smooth((1f - y) / .6f)
-    return visible * visible * (1f - abs(blur - level)).coerceAtLeast(0f)
+    val blur = if (overlay > 0f) {
+        val margin = (PillMargin.value / overlay).coerceAtMost(.5f)
+        1f - smooth(y * 2f) + smooth((1f - y) / margin)
+    } else 2f * smooth((1f - y) / .6f)
+    val opacity = if (overlay > 0f) visible else visible * visible
+    return opacity * (1f - abs(blur - level)).coerceAtLeast(0f)
 }
 
 @RequiresApi(31)
-private fun progressiveBlur(height: Float, density: Float): RenderEffect {
+private fun progressiveBlur(height: Float, density: Float, overlay: Float): RenderEffect {
     return floatArrayOf(0f, 3f, 8.5f).mapIndexed { level, radius ->
         val input = if (level == 0) RenderEffect.createOffsetEffect(0f, 0f)
             else RenderEffect.createBlurEffect(radius * density, radius * density, Shader.TileMode.CLAMP)
-        val alpha = IntArray(33) { (255f * edgeWeight(it / 32f, level)).roundToInt() shl 24 }
+        val alpha = IntArray(33) { (255f * edgeWeight(it / 32f, level, overlay)).roundToInt() shl 24 }
         val mask = LinearGradient(0f, 0f, 0f, height, alpha, null, Shader.TileMode.CLAMP)
         RenderEffect.createBlendModeEffect(input, RenderEffect.createShaderEffect(mask), BlendMode.DST_IN)
     }.reduce { a, b -> RenderEffect.createBlendModeEffect(a, b, BlendMode.PLUS) }

@@ -17,18 +17,25 @@ class ChatTopEdgeTest {
         assertEquals(ChatEdge(27.dp), edge(162, 81, scale = 3f))
     }
 
-    @Test fun lastLightDefocusTracksTheMeasuredPillNotItsNominalFontSize() {
-        // Normal, large text, optional source line and a relocated chat pane.
+    @Test fun theSoftEdgeFollowsThePaintedPillNotItsExpandedHitBox() {
         for ((header, center) in listOf(90 to 72, 102 to 78, 142 to 118, 165 to 141)) {
             val sample = edge(header, pill = center)
             val start = header - sample.extent.value
-            assertEquals(center - 14f, start, .01f)
-            assertEquals(center + 10f, start + sample.fade.value, .01f)
-            val y = (center + 6 - start) / sample.fade.value
-            assertTrue(edgeWeight(y, 0) > edgeWeight(y, 1))
-            assertTrue(edgeWeight(y, 1) > 0f)
-            assertEquals(0f, edgeWeight(y, 2), 0f)
+            assertEquals(center + 6f, start + sample.extent.value / 2, .01f)
+            assertEquals(sample.extent, sample.overlay)
             assertEquals(sample, edge(header * 3, 81, center * 3, 3f))
+            val lastSoft = (header - 4f - start) / sample.extent.value
+            var previous = 0f
+            for (i in 0..100) {
+                val y = i / 100f
+                val weights = (0..2).map { edgeWeight(y, it, sample.overlay.value) }
+                assertTrue(weights.sum() >= previous && weights.sum() <= 1f)
+                assertTrue(weights.count { it > 0f } <= 2)
+                if (y <= lastSoft) assertEquals(0f, weights[0], 0f)
+                if (i == 50) assertEquals(.5f, weights.sum(), .001f)
+                previous = weights.sum()
+            }
+            assertEquals(1f, edgeWeight(1f, 0, sample.overlay.value), 0f)
         }
     }
 
@@ -37,7 +44,8 @@ class ChatTopEdgeTest {
         assertEquals(ChatEdge(), edge(54, sdk = 30))
         assertEquals(ChatEdge(), edge(54, hardware = false))
         assertEquals(ChatEdge(), edge(54, sdk = 36, contrast = true))
-        assertEquals(ChatEdge(8.dp), edge(80, control = 72, pill = 74))
+        assertEquals(8.dp, edge(80, control = 72, pill = 74).extent)
+        assertEquals(0.dp, edge(90, pill = 72, sdk = 30, toolbar = 54).overlay)
     }
 
     @Test fun changingThePillOnlyChangesTheLeadingRowNotTheReadingOrigin() {
@@ -46,7 +54,9 @@ class ChatTopEdgeTest {
             for (extra in listOf(0, 96, 150, 0)) {
                 val header = toolbar + extra
                 val edge = edge(header, toolbar / 2, if (extra == 0) Int.MIN_VALUE else header - extra / 2, scale, sdk, toolbar = toolbar)
-                val origin = header - (edge.overlap.value * scale).roundToInt() + (edge.padding.value * scale).roundToInt()
+                val pane = header - (edge.overlay.value * scale).roundToInt()
+                val origin = pane - ((edge.overlap - edge.overlay).value * scale).roundToInt() +
+                    (edge.padding.value * scale).roundToInt()
                 val first = origin + (edge.leading.value * scale).roundToInt()
                 assertEquals(toolbar, origin)
                 assertEquals(header, first)
