@@ -7,8 +7,7 @@ import android.graphics.Shader
 import android.os.Build
 import android.view.accessibility.AccessibilityManager
 import androidx.annotation.RequiresApi
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -17,13 +16,13 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.HorizontalAlignmentLine
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInWindow
+
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -32,16 +31,42 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import androidx.compose.ui.zIndex
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+// Resolve alignment lines in the chat column, not the window. System insets,
+// notices and either side of a hinge do not change the length of the effect.
+private val controlCenter = HorizontalAlignmentLine(::maxOf)
+private val pillCenter = HorizontalAlignmentLine(::maxOf)
+
+internal fun Modifier.chatControl(activity: Boolean = false) = layout { measurable, constraints ->
+    val row = measurable.measure(constraints)
+    val center = if (activity) pillCenter else controlCenter
+    layout(row.width, row.height, mapOf(center to row.height / 2)) { row.place(0, 0) }
+}
+
+internal data class ChatEdge(val extent: Dp = 0.dp, val fade: Dp = extent)
+
+internal fun chatEdgeGeometry(
+    header: Int, control: Int, pill: Int, scale: Float, sdk: Int, hardware: Boolean, highContrast: Boolean
+): ChatEdge {
+    if (sdk < 31 || !hardware || highContrast || control !in 1 until header) return ChatEdge()
+    if (pill !in (control + 1) until header) return ChatEdge(((header - control) / scale).dp)
+    // At center + 6 dp only a trace of the medium blur remains. Leave the
+    // remainder of the hit area clear, even when the line height grows.
+    val start = maxOf(control.toFloat(), pill - 14f * scale)
+    val end = minOf(header.toFloat(), pill + 10f * scale)
+    return ChatEdge(((header - start) / scale).dp, ((end - start) / scale).dp)
+}
 
 @Composable
-internal fun Modifier.chatHeaderEdge(onHeight: (Dp) -> Unit): Modifier {
-    val density = LocalDensity.current
-    val safe = WindowInsets.safeDrawing.getTop(density)
-    val enabled = Build.VERSION.SDK_INT >= 31 && LocalView.current.isHardwareAccelerated && !highContrastText()
+internal fun Modifier.chatHeaderEdge(onChange: (ChatEdge) -> Unit): Modifier {
+    val density = LocalDensity.current.density
+    val hardware = LocalView.current.isHardwareAccelerated
+    val highContrast = hardware && highContrastText()
     return zIndex(1f).onGloballyPositioned { bar ->
-        // Don't extend through a workspace notice or across a horizontal fold.
-        val status = if (bar.positionInWindow().y <= safe + 1) safe else 0
-        onHeight(if (enabled) with(density) { (bar.size.height + status).toDp() } else 0.dp)
+        onChange(chatEdgeGeometry(bar.size.height, bar[controlCenter], bar[pillCenter], density,
+            Build.VERSION.SDK_INT, hardware, highContrast))
     }
 }
 
@@ -61,50 +86,56 @@ private fun highContrastText(): Boolean {
 
 // Only pixels extend under the header. Scroll-to, accessibility and taps use the unobscured viewport.
 @Composable
-internal fun Modifier.chatTopEdge(height: Dp, canvas: Color): Modifier {
-    if (Build.VERSION.SDK_INT < 31 || height <= 0.dp) return this
+internal fun Modifier.chatTopEdge(geometry: ChatEdge, list: LazyListState): Modifier {
+    if (Build.VERSION.SDK_INT < 31 || geometry.extent <= 0.dp) return this
     val messages = rememberGraphicsLayer()
     return drawWithCache {
-        val limit = height.roundToPx()
-        val fade = limit + 12.dp.toPx()
-        val sample = IntSize(size.width.toInt(), limit + 24.dp.roundToPx())
-        val wash = Brush.verticalGradient(listOf(canvas, canvas.copy(alpha = 0f)), endY = fade)
+        val limit = geometry.extent.roundToPx()
+        if (size.isEmpty() || limit == 0) return@drawWithCache onDrawWithContent { drawContent() }
+        // The kernel can sample across the seam but cannot paint below it.
+        val sample = IntSize(size.width.toInt(), limit + 8.dp.roundToPx())
         val edge = obtainGraphicsLayer().apply {
             clip = true
-            renderEffect = progressiveBlur(fade, density).asComposeRenderEffect()
+            renderEffect = progressiveBlur(geometry.fade.toPx(), density).asComposeRenderEffect()
         }
         onDrawWithContent {
             drawContent()
-            edge.record(size = sample) {
-                drawRect(canvas)
-                drawLayer(messages)
-                drawRect(wash)
-            }
+            if (!list.canScrollBackward) return@onDrawWithContent
+            edge.record(size = sample) { drawLayer(messages) }
             translate(top = -limit.toFloat()) {
-                clipRect(bottom = limit.toFloat()) { drawLayer(messages) }
-                drawLayer(edge)
+                clipRect(bottom = limit.toFloat()) { drawLayer(edge) }
             }
         }
     }.clipToBounds().layout { measurable, constraints ->
-        val extra = height.roundToPx()
-        val list = measurable.measure(constraints.offset(vertical = extra))
-        layout(list.width, list.height - extra) { list.place(0, -extra) }
+        val extra = geometry.extent.roundToPx()
+        val content = measurable.measure(constraints.offset(vertical = extra))
+        layout(content.width, content.height - extra) { content.place(0, -extra) }
     }.drawWithContent {
+        if (!list.canScrollBackward) return@drawWithContent drawContent()
         messages.record { this@drawWithContent.drawContent() }
         drawLayer(messages)
     }
 }
 
+// Blend adjacent detail levels in premultiplied color. The sum of their
+// weights also fades the light from an image behind dark navigation icons.
+internal fun edgeWeight(y: Float, level: Int): Float {
+    fun smooth(value: Float): Float {
+        val t = value.coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+    val visible = smooth(y)
+    val blur = 2f * smooth((1f - y) / .6f)
+    return visible * visible * (1f - abs(blur - level)).coerceAtLeast(0f)
+}
+
 @RequiresApi(31)
 private fun progressiveBlur(height: Float, density: Float): RenderEffect {
-    fun band(radius: Float, start: Float, end: Float): RenderEffect {
-        val blur = RenderEffect.createBlurEffect(radius * density, radius * density, Shader.TileMode.CLAMP)
-        val mask = LinearGradient(0f, height * start, 0f, height * end,
-            intArrayOf(0xff000000.toInt(), 0xd9000000.toInt(), 0x80000000.toInt(), 0x26000000, 0),
-            null, Shader.TileMode.CLAMP)
-        return RenderEffect.createBlendModeEffect(blur, RenderEffect.createShaderEffect(mask), BlendMode.DST_IN)
-    }
-    val lower = RenderEffect.createBlendModeEffect(
-        band(3f, .85f, 1f), band(7f, .52f, .9f), BlendMode.SRC_OVER)
-    return RenderEffect.createBlendModeEffect(lower, band(14f, 0f, .55f), BlendMode.SRC_OVER)
+    return floatArrayOf(0f, 3f, 8.5f).mapIndexed { level, radius ->
+        val input = if (level == 0) RenderEffect.createOffsetEffect(0f, 0f)
+            else RenderEffect.createBlurEffect(radius * density, radius * density, Shader.TileMode.CLAMP)
+        val alpha = IntArray(33) { (255f * edgeWeight(it / 32f, level)).roundToInt() shl 24 }
+        val mask = LinearGradient(0f, 0f, 0f, height, alpha, null, Shader.TileMode.CLAMP)
+        RenderEffect.createBlendModeEffect(input, RenderEffect.createShaderEffect(mask), BlendMode.DST_IN)
+    }.reduce { a, b -> RenderEffect.createBlendModeEffect(a, b, BlendMode.PLUS) }
 }

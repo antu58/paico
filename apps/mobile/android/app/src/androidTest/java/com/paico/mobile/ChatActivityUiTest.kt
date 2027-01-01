@@ -66,8 +66,10 @@ class ChatActivityUiTest {
                     compose.onNodeWithTag("queued-next-multi").assertIsDisplayed()
                     compose.onNodeWithTag("message-next-multi").assertDoesNotExist()
                     val history = compose.onNodeWithTag("chat-history")
-                    history.performScrollToIndex(12)
                     fun bounds(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+                    history.performScrollToIndex(0)
+                    assertTrue(bounds("message-ask-11").top >= bounds("chat-activity").bottom)
+                    history.performScrollToIndex(12)
                     captureUxScreenshot("${theme.name}-thinking")
                     compose.onNodeWithTag("runtime-queue").performClick()
                     val viewport = bounds("chat-history")

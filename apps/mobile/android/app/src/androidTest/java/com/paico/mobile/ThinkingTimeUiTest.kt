@@ -20,6 +20,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.lifecycle.ViewModelProvider
 import com.google.gson.JsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -276,6 +277,17 @@ class ThinkingTimeUiTest {
         compose.runOnIdle { model.openChat("secretary", "main") }
         fun scrollToFade() {
             val historyNode = compose.onNodeWithTag("chat-history")
+            val header = compose.onNodeWithTag("pai-header")
+            val pill = compose.onNodeWithTag("chat-activity").assertIsDisplayed()
+            historyNode.performScrollToIndex(0)
+            val first = compose.onNodeWithTag("message-plan-0").assertIsDisplayed()
+            assertTrue(first.fetchSemanticsNode().boundsInRoot.top >= pill.fetchSemanticsNode().boundsInRoot.bottom)
+            historyNode.performScrollToIndex(11)
+            val before = historyNode.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange].value()
+            header.performTouchInput { swipeDown() }
+            compose.onNodeWithTag("chat-panel").assertDoesNotExist()
+            val after = historyNode.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange].value()
+            assertTrue(after < before)
             historyNode.performScrollToIndex(11)
             historyNode.performSemanticsAction(SemanticsActions.ScrollBy) {
                 it(0f, with(compose.density) { 22.dp.toPx() })

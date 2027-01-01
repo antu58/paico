@@ -200,7 +200,7 @@ internal fun BotScreen(model: AppModel, layout: WorkspaceLayout) {
             }
         } else if (chatVisible) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                var topEdge by remember { mutableStateOf(0.dp) }
+                var topEdge by remember { mutableStateOf(ChatEdge()) }
                 // The portrait and the empty area around it share the transcript's
                 // vertical scroll state. No extra scroll position or gesture threshold.
                 val scroll = remember { mutableStateOf<LazyListState?>(null) }
@@ -443,7 +443,7 @@ internal fun sessionTitle(model: AppModel, s: Conversation) = when {
 
 @Composable
 private fun Chat(
-    model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, topEdge: Dp,
+    model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, topEdge: ChatEdge,
     covered: Boolean, scroll: MutableState<LazyListState?>
 ) {
     val drafts = model.drafts(conversation?.id.orEmpty())
@@ -566,11 +566,11 @@ private fun Chat(
                 RiverEmpty(model, River.Call, model.t("开启新对话", "Start a conversation"), Modifier.fillMaxSize().testTag("chat-history-empty"))
             } else {
                 LazyColumn(
-                    Modifier.fillMaxSize().testTag("chat-history").chatTopEdge(topEdge, linear.canvas),
+                    Modifier.fillMaxSize().testTag("chat-history").chatTopEdge(topEdge, list),
                     state = list,
                     contentPadding = PaddingValues(
                         start = if (wide) 24.dp else 14.dp, end = if (wide) 24.dp else 14.dp,
-                        top = topEdge + (if (wide) 20.dp else 16.dp), bottom = 52.dp
+                        top = topEdge.extent + (if (wide) 20.dp else 16.dp), bottom = 52.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally

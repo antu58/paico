@@ -63,7 +63,7 @@ internal fun ChatHeader(
     val open = { section = work.opening }
     val source = conversation?.let { sourceLabel(model, it) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.fillMaxWidth().height(54.dp).testTag("page-top-bar"), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(54.dp).chatControl().testTag("page-top-bar"), contentAlignment = Alignment.Center) {
             if (back != null) Box(Modifier.align(Alignment.CenterStart).padding(start = 4.dp)) {
                 if (wide) PanelToggle(model, false, toggle = back)
                 else LinearIconAction("‹", model.t("返回列表", "Back to list"), tint = linear.ink, onClick = back)
@@ -77,7 +77,7 @@ internal fun ChatHeader(
             }
         }
 
-        if (source != null) Text(source, Modifier.padding(horizontal = 12.dp), maxLines = 1,
+        if (source != null) Text(source, Modifier.chatControl().padding(horizontal = 12.dp), maxLines = 1,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = linear.muted)
         if (busy) ActivityPill(model, !paused && section == null, open)
     }
@@ -95,7 +95,7 @@ private fun ActivityPill(model: AppModel, active: Boolean, open: () -> Unit) {
     Box(Modifier.testTag("chat-activity").clickable(role = Role.Button, onClick = open),
         contentAlignment = Alignment.Center) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-            .shadow(4.dp, CircleShape).background(linear.floating.copy(alpha = .86f), CircleShape)
+            .chatControl(activity = true).shadow(4.dp, CircleShape).background(linear.floating.copy(alpha = .86f), CircleShape)
             .heightIn(min = 28.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(model.t("进行中", "In progress"), maxLines = 1, overflow = TextOverflow.Ellipsis,
