@@ -2385,6 +2385,43 @@ final class PaiCoUITests: XCTestCase {
         assertSession(app, "pattern-review")
     }
 
+    @MainActor func testChatSplitReadingProgress() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("Phone to split navigation") }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let original = XCUIDevice.shared.orientation
+        defer { app.terminate(); XCUIDevice.shared.orientation = original }
+        XCUIDevice.shared.orientation = .portrait
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-activities", "--preview-zh"]
+        app.launch()
+        let session = app.buttons["skiff-sidebar-session-controls-multi"].firstMatch
+        XCTAssertTrue(session.waitForExistence(timeout: 10))
+        session.tap()
+        let list = app.scrollViews["skiff-chat-message-list"].firstMatch
+        let tail = list.descendants(matching: .any)["skiff-chat-thinking"].firstMatch
+        XCTAssertTrue(tail.waitForExistence(timeout: 5))
+        let gap = list.frame.maxY - tail.frame.maxY
+        XCTAssertTrue(list.frame.contains(tail.frame))
+        for _ in 0..<2 {
+            list.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.28)).press(forDuration: 0.08,
+                thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.86)),
+                withVelocity: .slow, thenHoldForDuration: 0.15)
+        }
+        XCTAssertTrue(!tail.exists || tail.frame.minY > list.frame.maxY)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.buttons["skiff-toggle-sidebar"].waitForExistence(timeout: 5))
+        XCTAssertTrue(!tail.exists || tail.frame.minY > list.frame.maxY)
+        for _ in 0..<5 {
+            list.swipeUp(velocity: .fast)
+            if tail.exists, abs(list.frame.maxY - tail.frame.maxY - gap) < 2 { break }
+        }
+        XCTAssertEqual(list.frame.maxY - tail.frame.maxY, gap, accuracy: 2)
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertLessThan(app.frame.width, app.frame.height)
+        XCTAssertTrue(tail.waitForExistence(timeout: 5))
+        XCTAssertEqual(list.frame.maxY - tail.frame.maxY, gap, accuracy: 2)
+    }
+
     @MainActor func testChatFirstRowOnRotation() {
         continueAfterFailure = false
         let app = XCUIApplication()

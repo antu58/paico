@@ -783,6 +783,7 @@ struct BotChat: View {
     }
 
     private func choose(_ id: String?) {
+        guard currentChatStack else { return }
         if selected != id {
             questionCursor = nil
             searchHighlight = nil
