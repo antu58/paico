@@ -519,6 +519,20 @@ import XCTest
         XCTAssertEqual(hits(398, 343), [])
     }
 
+    func testChatEdgeTransientGeometry() {
+        // SwiftUI measures a provisional, offscreen header before placing it.
+        for (bottom, center) in [(-296.0, -314.0), (-268, -286), (2, -16), (80, 0)] {
+            for compact in [true, false] {
+                let edge = ChatEdgeMetrics(headerBottom: bottom, pillCenter: center, compact: compact)
+                let t = edge.transition / edge.extent
+                XCTAssertTrue(t.isFinite)
+                XCTAssertGreaterThan(t * 0.92, 0.14, "The second tint stop must follow the opaque cap")
+                XCTAssertLessThan(t, 1)
+                XCTAssertLessThan(t * 0.65, t, "The inner blur mask must fade down, not up")
+            }
+        }
+    }
+
     func testChatEdgeGeometry() {
         let busy = ChatEdgeMetrics(headerBottom: 162, pillCenter: 120, compact: false)
         XCTAssertEqual(busy.transition, 126, accuracy: 0.01)

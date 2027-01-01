@@ -55,7 +55,10 @@ struct ChatEdgeMetrics {
         // The header includes the reading margin. Stop before the 4 pt row gap.
         let limit: CGFloat = compact ? 64 : pillCenter.map { max(144, ($0 + 6) / 0.84) } ?? 136
         extent = min(limit, max(1, headerBottom))
-        transition = min(extent * 0.94, pillCenter.map { $0 + 6 } ?? extent * 0.8)
+        // The first layout pass can put the pill above the window. Keep both
+        // masks ordered and the 0.92 × transition tint stop past the 0.14 cap.
+        let target = pillCenter.map { $0 + 6 } ?? extent * 0.8
+        transition = min(extent * 0.94, max(extent * 0.16, target))
     }
 }
 
