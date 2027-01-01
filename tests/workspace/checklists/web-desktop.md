@@ -10,7 +10,7 @@
 - [自动] #1072 `HostAcquisition.test.tsx` 和 `App.test.tsx` 回放 Web 已退出教学、已有派派、异机就绪和本机首次登录。桌面只认本机记录和本机就绪状态，本机注册后直接就绪不闪弹，暂不与完成都不写账号，首派邀请仍按账号显示。
 - [实拍复核] #1072 `SKIFF_QA_CASE=light python3 tests/run.py tests/workspace/ui/local-onboarding.audit.cjs`，另选 `dark`。同账号先在 Chrome 关教学，再用全新 Electron 打开、暂不、重启、清本次配置重开。空态和侧栏新建都可直达设备配置，取消和设备就绪都回到原草稿，就绪后可创建。
 
-- [自动] `npm --prefix apps/web test -- src/App.test.tsx -t "workspace title bar|global notifications"` 验证网页分栏固定锚点、桌面保留窗口按钮、通知更新与待办跳转。我的菜单显示账号身份，退出须确认。通知项进入详情，待办直达原卡，重试与忽略沿用真实状态。
+- [自动] `npm --prefix apps/web test -- src/App.test.tsx -t "workspace title bar|global notifications"` 验证网页分栏固定锚点、桌面保留窗口按钮、通知更新与待办跳转。「我的」菜单仅列「账号」「设置」，不重复身份信息。点「账号」进入账号中心查看身份，退出须确认。通知项进入详情，待办直达原卡，重试与忽略沿用真实状态。
 - [自动] `node --test apps/desktop/test/window-chrome.test.cjs` 核对 44px 原生窗口栏、Mac 交通灯中心 y=22 和 Windows 系统操作桥。
 - [实拍复核] `tests/workspace/ui/workspace-titlebar.audit.js` 对比 Chrome 与 Electron 中英文深浅、长名、窄窗与大字。核左轨 60px、40px 热区、10px 间隔，搜索、两侧标题同轴。仅 Electron 聊天顶部派派按整窗水平居中。网页与 PWA 依旧在会话区居中。开合任一侧栏、切换话题和缩放时各自保持对齐，不与窗口按钮或活动入口重叠，正文和输入框仍按会话区对齐。左轨、正文、并排详情浅色纯白、深色同一深底。仅展开的派派详情左缘有一条极淡短竖线，顶部与底部留白，不贯穿标题栏，收起或切换非聊天页面消失。收起锚点不移动，选中底和消息气泡清晰。通知与我的只悬停即打开入口旁的小菜单，斜跨到菜单不闪退，可切换入口、移出收起，支持键盘与触屏。点击普通条目仅显示居中卡片，Esc、外部点击和关闭后保留原话题、草稿、阅读位置与栏位，确认与编辑优先。
 
@@ -31,7 +31,7 @@
 - [自动] `tests/workspace/ui/browser-rail-polish.audit.js`、`tests/workspace/ui/layout-hierarchy-browser.audit.cjs`、`tests/workspace/ui/verify_decoupled_layout.cjs`、`tests/workspace/ui/overlay-browser.audit.js`、`tests/workspace/ui/remote-surfaces.audit.js`、`tests/workspace/ui/forms-feedback-browser.audit.cjs`、`tests/workspace/ui/core-audit-browser.audit.cjs`、`tests/workspace/ui/milestone-browser.audit.cjs`、`tests/workspace/ui/stage1-closure.audit.js` 核对浮层边界、表单反馈与核心布局无回归。
 - [自动] `SKIFF_QA_TASKS_ONLY=1 node tests/workspace/ui/workspace-live-browser.audit.cjs` 两个隔离窗口同步任务状态，手机任务行随服务端待处理变化，进入我的不清除提醒，失去任务后移除详情和提醒。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'mobile navigation|navigation glyphs'` 核对底栏对话、设备、通知、我的四项，任务与定时任务归我的，待你处理随当前账号的任务列表变化，换号后不沿用旧详情或筛选。宽屏按全局搜索、对话、设备、任务、技能、MCP 服务排列，通知在头像上方。
-- [实拍复核] `tests/tasks/ui/task-tabs-browser.audit.cjs` 核对手机「我的 → 扩展」首行任务、无待办与待你处理两态、窄屏大字热区，详情覆盖列表时其下的入口不可聚焦，状态靠右紧邻箭头，逐项打开宽屏入口，通知浮层状态和标题分行显示，缩窄后显示唯一通知页，横竖切换、短窗和键盘焦点下无裁切、重叠或重复入口。
+- [实拍复核] `tests/tasks/ui/task-tabs-browser.audit.cjs` 按定稿核对手机「我的 → 扩展」首行任务、页内「任务」「定时」切换、无待办与待你处理两态、窄屏大字热区，详情覆盖列表时其下的入口不可聚焦，状态靠右紧邻箭头，逐项打开宽屏入口，通知浮层状态和标题分行显示，缩窄后显示唯一通知页，横竖切换、短窗和键盘焦点下无裁切、重叠或重复入口。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'mobile search|localizes notifications'` 核对手机对话首页搜索、新建顺序，搜索聚焦和返回位置、通知独立页与处理后消点，返回保留通知滚动位置，无派派时保留搜索和单个新建入口，聊天隐藏底栏。跨宽度保持当前会话，桌面铃铛在头像上方。
 - [自动] `npm --prefix apps/web test -- HostSetup.test.tsx` 验证接入向导工具箱使用 Codex、Claude Code 各自的引擎标，登录与启用操作保持可用。
 - [自动] `npm --prefix apps/web test -- ModelPicker.test.tsx` 切换宿主关闭旧草稿，派派详情的对话模型、提示和读屏只显示「模型 · 思考强度 · 速度」，无来源图标和占位，切换后按有效配置重绘，托管摘要与选项不外露 Agent，既有建派只选择宿主，不新增模型写入。

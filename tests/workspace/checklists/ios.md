@@ -36,7 +36,8 @@
 - [自动] `testWorkbenchFitsOnBothSidesOfReservedRegion` 用合成的竖向分隔区验证左右容纳、单侧不足、边缘遮挡与临时键盘高度变化。iPad 实测安全区内 1210 × 782 pt，系统另报贴左 32 × 834 pt 遮挡，不能把贴边条当成内部分隔，正文仍须 874 pt。实际分屏及折叠区另验。
 - [自动] `testRetainedTranscriptRemeasuresDuringTabSwitch` 复放实测事件。第 24 条长回复手势结束后切话题，旧页仍在且没有重新出现事件，正文总高度与底部坐标同时增加 609 pt。沿用原页或进入详情再返回都应保留同段，允许误差 3 pt。主动滚动必须立即接管。
 - [自动] `testChatWindowMatchingFormerTranscriptWidth` 在 382 pt 可用宽度后切到原 613 pt 正文，分别验安全区、真实内容和含安全区的滚动容器。侧边系统区不可算进正文，也不可再扣一次。原容差 1 pt。
-- [自动] `testTopicNavigation` 通过系统返回按钮完成关闭话题、重新进入、详情跳转、草稿和键盘检查。系统按钮可能在侧面工具栏，不依赖导航栏的方向。
+- [自动] `testTopicNavigation` 中的长按关闭横排标签和详情「话题」分页仅回放旧版 `c5ee4149`。保留系统返回、重新进入话题、详情跳转、草稿和键盘检查。系统按钮可能在侧面工具栏，不依赖导航栏的方向。
+- [人工必核] 定稿从[活动面板](../../../DESIGN.md#聊天顶部与活动)选会话。系统返回后重开原话题，检查草稿和阅读位置，切换键盘不遮挡末行。
 - [自动] `testDetailsUseSpaceAfterNavigationAndFolds`、`testDetailsHaveOnePresenterPerWindow` 验 613/614、1099/1100 pt 和字号、折痕的可用空间，切换时每窗最多一个详情，用户关掉后拉宽不重开。
 - [实拍复核] `testInlineInspector`、`testInspectorLayout` 与 `testInspectorMaterial` 验 1210 pt 默认关闭、左右各自收放，展开时列表和聊天可点。614 pt 居中弹窗左右可见工作台，不能只按中心坐标判断。613、600、510 pt 及 740 pt 大字的底部面板与独立原生参照在窗口坐标系内比较。切到话题后缩窄再放宽，当前页、归档页锚点、草稿、阅读位置与跟随最新均保留。编辑中跨档不丢输入，取消后仅出现一个正确形态的详情，关闭后不反弹。按需抽样中英文、浅深、键盘与大字。
 - [实拍复核] `testChatWindowDetailsContinuity` 同一窗口打开详情跨 1100/1099、614/613，验证选中会话、未发送草稿、历史定位或跟随最新及左右栏实际占用。用 `testDetailsPreserveEditorAcrossResize` 验姓名编辑器里的未提交内容。录屏需标明窗口模拟宽度，不能替代系统分屏、折叠或真机。

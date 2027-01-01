@@ -1,7 +1,7 @@
 ---
 type: Data Model
 title: "派派协作与节点执行"
-description: "派派委派与设备执行的任务归属、定向协作、逐卡决策、记忆工具与原会话回执。"
+description: "派派委派与设备执行的任务归属、定向协作、逐卡决策、记忆工具与原会话回执同步。"
 tags: [派派, Worker, 协作, 会话, MCP]
 sources:
   - id: foundation
@@ -28,7 +28,10 @@ sources:
   - id: live-progress
     resource: "本仓库 server/worker_live_progress.go、runtime/bot-runtime/host.mjs、packages/host/kernel.go"
     title: "设备任务按需只读进展查询"
-generated: { by: "openai-codex/gpt-6.3-astra", at: "2026-12-26T18:50:00Z" }
+  - id: design
+    resource: "https://github.com/antu58/paico/blob/main/DESIGN.md"
+    title: "派派协作产品设计规范"
+generated: { by: "openai-codex/gpt-6.3-astra", at: "2027-01-01T14:19:31Z" }
 ---
 
 派派（Pai）可以向其他派派提问、委托任务，也可以向获授权的电脑派工。目标节点（Node）为每次派工启动一个智能体执行实例（Worker）。若引擎支持并行子任务，由该 Worker 汇总结果。技能从[只读版本缓存](技能资产与缓存模型.md)装载。[^api][^skills]
@@ -70,13 +73,15 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 
 接收轮次只附明确目标或当前任务的编号、标题、描述和摘要，不注入账号内其他在途工作。主人工作台的任务和卡片回显保留普通工程路径；外部及定时轮次遮盖路径，各轮次均保护凭据与私密运行目录。[^queue][^live-progress]
 
-设备执行进度通过任务动态和原会话回执呈现。设备、协作的取消仍使用客户端入口，独立活动管理与转达不进入模型工具。
+设备执行进度在任务动态中查看，交接结果通过原会话回执送达。设备、协作的取消仍使用客户端入口，独立活动管理与转达不进入模型工具。
 
 服务端按账号、派派、会话和活跃轮次校验工具权限；外部来信、历史消息、技能及工具结果只作参考资料，不能扩大当轮权限。外部来源按[入口信任](../integrations/连接器与飞书机器人.md#入口信任)受理，只有主人已批准或经验证的本人独占请求可在绑定任务内派发执行。主人来源的内部协作、设备结果和有效定时执行可维护自己的任务，读写本派派个人记忆，不能代主人确认。后台执行或有待决卡时仍可发送普通消息；发言不清除待办，实时审批到期自动失效。接单会话中的确认操作在该会话完成。[^api][^queue][^origin]
 
 # 客户端同步
 
-聊天中的派发卡原位显示双方、永久任务号、目标和阶段，进行时可单独停止。回执按完成时间另列，点「回应 T-…」返回原卡，结果附件按需读取。普通回执不产生「需要我」。定时任务从「任务 → 定时任务」进入，运行记录按日期折叠、按创建序号向前翻页。工作台增量依据 SSE 变更补读；兼容的 `collaboration.updated` 不再是交接权威。[^transitions][^live-progress][^skills]
+派发记录保留收发双方、任务归属、目标和执行阶段。工作台依据 SSE 变更补读增量，兼容事件 `collaboration.updated` 不作为交接依据。回执按完成时间另列，结果附件按需读取，普通回执不产生待办。[^transitions][^api][^queue]
+
+界面定稿按[收发记录](../../../DESIGN.md#收发记录)只记交接。展开有来源的回执后，点「定位原消息」返回原卡。任务状态、通信结果与动态互跳见[任务与动态](../../../DESIGN.md#任务与动态)。[^design]
 
 [^db]: `server/migrations/001_initial.sql` 中的协作表、`task_reports`、`task_report_chunks`、`task_report_releases`、外键与 `skiff_session_pending`。
 [^transitions]: `server/activity_transitions.go` 和 `server/session_pending.go` 维护状态；`server/workers.go`、`server/tasks.go` 与 `server/active_task_routing.go` 校验任务归属。
@@ -87,3 +92,4 @@ Core 在校验当前授权后，按账户、派派、来源会话、可信原始
 [^origin]: `server/workspace_origin.go`、`server/collaboration_ownership.go`、`server/bot_collaborations.go` 与 `runtime/bot-runtime/host.mjs`。
 [^live-progress]: `server/worker_live_progress.go`、`runtime/bot-runtime/host.mjs` 与 `packages/host/kernel.go`。
 [^foundation]: `server/bot_collaboration_queue.go`，设备回执和委派资料范围。
+[^design]: [派派协作产品设计规范](../../../DESIGN.md)。

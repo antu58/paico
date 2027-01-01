@@ -39,6 +39,7 @@
 - [实拍复核] `tests/chat/ui/reply.audit.cjs` 覆盖 `race`、`receipt`、`question`、`device`、`failure`、`grant`、`decline` 动作，用轻量断言核对五击只发一次、丢回执消退与流式原卡即时决策。按需目检待答胶囊和失败单条原因。
 - [实拍复核] `tests/chat/ui/message-resource.audit.cjs` 验证 `transfer/retry` 与 `artifact/version` 等单动作，确认移动仅重试失败项且恶意 SVG 仅展示源码。
 - [实拍复核] `tests/chat/ui/repeat-copy.audit.cjs` 验证 Chrome 浅/窄深与 Electron 深色下连续三次复制仅显示一条顶部提示、上沿不动且草稿与引用保留。
+- [自动] `App.test.tsx` 的 `710 resends the same Main session` 回放未入库的 `409 PAI_HOST_OFFLINE`。点原气泡失败标记并确认重发，原会话、正文、发送键和附件顺序不变，附件不重传，新草稿保留。另验明确拒收后可恢复编辑，改稿再发使用新键，已有新稿时拒收不覆盖。
 - [实拍复核] `tests/chat/ui/chat-queue-browser.audit.cjs` 与 `tests/chat/ui/first-person-cards.audit.cjs` 在预览流受控暂停时核对排队、打断、选区与阅读位置，核对失败重发（710）、队列浮层与聊天展开设备收发行（813）按钮同高、键盘焦点及窄屏换行。设备运行时隐藏空思考，收起列表后不重复显示工作入口。
 - [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs --inspector` 逐图核对详情开合与跨宽度返回时保留草稿、输入焦点和在读消息，Esc 仅关模型子窗，选择历史进入目标会话。
 - [实拍复核] `tests/chat/ui/session-switch-browser.audit.cjs` 与 `apps/web/src/components/HostWorkspace.audit.cjs`（`--models`）核对会话正文隔离、八品牌矢量标与快速闪电标识（标准档无闪电占位）。
@@ -72,7 +73,8 @@
 - [实拍复核] `tests/chat/ui/topics.audit.cjs` 按影响抽查 Chrome 或 Electron，叠加窄窗或长英文。派派名与灰色 # 后标题左齐，单行选中，柔红需要你、芒果橙运行环、绿色未读点各归其行。大屏铃铛在左轨头像上方，Electron 头像按整窗居中，Web 按会话区居中。手机保留返回和身份。会话末尾进入独立已归档页，返回保持位置。长标题单行省略，右键、键盘或长按可管理，关闭面板不归档、不标记后台已读、不写会话。拆分、拒绝、跳转和归档禁发时按钮与摘要完整，无重复正文。
 - [自动] `tests/chat/ui/topics.audit.cjs` 手机对话列表右上依次为搜索和建派。搜索自动聚焦，筛选、结果跳转与返回保留上下文。底栏仅有对话、设备、通知、我的，通知页可独立进入，未读绿色点不因进页消失，进入聊天隐藏底栏。
 - [自动] `tests/chat/ui/topics.audit.cjs` 手机通知页转宽屏后点左轨铃铛，焦点回到当前通知页，不叠加第二份通知。转回窄屏仍选中通知，未读点和原条目保留，可跳转并返回。
-- [自动] `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx workspacePrivacy.test.ts App.test.tsx` 验证离线恢复按派派补唯一主会话并保留旧记录，话题行展示草稿且不重复排序，验证归属、异常投影、码点、切号、切页、重连和过期回执，已失效的跳转卡不得进入话题。
+- [自动] `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx workspacePrivacy.test.ts App.test.tsx` 验证离线恢复按派派补唯一主会话并保留旧记录，编辑草稿不改变最近四条的顺序，重开原话题恢复草稿。检查归属、异常投影、码点、切号、切页、重连和过期回执，已失效的跳转卡不得进入话题。仅 `c5ee4149` 旧版回放要求话题行显示「[草稿] 字」。
+- [人工必核] 在最近话题输入「字」后切走。按[主会话与话题](../../../DESIGN.md#主会话与话题)验收，话题行保留单行标题、状态与管理操作，不展示草稿，最近四个位置不变。重开原话题恢复「字」，切换账号不串稿。
 
 ## 聊天输入框粘贴文件
 
