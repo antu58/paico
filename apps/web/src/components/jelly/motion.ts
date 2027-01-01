@@ -77,6 +77,12 @@ export function animate(mode:Mode,draw:(pose:Pose)=>void,fail:()=>void,camera?:C
       visible=value;
       if(visible)request();else cancel();
     },
+    restored(){
+      // Repaint even a settled pose, without replaying entry or stale input.
+      t=Math.max(t,.71);transition=t-1;settled=false;
+      x=y=targetX=targetY=move=hold=0;poked=-10;
+      request();
+    },
     mode(next:Mode,angle?:Camera){
       const rotated=camera?.yaw!==angle?.yaw || camera?.tilt!==angle?.tilt;
       camera=angle;

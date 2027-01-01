@@ -44,19 +44,21 @@ function activity(sessions: Session[], state: Workspace, bot: string, streams?: 
   return "idle";
 }
 
-function Portrait({mode,camera,color,ornament,failed,control}:{
-  mode:Mode; camera?:Camera; color:string; ornament:number; failed:()=>void; control:RefObject<Motion|null>;
+function Portrait({bot,mode,camera,color,ornament,failed,control}:{
+  bot:Bot; mode:Mode; camera?:Camera; color:string; ornament:number; failed:()=>void; control:RefObject<Motion|null>;
 }) {
   const canvas=useRef<HTMLCanvasElement>(null);
+  const [cover,setCover]=useState(false);
   const current=useRef({mode,camera});
   current.current={mode,camera};
   useEffect(()=>{control.current?.mode(mode,camera);},[mode,camera,control]);
   useEffect(()=>{
     const target=canvas.current!;
     let disposed=false,onscreen=typeof IntersectionObserver==="undefined",background=false,awake=true;
-    let release:(()=>void)|undefined;
-    const fail=()=>{ if(!disposed)failed(); };
-    const update=()=>control.current?.visible(onscreen && awake && !background && !document.hidden && !document.documentElement.dataset.modalOpen);
+    let renderer:ReturnType<typeof import("./jelly/renderer").createRenderer>|undefined;
+    let lost=false,covered=false;
+    const fail=()=>{ if(!disposed && !lost)failed(); };
+    const update=()=>control.current?.visible(!!renderer && onscreen && awake && !background && !document.hidden && !document.documentElement.dataset.modalOpen);
     const pause=()=>{background=true;update();};
     const resume=()=>{background=false;update();};
     const offHidden=window.skiffDesktop?.onWindowHidden?.(pause);
@@ -68,19 +70,39 @@ function Portrait({mode,camera,color,ornament,failed,control}:{
     observer?.observe(target.parentElement!);
     const modal=new MutationObserver(update);
     modal.observe(document.documentElement,{attributes:true,attributeFilter:["data-modal-open"]});
-    target.addEventListener("webglcontextlost",fail);
+    // Keep this canvas and clock. WebGL will only restore a canceled loss,
+    // and every buffer, shader and uniform must be recreated on that event.
+    const onLoss=(event:Event)=>{
+      event.preventDefault();
+      lost=covered=true;
+      renderer?.dispose();renderer=undefined;
+      update();setCover(true);
+    };
+    const start=()=>{
+      void import("./jelly/renderer").then(({createRenderer})=>{
+        if(disposed || lost || renderer)return;
+        renderer=createRenderer(target,color,ornament);
+        if(control.current)control.current.restored();
+        else control.current=animate(current.current.mode,pose=>{
+          renderer!.draw(pose);
+          if(covered){covered=false;setCover(false);}
+        },fail,current.current.camera);
+        update();
+      }).catch(fail);
+    };
+    const onRestore=()=>{
+      if(!lost)return;
+      lost=false;
+      start();
+    };
+    target.addEventListener("webglcontextlost",onLoss);
+    target.addEventListener("webglcontextrestored",onRestore);
     document.addEventListener("visibilitychange",update);
     window.addEventListener("pagehide",pause);
     window.addEventListener("pageshow",resume);
     window.addEventListener("blur",pause);
     window.addEventListener("focus",resume);
-    void import("./jelly/renderer").then(({createRenderer})=>{
-      if(disposed)return;
-      const renderer=createRenderer(target,color,ornament);
-      release=renderer.dispose;
-      control.current=animate(current.current.mode,renderer.draw,fail,current.current.camera);
-      update();
-    }).catch(fail);
+    start();
     return ()=>{
       disposed=true;
       offHidden?.();offPower?.();
@@ -90,12 +112,16 @@ function Portrait({mode,camera,color,ornament,failed,control}:{
       window.removeEventListener("pageshow",resume);
       window.removeEventListener("blur",pause);
       window.removeEventListener("focus",resume);
-      target.removeEventListener("webglcontextlost",fail);
+      target.removeEventListener("webglcontextlost",onLoss);
+      target.removeEventListener("webglcontextrestored",onRestore);
       control.current?.visible(false);control.current=null;
-      release?.();
+      renderer?.dispose();
     };
   },[color,ornament,control]);
-  return <canvas ref={canvas} data-motion={mode==="work"||mode==="ponder"?mode:undefined} aria-hidden="true"/>;
+  return <>
+    <canvas ref={canvas} hidden={cover} data-motion={mode==="work"||mode==="ponder"?mode:undefined} aria-hidden="true"/>
+    {cover && <Avatar bot={bot} size={54}/>}
+  </>;
 }
 
 export function PaiMotion({bot, state, sessions, streams, offline, control}: {
@@ -110,7 +136,7 @@ export function PaiMotion({bot, state, sessions, streams, offline, control}: {
   const live=enabled && !offline && !reduced && failed!==look && navigator.hardwareConcurrency>2 &&
     typeof WebGLRenderingContext!=="undefined";
   return <span className="pai-motion">
-    {live ? <Portrait key={look} camera={camera} color={color} ornament={Number(ornament)} control={control??local}
+    {live ? <Portrait key={look} bot={bot} camera={camera} color={color} ornament={Number(ornament)} control={control??local}
       mode={activity(sessions,state,bot.bot_id,streams)} failed={()=>setFailed(look)}/> : <Avatar bot={bot} size={54}/>}
   </span>;
 }

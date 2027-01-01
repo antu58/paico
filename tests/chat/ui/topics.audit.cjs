@@ -339,15 +339,27 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       const rest=()=>require("./chat-portrait.cjs").verifyRest(page,original,37);
       await rest();
       await shot("camera");
+      const {recover}=require("./chat-portrait.cjs");
+      await recover(page,original,reconnect);
+      await rest();
       const box=await avatar.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
       await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+95,y+15,{steps:8});
       await page.waitForFunction(()=>!window.bindPose);
       await page.mouse.up();
       await rest();
       assert.equal(await hub.count(),0);
-      topics[1].runtime_activity={running:true,active_turn:false,running_workers:0,active_collaborations:1,pending_receipts:0,queued_messages:0};
-      await reconnect();
+      await recover(page,original,async()=>{
+        topics[1].runtime_activity={running:true,active_turn:false,running_workers:0,active_collaborations:1,pending_receipts:0,queued_messages:0};
+        await reconnect();
+      });
       await work.waitFor();
+      await page.waitForFunction(()=>!window.bindPose);
+      const draws=await page.evaluate(async()=>{
+        const start=window.portraitFrames;
+        for(let i=0;i<12;i++)await new Promise(requestAnimationFrame);
+        return window.portraitFrames-start;
+      });
+      assert(draws>0 && draws<=12,"one active draw loop after restoration");
       const playing=await work.elementHandle();
       assert(await original.evaluate(el=>el.isConnected));
       await shot("work");

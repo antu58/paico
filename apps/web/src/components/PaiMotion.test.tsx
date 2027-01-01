@@ -271,11 +271,59 @@ it("reuses the renderer across live changes, reloads custom looks and handles co
   await h.advance(40);
   expect(h.renderer.mock.calls.at(-1)?.slice(1)).toEqual(["388DE4",1]);
   expect(h.dispose).toHaveBeenCalledOnce();
-  await act(async()=>h.image()!.dispatchEvent(new Event("webglcontextlost")));
-  expect(h.host.querySelector(".avatar")?.getAttribute("data-avatar-mode")).toBe("photo");
+  const active=h.image()!;
+  const lose=async()=>{
+    const event=new Event("webglcontextlost",{cancelable:true});
+    await act(async()=>active.dispatchEvent(event));
+    expect(event.defaultPrevented).toBe(true);
+    expect(h.image()).toBe(active);
+    expect(h.host.querySelector(".avatar")?.getAttribute("data-avatar-mode")).toBe("photo");
+    expect(vi.getTimerCount()).toBe(0);
+  };
+  const restore=()=>act(async()=>active.dispatchEvent(new Event("webglcontextrestored")));
+  await lose();
   const calls=h.draws.mock.calls.length;
   await h.advance(500);
   expect(h.draws.mock.calls).toHaveLength(calls);
+  await act(async()=>{document.documentElement.dataset.modalOpen="true";});
+  await h.show([{...h.main,runtime_activity:{...h.runtime,running_workers:1}}],photo.replace(":-3300:",":3700:"));
+  await restore();
+  await restore();
+  await h.advance(500);
+  expect(h.draws).toHaveBeenCalledTimes(calls);
+  expect(h.renderer).toHaveBeenCalledTimes(3);
+  await act(async()=>{delete document.documentElement.dataset.modalOpen;});
+  await h.advance(100);
+  expect(h.draws).toHaveBeenCalledTimes(calls+1);
+  expect(h.draws.mock.calls.at(-1)![0]).toMatchObject({work:0,rest:1,swim:0,camera:{yaw:37,tilt:-16}});
+  expect(h.host.querySelector(".avatar")).toBeNull();
+  await lose();
+  await h.show([h.topic],photo);
+  await restore();
+  await h.advance(100);
+  expect(h.draws.mock.calls.at(-1)![0]).toMatchObject({ponder:1,swim:0});
+  await lose();
+  await h.show([h.work],changed);
+  await restore(); // the old canvas cannot take over the new look
+  await h.advance(100);
+  expect(h.image()).not.toBe(active);
+  expect(h.renderer).toHaveBeenCalledTimes(5);
+  expect(h.renderer.mock.calls.at(-1)?.slice(1)).toEqual(["117799",8]);
+  expect(h.draws.mock.calls.at(-1)![0].work).toBe(1);
+}));
+
+it("leaves the original photo usable if rebuilding a restored context fails",()=>mount(async h=>{
+  await h.show([h.work]);
+  await h.advance(1200);
+  const canvas=h.image()!;
+  await act(async()=>canvas.dispatchEvent(new Event("webglcontextlost",{cancelable:true})));
+  h.renderer.mockImplementationOnce(()=>{throw Error("no buffers");});
+  await act(async()=>canvas.dispatchEvent(new Event("webglcontextrestored")));
+  await h.show([h.topic]);
+  await h.advance(70000);
+  expect(h.host.querySelector(".avatar")).toBeTruthy();
+  expect(h.renderer).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
 }));
 
 it("falls back without retry loops if drawing fails",()=>mount(async h=>{

@@ -40,6 +40,36 @@ exports.verifyRest=async function(page,original,yaw=-33){
   assert(await original.evaluate(el=>el.isConnected && !el.getContext('webgl').isContextLost()));
 };
 
+exports.recover=async function(page,original,whileLost){
+  const handle=await original.evaluateHandle(canvas=>{
+    const ext=canvas.getContext('webgl').getExtension('WEBGL_lose_context');
+    const state={canvas,ext,lost:false,restored:false};
+    canvas.addEventListener('webglcontextlost',e=>{state.lost=true;state.canceled=e.defaultPrevented;},{once:true});
+    canvas.addEventListener('webglcontextrestored',()=>{state.restored=true;},{once:true});
+    ext.loseContext();
+    return state;
+  });
+  const fallback=page.locator('.chat-avatar-entry img'),hub=page.locator('dialog.chat-hub[open]');
+  await fallback.waitFor();
+  await whileLost();
+  await page.locator('.chat-avatar-entry').click();
+  await hub.locator('[data-kind=device]').waitFor();
+  const result=await handle.evaluate(s=>{
+    s.ext.restoreContext();
+    return {lost:s.lost,canceled:s.canceled,mounted:s.canvas.isConnected};
+  });
+  const restored=await page.waitForFunction(s=>s.restored,handle).then(()=>true,()=>false);
+  console.log('WebGL recovery',{...result,restored});
+  assert.deepEqual(result,{lost:true,canceled:true,mounted:true});
+  assert(restored);
+  assert.equal((await measure(page,200))[0],0);
+  await page.keyboard.press('Escape');
+  await hub.waitFor({state:'detached'});
+  await fallback.waitFor({state:'detached'});
+  assert(await original.evaluate(el=>el.isConnected && !el.getContext('webgl').isContextLost()));
+  await handle.dispose();
+};
+
 exports.verifyAnchor=async function({page,main,topics,workers,reconnect,emit,bot,now,name,shot}){
   const view=page.locator('.chat-scroll'),pill=page.locator('.chat-signal');
   const worker={id:'visit',bot_id:bot,session_id:main.id,task:'Review',engine:'codex',node_id:'mac',updated_at:now,status:'running'};
