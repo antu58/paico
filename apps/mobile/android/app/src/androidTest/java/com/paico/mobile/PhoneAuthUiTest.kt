@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
@@ -70,7 +72,20 @@ class PhoneAuthUiTest {
 
     @Test fun doubleSizePhoneAndCountdown() = checkPhoneAndCountdown(2f)
 
-    private fun checkPhoneAndCountdown(fontScale: Float) {
+    @Test fun narrowPhoneNewline() = checkPhoneAndCountdown(1.35f) { performTextInput("\n") }
+
+    @Test fun doubleSizePhoneNewline() = checkPhoneAndCountdown(2f) { performTextInput("\n") }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun doubleSizePhoneEnter() = checkPhoneAndCountdown(2f) { performKeyInput { pressKey(Key.Enter) } }
+
+    @Test fun phoneCrLfPaste() = checkPhoneAndCountdown(2f, switchRegion = true) { performTextInput("1\r\n2") }
+
+    private fun checkPhoneAndCountdown(
+        fontScale: Float,
+        switchRegion: Boolean = false,
+        beforeDone: SemanticsNodeInteraction.() -> Unit = {}
+    ) {
         val model = model(Transport { path, _, _, _ ->
             when (path.substringBefore('?')) {
                 "/oauth2/login-options" -> HttpReply(json("login_options" to listOf(json("provider_id" to "self", "type" to "self"))))
@@ -80,22 +95,38 @@ class PhoneAuthUiTest {
             }
         })
         try {
+            lateinit var root: android.view.View
+            val ime = android.view.WindowInsets.Type.ime()
             compose.setContent {
+                root = LocalView.current.rootView
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                     Box(Modifier.width(320.dp)) { LinearTheme(false) { LoginScreen(model) } }
                 }
             }
             compose.onNodeWithText("Sign in with phone").performScrollTo().performClick()
-            phoneField.performScrollTo().assertHeightIsAtLeast(48.dp).performTextInput("1380138000")
+            phoneField.performScrollTo().assertHeightIsAtLeast(48.dp).performTouchInput { click() }
+            phoneField.assertIsFocused().performTextInput("1380138000")
             phoneField.performTextInputSelection(TextRange(4))
             phoneField.performTextInput("0")
             phoneField.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(5)))
             phoneField.performTextInputSelection(TextRange(11))
-            phoneField.assert(hasImeAction(ImeAction.Done))
+            phoneField.assertIsFocused().assert(hasImeAction(ImeAction.Done))
+            val keyboardShown = root.rootWindowInsets.isVisible(ime)
+            phoneField.beforeDone()
+            phoneField.assertTextContains("13800138000")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(11)))
+                .performImeAction()
+            compose.waitUntil(5_000) { !root.rootWindowInsets.isVisible(ime) && root.rootWindowInsets.getInsets(ime).bottom == 0 }
             assertTrue(regionButton.fetchSemanticsNode().touchBoundsInRoot.right <= phoneField.fetchSemanticsNode().touchBoundsInRoot.left)
-            compose.onNodeWithText("Send code").performScrollTo().performClick()
+            compose.onNodeWithText("Send code").performScrollTo().performTouchInput { click() }
             compose.waitUntil(10_000) { !model.busy && model.challengeIdentifier.isNotBlank() }
-            val code = compose.onNodeWithText("Code").performScrollTo()
+            val deadline = model.resendAt
+            val code = compose.onNodeWithText("Code").performScrollTo().assertIsEnabled()
+            // Touch the input below its label. Direct text injection misses the phone blur regression.
+            code.performTouchInput { click(bottomCenter.copy(y = height - 15.dp.toPx())) }
+            compose.runOnIdle { assertEquals("13800138000", model.challengeIdentifier) }
+            code.assertIsEnabled().assertIsFocused()
+            if (keyboardShown) compose.waitUntil(5_000) { root.rootWindowInsets.isVisible(ime) }
             code.performTextInput("123456")
             val resend = compose.onNodeWithText("Resend", substring = true).assertIsNotEnabled()
             assertTrue(code.fetchSemanticsNode().touchBoundsInRoot.right <= resend.fetchSemanticsNode().touchBoundsInRoot.left)
@@ -125,6 +156,22 @@ class PhoneAuthUiTest {
                 assertTrue("Digit $index outside the field", digit.left >= 0 && digit.right <= innerWidth + 1 &&
                     digit.top >= 0 && digit.bottom <= field.size.height)
             }
+            if (switchRegion) {
+                regionButton.performScrollTo().performClick()
+                compose.onNodeWithTag("phone-region-search").performTextInput("+44")
+                compose.onNodeWithTag("phone-region-GB").performClick()
+                regionButton.assertTextContains("+44")
+            } else {
+                phoneField.performTextReplacement("13800138001")
+                phoneField.assertTextContains("13800138001")
+            }
+            compose.runOnIdle {
+                assertTrue(model.challengeIdentifier.isEmpty())
+                assertEquals(deadline, model.resendAt)
+            }
+            code.assertIsNotEnabled()
+            resend.assertIsNotEnabled()
+            compose.onNodeWithText("Sign in").assertIsNotEnabled()
         } finally {
             compose.runOnIdle { models.clear() }
         }

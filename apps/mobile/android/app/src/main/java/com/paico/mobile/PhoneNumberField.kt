@@ -87,6 +87,13 @@ internal fun phoneEntry(value: String, currentRegion: String): Pair<String, Stri
     return if (region.hasNationalTrunk && national.startsWith("0")) value to region.iso else national to region.iso
 }
 
+internal fun applyPhoneEdit(value: String, region: String, text: String, onChange: (String, String) -> Unit) {
+    if ('\n' in text || '\r' in text) return
+    val (number, iso) = phoneEntry(text, region)
+    // After a rejected edit, BasicTextField can report the accepted value again on blur.
+    if (number != value || iso != region) onChange(number, iso)
+}
+
 private fun phoneSearch(text: String): String = Normalizer.normalize(text.trim(), Normalizer.Form.NFD)
     .replace(diacritics, "").lowercase(Locale.ROOT)
 
@@ -123,11 +130,7 @@ internal fun PhoneNumberField(
             }
             LinearInput(
                 value = value,
-                onValueChange = { text ->
-                    if ('\n' in text || '\r' in text) return@LinearInput
-                    val (number, iso) = phoneEntry(text, region)
-                    onChange(number, iso)
-                },
+                onValueChange = { text -> applyPhoneEdit(value, region, text, onChange) },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("phone-number")
                     .semantics { contentDescription = label },
                 enabled = enabled,

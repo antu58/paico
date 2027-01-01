@@ -28,6 +28,22 @@ class PhoneNumberTest {
         assertEquals("+4407700900123" to "GB", phoneEntry("+4407700900123", "CN"))
     }
 
+    @Test fun rejectedEditsAndBlurDoNotChangePhone() {
+        val current = "13800138000"
+        val changes = mutableListOf<Pair<String, String>>()
+        fun edit(text: String) = applyPhoneEdit(current, "CN", text) { number, iso -> changes.add(number to iso) }
+        for (input in listOf("\n", "\r", "\r\n", "1\r\n2")) {
+            edit(current + input)
+            edit(current) // BasicTextField can report the accepted text again on blur.
+        }
+        edit("+86 138 0013 8000")
+        assertTrue(changes.isEmpty())
+        edit("13800138001")
+        edit("+44 13800138000")
+        edit("")
+        assertEquals(listOf("13800138001" to "CN", current to "GB", "" to "CN"), changes)
+    }
+
     @Test fun phoneErrorsUsePhoneAndSmsWording() {
         assertEquals("Enter a valid phone number.", loginErrorText(
             ApiFailure(400, json("error" to "identifier must be a valid email address or phone number"), path = "/login/codes"),

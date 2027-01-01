@@ -30,12 +30,23 @@ class Stage4ScheduleUiTest {
             val tag = "schedule-$action-schedule-1"
             compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
             val layouts = mutableListOf<TextLayoutResult>()
-            compose.onNode(hasAnyAncestor(hasTestTag(tag)) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult),
-                useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val text = compose.onNode(hasAnyAncestor(hasTestTag(tag)) and
+                SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
+            text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             val label = layouts.single()
             assertEquals(action, 14.sp, label.layoutInput.style.fontSize)
             assertEquals(action, 20.sp, label.layoutInput.style.lineHeight)
-            assertFalse(action, label.hasVisualOverflow)
+            // FlowRow can leave a wider paragraph than the measured label. Check the lines themselves.
+            val node = text.fetchSemanticsNode()
+            val visible = node.boundsInRoot.translate(-node.positionInRoot)
+            assertFalse(action, label.didOverflowHeight)
+            assertEquals(action, label.layoutInput.text.length, label.getLineEnd(label.lineCount - 1))
+            for (line in 0 until label.lineCount) {
+                assertFalse(action, label.isLineEllipsized(line))
+                assertTrue("$action line $line outside $visible",
+                    label.getLineLeft(line) >= visible.left && label.getLineRight(line) <= visible.right &&
+                    label.getLineTop(line) >= visible.top && label.getLineBottom(line) <= visible.bottom)
+            }
         }
         compose.onNodeWithTag("schedule-delete-schedule-1").performClick()
         compose.onNodeWithTag("schedule-delete-dialog").assertIsDisplayed()
