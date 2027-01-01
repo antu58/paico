@@ -27,8 +27,8 @@
 - [自动] `apps/web/src/App.test.tsx` 筛选 `nonmodal Web|preferred sidebar|workspace title bar|narrow drawer`：Web ≥960px 保留手选列表状态，768–959px 打开详情暂收列表、恢复宽度后尊重原偏好，<768px 单页返回；Electron 宽窗并排、手机断点改用抽屉。
 - [实拍复核] `apps/web/src/components/HostWorkspace.audit.cjs` 跑 `--inspector` 和 `--inspector --touch`，逐图对照中英深浅名片、长名、离线灰阶、模型和连接器；并排无压暗或遮挡，宿主可用时输入文字点亮发送钮、悬停加深，点击聊天不收栏，桌面顶栏或网页分栏上收起，单页左上返回。
 - [实拍复核] `tests/workspace/ui/desktop-boot-browser.audit.cjs`、`tests/workspace/ui/desktop-window-audit.cjs`、`tests/workspace/ui/workspace-titlebar.audit.js` 与 `tests/workspace/ui/mobile-touch-browser.audit.cjs` 桌面窗口选 `SKIFF_QA_CASE=default-light-zh` 或 `wide-dark-en`，全量另核托盘重开。核对桌面冷启、拖窗区、顶栏与聊天列对齐、MCP 服务标题在列表上方、输入框静置和聚焦均无投影、聚焦只加深中性边色及窄屏触控扩展入口。
-- [实拍复核] `tests/workspace/ui/brand-browser.audit.cjs` 与 `tests/workspace/ui/desktop-app-icon-browser.audit.cjs` 按端选 `chrome-zh-1440`、`chrome-en-390` 或 `electron`。核对浅深主题品牌标、Dock 与 macOS 菜单栏 Template 图标清晰度。
-- [自动] `tests/workspace/ui/verify-icon-pack.py` 比对原图交付包，`node --test apps/desktop/test/app-icon.test.cjs` 核验每端实际装入的窗口和托盘图标。
+- [实拍复核] `tests/workspace/ui/brand-browser.audit.cjs` 与 `tests/workspace/ui/desktop-app-icon-browser.audit.cjs` 按端选 `chrome-zh-1440`、`chrome-en-390` 或 `electron`。核对浅深主题品牌标和 Dock。macOS 菜单栏另看 1×、2× 下 18 pt 原大图标，浅色、深色和选中时实心伞盖居中，双眼镂空，弧形留白与四条错落短触手清晰。
+- [自动] `tests/workspace/ui/verify-icon-pack.py` 比对原图交付包，分别检查 macOS 菜单栏实心模板与 Android 空心轮廓。`node --test apps/desktop/test/app-icon.test.cjs` 核验各端窗口和托盘图标路径、尺寸与文件摘要。
 - [自动] `tests/workspace/ui/verify_notifications_browser.py` 验证真实 Chrome 多标签页在屏状态上报与通知到达。
 - [自动] `apps/web/src/api/notifications.test.ts` 与 `apps/web/src/api/workspaceSync.test.ts` 验证 SSE 重连补拉、换号清游标与差量原位合入。
 - [实拍复核] `tests/workspace/ui/browser-rail-polish.audit.js` 与 `tests/workspace/ui/workspace-titlebar.audit.js` 按入口选 `web-light/chat` 或 `web-light/header`，核对对话、设备、技能和 MCP 常驻列表同宽，不含 60px 图标轨。视口 768–1199px 时列表宽 200px，1200px 起宽 264px，1291×872 时列表右缘位于 x324，切页、切换 1 项、2 项与多项、开合右栏时保持稳定。任务和定时任务沿用无常驻左栏的正文布局。长标题省略可看全，新增、更多、状态与收放入口可达。列表圆角 16px，无描边、阴影和玻璃。浅色底 #F8F9FB、选中 #EEF0F4，深色底 #101114、选中 #1D2026。派派、话题、设备的选中底铺满整行，圆角 7px，标题稍加粗，不加竖条、边框或阴影，保留悬停和键盘焦点。

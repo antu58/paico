@@ -16,7 +16,7 @@
 ## 专属前置
 
 - 工作台 E2E 与通知验证需独立本机栈并设置 `PAICO_E2E_ISOLATED=1`；事件平台验证 `e2e/verify_events.py` 需本机 Docker，自带随机项目名与临时端口并自动清场。
-- 图标资源一致性验证 `ui/verify-icon-pack.py` 需 Python 3.11、Pillow 与 resvg-py，先以 `scripts/build-icon-pack.py` 输出至临时目录再只读比对。
+- 图标资源一致性验证 `ui/verify-icon-pack.py` 用 Python 3.11、Pillow 12.3.0 与 resvg-py 0.5.0，先以 `scripts/build-icon-pack.py` 输出至临时目录再只读比对。macOS 菜单栏单独使用 `apps/desktop/assets/trayTemplate.svg`，Android 继续使用 `jelly-template.svg`。
 - 如本机使用自定义测试域名或通知代理映射，配置存入 `tests/workspace/.local/targets.json`（不存凭据），执行前先过 `runs verify`。
 
 ## 定向入口

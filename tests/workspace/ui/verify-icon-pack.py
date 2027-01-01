@@ -30,6 +30,20 @@ def verify_safe_rgb(data, size, color, radius, label):
                               f"{label}: artwork outside safe circle at ({x}, {y})")
 
 
+def verify_mac_template(data, size, label):
+    rows = icons.decode_png(data, size, 4, label)
+    alpha, bodies = icons.alpha_components(rows, opaque=True)
+    icons.require(not any(alpha[:size] + alpha[-size:] + alpha[::size] + alpha[size-1::size]),
+                  f"{label}: outer edge must be transparent")
+    icons.require(255 in alpha and all(row[i:i+3] == bytes(3) for row in rows for i in range(0, len(row), 4)),
+                  f"{label}: expected a black template mask")
+    icons.require(len(bodies) == 5, f"{label}: expected a solid bell and four separate tentacles")
+    _, spaces = icons.alpha_components(rows, opaque=False)
+    eyes = [space for space in spaces if 0 not in space]
+    icons.require(len(eyes) == 2 and all(any(alpha[i] == 0 for i in eye) for eye in eyes),
+                  f"{label}: expected two transparent eyes")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pack", type=Path)
@@ -45,7 +59,7 @@ def main():
     subprocess.run(["node", str(ROOT / "apps/desktop/scripts/sync-icons.cjs"), str(pack), "--verify-only"], check=True)
     for suffix, size in (("", 18), ("@2x", 36)):
         name = f"tray/trayTemplate{suffix}.png"
-        icons.verify_rgba(icons.read_source(pack, manifest, name), size, "template", name)
+        verify_mac_template(icons.read_source(pack, manifest, name), size, name)
     android_command = ["python3", str(ANDROID), str(pack), "--verify-only"]
     for apk in args.apk:
         android_command.extend(["--apk", str(apk)])

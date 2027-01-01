@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build PaiCo's v4 pack from the approved light SVG. Requires Pillow and resvg-py."""
+"""Build PaiCo's v4 pack from the approved SVGs. Requires Pillow and resvg-py."""
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -12,6 +12,7 @@ from PIL import Image, ImageFilter
 from resvg_py import svg_to_bytes
 
 SOURCE = Path(__file__).resolve().parents[1] / "apps/web/public/icon-light.svg"
+DESKTOP_ASSETS = SOURCE.parents[2] / "desktop/assets"
 LIGHT, DARK = "#F8F9FD", "#12141E"
 ET.register_namespace("", "http://www.w3.org/2000/svg")
 
@@ -70,8 +71,8 @@ def silhouette(art, bg):
     return ET.tostring(group, encoding="unicode")
 
 
-def template(size, color, adaptive=False):
-    svg = (SOURCE.parents[2] / "desktop/assets/jelly-template.svg").read_text()
+def android_template(size, color, adaptive=False):
+    svg = (DESKTOP_ASSETS / "jelly-template.svg").read_text()
     if adaptive:
         # Render one outlined bell inside the 66dp safe circle on a 108dp canvas.
         svg = svg.replace('viewBox="0 0 36 36"', 'viewBox="-12 -12 60 60"')
@@ -117,18 +118,19 @@ def build():
             files[f"android/ic_launcher_foreground_{style}_{size}.png"] = png(fg)
             files[f"android/ic_launcher_adaptive_opaque_{style}_{size}.png"] = png(opaque(fg, bg))
             if style == "light":
-                files[f"android/ic_launcher_monochrome_{size}.png"] = png(template(size, "black", adaptive=True))
+                files[f"android/ic_launcher_monochrome_{size}.png"] = png(android_template(size, "black", adaptive=True))
         if style == "light":
             files["macos/skiff-light.icns"] = icns(mac)
-            files["tray/trayTemplate.png"] = png(template(18, "black"))
-            files["tray/trayTemplate@2x.png"] = png(template(36, "black"))
+            tray = (DESKTOP_ASSETS / "trayTemplate.svg").read_text()
+            files["tray/trayTemplate.png"] = png(render(tray, 18))
+            files["tray/trayTemplate@2x.png"] = png(render(tray, 36))
             files["tray/tray-color.ico"] = ico({n: frames[n] for n in (16, 24, 32, 48)})
             for n in (24, 48):
                 files[f"tray/tray-color-{n}.png"] = frames[n]
             files["android/ic_launcher_background_light_432.png"] = png(Image.new("RGB", (432, 432), bg))
             for n in (48, 72, 96, 144, 192):
                 files[f"android/ic_launcher_light_{n}.png"] = png(opaque(drawing(art, .91, n), bg))
-                files[f"android/ic_stat_paico_{n//2}.png"] = png(template(n//2, "white"))
+                files[f"android/ic_stat_paico_{n//2}.png"] = png(android_template(n//2, "white"))
     return files
 
 
