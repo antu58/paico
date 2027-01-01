@@ -1,4 +1,5 @@
 import SwiftUI
+import Metal
 import XCTest
 @testable import PaiCo
 
@@ -49,10 +50,20 @@ final class HostSetupTests: XCTestCase {
         return image
     }
 
-    @MainActor private func phonePortrait(_ image: UIImage, in window: UIWindow) throws -> Data {
-        let rect = CGRect(x: window.bounds.midX - 32, y: window.safeAreaInsets.top, width: 64, height: 44)
-        let crop = try XCTUnwrap(image.cgImage?.cropping(to: rect.applying(.init(scaleX: image.scale, y: image.scale))))
-        return try XCTUnwrap(UIImage(cgImage: crop).pngData())
+    @MainActor private func portrait(in parent: UIView) -> JellySurface? {
+        if let surface = parent as? JellySurface { return surface }
+        for view in parent.subviews { if let found = portrait(in: view) { return found } }
+        return nil
+    }
+
+    @MainActor private func awaitPortrait(_ window: UIWindow, seconds: Int = 6,
+                                          where ready: (JellySurface) -> Bool) async throws -> JellySurface {
+        let until = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < until {
+            if let view = portrait(in: window), ready(view) { return view }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return try XCTUnwrap(portrait(in: window).flatMap { ready($0) ? $0 : nil }, "No matching rendered portrait")
     }
 
     @MainActor func testHostViews() async throws {
@@ -889,7 +900,9 @@ extension HostSetupTests {
             if custom {
                 let prefix = "custom-work-" + (pad ? "pad" : "phone")
                 app.conversations[0].active_turn_id = nil
-                let idle = try await screenshot(window, prefix + "-idle")
+                let idle = try await awaitPortrait(window) { $0.clock.action == .idle && $0.completed > 0 }
+                let first = idle.completed
+                try await screenshot(window, prefix + "-idle")
                 app.workspace.workers = [.init(id: "device", bot_id: bot.id, task: "", status: "running", node_id: "node",
                                                engine: "", log_summary: "", session_id: "another-topic")]
                 XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
@@ -897,16 +910,17 @@ extension HostSetupTests {
                                                              active_collaborations: 1, pending_receipts: 0, queued_messages: 0)
                 XCTAssertEqual(app.headerMotion(for: bot.id), .work)
                 try await screenshot(window, prefix + "-first")
-                try await Task.sleep(for: .milliseconds(850))
-                let working = try await screenshot(window, prefix + "-second")
-                if !pad {
-                    let photo = try phonePortrait(idle, in: window)
-                    XCTAssertNotEqual(photo, try phonePortrait(working, in: window))
-                    app.showsGlobalSearch = true
-                    let covered = try await screenshot(window, prefix + "-covered")
-                    XCTAssertEqual(photo, try phonePortrait(covered, in: window))
-                    app.showsGlobalSearch = false
-                }
+                let working = try await awaitPortrait(window) { $0.clock.pose.work == 1 && $0.completed > first }
+                XCTAssertTrue(working === idle)
+                try await screenshot(window, prefix + "-second")
+                app.showsGlobalSearch = true
+                let covered = try await awaitPortrait(window) { !$0.drawing && !$0.sleeping && $0.completed == $0.submitted }
+                let held = covered.completed
+                try await screenshot(window, prefix + "-covered")
+                XCTAssertEqual(covered.submitted, held)
+                app.showsGlobalSearch = false
+                let resumed = try await awaitPortrait(window) { $0.completed > held && $0.drawing }
+                XCTAssertTrue(covered === resumed)
                 app.workspace.workers = []
                 app.conversations[0].runtime_activity = nil
                 XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
@@ -956,66 +970,100 @@ extension HostSetupTests {
         return (app, try XCTUnwrap(app.workspace.bots.first))
     }
 
-    // Real chat headers and idle timer. Both appearances are captured within one play-through.
-    @MainActor func testPortraitSamples() async throws {
-        func residentKiB() -> Int {
-            var info = mach_task_basic_info()
-            var size = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.size)
-            let result = withUnsafeMutablePointer(to: &info) { pointer in
-                pointer.withMemoryRebound(to: integer_t.self, capacity: Int(size)) {
-                    task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &size)
-                }
-            }
-            return result == KERN_SUCCESS ? Int(info.resident_size / 1024) : -1
-        }
-        // Measure decoding before creating the separate, fixed-frame display matrix.
+    // Deterministic inspection sheets from the real Metal pipeline, not a playback verdict.
+    @MainActor func testPortraitSamples() throws {
+        let mesh = try JellyMesh()
+        let renderer = try JellyRenderer(mesh: mesh)
+        var target = JellyRenderer.Target()
+        var completed = 0
         for action in [HeaderMotion.ponder, .work, .idle] {
-            let before = residentKiB(), start = DispatchTime.now().uptimeNanoseconds
-            let frames = try XCTUnwrap(HeaderFrames(.init(action: action, rgb: 0, ornament: 1)))
-            let loaded = DispatchTime.now().uptimeNanoseconds
-            var samples: [UInt64] = []
-            for i in 0..<frames.count {
-                let now = DispatchTime.now().uptimeNanoseconds
-                let image = await frames.frame(i)
-                samples.append((DispatchTime.now().uptimeNanoseconds - now) / 1000)
-                XCTAssertNotNil(image)
-            }
-            let first = samples[0]
-            samples.sort()
-            print("PaiFrames \(action.rawValue) frames=\(samples.count) loadUs=\((loaded-start)/1000) firstUs=\(first) " +
-                  "p50Us=\(samples[samples.count/2]) p95Us=\(samples[samples.count*95/100]) maxUs=\(samples.last!) " +
-                  "residentKiB=\(before)..\(residentKiB())")
-        }
-        let scene = try await activeScene()
-        let previous = scene.windows.first { $0.isKeyWindow }
-        let window = UIWindow(windowScene: scene)
-        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
-        let pad = UIDevice.current.userInterfaceIdiom == .pad
-        let size: CGFloat = pad ? 48 : 42
-        for (action, index) in [(HeaderMotion.ponder, 7), (.work, 2), (.idle, 55)] {
-            var frames: [HeaderFrames.Frame] = []
+            var images: [UIImage] = []
             for rgb in [0x6068DE, 0xF3892E, 0x388DE4, 0x138883, 0xEA86AE, 0] {
                 for id in [0, 1, 7, 8] {
-                    let clip = try XCTUnwrap(HeaderFrames(.init(action: action, rgb: rgb, ornament: id)))
-                    let frame = await clip.frame(index)
-                    frames.append(try XCTUnwrap(frame))
+                    var pose = JellyClock(action, still: true).pose
+                    if action == .idle { pose.doze = 1 }
+                    let rig = JellyRig(pose, arms: mesh.arms, ornament: id)
+                    let motion = PortraitMotion(action: action, rgb: rgb, ornament: id)
+                    let edge = 336
+                    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: edge, height: edge, mipmapped: false)
+                    d.storageMode = .shared; d.usage = .renderTarget
+                    let texture = try XCTUnwrap(renderer.device.makeTexture(descriptor: d))
+                    let command = try XCTUnwrap(renderer.encode(rig, motion: motion, scale: 2*46/(112*2.1), into: texture, target: &target))
+                    command.commit(); command.waitUntilCompleted()
+                    XCTAssertEqual(command.status, .completed)
+                    if command.status == .completed { completed += 1 }
+                    let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+                    let context = try XCTUnwrap(CGContext(data: nil, width: edge, height: edge, bitsPerComponent: 8,
+                                                           bytesPerRow: edge*4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: info))
+                    texture.getBytes(try XCTUnwrap(context.data), bytesPerRow: edge*4, from: MTLRegionMake2D(0,0,edge,edge), mipmapLevel: 0)
+                    images.append(UIImage(cgImage: try XCTUnwrap(context.makeImage()), scale: 3, orientation: .up))
                 }
             }
-            let grid = LazyVGrid(columns: Array(repeating: GridItem(.fixed(size * 1.5)), count: 4), spacing: 8) {
-                ForEach(frames.indices, id: \.self) { i in
-                    ChatPortraitFrame(frame: frames[i], size: size)
-                        .frame(height: size + (pad ? 6 : 5), alignment: .bottom)
+            for dark in [true, false] {
+                let sheet = UIGraphicsImageRenderer(size: CGSize(width: 448, height: 672)).image { context in
+                    (dark ? UIColor.black : .white).setFill()
+                    context.fill(CGRect(x: 0, y: 0, width: 448, height: 672))
+                    for (i,image) in images.enumerated() { image.draw(at: CGPoint(x: i%4*112, y: i/4*112)) }
                 }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(SkiffTheme.canvas.ignoresSafeArea())
-            window.rootViewController = UIHostingController(rootView: grid)
-            window.makeKeyAndVisible()
-            for style in [UIUserInterfaceStyle.light, .dark] {
-                window.overrideUserInterfaceStyle = style
-                try await screenshot(window, "samples-\(style == .dark ? "dark" : "light")-\(action.rawValue)")
+                let shot = XCTAttachment(image: sheet)
+                shot.name = "samples-\(dark ? "dark" : "light")-\(action.rawValue)"
+                shot.lifetime = .keepAlways
+                add(shot)
             }
         }
+        XCTAssertEqual(completed, 72)
+    }
+
+    @MainActor func testJellySchedulingAndInteraction() async throws {
+        let scene = try await activeScene(), window = UIWindow(windowScene: scene)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let view = JellySurface(frame: CGRect(x: 64, y: 94, width: 76, height: 44))
+        defer { view.dispose(); window.isHidden = true; previous?.makeKeyAndVisible() }
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        window.rootViewController?.view.addSubview(view)
+        var opens = 0
+        view.open = { opens += 1 }
+        view.failure = { XCTFail("The Metal surface failed") }
+        func configure(_ rgb: Int, paused: Bool = false, still: Bool = false) {
+            view.configure(.init(motion: .init(action: .work, rgb: rgb, ornament: 1),
+                                 size: 46, paused: paused, still: still, offline: false))
+        }
+        configure(0x6068DE)
+        _ = try await awaitPortrait(window) { $0.completed > 0 && $0.clock.pose.swim == 0 }
+        XCTAssertTrue(view.point(inside: CGPoint(x: 38, y: 18), with: nil))
+        XCTAssertFalse(view.point(inside: CGPoint(x: 1, y: 3), with: nil))
+        let time = view.clock.time
+        for _ in 0..<30 { configure(0x6068DE) }
+        configure(0xF3892E)
+        XCTAssertEqual(view.clock.time, time)
+        XCTAssertTrue(view.drawing)
+        view.sendActions(for: .primaryActionTriggered)
+        view.sendActions(for: .primaryActionTriggered)
+        _ = try await awaitPortrait(window) { _ in opens > 0 }
+        XCTAssertEqual(opens, 1)
+        configure(0xF3892E, paused: true)
+        _ = try await awaitPortrait(window) { $0.submitted == $0.completed }
+        let before = view.completed, at = view.clock.time
+        XCTAssertFalse(view.drawing || view.sleeping)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(before, view.submitted)
+        configure(0xF3892E)
+        XCTAssertEqual(at, view.clock.time)
+        _ = try await awaitPortrait(window) { $0.completed > before + 2 }
+        view.isHidden = true
+        XCTAssertFalse(view.drawing || view.sleeping)
+        view.isHidden = false
+        XCTAssertTrue(view.drawing)
+        configure(0xF3892E, still: true)
+        _ = try await awaitPortrait(window) { $0.submitted == $0.completed }
+        let still = view.submitted
+        for _ in 0..<30 { configure(0xF3892E, still: true) }
+        XCTAssertFalse(view.drawing || view.sleeping)
+        XCTAssertTrue(view.accessibilityActivate())
+        XCTAssertEqual(opens, 2)
+        XCTAssertEqual(still, view.submitted)
+        print("Portrait submitted=\(view.submitted) completed=\(view.completed) covered=0 still=0")
     }
 
     @MainActor func testPortraitActivity() async throws {
@@ -1064,22 +1112,28 @@ extension HostSetupTests {
             }.environmentObject(p).environmentObject(app).environment(\.locale, p.locale).environment(\.scenePhase, .active)
             window.rootViewController = UIHostingController(rootView: root)
             window.makeKeyAndVisible()
-            var still: [UIUserInterfaceStyle: Data] = [:]
+            let surface = try await awaitPortrait(window) { $0.completed > 0 && $0.clock.pose.swim == 0 }
             func capture(_ clip: String, _ motion: HeaderMotion) async throws {
                 XCTAssertEqual(window.bounds.size, scene.coordinateSpace.bounds.size)
                 XCTAssertEqual(app.headerMotion(for: bot.id), motion)
                 XCTAssertEqual(bot.animation(for: motion)?.action, motion)
+                let live = try await awaitPortrait(window) { $0.clock.action == motion }
+                XCTAssertTrue(live === surface)
+                let start = ContinuousClock.now, before = surface.completed
                 for style in [UIUserInterfaceStyle.light, .dark] {
                     window.overrideUserInterfaceStyle = style
-                    let shot = try await screenshot(window, "\(pad ? "pad" : "phone")-\(style == .dark ? "dark" : "light")-\(id)-\(clip)")
-                    guard !pad else { continue }
-                    let portrait = try phonePortrait(shot, in: window)
-                    if clip == "dispatched" { still[style] = portrait }
-                    if clip == "nap" { XCTAssertNotEqual(portrait, try XCTUnwrap(still[style])) }
-                    if clip == "scroll" { XCTAssertEqual(portrait, try XCTUnwrap(still[style])) }
+                    try await screenshot(window, "\(pad ? "pad" : "phone")-\(style == .dark ? "dark" : "light")-\(id)-\(clip)")
+                }
+                let count = surface.completed - before
+                print("Portrait \(clip) completed=\(count) interval=\(ContinuousClock.now-start) link=\(surface.drawing) wake=\(surface.sleeping)")
+                if clip == "nap" || clip == "scroll" {
+                    XCTAssertFalse(surface.drawing)
+                    XCTAssertEqual(count, 0)
+                } else {
+                    XCTAssertTrue(surface.drawing)
+                    XCTAssertGreaterThan(count, 0)
                 }
             }
-            try await Task.sleep(for: .seconds(2))
             try await capture("ponder", .ponder)
             app.conversations[0].active_turn_id = nil
             app.conversations[0].runtime_activity = .init(running: true, active_turn: false, running_workers: 0,
@@ -1090,17 +1144,19 @@ extension HostSetupTests {
             app.conversations[0].runtime_activity?.running_workers = 1
             app.workspace.workers = [.init(id: "visit", bot_id: bot.id, task: "整理周末参观计划", status: "running",
                                            node_id: "node", engine: "codex", log_summary: "", session_id: chat.id)]
-            let sent = ContinuousClock.now
+            _ = try await awaitPortrait(window) { $0.clock.schedule == .idle }
             try await capture("dispatched", .idle)
-            // Wait for the middle of nap, past its opening hold. Resume scrolling once it ends.
-            try await Task.sleep(until: sent + .seconds(64), clock: .continuous)
-            try await capture("nap", .idle)
-            try await Task.sleep(until: sent + .seconds(69), clock: .continuous)
+            if id == "ella" {
+                _ = try await awaitPortrait(window, seconds: 85) { $0.sleeping && $0.submitted == $0.completed }
+                XCTAssertEqual(surface.clock.pose.doze, 1)
+                try await capture("nap", .idle)
+                _ = try await awaitPortrait(window, seconds: 10) { !$0.sleeping && !$0.drawing && $0.submitted == $0.completed }
+            }
             app.searchMessageJump = .init(sessionID: chat.id, messageID: "plan-19")
             try await Task.sleep(for: .milliseconds(2_100)) // Let the jump highlight disappear before inspecting the fade.
             let list = try XCTUnwrap(history(window))
             list.setContentOffset(CGPoint(x: 0, y: list.contentSize.height / 2 + (pad ? 35 : 80)), animated: false)
-            try await capture("scroll", .idle)
+            try await capture(id == "ella" ? "scroll" : "scroll-active", .idle)
             XCTAssertGreaterThan(list.contentOffset.y, 0)
             XCTAssertLessThan(list.contentOffset.y + list.bounds.height, list.contentSize.height)
         }

@@ -400,6 +400,33 @@ final class PaiCoUITests: XCTestCase {
         XCTFail("The first row did not settle after scrolling to the beginning")
     }
 
+    @MainActor func testChatPortraitGestures() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-sidebar-pattern-b",
+                               "--preview-topic-navigation", "--preview-zh", "--preview-light"]
+        app.launch()
+        let row = app.buttons["skiff-sidebar-session-pattern-unread"]
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        row.tap()
+        let portrait = app.buttons["skiff-chat-portrait"].firstMatch
+        XCTAssertTrue(portrait.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        let close = app.buttons["skiff-close-chat-panel"]
+        let body = portrait.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.43))
+        portrait.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.45)).tap()
+        XCTAssertFalse(close.waitForExistence(timeout: 1))
+        for vector in [CGVector(dx: 85, dy: 4), CGVector(dx: -43, dy: 3), CGVector(dx: 2, dy: 120)] {
+            body.press(forDuration: 0.1, thenDragTo: body.withOffset(vector))
+            XCTAssertFalse(close.waitForExistence(timeout: 1))
+        }
+        body.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["skiff-history-session-pattern-unread"].isSelected)
+        closePanel(app)
+        XCTAssertTrue(portrait.isHittable)
+    }
+
     @MainActor func testChatPanelNewTopic() {
         continueAfterFailure = false
         let app = XCUIApplication()

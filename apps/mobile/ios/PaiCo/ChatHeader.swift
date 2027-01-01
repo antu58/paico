@@ -59,16 +59,11 @@ struct ChatHeader<Controls: View>: ViewModifier {
     private func portrait(_ bot: Bot, tab: ChatPanelTab, open: @escaping () -> Void) -> some View {
         let compact = verticalSize == .compact
         let title = [bot.displayName(chinese: p.chinese), session?.channelLabel(p)].compactMap { $0 }.joined(separator: " · ")
-        return Button(action: open) {
-            ChatPortrait(bot: bot, paused: obscured || covered || panel != nil, size: compact ? 32 : 46)
-                .offset(y: compact ? 0 : -4)
-                .frame(width: 76, height: 44, alignment: .top)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityValue(state.paiStatusLabel(bot))
-        .accessibilityHint(tab == .activity ? p.text("查看进行中的活动", "View activity") : p.text("切换会话", "Switch conversation"))
-        .accessibilityIdentifier("skiff-chat-portrait")
+        let hint = tab == .activity ? p.text("查看进行中的活动", "View activity") : p.text("切换会话", "Switch conversation")
+        return ChatPortrait(bot: bot, paused: obscured || covered || panel != nil, size: compact ? 32 : 46,
+                            title: title, hint: hint, open: open)
+            .id(bot.id).id(state.workspace.account?.user_id).id(state.draftGeneration)
+            .frame(width: 76, height: 44)
+            .offset(y: compact ? 0 : -4)
     }
 }

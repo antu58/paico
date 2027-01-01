@@ -1,4 +1,5 @@
 import SwiftUI
+import simd
 import XCTest
 @testable import PaiCo
 
@@ -454,6 +455,31 @@ import XCTest
         XCTAssertLessThanOrEqual(split.extent, 104)
     }
 
+    func testJellyGroove() {
+        let times: [Float] = [0.146, 0.318, 0.485, 0.649, 0.827, 0.995, 1.156, 1.325]
+        for bar in 0...1 {
+            for (i, time) in times.enumerated() {
+                let g = JellyBeat(time + Float(bar) * 1.776, amount: 1)
+                let left = (i + bar).isMultiple(of: 2)
+                XCTAssertEqual(g.hand(left).pressure, 1, accuracy: 0.001)
+                XCTAssertEqual(g.hand(!left).pressure, 0)
+                XCTAssertEqual(g.hand(!left).high, [0, 4, 7].contains(i) ? 1 : 0.75, accuracy: 0.001)
+                XCTAssertEqual(g.hand(left).fall, 1, accuracy: 0.001)
+                XCTAssertEqual(g.show, 1)
+            }
+        }
+        XCTAssertGreaterThan(JellyBeat(0.212, amount: 1).swing, 0.24)
+        XCTAssertLessThan(JellyBeat(0.549, amount: 1).swing, -0.18)
+        XCTAssertGreaterThan(JellyBeat(0.886, amount: 1).swing, 0.14)
+        XCTAssertEqual(JellyBeat(1.53, amount: 1).check, 1)
+        XCTAssertEqual(JellyBeat(1.68, amount: 1).nod, 1)
+        XCTAssertEqual(JellyBeat(0.146, amount: 0.5).hand(true).pressure, 0)
+        XCTAssertEqual(JellyThought(1.77, amount: 1).taps, 1)
+        XCTAssertEqual(JellyThought(2.01, amount: 1).taps, 0)
+        XCTAssertEqual(JellyThought(2.29, amount: 1).taps, 1)
+        XCTAssertEqual(JellyThought(2.5, amount: 1).blink, 1)
+    }
+
     func testHeaderMotion() async throws {
         let state = try await fixture()
         var ella = Bot(id: bot, name: "Ella", kind: .secretary, avatar: "mascot:ella")
@@ -526,14 +552,14 @@ import XCTest
         state.conversations[0].messages.append(ask)
         XCTAssertEqual(state.headerMotion(for: bot), .ponder)
 
-        for (motion, frames) in [(HeaderMotion.idle, 87), (.ponder, 84), (.work, 48)] {
-            let decoder = try XCTUnwrap(HeaderFrames(.init(action: motion, rgb: 0, ornament: 0)))
-            XCTAssertEqual(decoder.count, frames)
-            let first = await decoder.frame(0)
-            XCTAssertNotNil(first)
-            XCTAssertEqual(first?.image.width, 208)
-            let last = await decoder.frame(frames - 1)
-            XCTAssertNotNil(last)
+        for action in [HeaderMotion.idle, .ponder, .work] {
+            var clock = JellyClock(action)
+            XCTAssertGreaterThan(clock.pose.swim, 2)
+            clock.tick(0.72)
+            XCTAssertEqual(clock.pose.swim, 0)
+            clock.update(action, still: false)
+            XCTAssertEqual(clock.pose.swim, 0)
+            XCTAssertEqual(clock.schedule, action == .idle ? .idle : .display)
         }
     }
 
@@ -566,14 +592,14 @@ import XCTest
         XCTAssertNotNil(member.animation(for: .idle))
         XCTAssertNotNil(member.animation(for: .ponder))
         XCTAssertEqual(member.animation(for: .work), .init(action: .work, rgb: 0x388DE4, ornament: 1))
+        let mesh = try JellyMesh()
         for action in [HeaderMotion.idle, .ponder, .work] {
+            let clock = JellyClock(action, still: true)
+            XCTAssertEqual(clock.schedule, .stop)
             for ornament in 0...8 {
-                let frames = try XCTUnwrap(HeaderFrames(.init(action: action, rgb: 0x388DE4, ornament: ornament)))
-                let first = await frames.frame(0)
-                let last = await frames.frame(frames.count - 1)
-                XCTAssertEqual(first?.image.width, 208)
-                XCTAssertEqual(last?.image.height, action == .work ? 155 : 152)
-                if action == .idle { XCTAssertEqual(first?.delay, .milliseconds(1633)) }
+                let rig = JellyRig(clock.pose, arms: mesh.arms, ornament: ornament)
+                XCTAssertEqual(mesh.accessories[ornament].isEmpty, ornament == 0)
+                XCTAssertEqual(rig.beat.show, action == .work ? 1 : 0)
             }
         }
         member.avatar = photos[SoftAvatarCatalog.ellaID]
@@ -614,47 +640,89 @@ import XCTest
         XCTAssertEqual(state.headerMotion(for: bot), .idle)
     }
 
-    func testPortraitLayerOrder() async throws {
-        func image(_ action: HeaderMotion, _ rgb: Int, _ id: Int, _ index: Int) async throws -> Data {
-            let frames = try XCTUnwrap(HeaderFrames(.init(action: action, rgb: rgb, ornament: id)))
-            let frame = await frames.frame(index)
-            return try XCTUnwrap(frame?.image.dataProvider?.data) as Data
+    func testJellyRig() throws {
+        let mesh = try JellyMesh()
+        XCTAssertEqual(mesh.arms.filter(\.front).count, 2)
+        XCTAssertEqual(mesh.arms.filter(\.near).count, 1)
+        XCTAssertEqual(mesh.arms.count, 4)
+        XCTAssertEqual(MemoryLayout<JellyMesh.Vertex>.stride, 48)
+        var timeline = JellyClock(.ponder)
+        timeline.tick(1.76)
+        let thought = JellyRig(timeline.pose, arms: mesh.arms, ornament: 0)
+        for (i, arm) in mesh.arms.enumerated() {
+            let tip = JellyRig.arms + i*16 + 15, rest = SIMD4(arm.bind(1), 1)
+            let shift = simd_length(rest * thought.bones[tip] - rest * thought.bones[0])
+            if arm.near { XCTAssertGreaterThan(shift, 0.65) } else { XCTAssertLessThan(shift, 0.2) }
         }
-        let black = try await image(.work, 0, 7, 2)
-        let orange = try await image(.work, 0xF3892E, 7, 2)
-        let rim = 4 * (81 * 208 + 118)
-        XCTAssertEqual(black[rim..<rim+4], orange[rim..<rim+4])
-        XCTAssertGreaterThan(black[rim+2], 200)
-        for (x, y) in [(58, 57), (40, 119), (92, 112)] {
-            let i = 4 * (y * 208 + x)
-            XCTAssertEqual(black[i], black[i+1])
-            XCTAssertEqual(black[i], black[i+2])
-            XCTAssertEqual(black[i+3], 255)
+        timeline.update(.work, still: false)
+        for i in 0...300 {
+            if i == 100 { timeline.drag([140, -80]) }
+            if i == 190 { timeline.drag(nil) }
+            if i == 225 { timeline.update(.idle, still: false) }
+            if i == 238 { timeline.update(.ponder, still: false) }
+            let rig = JellyRig(timeline.pose, arms: mesh.arms, ornament: 7)
+            let bell = rig.bones[JellyRig.bell]
+            for axis in 0..<3 { XCTAssertEqual(simd_length(bell[axis].xyz), 1, accuracy: 0.0001) }
+            for j in 0..<4 { XCTAssertEqual(rig.bones[JellyRig.arms+j*16], bell) }
+            XCTAssertEqual(timeline.pose.swim, 0)
+            if rig.beat.show == 1 {
+                for (j, arm) in mesh.arms.enumerated() where arm.front {
+                    let hand = rig.beat.hand(arm.near)
+                    guard hand.fall == 1 else { continue }
+                    let key = rig.bones[arm.near ? JellyRig.leftKey : JellyRig.rightKey]
+                    let cap = SIMD4(arm.bind(1), 1) * rig.bones[JellyRig.arms+j*16+15]
+                    let surface = SIMD4(arm.side*JellyRig.pitchX, 0, 0.036 + JellyArm.cap, 1) * key
+                    XCTAssertLessThan(simd_length(cap-surface), 0.0001)
+                }
+            }
+            timeline.tick(1/120)
         }
-        let eye = try await image(.ponder, 0, 0, 7)
-        XCTAssertGreaterThan(eye[4 * (73 * 208 + 96) + 2], 210)
-        let sail = try await image(.idle, 0, 8, 55)
-        XCTAssertGreaterThan(sail[4 * (2 * 208 + 83) + 3], 180)
+        XCTAssertLessThan(simd_length(timeline.pose.drag), 0.001)
     }
 
-    func testHeaderMotionNap() async throws {
-        let nap = try XCTUnwrap(HeaderFrames(.init(action: .idle, rgb: 0x6068DE, ornament: 0)))
-        var count = 0
-        let interrupted = Task { await nap.play { _ in count += 1 } }
-        try await Task.sleep(for: .milliseconds(350))
-        interrupted.cancel()
-        await interrupted.value
-        XCTAssertEqual(count, 1, "Stop the long first frame as soon as work arrives")
-        count = 0
-        let full = Task { await nap.play { _ in count += 1 } }
-        let timeout = Task {
-            try await Task.sleep(for: .seconds(12))
-            full.cancel()
+    func testPortraitLayerOrder() throws {
+        let mesh = try JellyMesh()
+        XCTAssertEqual(mesh.body.count, 3*(14112 + 7424 + 10560))
+        XCTAssertEqual(mesh.keyboard.lowerBound, mesh.accessories[8].upperBound)
+        XCTAssertFalse(mesh.keyboard.isEmpty)
+        for index in 1...8 {
+            let accessory = mesh.accessories[index]
+            XCTAssertTrue(mesh.indices[accessory].allSatisfy { mesh.vertices[Int($0)].normal.w == Float(JellyRig.ornament) })
+            XCTAssertTrue(mesh.vertices.contains { $0.normal.w == 0 && $0.occlusion[index-1] > 0 })
         }
-        await full.value
-        timeout.cancel()
-        XCTAssertFalse(full.isCancelled)
-        XCTAssertEqual(count, nap.count)
+        XCTAssertTrue(mesh.vertices.contains { $0.normal.w == Float(JellyRig.nearEye) && $0.color.x > 200 })
+        XCTAssertTrue(mesh.vertices.contains { $0.normal.w == Float(JellyRig.farEye) && $0.color.x > 200 })
+    }
+
+    func testHeaderMotionNap() throws {
+        var nap = JellyClock(.idle)
+        nap.tick(1)
+        XCTAssertEqual(nap.schedule, .idle)
+        nap.tick(62.4)
+        guard case let .sleep(delay) = nap.schedule else { return XCTFail("Expected a held nap") }
+        XCTAssertEqual(delay, 1.87, accuracy: 0.001)
+        XCTAssertEqual(nap.pose.doze, 1)
+        var interrupted = nap
+        interrupted.update(.work, still: false)
+        XCTAssertEqual(interrupted.pose.doze, 1)
+        XCTAssertEqual(interrupted.schedule, .display)
+        interrupted.tick(0.52)
+        XCTAssertEqual(interrupted.pose.doze, 0)
+        XCTAssertEqual(interrupted.pose.work, 1, accuracy: 0.001)
+        nap.tick(delay + 0.2)
+        XCTAssertEqual(nap.pose.wake, 1, accuracy: 0.001)
+        nap.tick(3)
+        XCTAssertEqual(nap.schedule, .stop)
+        nap.poke()
+        XCTAssertEqual(nap.schedule, .display)
+        nap.tick(0.12)
+        XCTAssertGreaterThan(nap.pose.poke, 0)
+        nap.update(.work, still: true)
+        XCTAssertEqual(nap.schedule, .stop)
+        XCTAssertEqual(nap.pose.work, 1)
+        XCTAssertEqual(nap.pose.swim, 0)
+        nap.update(.work, still: false)
+        XCTAssertEqual(nap.pose.swim, 0)
     }
 
     func testClosedTopicSummary() async throws {

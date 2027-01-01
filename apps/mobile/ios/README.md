@@ -1,6 +1,6 @@
 # 派派协作 · iOS / iPadOS
 
-Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视图、语义色和资源，后者必须提供一个 `AppEdition`，负责当前目标的工作台路径和功能注册。测试夹具放在 `ApplicationTests/`。动效使用工程里的 `motion` 文件夹引用，新增资源随包走。
+Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视图、语义色和资源，后者必须提供一个 `AppEdition`，负责当前目标的工作台路径和功能注册。测试夹具放在 `ApplicationTests/`。聊天头像和形象编辑共用随包模型，列表只显示静态照片。
 
 这是用 SwiftUI 编写的 iPhone 和 iPad 客户端，支持 iOS / iPadOS 17 及以上。你可以在手机上确认电脑发来的操作请求，也可以在 iPad 上查看任务、会话和设备。
 
@@ -98,11 +98,14 @@ Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视
 - 选测 `PaiCoTests/MessageResourceTests/testCanvasGrantAndHandoffWatermark`、`testCanvasImages`、`testCanvasBoundary`、`testCanvasHandoff`、`testCanvasDebounce` 和 `PaiCoTests/ChatReplyTests/test718CanvasRetryThroughChat`，分别检查授权与交付、图片、标记、状态、合并和同键重试。`testCanvasViewer` 覆盖普通图片和原件全屏。
 - `-only-testing:PaiCoTests/MessageResourceTests/testCanvasCore` 只连本机隔离网关。使用独立包名，测试前设置前缀 `TEST_RUNNER_CANVAS_` 的环境变量 `PORT`、`TOKEN`、`OWNER`、`SUBJECT`、`SESSION`、`ACTION`，缺少环境时跳过。用合成身份准备一份只含文字的网页快照、一份图片作品和一份含 `radius` 滑杆（0–24）的交互作品。`read` 只读，`write` 调节滑杆并核对 PUT，`receive` 发送另一端已保存的编辑，`retry` 用隔离故障代理截断首次 chat 202 和首次成功查键响应，再手动重发并核对原键。截图保存在 xcresult 附件。写入模式只对接测试宿主，不使用个人账号。
 
-派派头像沿用上述串行命令和隔离包名。Xcode 直接打包仓库的 `packages/jelly-avatar/editor.html`，无需额外复制或联网。历史编号和文件名只用于识别同款立体预设。列表优先显示已保存的照片，预设图片缺失时尝试另一尺寸和同款缩略图。[聊天头像](../../../packages/jelly-avatar/README.md#聊天顶部动画)按派派汇总会话。所有有效形象按当前颜色和饰品播放思考、工作和打盹。仅设备在忙时恢复静态成片。离线、后台、低电量模式或减弱动态效果时不播放。
+派派头像沿用上述串行命令和隔离包名。Xcode 直接打包仓库的 `packages/jelly-avatar/editor.html`，无需额外复制或联网。历史编号和文件名只用于识别同款立体预设。列表优先显示已保存的照片，预设图片缺失时尝试另一尺寸和同款缩略图。聊天顶部直接读取同一份网格，在独立透明画布按派派汇总工作、思考、挂机。仅设备在忙时派派挂机。离线身份、低电量和减弱动态显示静止姿势，后台或被遮挡停绘。没有可用的模型或渲染器时保留同款照片和面板入口。
+
+- `testJellyGroove`、`testJellyRig`：检查 1.776 秒八连敲、第一五八拍抬腕、下一段换手、四拍摇头、托腮两点、腕根与伞盖尺度。逐个观察 46 pt 原大和放大：游入、敲嗨了抬眼、侧转时键盘接触、饰品跟随、切态不中断。产品不提供节奏选择。
+- `testHeaderMotionNap`、`testJellySchedulingAndInteraction`、`testChatPortraitGestures`、`testPortraitActivity`、`testPortraitSamples`：记录实际画布提交/完成次数与调度状态，检查切话题、流式回读、换装不重游，切派派才重新游入；挂机约 20 fps，熟睡只留一次唤醒，静止、离屏、面板遮挡和后台停绘，恢复不补时。用真机观察动画、失焦及手势，不以定时截图或像素差替代。
 
 用隔离包串行选测 `PaiCoTests/TopicsTests/testHeaderMotion`、`testHeaderMotionNap` 和 `PaiCoTests/HostSetupTests/testThinkingAppearance` 核对同派派跨话题执行优先、单轮打盹中断、中文英文和大字。另选 `PaiCoTests/HostSetupTests/testPortraitActivity` 和 `testPortraitSamples` 按需抽查三态、多色触手和设备派发。iPad 选 `PaiCoUITests/PaiCoUITests/testTabletFocusMenu`、`testTopicNavigation` 和 `testInlineInspector` 核对通知、我的、返回后的草稿与详情栏。iPhone 选 `testTopicNavigation` 和 `testPhonePaiInformation` 核对话题菜单、原生返回及信息页。
 
-- `-only-testing:PaiCoTests/TopicsTests/testLegacyPortraitIdentity`、`testCustomHeaderMotion`、`testHeaderMotion` 和 `PaiCoTests/SoftAvatarTests/testMissingPresetPNGsUseMatchingBundledThumbnail` 核对历史文件、分层帧、高密度屏与静态资源缺失。
+- `-only-testing:PaiCoTests/TopicsTests/testLegacyPortraitIdentity`、`testCustomHeaderMotion`、`testHeaderMotion` 和 `PaiCoTests/SoftAvatarTests/testMissingPresetPNGsUseMatchingBundledThumbnail` 核对历史文件、随包网格和饰品、高密度屏与静态资源缺失。
 - `-only-testing:PaiCoTests/HostSetupTests/testChatIdentity` 用合成照片和带耳机预设实拍列表、消息及信息名片。检查在线、离线、断流和恢复后的灰阶、长名、草稿和聊天顶部头像。消息不重复显示双方头像。选 `PaiCoTests/HostWorkspaceTests/testStableDisplayDuringReconnect` 核对断流回读、高频同步、重连、换宿主及换号。选 `PaiCoUITests/PaiCoUITests/testSidebarB2SparseReadOnlyAppearance` 与 `testSidebarAlwaysVisibleComposeAndStatusAlignment` 检查头像、名称、空白区进入主会话，话题状态和未读标记各自独立。
 - `-only-testing:PaiCoTests/PaiCoTests/testJellyWebKitCaptureAndProfileReadback` 实拍并通过模拟接口检查保存、工作台回读和其他端改回预设。`testJellyWebKitRendererFailureFallsBackWithoutSaving` 检查渲染失败，`testJellyAvatarPhotoSaveAndCompatibility` 检查新建字段、专属色、损坏照片和过期编辑。
 - `-only-testing:PaiCoTests/SoftAvatarTests/testBundleCatalogAndLegacyNormalization` 检查历史映射。`testJellyPortraitsAtListAndProfileSizes` 生成两套底色的 22、24、48 像素截图。
@@ -118,7 +121,7 @@ iPad 对话工作台定向回归复用空闲的既有模拟器，指定独立包
 
 - `-only-testing:PaiCoTests/PaiCoTests/testChatWindowContinuity` 在同一宿主窗口切换 1000、740、510、600、960 pt，检查当前会话、历史阅读位置和草稿，按需抽查长标题。
 - `-only-testing:PaiCoUITests/NavigationIconUITests/testNavigationIconMatrix` 核对中英深浅主题下 iPhone 底栏仅有「对话、设备、通知、我的」，iPad 左栏依次为搜索、对话、设备、任务、技能、MCP 服务，通知在头像上方。核对选中图标与触区。用 `PaiCoTests/HostSetupTests/testInspectorLayout` 检查三栏、双栏和独立详情断点，用 `PaiCoUITests/PaiCoUITests/testInlineInspector` 和 `testCompactInspectorBack` 实拍横竖屏、草稿和返回。
-- `-only-testing:PaiCoUITests/PaiCoUITests/testChatSidebarAndTabTargets` 仅在旧版回放横竖屏、明暗主题、折展与标签热区。`testCompactChatDrawer` 在隔离预览中限定 600 pt，验证浮层选取、横滚与草稿。
+- `-only-testing:PaiCoUITests/PaiCoUITests/testChatSidebarAndTabTargets` 在 iPad 横竖屏、明暗主题检查折展、头像热区、主会话与话题选中。`testCompactChatDrawer` 在隔离预览中限定 600 pt，验证浮层选取与草稿。
 - 账号安全用隔离包名和离线预览，在 iPhone 和 iPad 串行选测 `-only-testing:PaiCoUITests/PaiCoUITests/testAccountSignOutAndDeletionSafety`。核对设置、账号中心、退出取消与确认、双语注销提醒和短语改错、二次取消及错误验证码。用 `-only-testing:PaiCoTests/PaiCoTests/testAccountDeletionPhrase` 和 `-only-testing:PaiCoTests/PaiCoTests/testStage3ContactChangeAndDeletionPreviewContract` 验证逐字匹配与模拟请求约定。
 - `-only-testing:PaiCoUITests/PaiCoUITests/testTabletAvatarMenuAccountAndCancelLogout` 验证头像菜单、设置进入账号中心和取消退出。
 

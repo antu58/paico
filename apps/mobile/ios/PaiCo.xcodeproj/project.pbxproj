@@ -64,13 +64,21 @@
         B11850000000000000000012 = { isa = PBXBuildFile; fileRef = B11850000000000000000011; };
         B11850000000000000000021 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatHeader.swift; sourceTree = "<group>"; };
         B11850000000000000000022 = { isa = PBXBuildFile; fileRef = B11850000000000000000021; };
+        B11850000000000000000031 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyMesh.swift; sourceTree = "<group>"; };
+        B11850000000000000000032 = { isa = PBXBuildFile; fileRef = B11850000000000000000031; };
+        B11850000000000000000041 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyRig.swift; sourceTree = "<group>"; };
+        B11850000000000000000042 = { isa = PBXBuildFile; fileRef = B11850000000000000000041; };
+        B11850000000000000000051 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyRenderer.swift; sourceTree = "<group>"; };
+        B11850000000000000000052 = { isa = PBXBuildFile; fileRef = B11850000000000000000051; };
+        B11850000000000000000061 = { isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = JellyPortrait.metal; sourceTree = "<group>"; };
+        B11850000000000000000062 = { isa = PBXBuildFile; fileRef = B11850000000000000000061; };
+        B11850000000000000000071 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellySurface.swift; sourceTree = "<group>"; };
+        B11850000000000000000072 = { isa = PBXBuildFile; fileRef = B11850000000000000000071; };
         E11A00000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyAvatarEditor.swift; sourceTree = "<group>"; };
         E11A00000000000000000002 = { isa = PBXBuildFile; fileRef = E11A00000000000000000001; };
         E11A00000000000000000003 = { isa = PBXFileReference; lastKnownFileType = text.html; path = "../../../packages/jelly-avatar/editor.html"; sourceTree = SOURCE_ROOT; };
-        E11A00000000000000000007 = { isa = PBXFileReference; lastKnownFileType = folder; path = "../../../packages/jelly-avatar/motion"; sourceTree = SOURCE_ROOT; };
         E11A00000000000000000005 = { isa = PBXFileReference; lastKnownFileType = image.png; path = "../../../packages/jelly-avatar/first-pai.png"; sourceTree = SOURCE_ROOT; };
         E11A00000000000000000004 = { isa = PBXBuildFile; fileRef = E11A00000000000000000003; };
-        E11A00000000000000000008 = { isa = PBXBuildFile; fileRef = E11A00000000000000000007; };
         E11A00000000000000000006 = { isa = PBXBuildFile; fileRef = E11A00000000000000000005; };
         "AA0000000000000000001051" = { isa = PBXFileReference; lastKnownFileType = folder; path = "Resources/FlatAvatars"; sourceTree = "<group>"; };
         "AA0000000000000000001052" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001051"; };
@@ -79,7 +87,7 @@
         "AA0000000000000000001041" = { isa = PBXFileReference; lastKnownFileType = folder; path = "Resources/SoftAvatars"; sourceTree = "<group>"; };
         "AA0000000000000000001042" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001041"; };
         "AA0000000000000000001011" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SoftAvatarCatalog.swift"; sourceTree = "<group>"; };
-        "AA0000000000000000001013" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PaiFrames.swift"; sourceTree = "<group>"; };
+        "AA0000000000000000001013" = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JellyMotion.swift"; sourceTree = "<group>"; };
         "AA0000000000000000001012" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001011"; };
         "AA0000000000000000001014" = { isa = PBXBuildFile; fileRef = "AA0000000000000000001013"; };
         DD0000000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaiCoUITests.swift; sourceTree = "<group>"; };
@@ -329,10 +337,14 @@
                 "AA0000000000000000001051",
                 B11850000000000000000011,
                 B11850000000000000000021,
+                B11850000000000000000031,
+                B11850000000000000000041,
+                B11850000000000000000051,
+                B11850000000000000000061,
+                B11850000000000000000071,
                 E11A00000000000000000001,
                 E11A00000000000000000003,
                 E11A00000000000000000005,
-                E11A00000000000000000007,
                 "AA0000000000000000001061",
                 "BB0000000000000000000001",
                 "BB0000000000000000000003",
@@ -640,6 +652,11 @@
 				"AA0000000000000000001014",
                 B11850000000000000000012,
                 B11850000000000000000022,
+                B11850000000000000000032,
+                B11850000000000000000042,
+                B11850000000000000000052,
+                B11850000000000000000062,
+                B11850000000000000000072,
                 E11A00000000000000000002,
                 "BB0000000000000000000002",
                 "BB0000000000000000000004",
@@ -725,7 +742,6 @@
                 "AA0000000000000000001052",
                 E11A00000000000000000004,
                 E11A00000000000000000006,
-                E11A00000000000000000008,
                 "AA0000000000000000001062",
                 F10000000000000000000004,
                 "BB0000000000000000000006",
