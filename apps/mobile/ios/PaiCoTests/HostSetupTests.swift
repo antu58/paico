@@ -978,11 +978,11 @@ extension HostSetupTests {
         var completed = 0
         for action in [HeaderMotion.ponder, .work, .idle] {
             var images: [UIImage] = []
+            var sample = JellyClock(action)
+            sample.tick(action == .ponder ? 2.44 : action == .work ? 0.836 : 63.4)
             for rgb in [0x6068DE, 0xF3892E, 0x388DE4, 0x138883, 0xEA86AE, 0] {
                 for id in [0, 1, 7, 8] {
-                    var pose = JellyClock(action, still: true).pose
-                    if action == .idle { pose.doze = 1 }
-                    let rig = JellyRig(pose, arms: mesh.arms, ornament: id)
+                    let rig = JellyRig(sample.pose, arms: mesh.arms, ornament: id)
                     let motion = PortraitMotion(action: action, rgb: rgb, ornament: id)
                     let edge = 336
                     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: edge, height: edge, mipmapped: false)
@@ -1064,6 +1064,59 @@ extension HostSetupTests {
         XCTAssertEqual(opens, 2)
         XCTAssertEqual(still, view.submitted)
         print("Portrait submitted=\(view.submitted) completed=\(view.completed) covered=0 still=0")
+    }
+
+    @MainActor func testPortraitAccessibilitySettings() async throws {
+        let (app, member) = try await noticeFixture()
+        let url = try XCTUnwrap(Bundle(for: HostSetupTests.self).url(forResource: "default-photos", withExtension: "json"))
+        let photos = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
+        var bot = member
+        bot.avatar = try XCTUnwrap(photos["mascot:octopus"])
+            .replacingOccurrences(of: "393878:7:-3300:-1600:", with: "F3892E:7:2700:-2100:")
+        XCTAssertEqual(bot.animation(for: .work), .init(action: .work, rgb: 0xF3892E, ornament: 7, camera: [2700, -2100]))
+        let chat = Conversation(id: "s", botID: bot.id, title: "复核")
+        app.conversations = [chat]
+        app.workspace.collaborations = [.init(id: "c", kind: "request", from_bot_id: bot.id, to_bot_id: "peer",
+                                               origin_session_id: chat.id, target_session_id: "other", title: "", status: "running")]
+        let scene = try await activeScene(), window = UIWindow(windowScene: scene)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        defer { window.isHidden = true; previous?.makeKeyAndVisible() }
+        var opened: ChatPanelTab?
+        let panel = Binding(get: { opened }, set: { opened = $0 })
+        func root(reduced: Bool, opaque: Bool) -> some View {
+            Color.clear.modifier(ChatHeader(panel: panel, bot: bot, session: chat, prepare: {}) { EmptyView() })
+                .environmentObject(app).environmentObject(app.preferences).environment(\.scenePhase, .active)
+                .environment(\._accessibilityReduceMotion, reduced)
+                .environment(\._accessibilityReduceTransparency, opaque)
+        }
+        let host = UIHostingController(rootView: root(reduced: false, opaque: true))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let view = try await awaitPortrait(window) { $0.clock.pose.work == 1 && $0.completed > 0 && $0.drawing }
+        XCTAssertFalse(view.clock.still)
+        for opaque in [false, true] {
+            host.rootView = root(reduced: true, opaque: opaque)
+            let still = try await awaitPortrait(window) { $0.clock.still && $0.submitted == $0.completed }
+            XCTAssertTrue(still === view)
+            XCTAssertEqual(still.clock.action, .work)
+            XCTAssertEqual(still.clock.pose.photo, 1)
+            XCTAssertEqual(still.clock.pose.work, 0)
+            XCTAssertFalse(still.drawing || still.sleeping)
+            let count = still.completed
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertEqual(still.submitted, count)
+        }
+        XCTAssertTrue(view.accessibilityActivate())
+        XCTAssertEqual(opened, .activity)
+        opened = nil
+        app.workspace.collaborations = []
+        app.conversations[0].active_turn_id = "thinking"
+        _ = try await awaitPortrait(window) { $0.clock.still && $0.clock.action == .ponder }
+        XCTAssertEqual(view.clock.pose.photo, 1)
+        host.rootView = root(reduced: false, opaque: true)
+        let resumed = try await awaitPortrait(window) { $0.clock.pose.ponder == 1 && $0.drawing }
+        XCTAssertTrue(resumed === view)
+        XCTAssertEqual(view.clock.pose.swim, 0)
     }
 
     @MainActor func testPortraitActivity() async throws {

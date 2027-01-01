@@ -680,12 +680,15 @@ import XCTest
         XCTAssertEqual(member.animation(for: .work), .init(action: .work, rgb: 0x388DE4, ornament: 1))
         let mesh = try JellyMesh()
         for action in [HeaderMotion.idle, .ponder, .work] {
-            let clock = JellyClock(action, still: true)
-            XCTAssertEqual(clock.schedule, .stop)
+            var clock = JellyClock(action)
+            clock.tick(1)
             for ornament in 0...8 {
                 let rig = JellyRig(clock.pose, arms: mesh.arms, ornament: ornament)
                 XCTAssertEqual(mesh.accessories[ornament].isEmpty, ornament == 0)
                 XCTAssertEqual(rig.beat.show, action == .work ? 1 : 0)
+                let still = JellyClock(action, still: true)
+                XCTAssertEqual(still.schedule, .stop)
+                XCTAssertEqual(JellyRig(still.pose, arms: mesh.arms, ornament: ornament).beat.show, 0)
             }
         }
         member.avatar = photo.replacingOccurrences(of: ":-3300:-1600:", with: ":1250:-2100:")
@@ -867,6 +870,34 @@ import XCTest
         XCTAssertEqual(clock.schedule, .stop)
     }
 
+    func testReducedMotionPhoto() throws {
+        let mesh = try JellyMesh()
+        let camera = SIMD2<Int>(2700, -2100)
+        var clock = JellyClock(.work)
+        clock.tick(1)
+        for action in [HeaderMotion.work, .ponder, .device, .idle] {
+            clock.update(action, still: true)
+            clock.tick(65)
+            XCTAssertEqual(clock.action, action)
+            XCTAssertEqual(clock.schedule, .stop)
+            XCTAssertEqual(clock.pose.photo, 1)
+            XCTAssertEqual(clock.pose.work, 0)
+            XCTAssertEqual(clock.pose.ponder, 0)
+            XCTAssertEqual(clock.pose.doze, 0)
+            let rig = JellyRig(clock.pose, arms: mesh.arms, ornament: 7, camera: camera)
+            XCTAssertEqual(rig.beat.show, 0)
+            let point = SIMD4<Float>(0.3, 0.6, 0.2, 1)
+            let original = (JellyCamera.photo(camera, amount: 1) * point).xyz
+            let error = rig.bones.prefix(JellyRig.deck).map { simd_length(point * $0 - original) }
+            XCTAssertLessThan(try XCTUnwrap(error.max()), 0.0001, action.rawValue)
+            clock.update(action, still: false)
+            XCTAssertEqual(clock.pose.swim, 0)
+            XCTAssertEqual(clock.pose.ponder, action == .ponder ? 1 : 0)
+            XCTAssertEqual(clock.pose.work, action == .work ? 1 : 0)
+            XCTAssertEqual(clock.schedule, action == .device ? .stop : action == .idle ? .idle : .display)
+        }
+    }
+
     func testHeaderMotionNap() throws {
         var nap = JellyClock(.idle)
         nap.tick(1)
@@ -892,9 +923,12 @@ import XCTest
         XCTAssertGreaterThan(nap.pose.poke, 0)
         nap.update(.work, still: true)
         XCTAssertEqual(nap.schedule, .stop)
-        XCTAssertEqual(nap.pose.work, 1)
+        XCTAssertEqual(nap.action, .work)
+        XCTAssertEqual(nap.pose.work, 0)
+        XCTAssertEqual(nap.pose.photo, 1)
         XCTAssertEqual(nap.pose.swim, 0)
         nap.update(.work, still: false)
+        XCTAssertEqual(nap.pose.work, 1)
         XCTAssertEqual(nap.pose.swim, 0)
     }
 

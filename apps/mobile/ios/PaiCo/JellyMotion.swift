@@ -170,7 +170,8 @@ struct JellyClock {
         return nap >= 8 ? .stop : .display
     }
     var pose: JellyPose {
-        if still { return JellyPose(ponder: target.x, work: target.y, look: -0.65 * target.x, photo: target.z) }
+        // Keep the real action for the panel and for resuming, never freeze a gesture.
+        if still { return JellyPose(photo: 1) }
         let t = time, age = t - poked, p = weights.x, photo = weights.z
         func blink(_ v: Float, _ center: Float) -> Float { 1 - jellyEase(0.015, 0.12, abs(v - center)) }
         let normal = max(blink(t.truncatingRemainder(dividingBy: 4.91), 2.26),
