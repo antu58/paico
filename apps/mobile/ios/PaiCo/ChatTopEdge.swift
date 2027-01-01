@@ -1,24 +1,26 @@
 import SwiftUI
 
-/// Keep the scroll view adjacent to the top safe area. The system reserves the
-/// measured bar for the first row, but scrolls later rows underneath it.
 extension View {
     @ViewBuilder
     func chatTopBar<Bar: View>(enabled: Bool = true, @ViewBuilder bar: () -> Bar) -> some View {
-        if !enabled {
-            self
-        } else {
-            // Only the backdrop extends below the bar. Keep the gap tappable.
-            let header = bar().background { ChatEdge().padding(.bottom, -36) }
-            if #available(iOS 26.0, *) {
-                safeAreaBar(edge: .top, spacing: 4) { header }
-            } else {
-                safeAreaInset(edge: .top, spacing: 4) { header }
+        if enabled {
+            // Inset only the controls. The backdrop is a sibling of the live transcript:
+            // never flatten a ScrollView (including horizontal attachments) into a shader.
+            safeAreaInset(edge: .top, spacing: 4) {
+                bar().frame(maxWidth: .infinity)
+                    .backgroundPreferenceValue(ActivityPillCenter.self) { center in
+                        ChatEdge(center: center).allowsHitTesting(false).accessibilityHidden(true)
+                    }
             }
+        } else {
+            self
         }
     }
 
-    // iPhone controls already get glass from the system toolbar.
+    func chatActivityAnchor() -> some View {
+        anchorPreference(key: ActivityPillCenter.self, value: .center) { $0 }
+    }
+
     @ViewBuilder
     func chatGlassControl() -> some View {
         if #available(iOS 26.0, *) {
@@ -31,38 +33,105 @@ extension View {
     @ViewBuilder
     func chatScrollEdge() -> some View {
         if #available(iOS 26.0, *) {
-            scrollEdgeEffectStyle(.soft, for: .top)
+            scrollEdgeEffectHidden(true, for: .top)
         } else {
             self
         }
     }
 }
 
+private struct ActivityPillCenter: PreferenceKey {
+    static let defaultValue: Anchor<CGPoint>? = nil
+    static func reduce(value: inout Anchor<CGPoint>?, nextValue: () -> Anchor<CGPoint>?) {
+        value = nextValue() ?? value
+    }
+}
+
+struct ChatEdgeMetrics {
+    let extent: CGFloat
+    let transition: CGFloat
+
+    init(headerBottom: CGFloat, pillCenter: CGFloat?, compact: Bool) {
+        // Stop before the first resting row (4 pt bar spacing + 20 pt content padding).
+        let limit: CGFloat = compact ? 64 : pillCenter.map { max(144, ($0 + 6) / 0.84) } ?? 136
+        extent = min(limit, max(1, headerBottom + 20))
+        transition = min(extent * 0.94, pillCenter.map { $0 + 6 } ?? extent * 0.8)
+    }
+}
+
 private struct ChatEdge: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceTransparency) private var reduced
+    @Environment(\.verticalSizeClass) private var verticalSize
+    let center: Anchor<CGPoint>?
 
     var body: some View {
-        ZStack {
-            if reduceTransparency {
-                SkiffTheme.canvas
-            } else {
-                Rectangle().fill(.ultraThinMaterial)
-                if #unavailable(iOS 26.0) {
-                    Rectangle().fill(.thinMaterial)
-                        .mask(LinearGradient(colors: [.black, .clear, .clear], startPoint: .top, endPoint: .bottom))
+        GeometryReader { bar in
+            let frame = bar.frame(in: .global)
+            let edge = ChatEdgeMetrics(headerBottom: frame.maxY,
+                                       pillCenter: center.map { bar[$0].y + frame.minY },
+                                       compact: verticalSize == .compact)
+            let t = edge.transition / edge.extent
+            ZStack {
+                if !reduced {
+                    EdgeBlur(strength: 0.09, start: t * 0.86, end: 1)
+                    EdgeBlur(strength: 0.22, start: t * 0.65, end: t)
                 }
+                LinearGradient(stops: [
+                    .init(color: SkiffTheme.canvas, location: 0.14),
+                    .init(color: SkiffTheme.canvas.opacity(reduced ? 1 : 0.55), location: reduced ? 0.94 : t * 0.92),
+                    .init(color: .clear, location: 1)
+                ], startPoint: .top, endPoint: .bottom)
             }
+            .frame(height: edge.extent)
+            .offset(y: -frame.minY)
         }
-        .mask(alignment: .bottom) {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.black.opacity(reduceTransparency ? 1 : 0.24), .black],
-                               startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.86))
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 36)
-            }
-        }
-        .ignoresSafeArea(.container, edges: .top)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
+}
+
+/// Two fixed, masked backdrop passes. UIKit samples the actual pixels behind each
+/// view, including hosted views, without a scroll observer or a second message list.
+private struct EdgeBlur: UIViewRepresentable {
+    let strength: CGFloat
+    let start: CGFloat
+    let end: CGFloat
+
+    final class Backdrop: UIVisualEffectView {
+        private var animator: UIViewPropertyAnimator?
+        let gradient = CAGradientLayer()
+
+        func configure(strength: CGFloat) {
+            isUserInteractionEnabled = false
+            let fade = UIView()
+            fade.layer.addSublayer(gradient)
+            gradient.colors = [UIColor.black.cgColor, UIColor.clear.cgColor]
+            mask = fade
+            // Freeze a fraction of the system blur instead of tinting the full bar
+            // with an opaque material. No animation runs while messages scroll.
+            let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) { [weak self] in
+                self?.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+            }
+            animator.fractionComplete = strength
+            self.animator = animator
+        }
+
+        override func layoutSubviews() {
+            mask?.frame = bounds
+            gradient.frame = bounds
+            super.layoutSubviews()
+        }
+
+        func stop() { animator?.stopAnimation(true) }
+    }
+
+    func makeUIView(context: Context) -> Backdrop {
+        let view = Backdrop(effect: nil)
+        view.configure(strength: strength)
+        return view
+    }
+
+    func updateUIView(_ view: Backdrop, context: Context) {
+        view.gradient.locations = [NSNumber(value: Double(start)), NSNumber(value: Double(end))]
+    }
+
+    static func dismantleUIView(_ view: Backdrop, coordinator: ()) { view.stop() }
 }

@@ -4041,20 +4041,42 @@ final class PaiCoUITests: XCTestCase {
     }
 
     @MainActor func testChatMarkdownImage() {
+        continueAfterFailure = false
         let app = XCUIApplication()
+        defer { app.terminate() }
         app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-en", "--preview-stage2",
                                "--preview-notifications", "--preview-session-switch", "--preview-images", "--preview-markdown-image"]
         app.launch()
         let session = app.buttons["skiff-sidebar-session-preview-recent"]
         if !session.waitForExistence(timeout: 5) { app.buttons["skiff-toggle-sidebar"].tap() }
         session.tap()
+        let list = app.scrollViews["skiff-chat-message-list"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        list.swipeDown(velocity: .fast)
+        let close = app.buttons["Exit full screen"].firstMatch
+        func preview(_ image: XCUIElement, title: String) {
+            XCTAssertTrue(image.wait(for: \.isHittable, toEqual: true, timeout: 5), title)
+            let center = image.frame
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: center.midX, dy: center.midY)).tap()
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), title)
+            close.tap()
+            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(image.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        }
+        let attachments = app.buttons.matching(identifier: "chat-attachment-image")
+        for index in 0..<3 {
+            let thumbnail = attachments.element(boundBy: index)
+            let name = "photo-\(index + 1).png"
+            XCTAssertTrue(thumbnail.wait(for: \.label, toEqual: name, timeout: 5))
+            if !thumbnail.isHittable && thumbnail.frame.midY > list.frame.midY { list.swipeUp() }
+            if index == 0 { screenshot("chat-attachments-before-opening") }
+            preview(thumbnail, title: name)
+        }
         let image = app.descendants(matching: .any)["chat-markdown-image"].firstMatch
+        if !image.isHittable { list.swipeUp() }
         XCTAssertTrue(image.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(image.frame.width, image.frame.height)
-        image.tap()
-        XCTAssertTrue(app.navigationBars["QA sample"].waitForExistence(timeout: 5))
-        app.buttons["Exit full screen"].tap()
-        XCTAssertTrue(image.waitForExistence(timeout: 5))
+        preview(image, title: "QA sample")
     }
 
     @MainActor func testNativeChromeSheetsAndEdgeNavigation() throws {

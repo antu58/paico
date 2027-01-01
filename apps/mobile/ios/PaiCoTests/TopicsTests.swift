@@ -443,6 +443,17 @@ import XCTest
         _ = try screenshot(window, "thousand-scrolled", checking: list)
     }
 
+    func testChatEdgeGeometry() {
+        let busy = ChatEdgeMetrics(headerBottom: 142, pillCenter: 120, compact: false)
+        XCTAssertEqual(busy.transition, 126, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(busy.extent, 162)
+        XCTAssertEqual(ChatEdgeMetrics(headerBottom: 119, pillCenter: nil, compact: false).extent, 136)
+        XCTAssertEqual(ChatEdgeMetrics(headerBottom: 52, pillCenter: nil, compact: true).extent, 64)
+        let split = ChatEdgeMetrics(headerBottom: 84, pillCenter: 62, compact: false)
+        XCTAssertEqual(split.transition, 68)
+        XCTAssertLessThanOrEqual(split.extent, 104)
+    }
+
     func testHeaderMotion() async throws {
         let state = try await fixture()
         var ella = Bot(id: bot, name: "Ella", kind: .secretary, avatar: "mascot:ella")
