@@ -54,15 +54,15 @@ function Portrait({bot,mode,camera,color,ornament,failed,control}:{
   useEffect(()=>{control.current?.mode(mode,camera);},[mode,camera,control]);
   useEffect(()=>{
     const target=canvas.current!;
-    let disposed=false,onscreen=typeof IntersectionObserver==="undefined",background=false,awake=true;
+    const shell=window.skiffDesktop;
+    let exposed=!shell?.isDesktop,background=false,onscreen=typeof IntersectionObserver==="undefined";
+    let disposed=false,loading=false;
     let renderer:ReturnType<typeof import("./jelly/renderer").createRenderer>|undefined;
     let lost=false,covered=false;
     const fail=()=>{ if(!disposed && !lost)failed(); };
-    const update=()=>control.current?.visible(!!renderer && onscreen && awake && !background && !document.hidden && !document.documentElement.dataset.modalOpen);
+    const update=()=>control.current?.visible(!!renderer && onscreen && exposed && !background && !document.hidden && !document.documentElement.dataset.modalOpen);
     const pause=()=>{background=true;update();};
     const resume=()=>{background=false;update();};
-    const offHidden=window.skiffDesktop?.onWindowHidden?.(pause);
-    const offPower=window.skiffDesktop?.onViewChange?.(value=>{awake=value;update();});
     const observer=onscreen ? undefined : new IntersectionObserver(entries=>{
       onscreen=!!entries.at(-1)?.isIntersecting;
       update();
@@ -79,8 +79,11 @@ function Portrait({bot,mode,camera,color,ornament,failed,control}:{
       update();setCover(true);
     };
     const start=()=>{
+      if(!exposed || disposed || lost || loading || renderer)return;
+      loading=true;
       void import("./jelly/renderer").then(({createRenderer})=>{
-        if(disposed || lost || renderer)return;
+        loading=false;
+        if(disposed || lost || !exposed)return;
         renderer=createRenderer(target,color,ornament);
         if(control.current)control.current.restored();
         else control.current=animate(current.current.mode,pose=>{
@@ -100,18 +103,19 @@ function Portrait({bot,mode,camera,color,ornament,failed,control}:{
     document.addEventListener("visibilitychange",update);
     window.addEventListener("pagehide",pause);
     window.addEventListener("pageshow",resume);
-    window.addEventListener("blur",pause);
-    window.addEventListener("focus",resume);
+    const off=shell?.onPortraitVisibility?.(visible=>{
+      exposed=visible;
+      start();
+      update();
+    });
     start();
     return ()=>{
       disposed=true;
-      offHidden?.();offPower?.();
+      off?.();
       observer?.disconnect();modal.disconnect();
       document.removeEventListener("visibilitychange",update);
       window.removeEventListener("pagehide",pause);
       window.removeEventListener("pageshow",resume);
-      window.removeEventListener("blur",pause);
-      window.removeEventListener("focus",resume);
       target.removeEventListener("webglcontextlost",onLoss);
       target.removeEventListener("webglcontextrestored",onRestore);
       control.current?.visible(false);control.current=null;
@@ -133,7 +137,9 @@ export function PaiMotion({bot, state, sessions, streams, offline, control}: {
   const reduced=useMediaQuery("(prefers-reduced-motion: reduce)");
   const {animate:enabled,color,ornament,camera}=useMemo(()=>paiPortrait(bot),[bot.avatar,bot.avatar_filename,bot.kind]);
   const look=bot.bot_id+":"+color+":"+ornament;
-  const live=enabled && !offline && !reduced && failed!==look && navigator.hardwareConcurrency>2 &&
+  // An older desktop preload cannot distinguish a locked launch from a visible page.
+  const supported=!window.skiffDesktop?.isDesktop || !!window.skiffDesktop.onPortraitVisibility;
+  const live=enabled && supported && !offline && !reduced && failed!==look && navigator.hardwareConcurrency>2 &&
     typeof WebGLRenderingContext!=="undefined";
   return <span className="pai-motion">
     {live ? <Portrait key={look} bot={bot} camera={camera} color={color} ornament={Number(ornament)} control={control??local}

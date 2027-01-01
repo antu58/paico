@@ -10,6 +10,7 @@ export type Pose={
 
 // One clock per mounted portrait. Wall time never advances a hidden scene.
 export function animate(mode:Mode,draw:(pose:Pose)=>void,fail:()=>void,camera?:Camera){
+  const blend=.52;
   let raf=0,timer=0,visible=false,settled=false;
   let last:number|undefined, t=0, idleDue=0, idleSince=0, transition=-1;
   let rest=+(mode==="still"),fromRest=rest;
@@ -38,7 +39,7 @@ export function animate(mode:Mode,draw:(pose:Pose)=>void,fail:()=>void,camera?:C
     last=now; t+=dt;
     const nap=mode==="idle" ? t-idleSince-60 : -1;
     const age=t-poked;
-    const u=step(0,.52,t-transition);
+    const u=step(0,blend,t-transition);
     rest=mix(fromRest,+(mode==="still"),u);
     ponder=mix(fromP,+(mode==="ponder"),u);
     work=mix(fromW,+(mode==="work"),u);
@@ -75,7 +76,15 @@ export function animate(mode:Mode,draw:(pose:Pose)=>void,fail:()=>void,camera?:C
     visible(value:boolean){
       if(visible===value)return;
       visible=value;
-      if(visible)request();else cancel();
+      if(!visible){cancel();return;}
+      // Activity may change just before hiding or while hidden. Finish that
+      // blend immediately instead of drawing an obsolete pose on return.
+      if(t-transition<blend){
+        transition=t-1;
+        workStart=Math.min(workStart,t);
+        doze=hold=0;
+      }
+      request();
     },
     restored(){
       // Repaint even a settled pose, without replaying entry or stale input.

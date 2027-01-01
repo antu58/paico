@@ -280,8 +280,12 @@ exports.verify=async function({page,browser,mobile,app,main,topics,workers,recon
   const canvas=avatar.locator('canvas'),hub=loc('dialog.chat-hub[open]'),scroll=loc('.chat-scroll');
   const choose=i=>hub.getByRole('tab').nth(i);
   const runtime={running:true,active_turn:true,running_workers:0,active_collaborations:0,pending_receipts:0,queued_messages:0};
+  if(app){
+    // Disable Playwright's default focus emulation before sampling exposure.
+    const cdp=await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setFocusEmulationEnabled",{enabled:false});
+  }else await page.bringToFront();
   await page.emulateMedia({reducedMotion:'no-preference'});
-  await page.bringToFront();
   await page.waitForFunction(()=>window.portraitFrames>1);
   const original=await canvas.elementHandle();
   assert.equal(await signal.count(),0);
@@ -358,24 +362,25 @@ exports.verify=async function({page,browser,mobile,app,main,topics,workers,recon
   }
   await selectChat(1);await selectChat(0);
   assert(await original.evaluate(el=>el.isConnected));
-  // Playwright forces focus by default, masking Electron visibility changes.
+  // Reject a zero from onboarding, a dialog, a missing canvas or inactive work.
+  const workingCanvas=async()=>assert(await original.evaluate(el=>el.isConnected && !el.hidden &&
+    el.dataset.motion==="work" && !document.querySelector("dialog[open]") && !document.documentElement.dataset.modalOpen));
+  await workingCanvas();
+  assert((await measure(page,250))[0]>0);
   const windowHandle=app && await browser.browserWindow(page);
-  if(app){
-    const cdp=await page.context().newCDPSession(page);
-    await cdp.send("Emulation.setFocusEmulationEnabled",{enabled:false});
-    await windowHandle.evaluate(w=>w.hide());
-  }
+  if(app)await windowHandle.evaluate(w=>w.hide());
   else await page.evaluate(()=>document.querySelector('.chat-heading').style.display='none');
   if(app)assert(await windowHandle.evaluate(w=>!w.isVisible()));
   else await page.waitForFunction(()=>!document.querySelector('.chat-heading').offsetWidth);
   await measure(page,150);
   const hidden=await measure(page,600);
   if(app)assert(!await page.evaluate(()=>document.hasFocus()));
+  await workingCanvas();
   assert.equal(hidden[0],0);
-  if(app)await windowHandle.evaluate(w=>{w.show();w.focus();});
+  if(app)await windowHandle.evaluate(w=>w.showInactive());
   else await page.evaluate(()=>document.querySelector('.chat-heading').style.removeProperty('display'));
-  await page.bringToFront();
   const resumed=await measure(page,850);
+  await workingCanvas();
   assert(resumed[0]>0);
   console.log(name,'WebGL frames/ms',{idle,thinking,working,hidden,resumed,layout});
   workers.length=0;delete topics[0].runtime_activity;delete topics[1].runtime_activity;

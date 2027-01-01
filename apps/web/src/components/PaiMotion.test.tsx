@@ -149,29 +149,115 @@ it("pauses the same canvas without replaying entry or jumping across a backgroun
   expect(h.draws.mock.calls).toHaveLength(covered);
 }));
 
-it("keeps native lock, focus and window hiding independent",()=>mount(async h=>{
-  let power!:(awake:boolean)=>void,hide!:()=>void;
+it("waits for native exposure and resumes the current pose once, independently of focus",()=>mount(async h=>{
+  let expose!:(shown:boolean)=>void;
   const detach=vi.fn();
-  vi.stubGlobal("skiffDesktop",{
-    onViewChange:(listener:typeof power)=>{power=listener;return detach;},
-    onWindowHidden:(listener:typeof hide)=>{hide=listener;return detach;},
-  });
+  vi.stubGlobal("skiffDesktop",{isDesktop:true,onPortraitVisibility:(fn:typeof expose)=>{expose=fn;return detach;}});
+  await h.show([h.work]);
+  await h.advance(1000);
+  expect(h.renderer).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+  await act(async()=>expose(false));
+  await h.show([h.topic]);
+  await act(async()=>{expose(true);expose(true);});
+  await h.advance(900);
+  expect(h.draws.mock.calls[0][0]).toMatchObject({work:0,ponder:1});
+  const count=h.draws.mock.calls.length;
+  window.dispatchEvent(new Event("blur"));
+  await h.advance(48);
+  expect(h.draws).toHaveBeenCalledTimes(count+3);
+  expose(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await h.show([h.work]);
+  await h.advance(70000);
+  expect(h.draws).toHaveBeenCalledTimes(count+3);
+  expect(vi.getTimerCount()).toBe(0);
+  await act(async()=>{document.documentElement.dataset.modalOpen="true";});
+  expose(true);
+  await h.advance(80);
+  expect(h.draws).toHaveBeenCalledTimes(count+3);
+  await act(async()=>{delete document.documentElement.dataset.modalOpen;});
+  expose(true);
+  await h.advance(16);
+  expect(h.draws).toHaveBeenCalledTimes(count+4);
+  expect(h.draws.mock.calls.at(-1)![0]).toMatchObject({work:1,ponder:0,swim:0});
+  expect(h.renderer).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(1);
+  // A task can change just *before* hide, with no frame between the two.
+  await h.show([h.topic]);
+  expose(false);
+  await h.advance(5000);
+  expose(true);
+  await h.advance(16);
+  expect(h.draws.mock.calls.at(-1)![0]).toMatchObject({work:0,ponder:1,swim:0});
+  await h.show([h.work],h.bot.avatar,{},true);
+  expect(detach).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+}));
+
+it("defers outfit changes and GPU recovery until the native window returns",()=>mount(async h=>{
+  let shown=true;
+  const listeners=new Set<(visible:boolean)=>void>();
+  vi.stubGlobal("skiffDesktop",{isDesktop:true,onPortraitVisibility:(fn:(visible:boolean)=>void)=>{
+    listeners.add(fn);fn(shown);
+    return ()=>listeners.delete(fn);
+  }});
+  const expose=(next:boolean)=>act(async()=>{shown=next;for(const fn of listeners)fn(next);});
+  await h.show([h.main]);
+  await h.advance(1000);
+  await expose(false);
+  const frames=h.draws.mock.calls.length;
+  const photo=JSON.parse(readFileSync("../../server/assets/default-photos.json","utf8"))["mascot:panda"];
+  await h.show([h.work],photo);
+  expect(listeners.size).toBe(1);
+  expect(h.dispose).toHaveBeenCalledOnce();
+  expect(h.renderer).toHaveBeenCalledOnce();
+  await h.advance(70000);
+  expect(h.draws).toHaveBeenCalledTimes(frames);
+  expect(vi.getTimerCount()).toBe(0);
+  await expose(true);
+  await h.advance(900);
+  expect(h.renderer.mock.calls.at(-1)?.slice(1)).toEqual(["388DE4",1]);
+  expect(h.draws.mock.calls[frames][0]).toMatchObject({work:1});
+  await expose(false);
+  const current=h.draws.mock.calls.length;
+  const canvas=h.image()!;
+  await act(async()=>canvas.dispatchEvent(new Event("webglcontextlost",{cancelable:true})));
+  await act(async()=>canvas.dispatchEvent(new Event("webglcontextrestored")));
+  await h.show([{...h.main,runtime_activity:{...h.runtime,running_workers:1}}],photo.replace(":-3300:",":0:"));
+  expect(h.renderer).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+  await expose(true);
+  await expose(true);
+  await h.advance(70000);
+  expect(h.draws).toHaveBeenCalledTimes(current+1);
+  expect(h.draws.mock.calls.at(-1)![0]).toMatchObject({work:0,rest:1,swim:0,camera:{yaw:0,tilt:-16}});
+  expect(h.renderer).toHaveBeenCalledTimes(3);
+  expect(vi.getTimerCount()).toBe(0);
+}));
+
+it("uses the photo on an older shell without native visibility, not a blind animation loop",()=>mount(async h=>{
+  vi.stubGlobal("skiffDesktop",{isDesktop:true});
+  await h.show([h.work]);
+  expect(h.image()).toBeNull();
+  expect(h.host.querySelector(".avatar")).toBeTruthy();
+  expect(vi.getTimerCount()).toBe(0);
+}));
+
+it("does not suspend a visible web page on blur, or resume a hidden one on pageshow",()=>mount(async h=>{
+  const hidden=vi.spyOn(document,"hidden","get").mockReturnValue(false);
   await h.show([h.work]);
   await h.advance(900);
-  const count=h.draws.mock.calls.length;
-  hide();power(false);
-  window.dispatchEvent(new Event("focus"));
-  await h.advance(300);
-  expect(h.draws.mock.calls).toHaveLength(count);
   window.dispatchEvent(new Event("blur"));
-  power(true);
-  await h.advance(300);
-  expect(h.draws.mock.calls).toHaveLength(count);
-  window.dispatchEvent(new Event("focus"));
-  await h.advance(100);
-  expect(h.draws.mock.calls.length).toBeGreaterThan(count);
-  await h.show([h.work],h.bot.avatar,{},true);
-  expect(detach).toHaveBeenCalledTimes(2);
+  const count=h.draws.mock.calls.length;
+  await h.advance(48);
+  expect(h.draws).toHaveBeenCalledTimes(count+3);
+  window.dispatchEvent(new Event("pagehide"));
+  hidden.mockReturnValue(true);
+  window.dispatchEvent(new Event("pageshow"));
+  await h.advance(1000);
+  expect(h.draws).toHaveBeenCalledTimes(count+3);
+  expect(vi.getTimerCount()).toBe(0);
 }));
 
 it("rests on the original 3D portrait with no RAF or nap alarm while only devices run",()=>mount(async h=>{
