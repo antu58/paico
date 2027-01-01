@@ -31,6 +31,20 @@ class ChatPanelTest {
         assertTrue(confirm.stillRunning(main.backgroundWork(Workspace(collaborations = listOf(confirm)))))
     }
 
+    @Test fun offlinePreviewDrivesTheSameEntriesAndTaskHistory() = kotlinx.coroutines.runBlocking {
+        val repo = Repository(PreviewEndpoint(true).apply { seedActivityControls() }, "test")
+        val workspace = repo.load()
+        val history = repo.tasks("all").tasks
+        for (name in listOf("idle", "queue", "reply", "stream", "device", "collab", "multi")) {
+            val chat = workspace.sessions.single { it.id == "controls-$name" }
+            val busy = name in listOf("device", "collab", "multi")
+            assertEquals(if (busy) ChatSection.Running else ChatSection.Sessions, chat.backgroundWork(workspace).opening)
+        }
+        assertEquals(listOf("controls-current", "controls-complete"),
+            chatTasks("controls-multi", workspace.tasks, history).map { it.id })
+        assertEquals(listOf("controls-other"), chatTasks("controls-idle", workspace.tasks, history).map { it.id })
+    }
+
     @Test fun taskHistoryOnlyAddsCompletedRowsForTheCurrentSession() {
         val current = Task("1", session_id = "m", title = "Open", status = "doing")
         val done = current.copy(id = "2", status = "done")

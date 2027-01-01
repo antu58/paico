@@ -209,7 +209,7 @@ internal fun BotScreen(model: AppModel, layout: WorkspaceLayout) {
                 } ?: Modifier
                 Box(Modifier.chatHeaderEdge { topEdge = it }.then(gestures)) {
                     ChatHeader(model, bot, conversation, wide, paused = covered || model.canvasWindow != null,
-                        inspector = if (canInspect) details else null,
+                        translucent = topEdge.extent > 0.dp, inspector = if (canInspect) details else null,
                         back = if (!wide) ::backToList else if (showMemberList) null else ({ collapsed = false }),
                         onDetails = { phoneChat = true; detailsOpen = !details },
                         select = { open(bot.id, it) })

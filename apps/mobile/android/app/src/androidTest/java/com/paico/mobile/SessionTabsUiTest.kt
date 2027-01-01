@@ -896,6 +896,8 @@ class SessionTabsUiTest {
         assertEquals("t0", model.selection.conversation)
         compose.openChatHistory()
         compose.activitySession("t0").performTouchInput { longClick() }
+        tag("topic-archive-t0").assertIsDisplayed()
+        tag("session-title-edit-t0").performClick()
         tag("session-title-input").assertIsDisplayed()
         tag("session-title-cancel").performClick()
         compose.closeChatPanel()
@@ -1071,7 +1073,8 @@ class SessionTabsUiTest {
         }
         compose.onNodeWithTag("composer-input").assertTextContains("For tomorrow")
         compose.openChatHistory()
-        compose.activitySession("t0").assertTextContains("[Draft] For tomorrow")
+        compose.activitySession("t0").assertTextEquals("Planning")
+        assertEquals("For tomorrow", model.composerText(model.selection))
         compose.onNodeWithTag("session-actions-main-bot-1").assertDoesNotExist()
         for (id in listOf("t0", "t1", "t2", "t3")) {
             compose.activitySession(id)

@@ -2,6 +2,8 @@ package com.paico.mobile
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,40 +114,50 @@ internal fun ColumnScope.TopicsPanel(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ActivitySession(
     model: AppModel, session: Conversation, selected: Boolean, cleanup: (SessionCleanup) -> Unit, open: () -> Unit
 ) {
     val status = sidebarRingState(session, model.workspace)
+    val manageable = session.isMain == false && session.topicStatus != null
+    val menu = remember(session.id) { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val source = model.workspaceBots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
     Row(Modifier.fillMaxWidth().clip(LinearTokens.sm)
         .background(if (selected) linear.selectionBg else Color.Transparent),
         verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag("activity-session-${session.id}")
-            .semantics { this.selected = selected }
-            .combinedClickable(role = Role.Button, onClick = open, onLongClickLabel = model.titleLabel(),
-                onLongClick = if (model.canEditTitle(session)) ({ model.editTitle(session) }) else null)
+            .semantics {
+                this.selected = selected
+                if (source != null) stateDescription = model.t("来自 $source", "From $source")
+            }
+            .combinedClickable(role = Role.Button, onClick = open, interactionSource = interaction,
+                onLongClickLabel = model.t("话题操作", "Topic actions"),
+                onLongClick = if (manageable && !model.busy) ({ menu.value = true }) else null)
             .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+            Box(Modifier.weight(1f)) {
                 val title = sessionTitle(model, session)
-                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyLarge, color = linear.ink,
-                    fontWeight = if (session.unread || selected) FontWeight.SemiBold else FontWeight.Normal)
-                val draft = model.composerText(Selection(session.botId, session.id))
-                val source = model.workspaceBots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
-                val caption = when {
-                    draft.isNotBlank() -> model.t("[草稿] ", "[Draft] ") + draft.trim().replace('\n', ' ')
-                    model.hasDrafts(session.id) -> model.t("[草稿] 附件", "[Draft] Attachment")
-                    source != null -> model.t("来自 $source", "From $source")
-                    else -> (session.realMessages.lastOrNull()?.topicCard as? TopicCard.Context)?.summary.orEmpty()
+                val hovered by interaction.collectIsHoveredAsState()
+                var overflow by remember(title) { mutableStateOf(false) }
+                val tooltip = rememberTooltipState()
+                LaunchedEffect(hovered, overflow, menu.value) {
+                    if (hovered && overflow && !menu.value) tooltip.show() else tooltip.dismiss()
                 }
-                if (caption.isNotEmpty()) Text(caption, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelSmall, color = if (draft.isNotBlank()) linear.draftPrefix else linear.secondary)
+                // The row owns long press. The full title remains in Text semantics.
+                TooltipBox(positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+                    tooltip = { PlainTooltip { Text(title) } }, state = tooltip, enableUserInput = false) {
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { overflow = it.hasVisualOverflow },
+                        style = MaterialTheme.typography.bodyLarge, color = linear.ink,
+                        fontWeight = if (session.unread || selected) FontWeight.SemiBold else FontWeight.Normal)
+                }
             }
             ConnectorSource(model, session)
             SidebarIndicator(model, session, selected, status, compact = true, showDraft = false)
         }
-        if (session.isMain == false && session.topicStatus != null) SessionActions(model, session, cleanup)
+        if (manageable) SessionActions(model, session, menu, cleanup)
     }
 }
 
@@ -278,8 +290,10 @@ internal fun TopicMessageCard(model: AppModel, row: Conversation, card: TopicCar
 internal data class SessionCleanup(val repo: Repository, val session: Conversation, val version: String? = null)
 
 @Composable
-internal fun SessionActions(model: AppModel, session: Conversation, cleanup: (SessionCleanup) -> Unit) {
-    var menu by remember(session.id) { mutableStateOf(false) }
+private fun SessionActions(
+    model: AppModel, session: Conversation, menuState: MutableState<Boolean>, cleanup: (SessionCleanup) -> Unit
+) {
+    var menu by menuState
     Box {
         LinearIconAction("⋯", model.t("话题操作", "Topic actions") + " · " + sessionTitle(model, session),
             Modifier.testTag("session-actions-${session.id}"), enabled = !model.busy, tint = linear.muted) { menu = true }

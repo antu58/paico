@@ -116,7 +116,7 @@ class BotCollaborationUiTest {
         compose.openChatHistory()
         val source = model.memberName(model.workspace.bots.first { it.id == "bot-1" })
         compose.waitUntil(10_000) { model.topics.rows("bot-2").any { it.id == "s-5" } }
-        compose.onNodeWithText(t("来自 $source", "From $source")).assertIsDisplayed()
+        compose.activitySession("s-5").assert(hasStateDescription(t("来自 $source", "From $source")))
         capture("source")
         compose.closeChatPanel()
         compose.runOnIdle { model.openChat("bot-1", "s-1") }

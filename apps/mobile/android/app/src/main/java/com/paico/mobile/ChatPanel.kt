@@ -51,7 +51,7 @@ internal fun BotCollaboration.stillRunning(latest: ConversationBackgroundWork) =
 @Composable
 internal fun ChatHeader(
     model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, paused: Boolean,
-    inspector: Boolean?, back: (() -> Unit)?, onDetails: () -> Unit, select: (String) -> Unit
+    translucent: Boolean, inspector: Boolean?, back: (() -> Unit)?, onDetails: () -> Unit, select: (String) -> Unit
 ) {
     val workspace = model.workspace
     val work = remember(conversation, workspace.workers, workspace.collaborations) {
@@ -79,7 +79,7 @@ internal fun ChatHeader(
 
         if (source != null) Text(source, Modifier.chatControl().padding(horizontal = 12.dp), maxLines = 1,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = linear.muted)
-        if (busy) ActivityPill(model, !paused && section == null, open)
+        if (busy) ActivityPill(model, !paused && section == null, translucent, open)
     }
     section?.let { current ->
         ChatPanel(model, member.id, conversation, work, wide, current, { section = it },
@@ -88,14 +88,15 @@ internal fun ChatHeader(
 }
 
 @Composable
-private fun ActivityPill(model: AppModel, active: Boolean, open: () -> Unit) {
+private fun ActivityPill(model: AppModel, active: Boolean, translucent: Boolean, open: () -> Unit) {
     val animate = active && model.foreground && LocalWindowInfo.current.isWindowFocused && portraitMotionEnabled()
     val alpha = if (animate) rememberInfiniteTransition(label = "activity").animateFloat(
         1f, .55f, infiniteRepeatable(tween(1350), RepeatMode.Reverse), label = "activity pulse") else null
     Box(Modifier.testTag("chat-activity").clickable(role = Role.Button, onClick = open),
         contentAlignment = Alignment.Center) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-            .chatControl(activity = true).shadow(4.dp, CircleShape).background(linear.floating.copy(alpha = .86f), CircleShape)
+            .chatControl(activity = true).shadow(4.dp, CircleShape)
+            .background(if (translucent) linear.floating.copy(alpha = .86f) else linear.floating, CircleShape)
             .heightIn(min = 28.dp).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(model.t("进行中", "In progress"), maxLines = 1, overflow = TextOverflow.Ellipsis,
