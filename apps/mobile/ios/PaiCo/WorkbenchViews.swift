@@ -278,7 +278,7 @@ struct WorkspaceList: View {
                                      text: $localSearch,
                                      clearLabel: p.text("清除搜索", "Clear search"))
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 4)
                         .background(SkiffTheme.canvas)
                     SkiffHairlineDivider()
                 }
@@ -383,7 +383,7 @@ struct WorkspaceList: View {
                                 target(bot.id) {
                                     HStack(spacing: SidebarGeometry.gap) {
                                         MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
-                                        Text(bot.name).font(.subheadline).foregroundStyle(SkiffTheme.paiHeading)
+                                        Text(bot.name).font(.body).foregroundStyle(SkiffTheme.paiHeading)
                                         let failed = state.hosts?.setupFailure(bot.id) != nil
                                         Text(failed ? p.text("配置失败", "Setup failed") : p.text("配置中", "Setting up"))
                                             .font(.caption).foregroundStyle(SkiffTheme.muted).layoutPriority(1)
@@ -457,7 +457,7 @@ struct WorkspaceList: View {
                 HStack(spacing: SidebarGeometry.gap) {
                     MemberAvatar(bot: bot, size: SidebarGeometry.avatarSize)
                     Text(name)
-                        .font(.callout.weight(selected || main?.unread == true ? .semibold : .medium))
+                        .font(.body.weight(selected || main?.unread == true ? .semibold : .medium))
                         .foregroundStyle(SkiffTheme.ink)
                         .lineLimit(1)
                     Spacer(minLength: 0)
@@ -880,7 +880,7 @@ struct TaskLine<Icon: View, Metadata: View>: View {
         HStack(alignment: .top, spacing: 10) {
             icon().frame(width: 16, height: 16).padding(.top, 2)
             VStack(alignment: .leading, spacing: 8) {
-                Text(title).font(.subheadline.weight(.medium)).lineSpacing(4).lineLimit(2)
+                Text(title).font(.body.weight(.medium)).lineSpacing(4).lineLimit(2)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 metadata()
             }
@@ -1488,12 +1488,12 @@ struct RowInfo: View {
                 .linearPanel(selected ? SkiffTheme.canvas : SkiffTheme.card, radius: 7)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .font(.system(size: 13.5, weight: selected ? .semibold : .medium))
+                    .font(.body.weight(selected ? .semibold : .medium))
                     .foregroundStyle(SkiffTheme.ink)
                     .lineLimit(1)
                 if !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 12))
+                        .font(.footnote)
                         .foregroundStyle(SkiffTheme.muted)
                         .lineLimit(2)
                 }
@@ -1501,7 +1501,7 @@ struct RowInfo: View {
             Spacer(minLength: 0)
             if !trailing.isEmpty {
                 Text(trailing)
-                    .font(.system(size: 12))
+                    .font(.footnote)
                     .foregroundStyle(color)
                     .monospacedDigit()
             }
@@ -1597,7 +1597,7 @@ struct SidebarSessionLabel: View {
                 .frame(width: SidebarGeometry.avatarSize).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(conversation.displayTitle(chinese: p.chinese))
-                    .font(.subheadline.weight(selected ? .semibold : conversation.unread ? .medium : .regular))
+                    .font(.callout.weight(selected ? .semibold : conversation.unread ? .medium : .regular))
                     .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.inkMuted)
                 if conversation.collaboration_id != nil || conversation.handoff_preview == true || conversation.messages.last?.task_card != nil,
                    let summary = conversation.topicPreview(p) {
@@ -1635,7 +1635,7 @@ struct SessionLabel: View {
                 Text(title)
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
-                    .font(.subheadline.weight(conversation.unread || selected ? .semibold : .medium))
+                    .font(.callout.weight(conversation.unread || selected ? .semibold : .medium))
                     .foregroundStyle(SkiffTheme.ink)
                 if let channel = conversation.channelLabel(p) {
                     Text(channel).font(.caption2).foregroundStyle(SkiffTheme.muted)

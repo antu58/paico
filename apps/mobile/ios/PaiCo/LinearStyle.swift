@@ -301,7 +301,7 @@ struct SkiffSurfaceRow<Leading: View, Trailing: View>: View {
             leading()
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.subheadline.weight(.medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(titleColor)
                     .lineLimit(2)
                 if let subtitle, !subtitle.isEmpty {
@@ -333,11 +333,11 @@ struct SkiffLabeledValueRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(label)
-                .font(.system(size: 14))
+                .font(.subheadline)
                 .foregroundStyle(SkiffTheme.muted)
             Spacer(minLength: 8)
             Text(value)
-                .font(monospaced ? .system(size: 13, design: .monospaced) : .system(size: 14, weight: .medium))
+                .font(monospaced ? .footnote.monospaced() : .subheadline.weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(SkiffTheme.ink)
                 .lineLimit(1)
@@ -400,7 +400,7 @@ struct SkiffTextField: View {
                     TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(SkiffTheme.weak), axis: axis)
                 }
             }
-            .font(.callout)
+            .font(.body)
             .foregroundStyle(SkiffTheme.ink)
             .textFieldStyle(.plain)
         }
@@ -416,7 +416,7 @@ struct SkiffSecureField: View {
     var body: some View {
         SkiffInputFrame(focused: isFocused, fill: fill) {
             SecureField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(SkiffTheme.weak))
-                .font(.callout)
+                .font(.body)
                 .foregroundStyle(SkiffTheme.ink)
                 .textFieldStyle(.plain)
         }
@@ -432,7 +432,7 @@ struct SkiffPrimaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: compact ? 13 : 15, weight: .semibold))
+            .font(compact ? .subheadline.weight(.semibold) : .headline)
             .foregroundStyle(SkiffTheme.onAccent)
             .padding(.horizontal, compact ? 12 : 16)
             .frame(maxWidth: fullWidth ? .infinity : nil)
@@ -442,7 +442,8 @@ struct SkiffPrimaryButtonStyle: ButtonStyle {
                 in: RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous)
             )
             .opacity(isEnabled ? (configuration.isPressed ? 0.92 : 1.0) : 0.60)
-            .contentShape(RoundedRectangle(cornerRadius: SkiffTheme.radiusMD, style: .continuous))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
     }
 }
 
@@ -454,7 +455,7 @@ struct SkiffSecondaryButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: compact ? 13 : 15, weight: .semibold))
+            .font((compact ? Font.subheadline : .callout).weight(.semibold))
             .foregroundStyle(SkiffTheme.ink)
             .padding(.horizontal, compact ? 12 : 14)
             .frame(maxWidth: fullWidth ? .infinity : nil)
@@ -477,7 +478,7 @@ struct SkiffDangerButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: compact ? 13 : 14, weight: .medium))
+            .font((compact ? Font.subheadline : .callout).weight(.medium))
             .foregroundStyle(solid ? Color.white : SkiffTheme.danger)
             .padding(.horizontal, compact ? 12 : 14)
             .frame(maxWidth: fullWidth ? .infinity : nil)
@@ -539,13 +540,13 @@ struct SkiffSegmentedControl<Option: Hashable>: View {
                     withAnimation(.easeInOut(duration: 0.16)) { selection = item.0 }
                 } label: {
                     Text(item.1)
-                        .font(.system(size: 13, weight: active ? .semibold : .medium))
+                        .font(.subheadline.weight(active ? .semibold : .medium))
                         .foregroundStyle(active ? SkiffTheme.ink : SkiffTheme.muted)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 32)
                         .background(active ? SkiffTheme.selectionBg : Color.clear,
                                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .frame(minHeight: 44)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -777,14 +778,14 @@ struct SkiffSearchField: View {
                 .foregroundStyle(SkiffTheme.muted)
             if let identifier {
                 TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(SkiffTheme.weak))
-                    .font(.system(size: 14))
+                    .font(.body)
                     .foregroundStyle(SkiffTheme.ink)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier(identifier)
             } else {
                 TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(SkiffTheme.weak))
-                    .font(.system(size: 14))
+                    .font(.body)
                     .foregroundStyle(SkiffTheme.ink)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -794,13 +795,15 @@ struct SkiffSearchField: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 14))
                         .foregroundStyle(SkiffTheme.weak)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(clearLabel)
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 36)
+        .padding(.leading, 10)
+        .padding(.trailing, text.isEmpty ? 10 : 0)
+        .frame(minHeight: 44)
         .background(fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -832,7 +835,7 @@ struct WorkspaceSearchField<Trailing: View>: View {
             Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium))
                 .foregroundStyle(SkiffTheme.muted)
             TextField(placeholder, text: $query, prompt: Text(placeholder).foregroundStyle(SkiffTheme.muted))
-                .font(.system(size: 15))
+                .font(.body)
                 .foregroundStyle(SkiffTheme.ink)
                 .textFieldStyle(.plain)
                 .textInputAutocapitalization(.never)
@@ -855,7 +858,7 @@ struct WorkspaceSearchField<Trailing: View>: View {
         }
         .padding(.leading, 12)
         .padding(.trailing, query.isEmpty && Trailing.self == EmptyView.self ? 12 : 0)
-        .frame(height: 44)
+        .frame(minHeight: 44)
         .background(SkiffTheme.input, in: RoundedRectangle(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12).strokeBorder(focused ? SkiffTheme.lineStrong : SkiffTheme.line)

@@ -2,6 +2,8 @@
 
 [模块索引与前置](../index.md) · [测试总索引](../../index.md)
 
+- [自动] `PaiCoTests/testCompactActionBounds` 核紧凑按钮最小尺寸。定点复核外观预览与双方正文同档同字号，消息字号不影响输入、列表或按钮。抽查长名称和大字时主行与右侧操作不重叠，搜索清除不触发筛选，原生导航与弹层按钮保持系统尺寸。
+
 原生工程位于 `apps/mobile/ios/PaiCo.xcodeproj`，须分别覆盖 iPhone 竖屏窄布局与 iPad 分栏宽布局，不可互相替代。
 
 - [自动] `TopicsTests/testClearHistoryDropsOnlyItsWindowPositions`、`testHistoryClearAfterMissedEventsAndLateReceipt` 验证阅读旧消息后仅清本机缓存保留位置和草稿。清话题记录后，换窗、旧页迟到、反复进入和新消息均不恢复旧行，其他话题的位置与草稿不变。

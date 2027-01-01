@@ -506,7 +506,7 @@ struct GlobalSearchContent: View {
             }
             .scrollIndicators(.hidden)
             Button(action: reset) {
-                Text(clearLabel).font(.system(size: 13)).foregroundStyle(SkiffTheme.muted)
+                Text(clearLabel).font(.subheadline).foregroundStyle(SkiffTheme.muted)
                     .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
             .accessibilityIdentifier("skiff-search-reset")
@@ -520,9 +520,9 @@ struct GlobalSearchContent: View {
                 Text(title).lineLimit(1).frame(maxWidth: 150)
                 Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
             }
-            .font(.system(size: 13, weight: .medium))
+            .font(.subheadline.weight(.medium))
             .foregroundStyle(SkiffTheme.ink)
-            .padding(.horizontal, 10).frame(height: 30)
+            .padding(.horizontal, 10).frame(minHeight: 30)
             .background(SkiffTheme.selectionBg, in: RoundedRectangle(cornerRadius: 8))
             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
@@ -538,11 +538,11 @@ struct GlobalSearchContent: View {
                     ForEach(SearchScope.allCases, id: \.self) { item in
                         Button { search.request.scope = item } label: {
                             HStack(spacing: 4) {
-                                Text(item.label(p)).font(.system(size: 14, weight: item == scope ? .semibold : .regular))
-                                Text(String(result.count(item))).font(.system(size: 12).monospacedDigit())
+                                Text(item.label(p)).font(.subheadline.weight(item == scope ? .semibold : .regular))
+                                Text(String(result.count(item))).font(.caption.monospacedDigit())
                             }
                             .foregroundStyle(item == scope ? SkiffTheme.ink : SkiffTheme.muted)
-                            .padding(.horizontal, 9).frame(height: 32)
+                            .padding(.horizontal, 9).frame(minHeight: 32)
                             .background(item == scope ? SkiffTheme.selectionBg : Color.clear, in: RoundedRectangle(cornerRadius: 8))
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                         }
@@ -680,21 +680,21 @@ struct GlobalSearchContent: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    title.font(.system(size: 15, weight: .semibold))
+                    title.font(.headline)
                         .foregroundStyle(SkiffTheme.ink).lineLimit(2)
                     Spacer(minLength: 0)
                     let timestamp = Conversation.parseDate(date)
                     if timestamp != .distantPast {
                         Text(timestamp, format: Calendar.current.isDateInToday(timestamp)
                              ? .dateTime.hour().minute() : .dateTime.month().day())
-                            .font(.system(size: 12)).foregroundStyle(SkiffTheme.muted).fixedSize()
+                            .font(.caption).foregroundStyle(SkiffTheme.muted).fixedSize()
                     }
                 }
                 if let excerpt {
                     (fromUser ? Text(p.text("你：", "You: ")) + excerpt : excerpt)
-                        .font(.system(size: 14)).foregroundStyle(SkiffTheme.inkMuted).lineLimit(3)
+                        .font(.subheadline).foregroundStyle(SkiffTheme.inkMuted).lineLimit(3)
                 }
-                Text(source).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted).lineLimit(2)
+                Text(source).font(.footnote).foregroundStyle(SkiffTheme.muted).lineLimit(2)
             }
         }
         .multilineTextAlignment(.leading)

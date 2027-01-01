@@ -60,7 +60,7 @@ struct AddSkillSheet: View {
                              clearLabel: p.text("清除搜索", "Clear search"),
                              identifier: "skiff-recommended-skill-search")
                 .padding(.horizontal, 16)
-                .padding(.bottom, 10)
+                .padding(.bottom, 2)
             SkiffHairlineDivider()
 
             if !state.recommendedSkillsLoaded {
@@ -79,11 +79,11 @@ struct AddSkillSheet: View {
                                     NavigationLink(value: item.id) {
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text(item.name)
-                                                .font(.system(size: 14.5, weight: .semibold))
+                                                .font(.headline)
                                                 .foregroundStyle(SkiffTheme.ink)
                                             if !item.description.isEmpty {
                                                 Text(item.description)
-                                                    .font(.system(size: 12.5))
+                                                    .font(.footnote)
                                                     .foregroundStyle(SkiffTheme.muted)
                                                     .lineLimit(2)
                                             }
@@ -92,11 +92,11 @@ struct AddSkillSheet: View {
                                                     Image(systemName: "doc.on.doc")
                                                     Text(p.text("\(item.fileCount) 个参考文件", item.fileCount == 1 ? "1 reference file" : "\(item.fileCount) reference files"))
                                                 }
-                                                .font(.system(size: 11.5))
+                                                .font(.caption)
                                                 .foregroundStyle(SkiffTheme.weak)
                                             }
                                         }
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
@@ -130,7 +130,7 @@ struct RecommendedSkillsHome: View {
                                  text: $search,
                                  clearLabel: p.text("清除搜索", "Clear search"))
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, 6)
             }
             catalog
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -160,11 +160,11 @@ struct RecommendedSkillsHome: View {
                                     HStack(spacing: 12) {
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text(item.name)
-                                                .font(.system(size: 14, weight: .semibold))
+                                                .font(.headline)
                                                 .foregroundStyle(SkiffTheme.ink)
                                             if !item.description.isEmpty {
                                                 Text(item.description)
-                                                    .font(.system(size: 12.5))
+                                                    .font(.footnote)
                                                     .foregroundStyle(SkiffTheme.muted)
                                                     .lineLimit(2)
                                             }
@@ -632,7 +632,7 @@ struct SkillEditor: View {
                                 SkiffInputFrame {
                                     TextField(p.text("名称", "Name"), text: $draft.skill.name,
                                               prompt: Text(p.text("名称", "Name")).foregroundStyle(SkiffTheme.weak))
-                                        .font(.system(size: 14.5))
+                                        .font(.body)
                                         .foregroundStyle(SkiffTheme.ink)
                                         .textFieldStyle(.plain)
                                         .accessibilityIdentifier("skiff-skill-name")
@@ -648,7 +648,7 @@ struct SkillEditor: View {
                                     TextField(p.text("逗号分隔", "Comma separated"), text: $draft.tags,
                                               prompt: Text(p.text("逗号分隔", "Comma separated")).foregroundStyle(SkiffTheme.weak),
                                               axis: .vertical)
-                                        .font(.system(size: 14.5))
+                                        .font(.body)
                                         .foregroundStyle(SkiffTheme.ink)
                                         .textFieldStyle(.plain)
                                         .accessibilityIdentifier("skiff-skill-tags")
@@ -689,7 +689,7 @@ struct SkillEditor: View {
                                 SkiffInputFrame {
                                     TextField("https://…/SKILL.md", text: $draft.source,
                                               prompt: Text("https://…/SKILL.md").foregroundStyle(SkiffTheme.weak))
-                                        .font(.system(size: 14))
+                                        .font(.body)
                                         .foregroundStyle(SkiffTheme.ink)
                                         .textFieldStyle(.plain)
                                         .keyboardType(.URL)

@@ -1401,6 +1401,37 @@ final class PaiCoUITests: XCTestCase {
         }
     }
 
+    @MainActor func testDraftRemovalTargets() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--ui-testing-fresh", "--preview-activities", "--preview-upload-fixture",
+                               "--preview-image-batches", "--preview-en"]
+        app.launch()
+        defer { app.terminate() }
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let row = app.buttons["skiff-member-row-preview-bot"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 12))
+            row.tap()
+        }
+        let add = app.buttons["skiff-composer-attachments"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        app.buttons["Choose files"].tap()
+        let targets = (1...3).map { app.buttons["Remove attachment Batch-1-\($0).png"] }
+        for target in targets {
+            XCTAssertTrue(target.waitForExistence(timeout: 6))
+            XCTAssertGreaterThanOrEqual(target.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(target.frame.height, 44)
+            XCTAssertFalse(target.frame.intersects(add.frame))
+        }
+        for (a, b) in zip(targets, targets.dropFirst()) {
+            XCTAssertFalse(a.frame.intersects(b.frame))
+        }
+        targets[1].coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.9)).tap()
+        XCTAssertTrue(targets[1].waitForNonExistence(timeout: 4))
+        XCTAssertTrue(targets[0].exists && targets[2].exists)
+    }
+
     @MainActor func testConsecutiveImageSends() {
         continueAfterFailure = false
         let app = XCUIApplication()

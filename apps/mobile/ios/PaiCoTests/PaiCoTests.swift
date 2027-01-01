@@ -9255,6 +9255,35 @@ final class PaiCoTests: XCTestCase {
         }
     }
 
+    @MainActor func testMessageBodyScale() {
+        let p = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
+        let source = "你好 PaiCo"
+        let bounds = CGSize(width: 800, height: 200)
+        func width(_ view: some View, _ type: DynamicTypeSize, _ sizeClass: UserInterfaceSizeClass) -> CGFloat {
+            let host = UIHostingController(rootView: view.environmentObject(p)
+                .dynamicTypeSize(type).environment(\.horizontalSizeClass, sizeClass).fixedSize())
+            return host.sizeThatFits(in: bounds).width
+        }
+        for (index, points) in [CGFloat(15.3), 17, 19.55, 22.1].enumerated() {
+            p.messageSize = index
+            let expected = width(Text(source).font(.system(size: points)), .large, .compact)
+            XCTAssertEqual(width(MarkdownText(content: source), .large, .compact), expected, accuracy: 0.5)
+            XCTAssertEqual(width(MarkdownText(content: source, reply: true), .large, .regular), expected, accuracy: 0.5)
+        }
+        let traits = UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)
+        let points = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize * 1.3
+        let expected = width(Text(source).font(.system(size: points)), .xxxLarge, .compact)
+        XCTAssertEqual(width(MarkdownText(content: source, reply: true), .xxxLarge, .compact), expected, accuracy: 0.5)
+        XCTAssertEqual(width(MarkdownText(content: source), .xxxLarge, .compact), expected, accuracy: 0.5)
+    }
+
+    @MainActor func testCompactActionBounds() {
+        let button = Button("I") {}.buttonStyle(SkiffPrimaryButtonStyle(compact: true))
+        let size = UIHostingController(rootView: button.fixedSize()).sizeThatFits(in: CGSize(width: 320, height: 100))
+        XCTAssertGreaterThanOrEqual(size.width, 44)
+        XCTAssertGreaterThanOrEqual(size.height, 44)
+    }
+
     @MainActor func testMarkdownReplyLayout() throws {
         let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "reply", withExtension: "md"))
         let blocks = NativeMarkdown.blocks(try String(contentsOf: file, encoding: .utf8))

@@ -2316,9 +2316,9 @@ private struct ProfileIdentityRow: View {
         HStack(spacing: 13) {
             UserAvatarView(size: 52, fallbackInitial: String(name.prefix(1)).uppercased(), identifierPrefix: "skiff-me-avatar", profileStyle: true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.system(size: 17, weight: .semibold)).foregroundStyle(SkiffTheme.ink)
+                Text(name).font(.headline).foregroundStyle(SkiffTheme.ink)
                 if !contact.isEmpty {
-                    Text(contact).font(.system(size: 12.5)).foregroundStyle(SkiffTheme.muted)
+                    Text(contact).font(.footnote).foregroundStyle(SkiffTheme.muted)
                 }
             }.lineLimit(1)
             Spacer(minLength: 0)
@@ -2440,6 +2440,7 @@ private struct LanguageSettingsView: View {
 
 private struct AppearanceSettingsView: View {
     @EnvironmentObject private var p: Preferences
+    private var message = MessageTypography()
 
     private func question(_ text: String) -> some View {
         Text(text).padding(.horizontal, 13).padding(.vertical, 8)
@@ -2479,7 +2480,7 @@ private struct AppearanceSettingsView: View {
                     question(p.text("从哪儿出发好？", "Where should we start?"))
                     Text(p.text("从老桥沿河走到码头，正好能看日落。", "Walk from the old bridge to the pier. We’ll catch the sunset."))
                 }
-                .font(.system(size: 15 * p.messageScale))
+                .font(message.font)
                 .padding(16).background(SkiffTheme.canvas, in: RoundedRectangle(cornerRadius: 18))
                 ProfileGroup {
                     ViewThatFits(in: .horizontal) {

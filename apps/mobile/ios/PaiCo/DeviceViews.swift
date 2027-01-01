@@ -79,7 +79,7 @@ struct NodeListRow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(node.localizedDisplayName(chinese: p.chinese))
-                                .font(.system(size: compact ? 14 : 16, weight: compact && !selected ? .medium : .semibold))
+                                .font((compact ? Font.callout : .body).weight(compact && !selected ? .medium : .semibold))
                                 .foregroundStyle(SkiffTheme.ink).lineLimit(1)
                             if !node.isCloud && node.id == state.localNodeID {
                                 Text(p.text("本机", "This device"))
@@ -94,7 +94,7 @@ struct NodeListRow: View {
                             Circle().fill(dot).frame(width: 7, height: 7)
                                 .shadow(color: dot.opacity(running ? 0.4 : 0), radius: 3)
                             Text(status)
-                        }.font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
+                        }.font(.footnote).foregroundStyle(SkiffTheme.muted)
                     }
                     Spacer(minLength: 0)
                 }

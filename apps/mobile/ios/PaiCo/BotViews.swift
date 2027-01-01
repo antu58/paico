@@ -1374,6 +1374,7 @@ struct BotChat: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(drafts) { slot in
+                    let thumbnail = slot.image && slot.attachment?.deleting != true
                     let remove = Button(role: .destructive) {
                         if let selected { Task { await state.cancelAttachment(slot, sessionID: selected) } }
                     } label: {
@@ -1381,12 +1382,14 @@ struct BotChat: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(SkiffTheme.muted)
                             .frame(width: 24, height: 24)
+                            .background(thumbnail ? SkiffTheme.raised : Color.clear, in: Circle())
+                            .frame(width: 44, height: 44, alignment: thumbnail ? .topTrailing : .center)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(p.text("取消附件 ", "Remove attachment ") + slot.filename)
                     .disabled(state.busy || state.blocksFirstSend(selected))
-                    if slot.image && slot.attachment?.deleting != true {
+                    if thumbnail {
                         ZStack(alignment: .topTrailing) {
                             Group {
                                 if let attachment = slot.attachment {
@@ -1397,7 +1400,7 @@ struct BotChat: View {
                             }
                             .frame(width: 64, height: 64)
                             .accessibilityLabel(slot.filename)
-                            remove.background(SkiffTheme.raised, in: Circle()).padding(2)
+                            remove.padding(2)
                         }
                     } else {
                         HStack(spacing: 8) {
@@ -1422,11 +1425,13 @@ struct BotChat: View {
                                     }
                                 }
                             }
-                            remove
                         }
                         .padding(7)
+                        .padding(.trailing, 44)
+                        .frame(minHeight: 44)
                         .frame(maxWidth: slot.deviceFile == nil ? 166 : 188)
                         .background(SkiffTheme.raised, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(alignment: .trailing) { remove }
                     }
                 }
             }
@@ -1520,7 +1525,7 @@ struct BotChat: View {
         }, onMentionKey: candidates.isEmpty ? nil : mentionKey) { submit(queue: $0) }
         .background(alignment: .topLeading) {
             if draft.wrappedValue.isEmpty {
-                Text(prompt).font(.callout).foregroundStyle(SkiffTheme.weak).accessibilityHidden(true)
+                Text(prompt).font(.body).foregroundStyle(SkiffTheme.weak).accessibilityHidden(true)
             }
         }
         .padding(.horizontal, 10)
@@ -2273,7 +2278,7 @@ private struct MessageActionStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.footnote.weight(kind == .secondary ? .medium : .semibold))
+            .font(.subheadline.weight(kind == .secondary ? .medium : .semibold))
             .foregroundStyle(foreground)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
@@ -2664,7 +2669,7 @@ struct WorkerDecisionCard: View {
                     let placeholder = decision.isPermission ? p.text("补充说明（可选）", "Additional note (optional)") : p.text("补充说明，或直接输入你的决定（可选）…", "Add a note or enter your own decision…")
                     SkiffInputFrame(minHeight: 44, fill: SkiffTheme.canvas) {
                         TextField(placeholder, text: $customInput, prompt: Text(placeholder).foregroundStyle(SkiffTheme.weak))
-                            .font(.system(size: 13.5))
+                            .font(.body)
                             .foregroundStyle(SkiffTheme.ink)
                             .textFieldStyle(.plain)
                             .disabled(submitting || state.busy)
@@ -2672,10 +2677,12 @@ struct WorkerDecisionCard: View {
                     }
                 }
                 HStack {
-                    Button(p.text("取消任务", "Cancel task")) {
+                    Button {
                         submit(decision.options.first(where: \.isCancellation)?.id ?? "cancel", cancel: true)
+                    } label: {
+                        Text(p.text("取消任务", "Cancel task")).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                        .frame(minHeight: 44).accessibilityIdentifier("skiff-worker-decision-cancel-" + decision.question_id)
+                        .accessibilityIdentifier("skiff-worker-decision-cancel-" + decision.question_id)
                     Spacer()
                     Button(p.text("确认提交", "Confirm")) { submit(choice) }
                         .buttonStyle(MessageActionStyle(.primary))
@@ -3427,10 +3434,12 @@ private struct PendingTaskCard: View {
                               ? p.text("或输入其他决定", "Or enter another decision")
                               : p.text("补充说明（可选）", "Add a note (optional)"))
                               : p.text("补充说明，或直接输入你的决定（可选）…", "Add a note or enter your own decision…"), text: $note)
-                        .font(.system(size: 13.5)).textFieldStyle(.plain)
+                        .font(.body).textFieldStyle(.plain)
                 }
                 HStack {
-                    Button(p.text("取消任务", "Cancel task")) { submit(true) }.buttonStyle(.plain).foregroundStyle(SkiffTheme.muted)
+                    Button { submit(true) } label: {
+                        Text(p.text("取消任务", "Cancel task")).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).foregroundStyle(SkiffTheme.muted)
                     Spacer()
                     Button(implicitChoice ? p.text("提交决定", "Submit decision") : p.text("确认提交", "Confirm")) { submit(false) }.buttonStyle(MessageActionStyle(.primary)).disabled(answer.isEmpty)
                 }.font(.subheadline)
@@ -3732,9 +3741,20 @@ private struct StreamText: View {
     }
 }
 
+@MainActor
+struct MessageTypography: DynamicProperty {
+    static let base: CGFloat = 17
+    static let userSpacing: CGFloat = 3
+    @EnvironmentObject private var preferences: Preferences
+    @ScaledMetric(relativeTo: .body) private var systemBody: CGFloat = MessageTypography.base
+
+    var size: CGFloat { systemBody * preferences.messageScale }
+    var font: Font { .system(size: size) }
+    var scale: CGFloat { size / Self.base }
+}
+
 private struct ReplyStyle: Equatable {
     let scale: CGFloat
-    var wide = false
     func font(_ size: CGFloat, _ weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
         .system(size: size * scale, weight: weight, design: design)
     }
@@ -3961,7 +3981,7 @@ private struct MarkdownInline: View {
                     value[run.range].backgroundColor = SkiffTheme.hover
                 }
             } else if let reply, list, intent?.contains(.stronglyEmphasized) == true {
-                value[run.range].font = reply.font(13.5, .semibold)
+                value[run.range].font = reply.font(MessageTypography.base, .semibold)
                 value[run.range].foregroundColor = SkiffTheme.ink
                 value[run.range].inlinePresentationIntent?.remove(.stronglyEmphasized)
             }
@@ -4032,7 +4052,7 @@ private struct MarkdownBlockView: View, Equatable {
         switch block {
         case .paragraph(let text):
             if let reply, text.unicodeScalars.first == "⚠" {
-                inline(text).font(reply.font(13, .semibold)).foregroundStyle(SkiffTheme.replyWarning)
+                inline(text).font(reply.font(16, .semibold)).foregroundStyle(SkiffTheme.replyWarning)
                     .padding(.vertical, 6).padding(.horizontal, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(SkiffTheme.replyWarningBg, in: RoundedRectangle(cornerRadius: 6))
@@ -4040,7 +4060,7 @@ private struct MarkdownBlockView: View, Equatable {
                 inline(text)
             }
         case .heading(let level, let text):
-            let size: CGFloat = level == 1 ? 17 : reply?.wide == true ? 16 : 15
+            let size: CGFloat = level == 1 ? 20 : 17
             let title = inline(text)
                 .font(reply?.font(size, .semibold)
                       ?? .system(size: level == 1 ? 20 : level == 2 ? 17 : 15, weight: .semibold))
@@ -4066,7 +4086,7 @@ private struct MarkdownBlockView: View, Equatable {
             } else { item }
         case .quote(let text):
             if let reply {
-                inline(text).font(reply.font(12.5)).foregroundStyle(SkiffTheme.replyMuted)
+                inline(text).font(reply.font(15)).foregroundStyle(SkiffTheme.replyMuted)
                     .padding(.vertical, 4).padding(.horizontal, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(SkiffTheme.card, in: Rectangle())
@@ -4179,8 +4199,8 @@ private struct MarkdownGrid: View {
 
     var body: some View {
         let numeric = reply == nil ? [] : NativeMarkdown.numericColumns(rows)
-        let font: Font = large ? .title3 : reply?.font(12.5) ?? .subheadline
-        let header = large ? font.weight(.semibold) : reply?.font(11.5, .semibold) ?? font.weight(.semibold)
+        let font: Font = large ? .title3 : reply?.font(15) ?? .subheadline
+        let header = large ? font.weight(.semibold) : reply?.font(13, .semibold) ?? font.weight(.semibold)
         let radius: CGFloat = reply == nil ? 10 : 8
         ScrollView(.horizontal) {
             Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
@@ -4252,7 +4272,7 @@ private struct MessageBodyLimit: Layout {
 struct UserMessageBody: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
-    @ScaledMetric(relativeTo: .callout) private var fontHeight: CGFloat = 20
+    private var message = MessageTypography()
     @State private var reading = false
     @Environment(\.taskLink) private var taskLink
     @State private var pendingCode: String?
@@ -4279,7 +4299,7 @@ struct UserMessageBody: View {
         let plain = parsed.allSatisfy { if case .paragraph = $0 { true } else { false } }
         let blocks = plain ? [MarkdownBlock.paragraph(content)] : parsed
         let document = MarkdownText(content: content, parsed: blocks).fixedSize(horizontal: false, vertical: true)
-        let line = fontHeight * p.messageScale + 3
+        let line = ceil(UIFont.systemFont(ofSize: message.size).lineHeight) + MessageTypography.userSpacing
         MessageBodyLimit(height: 8 * line) {
             ViewThatFits(in: .vertical) {
                 if total == nil { document }
@@ -4301,7 +4321,7 @@ struct UserMessageBody: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .font(.callout)
+        .font(message.font)
         .foregroundStyle(SkiffTheme.ink)
         .fullScreenCover(isPresented: $reading, onDismiss: {
             original = nil
@@ -4336,7 +4356,8 @@ struct MarkdownText: View {
     @Environment(\.taskLink) private var taskLink
     @Environment(\.chatResults) private var results
     @EnvironmentObject private var p: Preferences
-    @ScaledMetric(relativeTo: .callout) private var bodySize: CGFloat = 16
+    @ScaledMetric(relativeTo: .callout) private var readingSize: CGFloat = 16
+    private var message = MessageTypography()
     let content: String
     var reading = false
     var reply = false
@@ -4344,8 +4365,6 @@ struct MarkdownText: View {
     var parser: StreamingBlocks? = nil
     var parsed: [MarkdownBlock]? = nil
     @State private var paused = false
-    @ScaledMetric(relativeTo: .body) private var replySize: CGFloat = 14
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var players = [String: MediaPlayhead]()
 
     private var prepared: ChatResults? {
@@ -4393,12 +4412,14 @@ struct MarkdownText: View {
     var body: some View {
         Group {
             if reply {
-                let style = ReplyStyle(scale: replySize * p.messageScale / 14, wide: sizeClass == .regular)
+                let style = ReplyStyle(scale: message.scale)
                 document(style).fixedSize(horizontal: false, vertical: true)
-                    .font(style.font(sizeClass == .regular ? 15 : 14)).lineSpacing(7 * style.scale)
+                    .font(message.font).lineSpacing(7 * style.scale)
                     .foregroundStyle(SkiffTheme.replyInk).tint(LinearStyle.accentText)
+            } else if reading {
+                document(nil).font(.system(size: readingSize * p.messageScale)).lineSpacing(4)
             } else {
-                document(nil).font(.system(size: bodySize * p.messageScale)).lineSpacing(reading ? 4 : 3)
+                document(nil).font(message.font).lineSpacing(MessageTypography.userSpacing)
             }
         }
         .task(id: streaming ? content : nil) {
@@ -4445,9 +4466,9 @@ private struct CodeBlock: View {
                     state.copyText(parsed.code)
                 } label: {
                     Label(p.text("复制", "Copy"), systemImage: "doc.on.doc")
-                        .font(reply?.font(11, .medium) ?? .system(size: 11.5, weight: .medium))
+                        .font(reply?.font(13, .medium) ?? .footnote.weight(.medium))
                         .fixedSize(horizontal: reply != nil, vertical: false)
-                        .frame(minWidth: reply == nil ? nil : 44, minHeight: reply == nil ? 34 : 44)
+                        .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -4574,7 +4595,7 @@ struct MemberSkillPicker: View {
                              clearLabel: p.text("清除搜索", "Clear search"),
                              identifier: "skiff-member-skill-search")
                 .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.vertical, 6)
             SkiffHairlineDivider()
 
             let skills = MemberSkillSelection.filtered(state.workspace.skills, query: search)
@@ -4592,11 +4613,11 @@ struct MemberSkillPicker: View {
                                 HStack(spacing: 12) {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(skill.name)
-                                            .font(.system(size: 14, weight: .medium))
+                                            .font(.body.weight(.medium))
                                             .foregroundStyle(SkiffTheme.ink)
                                         if !skill.description.isEmpty {
                                             Text(skill.description)
-                                                .font(.system(size: 12.5))
+                                                .font(.footnote)
                                                 .foregroundStyle(SkiffTheme.muted)
                                                 .lineLimit(2)
                                         }
@@ -4608,6 +4629,7 @@ struct MemberSkillPicker: View {
                                 }
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 11)
+                                .frame(minHeight: 44)
                                 .background(chosen ? SkiffTheme.selectionBg : SkiffTheme.card,
                                             in: RoundedRectangle(cornerRadius: 10))
                                 .contentShape(Rectangle())
@@ -4768,7 +4790,7 @@ struct MemberSettingRow<Content: View>: View {
                 content()
             }
         }
-        .font(inline ? .subheadline : .callout).foregroundStyle(SkiffTheme.ink)
+        .font(inline ? .callout : .body).foregroundStyle(SkiffTheme.ink)
         .padding(.horizontal, 16).frame(minHeight: inline ? 44 : 55).contentShape(Rectangle())
     }
 }
@@ -4829,7 +4851,7 @@ struct MemberInformation: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 6) {
                 Text(bot.displayName(chinese: p.chinese))
-                    .font(phone ? .title3.weight(.semibold) : .system(size: 15.5, weight: .semibold))
+                    .font(phone ? .title3.weight(.semibold) : .headline)
                     .foregroundStyle(SkiffTheme.ink)
                     .lineLimit(1)
                     .accessibilityIdentifier("skiff-member-name")
@@ -4854,7 +4876,7 @@ struct MemberInformation: View {
             }
             if let summary = bot.summary, !summary.isEmpty {
                 Text(summary)
-                    .font(phone ? .subheadline : .system(size: 13))
+                    .font(.subheadline)
                     .foregroundStyle(SkiffTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("skiff-member-summary")
@@ -4889,7 +4911,7 @@ struct MemberInformation: View {
                             .foregroundStyle(SkiffTheme.muted)
                     }
                     Text(skill.name)
-                        .font(phone ? .subheadline : .system(size: 13.5, weight: .medium))
+                        .font(phone ? .subheadline : .subheadline.weight(.medium))
                         .foregroundStyle(SkiffTheme.ink)
                     Spacer()
                     Button(role: .destructive) {
@@ -5047,7 +5069,7 @@ private struct MemberProfileDialog: View {
                     SkiffInputFrame(focused: focused) {
                         TextField(p.text("名称", "Name"), text: $text,
                                   prompt: Text(p.text("名称", "Name")).foregroundStyle(SkiffTheme.weak))
-                            .font(.system(size: 15))
+                            .font(.body)
                             .foregroundStyle(SkiffTheme.ink)
                             .textFieldStyle(.plain)
                             .focused($focused)
@@ -5056,7 +5078,7 @@ private struct MemberProfileDialog: View {
                     }
                 } else {
                     TextEditor(text: $text)
-                        .font(.system(size: 14))
+                        .font(.body)
                         .foregroundStyle(SkiffTheme.ink)
                         .scrollContentBackground(.hidden)
                         .padding(8)
@@ -5069,13 +5091,13 @@ private struct MemberProfileDialog: View {
                         }
                         .accessibilityIdentifier("skiff-edit-member-summary")
                     Text("\(text.count)/120")
-                        .font(.system(size: 11.5))
+                        .font(.caption)
                         .monospacedDigit()
                         .foregroundStyle(text.count > 120 ? SkiffTheme.danger : SkiffTheme.muted)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 if !error.isEmpty {
-                    Text(error).font(.system(size: 12.5)).foregroundStyle(SkiffTheme.danger)
+                    Text(error).font(.footnote).foregroundStyle(SkiffTheme.danger)
                 }
             }
             .padding(20)
@@ -5270,7 +5292,7 @@ struct TabletComposer: UIViewRepresentable {
         let editor = Editor()
         reference.editor = editor
         editor.delegate = editor
-        editor.font = .preferredFont(forTextStyle: .callout)
+        editor.font = .preferredFont(forTextStyle: .body)
         editor.adjustsFontForContentSizeCategory = true
         editor.backgroundColor = .clear
         editor.textContainerInset = .zero
