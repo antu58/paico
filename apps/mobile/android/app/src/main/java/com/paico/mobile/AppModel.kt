@@ -615,7 +615,13 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     internal var topics by mutableStateOf(TopicDirectory(this))
         private set
-    internal val sessionTabs get() = topics.visible(selection).withActiveDraft(draftRow(selection), selection)
+    internal fun activitySessions(bot: String): List<Conversation> {
+        val current = selection.takeIf { it.bot == bot }
+        val draft = pendingNewChat(bot)
+        return activityRows(bot, workspaceAccount?.user_id, topics.main(bot), topics.rows(bot),
+            current?.let { topics.session(it.conversation) ?: draftRow(it) },
+            draft?.let { topics.session(it.conversation) ?: draftRow(it) })
+    }
 
     internal fun mergeTopics(rows: List<Conversation>, mutation: Boolean = false) {
         val changes = rows.associateBy { it.id }.toMutableMap()
@@ -635,7 +641,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         book = book.copy(sessions = updated)
         bindMedia()
         if (updated.any { it.archivedSince(selected) }) selectBot(selection.bot)
-        topics.reconcile(emptySet())
         if (selection.conversation.isBlank()) topics.main(selection.bot)?.let { updateSelection(Selection(it.botId, it.id)) }
         titleEditor?.let { if (it.current() == null) closeTitleEditor() }
     }
@@ -2152,7 +2157,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             invalidateChatUpload()
         }
         selection = next
-        topics.visit(next)
     }
 
     private fun reconcileSelection() {
@@ -2176,8 +2180,6 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             updateSelection(target)
         }
     }
-
-    internal fun closeSessionTab(tab: Selection) = topics.close(tab)
 
     private fun invalidateChatUpload() {
         uploadEpoch++

@@ -76,10 +76,10 @@ class WorkerTasksUiTest {
             compose.waitForIdle()
             captureUxScreenshot("active-tasks-${language.name}-${appearance.name}-$scene")
         }
-        val running = compose.onNodeWithTag("runtime-device")
+        val running = compose.onNodeWithTag("chat-activity")
         val attention = compose.onNodeWithTag("attention-bookmark")
         val frame = compose.onNodeWithTag("composer-frame")
-        val density = compose.activity.resources.displayMetrics.density
+
         ready { !model.loading }
         compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(appearance) }
         compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(PreviewEndpoint(english)) } }
@@ -91,8 +91,9 @@ class WorkerTasksUiTest {
         attention.assertDoesNotExist()
         val single = running.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val input = frame.fetchSemanticsNode().boundsInRoot
-        assertEquals(input.left, single.left, 1f)
-        assertEquals(8 * density, input.top - single.bottom, 1f)
+        val header = compose.onNodeWithTag("pai-header").fetchSemanticsNode().boundsInRoot
+        assertEquals(header.center.x, single.center.x, 1f)
+        assertTrue(header.bottom <= single.top && single.bottom < input.top)
         shot("single")
         running.performClick()
         compose.onNodeWithTag("device-demo-mac").assertIsDisplayed()

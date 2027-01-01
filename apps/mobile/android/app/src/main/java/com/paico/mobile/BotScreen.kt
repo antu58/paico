@@ -24,8 +24,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
+
 import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +33,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -80,10 +81,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -203,17 +201,22 @@ internal fun BotScreen(model: AppModel, layout: WorkspaceLayout) {
         } else if (chatVisible) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 var topEdge by remember { mutableStateOf(0.dp) }
-                Column(Modifier.chatHeaderEdge { topEdge = it }
-                    .then(if (wide) Modifier.testTag("session-tab-bar").padding(top = 4.dp) else Modifier)) {
+                // The portrait and the empty area around it share the transcript's
+                // vertical scroll state. No extra scroll position or gesture threshold.
+                val scroll = remember { mutableStateOf<LazyListState?>(null) }
+                val gestures = scroll.value?.let {
+                    Modifier.scrollable(it, Orientation.Vertical, reverseDirection = true)
+                } ?: Modifier
+                Box(Modifier.chatHeaderEdge { topEdge = it }.then(gestures)) {
                     ChatHeader(model, bot, conversation, wide, paused = covered || model.canvasWindow != null,
                         inspector = if (canInspect) details else null,
                         back = if (!wide) ::backToList else if (showMemberList) null else ({ collapsed = false }),
-                        onDetails = { phoneChat = true; detailsOpen = !details })
-                    SessionTabStrip(model) { open(it.bot, it.conversation) }
+                        onDetails = { phoneChat = true; detailsOpen = !details },
+                        select = { open(bot.id, it) })
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().testTag("chat-pane")) {
                     chatState.SaveableStateProvider(conversation?.id ?: "main:${bot.id}") {
-                        Chat(model, bot, conversation, wide, topEdge, covered = covered)
+                        Chat(model, bot, conversation, wide, topEdge, covered = covered, scroll = scroll)
                     }
                 }
             }
@@ -224,8 +227,7 @@ internal fun BotScreen(model: AppModel, layout: WorkspaceLayout) {
         // Keep one composition slot across all three presentations, including secondary editors.
         if (detailMember != null) key(detailMember.id) {
             MemberDetails(model, detailMember, layout, deleteMember != null,
-                deleteMember = { deleteMember = detailMember }, close = { detailsOpen = false },
-                select = { open(detailMember.id, it) })
+                deleteMember = { deleteMember = detailMember }, close = { detailsOpen = false })
         }
     }
     when {
@@ -359,27 +361,6 @@ private fun MemberList(
     }
 }
 
-@Composable
-private fun DraftPreview(model: AppModel, session: Conversation, compact: Boolean, modifier: Modifier = Modifier) {
-    val text by remember(model, session.botId, session.id) {
-        derivedStateOf { model.composerText(Selection(session.botId, session.id)) }
-    }
-    val prefixColor = linear.draftPrefix
-    Text(
-        buildAnnotatedString {
-            withStyle(SpanStyle(color = prefixColor, fontWeight = FontWeight(550))) {
-                append(model.t("[草稿]", "[Draft]"))
-            }
-            append(" ")
-            append(text.trim().lineSequence().joinToString(" ") { it.trim() })
-        },
-        modifier = modifier,
-        style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelSmall,
-        color = linear.secondary, fontWeight = FontWeight.Normal,
-        maxLines = 1, overflow = TextOverflow.Ellipsis
-    )
-}
-
 private fun Conversation.topicPreview(model: AppModel): String {
     val card = messages.lastOrNull()?.takeIf { it.text.isBlank() }?.task_card
     if (card == null) return markdownSummary(preview).takeIf { it != sessionTitle(model, this) }.orEmpty()
@@ -433,9 +414,9 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, wide:
 }
 
 @Composable
-private fun SidebarIndicator(
+internal fun SidebarIndicator(
     model: AppModel, session: Conversation, selected: Boolean, state: SessionRingState = sidebarRingState(session, model.workspace),
-    compact: Boolean = false
+    compact: Boolean = false, showDraft: Boolean = true
 ) {
     val mark = Modifier.testTag("session-ring-${session.id}")
     val slot = if (compact) Modifier else Modifier.widthIn(min = SidebarSlot).height(SidebarSlot)
@@ -446,70 +427,10 @@ private fun SidebarIndicator(
                 mark.padding(horizontal = if (compact) 0.dp else 8.dp).background(linear.dangerSurface, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
                 maxLines = 1, style = MaterialTheme.typography.labelSmall, color = linear.danger)
             state != SessionRingState.CompletedRead -> SidebarStatusGlyph(model, state, if (compact) mark.padding(start = 6.dp) else mark, unread = session.unread)
-            !selected && session.isMain == false && session.id in model.textDraftIds ->
+            showDraft && !selected && session.isMain == false && session.id in model.textDraftIds ->
                 Text(model.t("草稿", "Draft"), Modifier.padding(horizontal = if (compact) 0.dp else 8.dp), style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight(550), color = linear.draftPrefix)
         }
-    }
-}
-
-@Composable
-internal fun ConversationRow(
-    model: AppModel, session: Conversation, selected: Boolean, cleanup: (SessionCleanup) -> Unit, open: () -> Unit
-) {
-    val reveal = remember { BringIntoViewRequester() }
-    LaunchedEffect(session.id, selected) { if (selected) reveal.bringIntoView() }
-    Row(
-        Modifier.fillMaxWidth().bringIntoViewRequester(reveal)
-            .semantics { this.selected = selected }
-            .clip(LinearTokens.sm)
-            .background(if (selected) linear.selectionBg.copy(alpha = .55f) else Color.Transparent)
-            .testTag("conversation-row-${session.id}")
-            .clickable(role = Role.Button, onClick = open)
-            .padding(start = 10.dp, end = 0.dp, top = 4.dp, bottom = 4.dp)
-            .heightIn(min = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        val title = sessionTitle(model, session)
-        Column(Modifier.weight(1f).heightIn(min = 40.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(
-                    title, Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium, color = linear.ink,
-                    fontWeight = if (session.unread || selected) FontWeight.SemiBold else FontWeight.Normal
-                )
-                ConnectorSource(model, session)
-                if (session.ringState() != SessionRingState.CompletedRead) SessionStatusRing(model, session)
-                messageTime(session.lastMessageAt, today = LocalDate.now(), compact = true)?.let {
-                    Text(it.substringBefore(' '), style = MaterialTheme.typography.labelSmall, color = linear.muted)
-                }
-            }
-            val last = session.realMessages.lastOrNull()
-            val summary = when (val card = last?.topicCard) {
-                is TopicCard.Context -> card.summary
-                is TopicCard.Directed -> card.conclusion.orEmpty()
-                is TopicCard.Split -> card.title
-                null -> session.topicPreview(model).ifBlank { last?.text.orEmpty() }
-            }.trim()
-            val source = model.workspaceBots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
-            if (session.id in model.textDraftIds) {
-                DraftPreview(model, session, compact = false)
-            } else if (source != null && (summary.isBlank() || summary == title)) {
-                Text(
-                    model.t("来自 $source", "From $source"),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelSmall, color = linear.secondary
-                )
-            } else if (summary.isNotBlank() && summary != title) {
-                Text(
-                    summary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelSmall, color = linear.secondary
-                )
-            }
-        }
-        SessionActions(model, session, cleanup)
     }
 }
 
@@ -521,40 +442,9 @@ internal fun sessionTitle(model: AppModel, s: Conversation) = when {
 }
 
 @Composable
-private fun ChatHeader(model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, paused: Boolean, inspector: Boolean?, back: (() -> Unit)?, onDetails: () -> Unit) {
-    val source = conversation?.let { sourceLabel(model, it) }
-    CenterAlignedTopAppBar(
-        modifier = Modifier.testTag("page-top-bar"),
-        expandedHeight = if (source == null) 63.dp else 63.dp + 20.dp * LocalDensity.current.fontScale,
-        windowInsets = WindowInsets(0, 0, 0, 0),
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent, titleContentColor = linear.ink,
-            navigationIconContentColor = linear.secondary, actionIconContentColor = linear.secondary
-        ),
-        title = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                PaiHeaderAvatar(model, member, paused)
-                source?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = linear.muted) }
-            }
-        },
-        navigationIcon = {
-            if (back != null) {
-                if (wide) PanelToggle(model, false, toggle = back)
-                else LinearIconAction("‹", model.t("返回列表", "Back to list"), back)
-            }
-        },
-        actions = {
-            if (inspector != null) PanelToggle(model, inspector, details = true, toggle = onDetails)
-            else LinearIconAction("⋯", model.t("详情", "Details"),
-                Modifier.testTag(if (wide) "tablet-member-details" else "phone-member-details").rotate(90f),
-                onClick = onDetails)
-        }
-    )
-}
-
-@Composable
 private fun Chat(
-    model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, topEdge: Dp, covered: Boolean
+    model: AppModel, member: Bot, conversation: Conversation?, wide: Boolean, topEdge: Dp,
+    covered: Boolean, scroll: MutableState<LazyListState?>
 ) {
     val drafts = model.drafts(conversation?.id.orEmpty())
     if (conversation != null && conversation.isMain == false && conversation.connectorKind.isBlank()) {
@@ -601,6 +491,10 @@ private fun Chat(
     val bottomIndex = messages.size + local.size
     val searchTarget = model.searchMessageTarget?.takeIf { it.sessionId == conversation?.id }
     val list = key(conversation?.id) { rememberLazyListState(if (searchTarget == null) bottomIndex else 0) }
+    DisposableEffect(list) {
+        scroll.value = list
+        onDispose { if (scroll.value === list) scroll.value = null }
+    }
     val searchIndex = searchTarget?.let { target ->
         messages.indexOfFirst { it.id == target.messageId }.takeIf { it >= 0 }
     } ?: -1
@@ -1320,7 +1214,7 @@ private fun MessageStatusFooter(model: AppModel, conversation: Conversation, mes
 @Composable
 private fun MemberDetails(
     model: AppModel, member: Bot, layout: WorkspaceLayout, deleting: Boolean,
-    deleteMember: () -> Unit, close: () -> Unit, select: (String) -> Unit
+    deleteMember: () -> Unit, close: () -> Unit
 ) {
     val wide = layout.wide
     val inline = layout.inspectorWidth > 0.dp
@@ -1331,17 +1225,10 @@ private fun MemberDetails(
     val connectors = remember(model.activeRepository) { MemberConnectorRoutes() }
     connectors.loadOnce(model, member)
     val infoScroll = rememberScrollState()
-    // The old window may still be disposing when the new pane first composes.
-    val archived = rememberSaveable { mutableStateOf(false) }
-    val topicScroll = key(archived.value) { rememberLazyListState() }
-    var info by rememberSaveable { mutableStateOf(true) }
     var editor by remember(model.activeRepository) { mutableStateOf<MemberEditor?>(null) }
-    var cleanup by remember(model.activeRepository) { mutableStateOf<SessionCleanup?>(null) }
     fun dismissEditor() { editor = null }
     val child = when {
         deleting || model.titleEditor != null || model.topics.editor != null -> Unit
-        cleanup?.let { it.session == model.topics.session(it.session.id) } == true ->
-            SessionCleanupDialog(model, requireNotNull(cleanup)) { cleanup = null }
         editor == MemberEditor.Storage -> StorageScreen(model, member.id, ::dismissEditor)
         connectors.Editor(model, member) -> Unit
         picker.value && client != null -> HostInfo(model, client, member.id, picker)
@@ -1365,18 +1252,7 @@ private fun MemberDetails(
                     }
                 }
             )
-            PrimaryTabRow(selectedTabIndex = if (info) 0 else 1,
-                containerColor = Color.Transparent, contentColor = linear.ink,
-                divider = { HorizontalDivider(color = linear.hairline) }) {
-                listOf(model.t("信息", "Info"), model.t("话题", "Topics")).forEachIndexed { index, title ->
-                    Tab(selected = info == (index == 0), onClick = { info = index == 0 },
-                        selectedContentColor = linear.ink, unselectedContentColor = linear.muted,
-                        text = { Text(title) })
-                }
-            }
-            if (!info) {
-                TopicsPanel(model, member.id, archived, topicScroll, select) { cleanup = it }
-            } else Column(
+            Column(
                 Modifier.fillMaxWidth().weight(1f).verticalScroll(infoScroll).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {

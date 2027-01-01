@@ -1,6 +1,10 @@
 package com.paico.mobile
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -33,7 +37,8 @@ internal fun TopicPageStatus(model: AppModel, bot: String, archived: Boolean) {
     val list = topics.list(bot, archived)
     when {
         key in topics.pending -> ActivitySpinner()
-        key in topics.failures && list == null -> Text(model.t("无法加载话题", "Couldn’t load topics"), color = linear.muted)
+        key in topics.failures -> LinearTextButton({ topics.load(bot, archived, next = list?.more == true) },
+            Modifier.testTag("topic-retry")) { Text(model.t("无法加载话题，重试", "Couldn't load topics. Retry")) }
         list?.more == true -> LinearTextButton({ topics.load(bot, archived, next = true) }, Modifier.testTag("topic-more")) {
             Text(model.t("加载更多", "Load more"))
         }
@@ -44,45 +49,103 @@ internal fun TopicPageStatus(model: AppModel, bot: String, archived: Boolean) {
     }
 }
 
+/** The panel is a projection, not a second navigation history. A deep-linked
+ * selection can be outside the first page. Never promote it to a sidebar shortcut. */
+internal fun activityRows(bot: String, owner: String?, main: Conversation?, topics: List<Conversation>,
+                          current: Conversation?, draft: Conversation?): List<Conversation> =
+    (listOfNotNull(main) + topics + listOfNotNull(current, draft)).filter {
+        it.botId == bot && it.deletingAt.isEmpty() && it.topicStatus != "archived" &&
+            (it.userId.isEmpty() || it.userId == owner) && (it.isMain != true || it.id == main?.id)
+    }.distinctBy { it.id }
+
 @Composable
 internal fun ColumnScope.TopicsPanel(
-    model: AppModel, bot: String, archiveSelection: MutableState<Boolean>, listState: LazyListState,
-    select: (String) -> Unit, cleanup: (SessionCleanup) -> Unit
+    model: AppModel, bot: String, listState: LazyListState, select: (String) -> Unit,
+    cleanup: (SessionCleanup) -> Unit, close: () -> Unit, archive: MutableState<Boolean>
 ) {
-    var archived by archiveSelection
     val topics = model.topics
-    ObserveTopics(model, bot, archived)
-    Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        FlowRow(Modifier.weight(1f)) {
-            for (history in listOf(false, true)) {
-                val active = archived == history
-                LinearTextButton({ archived = history }, Modifier.heightIn(min = 48.dp).semantics { selected = active }) {
-                    Text(if (history) model.t("已归档", "Archived") else model.t("进行中", "Active"),
-                        color = if (active) linear.ink else linear.secondary,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
-                }
+    val rows = model.activitySessions(bot)
+    val current = model.selection.conversation
+    val selectedArchive = topics.session(current)?.takeIf { it.topicStatus == "archived" && it.botId == bot }
+    var archived by archive
+    if (archived) ObserveTopics(model, bot, archived = true)
+    val old = if (archived) (topics.rows(bot, true) + listOfNotNull(selectedArchive)).distinctBy { it.id } else emptyList()
+    val index = if (selectedArchive == null) rows.indexOfFirst { it.id == current }
+        else if (archived) rows.size + 2 + old.indexOfFirst { it.id == current } else -1
+    LaunchedEffect(listState, current, index) {
+        if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none {
+                it.index == index && it.offset >= 0 && it.offset + it.size <= listState.layoutInfo.viewportEndOffset
+            }) listState.scrollToItem(index)
+    }
+    LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("activity-sessions"), state = listState,
+        contentPadding = PaddingValues(vertical = 8.dp)) {
+        fun androidx.compose.foundation.lazy.LazyListScope.entries(items: List<Conversation>) {
+            items(items, key = { it.id }) { row ->
+                ActivitySession(model, row, current == row.id, cleanup) { select(row.id) }
+                TopicError(model, row.id)
             }
         }
-        LinearIconAction("+", model.t("新建话题", "New topic"), Modifier.testTag("topic-add")) {
-            topics.failures.remove("create")
-            topics.editor = TopicEditor(bot)
+        entries(rows)
+        item {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val page = topics.list(bot)
+                if (page == null || page.more || topics.key(bot, false) in topics.failures)
+                    TopicPageStatus(model, bot, false)
+            }
+        }
+        item {
+            LinearTextButton({ archived = !archived }, Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .testTag("activity-archive").semantics { selected = archived }) {
+                Text(model.t("已归档", "Archived"), color = linear.secondary)
+            }
+        }
+        if (archived) {
+            entries(old)
+            item { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TopicPageStatus(model, bot, true) } }
         }
     }
-    key(bot, archived) {
-        val rows = topics.rows(bot, archived)
-        LazyColumn(Modifier.fillMaxWidth().weight(1f), state = listState, contentPadding = PaddingValues(10.dp)) {
-            items(rows, key = { it.id }) { session ->
-                ConversationRow(model, session, model.selection.conversation == session.id, cleanup) { select(session.id) }
-                TopicError(model, session.id)
-            }
-            item {
-                val space = if (rows.isEmpty()) Modifier.fillParentMaxHeight().padding(bottom = 48.dp)
-                            else Modifier.padding(vertical = 16.dp)
-                Box(space.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    TopicPageStatus(model, bot, archived)
+    LinearIconAction("+", model.t("新建话题", "New topic"),
+        Modifier.align(Alignment.End).testTag("topic-add"), tint = linear.link) {
+        close()
+        topics.failures.remove("create")
+        topics.editor = TopicEditor(bot)
+    }
+}
+
+@Composable
+private fun ActivitySession(
+    model: AppModel, session: Conversation, selected: Boolean, cleanup: (SessionCleanup) -> Unit, open: () -> Unit
+) {
+    val status = sidebarRingState(session, model.workspace)
+    Row(Modifier.fillMaxWidth().clip(LinearTokens.sm)
+        .background(if (selected) linear.selectionBg else Color.Transparent),
+        verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).heightIn(min = 48.dp).testTag("activity-session-${session.id}")
+            .semantics { this.selected = selected }
+            .combinedClickable(role = Role.Button, onClick = open, onLongClickLabel = model.titleLabel(),
+                onLongClick = if (model.canEditTitle(session)) ({ model.editTitle(session) }) else null)
+            .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                val title = sessionTitle(model, session)
+                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyLarge, color = linear.ink,
+                    fontWeight = if (session.unread || selected) FontWeight.SemiBold else FontWeight.Normal)
+                val draft = model.composerText(Selection(session.botId, session.id))
+                val source = model.workspaceBots.firstOrNull { it.id == session.sourceBotId }?.let(model::memberName)
+                val caption = when {
+                    draft.isNotBlank() -> model.t("[草稿] ", "[Draft] ") + draft.trim().replace('\n', ' ')
+                    model.hasDrafts(session.id) -> model.t("[草稿] 附件", "[Draft] Attachment")
+                    source != null -> model.t("来自 $source", "From $source")
+                    else -> (session.realMessages.lastOrNull()?.topicCard as? TopicCard.Context)?.summary.orEmpty()
                 }
+                if (caption.isNotEmpty()) Text(caption, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelSmall, color = if (draft.isNotBlank()) linear.draftPrefix else linear.secondary)
             }
+            ConnectorSource(model, session)
+            SidebarIndicator(model, session, selected, status, compact = true, showDraft = false)
         }
+        if (session.isMain == false && session.topicStatus != null) SessionActions(model, session, cleanup)
     }
 }
 

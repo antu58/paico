@@ -148,11 +148,11 @@ class Stage3ScreenshotUiTest {
             compose.openChatMemberDetails(t("详情", "Details"))
             if (wide) {
                 val bell = compose.onNodeWithTag("notification-bell").fetchSemanticsNode().boundsInRoot
-                val tabs = compose.onNodeWithTag("session-tab-bar").fetchSemanticsNode().boundsInRoot
+                val header = compose.onNodeWithTag("page-top-bar").fetchSemanticsNode().boundsInRoot
                 val user = compose.onNodeWithTag("tablet-user-menu-trigger").fetchSemanticsNode().boundsInRoot
                 val toggle = compose.onNodeWithTag("tablet-member-details").fetchSemanticsNode().boundsInRoot
-                assertTrue(bell.right <= tabs.left && bell.bottom <= user.top + 1f)
-                assertTrue(toggle.right <= tabs.right && toggle.bottom <= tabs.bottom)
+                assertTrue(bell.right <= header.left && bell.bottom <= user.top + 1f)
+                assertTrue(toggle.right <= header.right && toggle.bottom <= header.bottom)
                 compose.assertWideMemberDetails()
             }
             shot("pai-details")

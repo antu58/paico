@@ -200,10 +200,10 @@ class UnusedSessionUiTest {
             input.performTextReplacement(text)
             compose.onNodeWithText(label).assertDoesNotExist()
             shot("$scene-chat")
-            compose.openChatHistory(if (zh) "详情" else "Details")
+            compose.openChatHistory()
             compose.onNodeWithText("[$label] $text").assertIsDisplayed()
             shot("$scene-history")
-            compose.closeChatMemberDetails(if (zh) "收起" else "Close")
+            compose.closeChatPanel()
             compose.onNodeWithContentDescription(if (zh) "返回列表" else "Back to list").performClick()
             compose.onNodeWithText(label).assertDoesNotExist()
             val row = compose.onNodeWithText("[$label] $text")
@@ -211,16 +211,16 @@ class UnusedSessionUiTest {
             shot("$scene-list")
             row.performClick()
             input.performTextClearance()
-            compose.openChatHistory(if (zh) "详情" else "Details")
+            compose.openChatHistory()
             compose.onAllNodesWithText("[$label]", substring = true).assertCountEquals(0)
-            compose.closeChatMemberDetails(if (zh) "收起" else "Close")
+            compose.closeChatPanel()
         }
     }
 
     @Test fun blankComposerNeverResumesAndOldHistoryIsTheDefault() {
         val model = open(PreviewEndpoint(true))
         compose.runOnIdle {
-            model.closeSessionTab(Selection("bot-2", "s-5"))
+
             model.openChat("bot-2")
         }
         ready(model) { model.selection == Selection("bot-2", "s-schedule-1") }
@@ -243,8 +243,8 @@ class UnusedSessionUiTest {
         assertEquals(draft, model.resumableChat("bot-2"))
         compose.onAllNodes(marker).assertCountEquals(0)
         compose.openChatHistory()
-        compose.onNode(hasText("[Draft] x") and hasAnyAncestor(hasTestTag("member-details"))).assertIsDisplayed()
-        compose.closeChatMemberDetails()
+        compose.onNode(hasText("[Draft] x") and hasAnyAncestor(hasTestTag("chat-panel"))).assertIsDisplayed()
+        compose.closeChatPanel()
         shot("typed-light")
         compose.runOnIdle { model.selectBot("bot-1"); model.selectBot("bot-2") }
         assertEquals(draft, model.selection)
@@ -278,9 +278,9 @@ class UnusedSessionUiTest {
             assertTrue(repo.search(SearchOptions("draft-only marker 226")).hits(SearchScope.All).isEmpty())
         }
         compose.openChatHistory()
-        compose.onNode(hasText("[Draft] draft-only marker 226") and hasAnyAncestor(hasTestTag("member-details"))).assertIsDisplayed()
+        compose.onNode(hasText("[Draft] draft-only marker 226") and hasAnyAncestor(hasTestTag("chat-panel"))).assertIsDisplayed()
         compose.onNodeWithTag("session-actions-${first.conversation}").assertDoesNotExist()
-        compose.closeChatMemberDetails()
+        compose.closeChatPanel()
         if (!wide) compose.onNodeWithContentDescription("Back to list").performClick()
         val localRow = compose.onNodeWithTag("conversation-row-${first.conversation}")
         localRow.assertTextContains("[Draft] draft-only marker 226").performClick()
@@ -316,10 +316,10 @@ class UnusedSessionUiTest {
         assertEquals("  history\ntext  ", model.composerText(Selection("bot-1", "s-1")))
         repeat(2) { plus(wide).performClick() }
         assertEquals(second, model.selection)
-        if (wide) {
-            compose.onNodeWithTag("session-tab-${first.conversation}").assertDoesNotExist()
-            compose.onNodeWithTag("session-tab-${second.conversation}").assertIsSelected()
-        }
+        compose.openChatHistory()
+        compose.onNodeWithTag("activity-session-${first.conversation}").assertDoesNotExist()
+        compose.activitySession(second.conversation).assertIsSelected()
+        compose.closeChatPanel()
         member("secretary")
         ready(model) { model.selection == first }
         input.assertTextContains("draft-only marker 226")
@@ -328,28 +328,18 @@ class UnusedSessionUiTest {
         input.assertTextContains("second draft")
         member("secretary")
         ready(model) { model.selection == first }
-        if (wide) compose.onNodeWithTag("session-tab-${second.conversation}").assertDoesNotExist()
+        assertFalse(model.activitySessions("secretary").any { it.id == second.conversation })
         for (language in listOf(Language.en, Language.zh)) for (appearance in listOf(Appearance.dark, Appearance.light)) {
             compose.runOnIdle { model.changeLanguage(language); model.changeAppearance(appearance) }
             compose.onNodeWithTag("composer-model-status").assertDoesNotExist()
-            if (wide) compose.onNodeWithTag("session-tab-${first.conversation}").assertIsSelected()
+            assertEquals(first, model.selection)
             shot("${language.name}-${appearance.name}-draft")
         }
         compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
-        if (wide) {
-            compose.onNodeWithTag("session-tab-${first.conversation}").performTouchInput { longClick() }
-            compose.onNodeWithTag("session-tab-close-${first.conversation}").performClick()
-            compose.onNodeWithText("Close conversation?").assertDoesNotExist()
-            compose.onNodeWithTag("chat-composer").assertDoesNotExist()
-            plus(true).performClick()
-            ready(model) { model.activeSessionDraft != null }
-            assertNotEquals(first, model.selection)
-            assertEquals("", model.composerText(model.selection))
-        } else {
-            member("secretary")
-            ready(model) { model.selection == first }
-            input.assertTextContains("draft-only marker 226")
-        }
+        compose.openChatHistory()
+        compose.activitySession(first.conversation).assertIsSelected().performClick()
+        input.assertTextContains("draft-only marker 226")
+        assertEquals(first, model.selection)
         val chosen = model.selection
         input.performTextReplacement("accepted first 226")
         compose.onNodeWithTag("composer-send").performClick()
@@ -361,7 +351,7 @@ class UnusedSessionUiTest {
         assertEquals("", model.composerText(chosen))
         compose.openChatHistory()
         compose.onAllNodesWithText("[Draft] accepted first 226").assertCountEquals(0)
-        compose.closeChatMemberDetails()
+        compose.closeChatPanel()
         ready(model) { model.book.sessions.any { it.id == chosen.conversation && it.activeTurnId != null } }
         input.performTextInput("queued second 226")
         compose.onNodeWithTag("composer-queue").assertIsEnabled().performClick()
@@ -370,8 +360,7 @@ class UnusedSessionUiTest {
         assertEquals(2, model.book.sessions.single { it.id == chosen.conversation }.messages.count { it.role == "user" })
         shot("promoted")
         compose.runOnIdle {
-            model.closeSessionTab(second)
-            model.selectBot("bot-1")
+            model.selectSession("bot-1", "s-1")
         }
         assertEquals(Selection("bot-1", "s-1"), model.selection)
         val historyTarget = model.selection

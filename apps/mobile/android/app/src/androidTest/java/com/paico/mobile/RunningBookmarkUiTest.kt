@@ -63,19 +63,20 @@ class RunningBookmarkUiTest {
         compose.waitUntil(10_000) { model.preview && !model.busy }
         compose.runOnIdle { model.openChat("bot-1", "s-3") }
         compose.waitUntil(10_000) { model.viewedConversation == "s-3" && !model.busy }
-        compose.onNodeWithTag("runtime-device").performClick()
+        compose.onNodeWithTag("chat-activity").performClick()
         val row = compose.onNodeWithTag("device-demo-mac")
         val stop = compose.onNodeWithTag("stop-device-demo-mac")
         val layouts = mutableListOf<TextLayoutResult>()
         row.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        val title = layouts.single()
+        val title = layouts.first()
         captureUxScreenshot("summaries")
         assertEquals(1, title.lineCount)
         assertFalse(title.layoutInput.text.text.contains(longTask.takeLast(24)))
         row.assertIsDisplayed()
-        compose.onNodeWithTag("device-demo-linux").assertTextEquals("Linux")
+        compose.onNodeWithTag("device-demo-linux").assertTextContains("Linux")
         assertEquals(row.fetchSemanticsNode().boundsInRoot.center.y, stop.fetchSemanticsNode().boundsInRoot.center.y, 1f)
         stop.assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithTag("confirm-activity-stop").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("stop-device-demo-mac").fetchSemanticsNodes().isEmpty() }
         compose.onNodeWithTag("stop-device-demo-linux").assertIsDisplayed()
         androidx.test.espresso.Espresso.pressBack()
@@ -88,12 +89,12 @@ class RunningBookmarkUiTest {
         compose.waitUntil(10_000) { model.preview && !model.busy }
         compose.runOnIdle { model.openChat("bot-1", "s-3") }
         compose.waitUntil(10_000) { model.viewedConversation == "s-3" && !model.busy }
-        compose.onNodeWithTag("runtime-device").performClick()
+        compose.onNodeWithTag("chat-activity").performClick()
         val original = compose.activity.requestedOrientation
         try {
             compose.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-            compose.onNodeWithTag("runtime-device").assertIsDisplayed()
+            compose.onNodeWithTag("chat-activity").assertIsDisplayed()
             compose.onNodeWithTag("stop-device-demo-mac").performScrollTo().assertIsDisplayed()
             captureUxScreenshot("running-landscape")
         } finally {
@@ -114,7 +115,7 @@ class RunningBookmarkUiTest {
             compose.waitUntil(10_000) { model.viewedConversation == id && !model.busy }
         }
         val name = "mobile-ux-${appearance.name}-${language.name}"
-        val bookmark = compose.onNodeWithTag("runtime-device")
+        val bookmark = compose.onNodeWithTag("chat-activity")
         val sheet = compose.onNodeWithTag("stop-device-demo-mac")
         val input = compose.onNodeWithTag("composer-input")
         fun imeVisible() = compose.activity.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
@@ -126,7 +127,8 @@ class RunningBookmarkUiTest {
         bookmark.assertDoesNotExist()
         open("s-3")
         val label = if (language == Language.en) "2 devices at work" else "2 台设备在工作"
-        bookmark.assertIsDisplayed().assertTextContains(label, substring = true).performClick()
+        bookmark.assertIsDisplayed().assertTextEquals(if (language == Language.en) "In progress" else "进行中").performClick()
+        compose.onNodeWithText(label).assertIsDisplayed()
         sheet.assertIsDisplayed()
         compose.onNodeWithTag("stop-device-demo-linux").assertIsDisplayed()
         shot("panel")
@@ -145,7 +147,7 @@ class RunningBookmarkUiTest {
         bookmark.performClick()
         sheet.assertIsDisplayed()
         androidx.test.espresso.Espresso.pressBack()
-        compose.waitUntil(5_000) { compose.onAllNodesWithTag("device-sheet").fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("chat-panel").fetchSemanticsNodes().isEmpty() }
         sheet.assertDoesNotExist()
         input.assertIsFocused().assertTextContains("Check")
         val longDraft = "Check the latest revision. 请保留未发送的草稿。\n".repeat(6)

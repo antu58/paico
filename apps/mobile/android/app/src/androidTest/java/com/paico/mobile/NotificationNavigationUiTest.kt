@@ -106,9 +106,10 @@ class NotificationNavigationUiTest {
             assertTrue(bell.bottom <= user.top + 1f)
             assertEquals(user.center.x, bell.center.x, 1f)
         }
-        fun currentTabs() {
-            assertEquals(model.memberShortcuts(model.selection.bot).map { it.id }, model.sessionTabs.entries.map { it.conversation })
-            assertTrue(model.sessionTabs.entries.all { it.bot == model.selection.bot })
+        fun currentSessions() {
+            val rows = model.activitySessions(model.selection.bot)
+            assertTrue(rows.any { it.id == model.selection.conversation })
+            assertTrue(rows.all { it.botId == model.selection.bot })
         }
         for ((name, appearance) in listOf("light" to Appearance.light, "dark" to Appearance.dark)) {
             compose.runOnIdle { model.changeAppearance(appearance) }
@@ -117,12 +118,12 @@ class NotificationNavigationUiTest {
             if (!wide) { primary(); shot("$name-chats") }
             openChat("bot-1", "s-1")
             phoneDetail()
-            compose.onNodeWithTag("runtime-device").assertDoesNotExist()
+            compose.onNodeWithTag("chat-activity").assertDoesNotExist()
             compose.onNodeWithTag("composer-send").assertIsNotEnabled()
             val circle = compose.onNodeWithTag("composer-send-circle", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             assertEquals(circle.width, circle.height, 1f)
             openChat("bot-1", "s-3")
-            compose.onNodeWithTag("runtime-device").assertIsDisplayed()
+            compose.onNodeWithTag("chat-activity").assertIsDisplayed()
             shot("$name-current-running")
             openChat("bot-1", "s-1")
             compose.onNodeWithTag("composer-input").performTextInput("测试")
@@ -132,37 +133,36 @@ class NotificationNavigationUiTest {
             compose.onNodeWithTag("composer-input").performTextClearance()
             compose.runOnIdle { compose.activity.window.insetsController?.hide(android.view.WindowInsets.Type.ime()) }
             if (wide) {
-                currentTabs()
-                assertEquals(setOf("s-1", "s-2", "s-3"), model.sessionTabs.entries.map { it.conversation }.toSet())
+                currentSessions()
+                ready { model.activitySessions("bot-1").map { it.id }.containsAll(listOf("s-1", "s-2", "s-3")) && model.topics.main("bot-1") != null }
                 bellLocation()
                 shot("$name-tabs")
                 openChat("bot-2", "s-5")
-                currentTabs()
-                assertEquals(listOf("s-5"), model.sessionTabs.entries.map { it.conversation })
-                compose.onNodeWithTag("session-tab-s-1").assertDoesNotExist()
+                currentSessions()
+                compose.openChatHistory()
+                compose.activitySession("s-5").assertIsSelected()
+                compose.onNodeWithTag("activity-session-s-1").assertDoesNotExist()
+                compose.closeChatPanel()
                 openChat("bot-1", "s-1")
             } else shot("$name-chat")
-            compose.openChatHistory("详情")
+            compose.openChatHistory()
             phoneDetail()
             if (wide) bellLocation()
-            val history = hasAnyAncestor(hasTestTag("member-details"))
-            compose.onNode(hasTestTag("session-actions-s-1") and history).assertIsDisplayed()
-                .assert(hasContentDescription("会话操作", substring = true))
+            val history = hasAnyAncestor(hasTestTag("chat-panel"))
+            compose.onNode(hasTestTag("session-actions-s-2") and history).assertIsDisplayed()
+                .assert(hasContentDescription("话题操作", substring = true))
             shot("$name-history")
             if (wide && name == "light") {
-                compose.onNode(hasTestTag("conversation-row-s-4") and history).performScrollTo().performClick()
-                ready { model.selection.conversation == "s-4" }
-                currentTabs()
-                compose.onNodeWithTag("session-tab-s-4").assertIsSelected()
-                compose.onNodeWithTag("session-tab-s-4").performTouchInput { longClick() }
-                compose.onNodeWithTag("session-tab-close-s-4").performClick()
-                ready { "s-4" in model.sessionShelf.hidden }
-                assertTrue(model.sessionTabs.entries.none { it.conversation == "s-4" })
-                assertTrue(model.memberShortcuts("bot-1").none { it.id == "s-4" })
-                // History is not deleted by closing a tab.
-                compose.onNode(hasTestTag("conversation-row-s-4") and history).assertExists()
+                compose.activitySession("s-3").performClick()
+                ready { model.selection.conversation == "s-3" }
+                currentSessions()
+                compose.openChatHistory()
+                compose.activitySession("s-3").assertIsSelected()
+                compose.activitySession("s-2").assertIsNotSelected()
+                compose.onNodeWithTag("session-actions-s-1").assertDoesNotExist()
+                assertTrue(model.book.sessions.any { it.id == "s-4" })
             }
-            compose.closeChatMemberDetails("收起")
+            compose.closeChatPanel()
             if (!wide) back()
             route(Page.Tasks)
             if (wide) primary() else phoneDetail()
@@ -237,7 +237,7 @@ class NotificationNavigationUiTest {
         openChat("bot-1", "s-1")
         for ((name, appearance) in listOf("light" to Appearance.light, "dark" to Appearance.dark)) {
             compose.runOnIdle { model.changeAppearance(appearance) }
-            compose.onNodeWithTag("runtime-device").assertDoesNotExist()
+            compose.onNodeWithTag("chat-activity").assertDoesNotExist()
             compose.onNodeWithTag("composer-send").assertIsNotEnabled()
             shot("$name-composer-idle")
         }

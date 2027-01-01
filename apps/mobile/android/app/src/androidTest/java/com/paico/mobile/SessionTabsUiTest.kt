@@ -487,8 +487,7 @@ class SessionTabsUiTest {
         resize(1099)
         tag("member-details-dialog").assertIsDisplayed()
         anchor.assertIsDisplayed()
-        compose.onNodeWithText("话题").performClick()
-        compose.onNodeWithText("已归档").performClick().assertIsSelected()
+        tag("topic-add").assertDoesNotExist()
         for (size in listOf(1100, 1099, 614, 613, 669, 1200)) {
             resize(size)
             tag(when {
@@ -497,20 +496,23 @@ class SessionTabsUiTest {
                 else -> "member-details-sheet"
             }).assertIsDisplayed()
             compose.onAllNodesWithTag("member-details").assertCountEquals(1)
-            compose.onNodeWithText("话题").assertIsSelected()
-            compose.onNodeWithText("已归档").assertIsSelected()
+            tag("chat-panel").assertDoesNotExist()
             anchor.assertIsDisplayed()
             tag("composer-input").assertTextContains("Unsaved fold draft")
         }
+        compose.closeChatMemberDetails("收起")
+        compose.openChatHistory()
+        tag("activity-sessions").performScrollToNode(hasTestTag("activity-archive"))
+        tag("activity-archive").performClick().assertIsSelected()
         captureUxScreenshot("inner-archived")
-        compose.onNodeWithText("进行中").performClick()
-        captureUxScreenshot("inner-history")
         resize(510)
         tag("rail-Bots").assertDoesNotExist()
-        tag("member-details-sheet").assertIsDisplayed()
+        tag("chat-panel-Sessions").assertIsSelected()
+        tag("activity-sessions").performScrollToNode(hasTestTag("activity-archive"))
+        tag("activity-archive").assertIsSelected()
         pressSystemBack()
-        compose.waitUntil(5000) { compose.onAllNodesWithTag("member-details").fetchSemanticsNodes().isEmpty() }
-        tag("session-tab-t0").assertIsSelected()
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("chat-panel").fetchSemanticsNodes().isEmpty() }
+        assertEquals("t0", model.selection.conversation)
         tag("composer-input").assertTextContains("Unsaved fold draft")
         anchor.assertIsDisplayed()
         tag("primary-bottom-nav").assertDoesNotExist()
@@ -580,8 +582,8 @@ class SessionTabsUiTest {
         tag("member-list").assertDoesNotExist()
         for (next in listOf(640.dp, 614.dp, 613.dp, 360.dp, 800.dp, 1200.dp)) {
             compose.runOnIdle { width.value = next }
-            if (next < 614.dp) compose.onNodeWithTag("session-tab-bar").assertDoesNotExist()
-            else compose.onNodeWithTag("session-tab-bar").assertIsDisplayed()
+            compose.onNodeWithTag("pai-header").assertTouchTarget()
+            compose.onNodeWithTag("page-top-bar").assertHeightIsEqualTo(54.dp)
             input.assertIsDisplayed().assertTextContains(draft)
             compose.onNodeWithTag("composer-send").assertIsDisplayed().assertIsEnabled()
             compose.onNodeWithTag("chat-history").assertIsDisplayed()
@@ -596,7 +598,7 @@ class SessionTabsUiTest {
         toggle.performClick()
         val origin = tag("workspace-rail").fetchSemanticsNode().boundsInRoot.left
         assertTrue(tag("member-list").fetchSemanticsNode().boundsInRoot.right <= origin + 420 * scale + 1)
-        for (name in listOf("chat-pane", "chat-composer", "session-tab-bar")) {
+        for (name in listOf("chat-pane", "chat-composer", "page-top-bar")) {
             assertTrue(tag(name).fetchSemanticsNode().boundsInRoot.left >= origin + 440 * scale - 1)
         }
         input.assertTextContains(draft)
@@ -647,8 +649,8 @@ class SessionTabsUiTest {
                 check(automation.setRotation(angle))
                 compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == orientation }
                 input.assertIsDisplayed().assertTextContains("Unsaved rotation draft")
-                compose.onNodeWithTag("session-tab-t0").assertIsSelected()
-                compose.onNodeWithTag("session-tab-main-bot-1").assertIsDisplayed().assertHasClickAction()
+                assertEquals("t0", model.selection.conversation)
+                compose.onNodeWithTag("pai-header").assertIsDisplayed().assertHasClickAction()
                 val list = compose.onNodeWithTag("member-list")
                 if (wide()) list.assertIsDisplayed() else {
                     list.assertDoesNotExist()
@@ -660,7 +662,7 @@ class SessionTabsUiTest {
                 anchor.assertIsDisplayed()
             }
             compose.openChatMemberDetails("详情")
-            compose.onNodeWithText("话题").performClick()
+            compose.onNodeWithTag("topic-add").assertDoesNotExist()
             for ((angle, orientation) in rotations) {
                 check(automation.setRotation(angle))
                 compose.waitUntil(10_000) { compose.activity.resources.configuration.orientation == orientation }
@@ -671,16 +673,15 @@ class SessionTabsUiTest {
                     else -> "member-details-sheet"
                 }).assertIsDisplayed()
                 compose.onAllNodesWithTag("member-details").assertCountEquals(1)
-                compose.onNodeWithText("话题").assertIsSelected()
+                compose.onNodeWithTag("chat-panel").assertDoesNotExist()
                 captureUxScreenshot("rotation-details-$angle")
             }
             compose.closeChatMemberDetails("收起")
             anchor.assertIsDisplayed()
-            val main = compose.onNodeWithTag("session-tab-main-bot-1")
-            main.performClick()
-            main.assertIsSelected()
+            compose.chooseChat("main-bot-1")
+            assertEquals("main-bot-1", model.selection.conversation)
             captureUxScreenshot("rotation-main")
-            compose.onNodeWithTag("session-tab-t0").performClick()
+            compose.chooseChat("t0")
             input.assertTextContains("Unsaved rotation draft")
         } finally {
             automation.setRotation(UiAutomation.ROTATION_UNFREEZE)
@@ -706,7 +707,8 @@ class SessionTabsUiTest {
         fun bounds(name: String) = tag(name).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         fun resize(dp: Int, text: Float = 1f, split: Boolean = dp >= 614) {
             compose.runOnIdle { width.value = dp.dp; scale.value = text }
-            tag("session-tab-t0").assertIsSelected().assertIsDisplayed()
+            assertEquals("t0", model.selection.conversation)
+            assertEquals(bounds("chat-pane").center.x, bounds("pai-header").center.x, 1f)
             tag("composer-input").assertTextContains("周三安排评审")
             tag("message-review-24").assertIsDisplayed()
             if (split) {
@@ -799,15 +801,12 @@ class SessionTabsUiTest {
         resize(1100)
         tag("conversation-list-toggle").performClick()
         assertEquals(list, bounds("member-list"))
-        compose.onNodeWithText("话题").performClick()
-        fun topic(parent: String, id: String) =
-            compose.onNode(hasTestTag("conversation-row-$id") and hasAnyAncestor(hasTestTag(parent)))
-        topic("member-details", "t1").performClick()
-        tag("session-tab-t1").assertIsSelected()
-        topic("member-list", "t0").performClick()
-        tag("session-tab-t0").assertIsSelected()
+        compose.chooseChat("t1")
+        assertEquals("t1", model.selection.conversation)
+        tag("conversation-row-t0").performClick()
+        assertEquals("t0", model.selection.conversation)
         tag("composer-input").assertTextContains("周三安排评审")
-        compose.onNodeWithText("话题").assertIsSelected()
+        tag("member-details-sidebar").assertIsDisplayed()
         captureUxScreenshot("inspector-topics")
         resize(1100, 1.5f)
         tag("member-details-dialog").assertIsDisplayed()
@@ -817,7 +816,7 @@ class SessionTabsUiTest {
         tag("member-details-sheet").assertIsDisplayed()
         tag("member-list").assertDoesNotExist()
         resize(1210)
-        compose.onNodeWithText("话题").assertIsSelected()
+        tag("chat-panel").assertDoesNotExist()
         tag("member-details-sidebar").assertIsDisplayed()
         pressSystemBack()
         closed()
@@ -831,7 +830,7 @@ class SessionTabsUiTest {
         tag("member-row-bot-2").performClick()
         compose.runOnIdle { assertEquals("bot-2", model.selection.bot) }
         tag("member-profile-name").assertTextEquals(model.memberName(model.workspaceBots.single { it.id == "bot-2" }))
-        topic("member-list", "t0").performClick()
+        tag("conversation-row-t0").performClick()
         tag("member-details-sidebar").assertIsDisplayed()
         toggle.performClick()
         resize(613)
@@ -850,13 +849,13 @@ class SessionTabsUiTest {
         val phone = viewport in listOf("phone", "split")
         if (phone) {
             tag("rail-Bots").assertDoesNotExist()
-            tag("session-tab-bar").assertDoesNotExist()
+            tag("phone-member-details").assertTouchTarget()
         } else {
             tag("global-search-open").assertIsDisplayed()
-            val tab = tag("session-tab-t0").assertIsSelected().assertIsDisplayed()
-            tag("session-tab-close-t0").assertDoesNotExist()
-            tab.assertHeightIsEqualTo(48.dp).assertWidthIsAtLeast(48.dp)
-            tab.assert(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.OnLongClick))
+            compose.openChatHistory()
+            compose.activitySession("t0").assertIsSelected()
+                .assert(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsActions.OnLongClick))
+            compose.closeChatPanel()
             tag("member-list").assertIsDisplayed()
         }
         for (theme in listOf(Appearance.light, Appearance.dark)) {
@@ -874,7 +873,7 @@ class SessionTabsUiTest {
             captureUxScreenshot("details-${theme.name}")
             if (theme == Appearance.light) {
                 compose.closeChatMemberDetails("收起")
-                tag("session-tab-t0").assertIsSelected()
+                assertEquals("t0", model.selection.conversation)
             }
         }
         if (phone) {
@@ -891,15 +890,16 @@ class SessionTabsUiTest {
         tag("member-list").assertDoesNotExist()
         captureUxScreenshot("toggle")
         toggle.performClick()
-        tag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-t2"))
-        tag("session-tab-t2").performClick().assertIsSelected()
-        tag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-t0"))
-        tag("session-tab-t0").performClick().assertIsSelected()
-        tag("session-tab-t0").performTouchInput { longClick() }
-        tag("session-tab-close-t0").performClick()
-        compose.waitUntil(10_000) { model.sessionTabs.entries.none { it.conversation == "t0" } }
+        compose.chooseChat("t2")
+        assertEquals("t2", model.selection.conversation)
+        compose.chooseChat("t0")
+        assertEquals("t0", model.selection.conversation)
+        compose.openChatHistory()
+        compose.activitySession("t0").performTouchInput { longClick() }
+        tag("session-title-input").assertIsDisplayed()
+        tag("session-title-cancel").performClick()
+        compose.closeChatPanel()
         assertTrue(model.book.sessions.any { it.id == "t0" })
-        assertNotEquals("t0", model.selection.conversation)
     }
 
     // External messages in the general preview are deliberately not internal topics.
@@ -996,25 +996,25 @@ class SessionTabsUiTest {
         tag("conversation-row-t0").performClick()
         compose.waitUntil(10_000) { model.selection.conversation == "t0" }
         assertCompactComposer()
-        assertEquals(listOf("main-bot-1", "t0", "t1", "t2", "t3"), model.sessionTabs.entries.map { it.conversation })
-        tag("session-tab-t0").assertIsSelected()
-        tag("session-tab-close-main-bot-1").assertDoesNotExist()
-        compose.onAllNodes(hasTestTag("session-ring-t0") and hasAnyAncestor(hasTestTag("session-tabs-scroll")),
-            useUnmergedTree = true).assertCountEquals(0)
+        assertEquals(listOf("main-bot-1", "t0", "t1", "t2", "t3"), model.activitySessions("bot-1").map { it.id })
+        tag("pai-header").assertIsDisplayed().assertTouchTarget()
+        tag("chat-activity").assertDoesNotExist()
         if (wide) assertTabletPaneLayout(expanded = false)
         else {
             tag("tablet-member-details").assertDoesNotExist()
             tag("phone-member-details").assertTouchTarget()
             tag("primary-bottom-nav").assertDoesNotExist()
         }
-        compose.openChatHistory()
+        compose.openChatMemberDetails()
         if (wide) assertTabletPaneLayout(expanded = true)
         tag("member-details").assertIsDisplayed()
+        tag("topic-add").assertDoesNotExist()
         compose.closeChatMemberDetails()
-        tag("session-tab-t0").performTouchInput { longClick() }
-        tag("session-tab-close-t0").performClick()
+        compose.openChatHistory()
+        compose.activitySession("t0").assertIsSelected()
+        tag("session-actions-main-bot-1").assertDoesNotExist()
+        compose.activitySession("main-bot-1").performClick()
         compose.waitUntil(10_000) { model.selection.conversation == "main-bot-1" }
-        tag("session-tab-t0").assertDoesNotExist()
         assertEquals("t0", model.memberShortcuts("bot-1").first().id)
     }
 
@@ -1031,15 +1031,16 @@ class SessionTabsUiTest {
         fun bounds(tag: String) = compose.onNodeWithTag(tag).assertExists().fetchSemanticsNode().boundsInRoot
         fun aligned(expected: Float, actual: Float) = assertEquals(expected, actual, 1f)
         val chat = bounds("chat-pane")
-        val tabs = bounds("session-tab-bar")
+        val header = bounds("page-top-bar")
         val user = bounds("tablet-user-menu-trigger")
         val toggle = bounds("tablet-member-details")
         val bell = bounds("notification-bell")
-        assertTrue(bell.right <= tabs.left && bell.bottom <= user.top + 1f)
+        assertTrue(bell.right <= header.left && bell.bottom <= user.top + 1f)
         aligned(bell.center.x, user.center.x)
-        aligned(chat.left, tabs.left)
-        aligned(chat.right, tabs.right)
-        aligned(chat.top, tabs.bottom)
+        aligned(chat.left, header.left)
+        aligned(chat.right, header.right)
+        assertTrue(chat.top <= header.bottom + 1)
+        aligned(header.center.x, bounds("pai-header").center.x)
         for (id in listOf("chat-history", "chat-composer")) {
             aligned(chat.left, bounds(id).left)
             aligned(chat.right, bounds(id).right)
@@ -1054,135 +1055,44 @@ class SessionTabsUiTest {
             expanded -> "Hide Pai Details"
             else -> "Show Pai Details"
         })
-        assertTrue(tabs.right - toggle.right < toggle.width)
+        assertTrue(header.right - toggle.right < toggle.width)
         assertCompactComposer()
     }
 
-    @Test fun hiddenTabLifecycleAndProtectedHistoryDeletion() {
-        val model = ViewModelProvider(compose.activity)[AppModel::class.java]
-        compose.waitUntil(10_000) { !model.loading && !model.busy }
-        compose.runOnIdle { model.changeLanguage(Language.en); model.changeAppearance(Appearance.dark) }
-        val preview = PreviewEndpoint(english = true)
-        compose.startPostLoginFlow { compose.runOnIdle { model.enterPreview(preview) } }
-        var unread = ""
-        fun ready(predicate: () -> Boolean = { true }) = compose.waitUntil(10_000) { !model.busy && predicate() }
-        ready { model.preview }
-        val wide = compose.onAllNodesWithTag("session-tab-bar").fetchSemanticsNodes().isNotEmpty()
-        fun open(bot: String, session: String = "") {
-            compose.runOnIdle { model.openChat(bot, session) }
-            ready { model.selection == Selection(bot, session) }
+    @Test fun switchingAndDismissalPreserveHistoryAndDeletionNeedsConfirmation() {
+        val model = startTopics()
+        compose.onNodeWithTag("conversation-row-t0").performClick()
+        compose.onNodeWithTag("composer-input").performTextInput("For tomorrow")
+        val ids = model.book.sessions.map { it.id }
+        for (id in listOf("t1", "t2", "t3", "main-bot-1", "t0")) {
+            compose.chooseChat(id)
+            assertEquals(id, model.selection.conversation)
+            assertEquals(ids.toSet(), model.book.sessions.map { it.id }.toSet())
         }
-        fun closeTab(id: String) {
-            compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-$id"))
-            compose.onNodeWithTag("session-tab-$id").performTouchInput { longClick() }
-            compose.onNodeWithTag("session-tab-close-$id").assertIsDisplayed().performClick()
-        }
-        fun confirmClose(id: String, warning: String) {
-            closeTab(id)
-            compose.onNodeWithText("Close conversation?").assertIsDisplayed()
-            compose.onNodeWithText(warning, substring = true).assertIsDisplayed()
-            compose.onNodeWithText("conversation history", substring = true).assertIsDisplayed()
-            assertTrue(model.sessionTabs.entries.any { it.conversation == id })
-            compose.onNodeWithText("Cancel").performClick()
-            assertTrue(model.sessionTabs.entries.any { it.conversation == id })
-            closeTab(id)
-            compose.onNodeWithText("Confirm").performClick()
-            ready { id in model.sessionShelf.hidden && model.sessionTabs.entries.none { it.conversation == id } }
-            assertTrue(model.book.sessions.any { it.id == id })
-            assertFalse(model.memberListCandidates().any { it.id == id })
-        }
-        fun historyRow(id: String) = compose.onNode(hasTestTag("conversation-row-$id") and hasAnyAncestor(hasTestTag("member-details")))
-        fun protectedDelete(id: String, vararg warnings: String) {
-            compose.onNodeWithTag("session-actions-$id").performScrollTo().performClick()
-            compose.onNodeWithTag("session-delete-$id").performClick()
-            compose.onNodeWithText("Delete conversation?").assertIsDisplayed()
-            warnings.forEach { compose.onNodeWithText(it, substring = true).assertIsDisplayed() }
-            compose.onNodeWithText("permanently deleted", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("composer-input").assertTextContains("For tomorrow")
+        compose.openChatHistory()
+        compose.activitySession("t0").assertTextContains("[Draft] For tomorrow")
+        compose.onNodeWithTag("session-actions-main-bot-1").assertDoesNotExist()
+        for (id in listOf("t0", "t1", "t2", "t3")) {
+            compose.activitySession(id)
+            compose.onNodeWithTag("session-actions-$id").performClick()
+            compose.onNodeWithText("Delete topic").performClick()
+            compose.onNodeWithText("Delete topic?").assertIsDisplayed()
+            compose.onNodeWithText("permanently deletes", substring = true).assertIsDisplayed()
+            compose.onNodeWithTag("session-cleanup-confirm").assertIsDisplayed()
             compose.onNodeWithText("Cancel").performClick()
             assertTrue(model.book.sessions.any { it.id == id })
+            assertEquals("t0", model.selection.conversation)
         }
-
-        compose.runOnIdle {
-            model.openChat("secretary")
-            model.closeSessionTab(model.selection)
-        }
-        compose.onNodeWithTag("chat-composer").assertDoesNotExist()
-        compose.onNodeWithTag("guide-new-chat").assertIsDisplayed()
-        fun guideShot(name: String) {
-            compose.waitForIdle()
-            Thread.sleep(350)
-            val button = compose.onNodeWithTag("guide-new-chat").assertTextContains("New chat")
-            val pixels = button.captureToImage().toPixelMap()
-            val whitePixels = (pixels.width / 6 until pixels.width * 5 / 6).sumOf { x ->
-                (pixels.height / 6 until pixels.height * 5 / 6).count { y ->
-                    val pixel = pixels[x, y]
-                    pixel.red > .9f && pixel.green > .9f && pixel.blue > .9f
-                }
-            }
-            assertTrue("The New chat label must actually be drawn in clean white", whitePixels > 20)
-            captureUxScreenshot(name)
-        }
-        guideShot("empty-guide-dark")
-        compose.runOnIdle { model.changeAppearance(Appearance.light) }
-        guideShot("empty-guide-light")
-        compose.onNodeWithTag("guide-new-chat").performClick()
-        ready { model.selection.bot == "secretary" && model.selection.conversation.isNotBlank() }
-        assertCompactComposer()
-        open("bot-1", "s-1")
-
-        if (wide) {
-            open("bot-1", "s-3")
-            closeTab("s-1")
-            ready { "s-1" in model.sessionShelf.hidden }
-            compose.onNodeWithText("Close conversation?").assertDoesNotExist()
-            assertTrue(model.book.sessions.any { it.id == "s-1" })
-            assertFalse(model.memberListCandidates().any { it.id == "s-1" })
-            compose.runOnIdle { model.refresh() }
-            ready()
-            assertTrue("s-1" in model.sessionShelf.hidden)
-            compose.openChatHistory()
-            historyRow("s-1").performScrollTo().performClick()
-            ready { model.selection.conversation == "s-1" && "s-1" !in model.sessionShelf.hidden }
-            compose.onNode(hasTestTag("conversation-row-s-1") and hasAnyAncestor(hasTestTag("member-list"))).assertExists()
-            confirmClose("s-3", "This conversation is running.")
-            historyRow("s-3").performScrollTo().assertIsDisplayed()
-            protectedDelete("s-3", "This conversation is running.")
-            compose.closeChatMemberDetails()
-            compose.runOnIdle { model.resetConversation("s-3", idle = true) }
-            ready { "s-3" in model.sessionShelf.hidden }
-            assertFalse(model.memberListCandidates().any { it.id == "s-3" })
-            assertTrue(model.sessionTabs.entries.none { it.conversation == "s-3" })
-            // An archived webhook is read-only. Deliver a fresh offline preview message instead.
-            compose.runOnIdle {
-                unread = preview.receivePreviewIM("c-1", "unread-test", "New activity")
-                model.refresh()
-            }
-            ready { model.book.sessions.any { it.id == unread && it.unread } }
-            confirmClose(unread, "This conversation contains unread replies.")
-            open("bot-2", "s-5")
-            confirmClose("s-5", "This conversation needs your attention.")
-            open("bot-1", "s-1")
-        }
-
-        compose.openChatHistory()
-        compose.onNodeWithText("All conversations").assertDoesNotExist()
-        compose.onNodeWithText("Topics").assertIsSelected()
-        protectedDelete("s-2", "This conversation contains unread replies.", "This conversation needs your attention.")
-        protectedDelete("s-1", "Conversation attachments will also be deleted")
-        if (!wide) protectedDelete("s-3", "This conversation is running.")
-        if (wide) protectedDelete(unread, "This conversation contains unread replies.")
-        else protectedDelete("s-4", "“Archived design”")
-        compose.closeChatMemberDetails()
-        open("bot-3", "s-audit-draft")
-        compose.openChatHistory()
-        protectedDelete("s-audit-draft", "Conversation attachments will also be deleted")
+        compose.closeChatPanel()
+        compose.onNodeWithTag("composer-input").assertTextContains("For tomorrow")
     }
 
-    @Test fun fourRingsOnMemberRowsDetailsAndTabletTabs() {
+    @Test fun fourRingsOnMemberRowsAndActivitySessions() {
         val model = startTopics()
         compose.onNodeWithTag("conversation-row-t0").performClick()
         compose.openChatHistory()
-        fun row(id: String) = hasTestTag("conversation-row-$id") and hasAnyAncestor(hasTestTag("member-details"))
+        fun row(id: String) = hasTestTag("activity-session-$id") and hasAnyAncestor(hasTestTag("chat-panel"))
         fun mark(id: String) = compose.onNode(hasTestTag("session-ring-$id") and hasAnyAncestor(row(id)), useUnmergedTree = true)
         fun read(id: String) {
             compose.onNode(row(id)).performScrollTo()
@@ -1191,7 +1101,7 @@ class SessionTabsUiTest {
             compose.waitUntil(10_000) { model.topics.session(id)?.unread == false }
         }
         mark("t0").assertDoesNotExist()
-        mark("t1").assertContentDescriptionEquals("Needs you")
+        mark("t1").assertTextEquals("Needs you")
         mark("t2").assertContentDescriptionEquals("Running, unread")
         mark("t3").assertContentDescriptionEquals("Completed, unread")
         captureUxScreenshot("rings-details")
@@ -1200,7 +1110,7 @@ class SessionTabsUiTest {
         read("t2")
         mark("t2").assertContentDescriptionEquals("Running")
         read("t1")
-        mark("t1").assertContentDescriptionEquals("Needs you")
+        mark("t1").assertTextEquals("Needs you")
         assertEquals("t0", model.selection.conversation)
         assertEquals(listOf("t0", "t1", "t2", "t3"), model.memberShortcuts("bot-1").map { it.id })
     }

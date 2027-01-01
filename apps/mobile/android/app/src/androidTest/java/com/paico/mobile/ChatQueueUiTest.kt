@@ -61,7 +61,7 @@ class ChatQueueUiTest {
         assertEquals("running", session().status)
         assertNull(session().activeTurnId)
         stop.assertDoesNotExist()
-        compose.onNodeWithTag("runtime-device").assertIsDisplayed()
+        compose.onNodeWithTag("chat-activity").assertIsDisplayed()
         submit(first)
         compose.waitUntil(10_000) { session().activeTurnId != null }
         val firstTurn = requireNotNull(session().activeTurnId)
@@ -128,7 +128,7 @@ class ChatQueueUiTest {
         assertTrue(stopped.text.isNotBlank())
         history.performScrollToKey(stopped.id)
         compose.onNodeWithTag("stopped-${stopped.id}").assertIsDisplayed()
-        compose.onNodeWithTag("runtime-device").assertIsDisplayed()
+        compose.onNodeWithTag("chat-activity").assertIsDisplayed()
         assertEquals("running", session().status)
         assertTrue(model.workspace.workers.any { it.session_id == "s-3" && it.active })
         shot("stopped")

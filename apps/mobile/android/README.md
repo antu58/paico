@@ -16,14 +16,14 @@
 
 ## 常用功能
 
-下列[界面定稿](../../../DESIGN.md#聊天顶部与活动)用于验收，具体入口以所用构建为准。旧版回放按实际可见的入口分别选测，包括顶部横排话题标签、派派详情的「话题」分页、更多菜单中的拍照。
+下列[界面定稿](../../../DESIGN.md#聊天顶部与活动)用于验收，具体入口以所用构建为准。手机、折叠屏和平板都从聊天头像打开活动；派派详情只保留资料与管理。
 
 - 启动时匿名检查更新。登录前可直接前往商店或下载页，登录后可在通知中心查看，定稿从「关于 → 派派协作」手动检查。默认仅检查正式版，开启「接收 Beta 版更新」后取两个通道中更高的版本，版本与构建号相同时优先正式版。点「下载更新」后才下载 APK，校验通过后保存到系统下载目录，由你确认安装。没有匹配的 APK 时可前往 Google Play 或官网下载页。必须更新时，可从升级页打开[官网下载页](../../../docs/okf/services/多端客户端形态.md#登录前更新)。
 
 - 手机在对话列表右上角搜索消息、会话和任务，底栏第三项查看通知，按定稿从「我的 → 扩展 → 任务」打开任务列表。平板左轨依次为搜索、对话、设备、任务、技能和 MCP 服务，头像上方的铃铛打开通知。用完整编号（如 `t-001`）可查到已完成或已取消的任务。返回后保留筛选和阅读位置。
 - 在任务页新建任务、跟进同一会话里的多条任务，查看派派协作与设备动态，回原会话逐卡确认。重新打开任务后编号不变，设备执行可单独停止。
 - 开通云电脑后，可在设备详情查看个人云空间、设置默认对话和执行模型、管理环境变量与 GitHub 授权。
-- 定稿从列表点派派进入主会话，下方按最近消息列至多四个进行中话题。聊天空闲点头像进会话，右下新建，末尾进独立已归档页。话题和归档行只占一行，返回保留位置与草稿。忙时点头像或「进行中」胶囊查看设备与协作，待发队列留在输入框上方。
+- 点派派进入主会话，下方按最近消息列至多四个进行中话题。在聊天顶部点头像打开「会话」，可切换、新建和管理话题，末尾查看已归档。当前会话有设备或协作工作时，点头像或「进行中」胶囊都直接查看工作。待发队列与待答留在输入框上方，「任务」仅列当前会话，含历史。
 - 派派信息定稿点详情头像拍照，添加用同色纯加号配「新建」。绑定或更换手机号从账号中心手机号行进入。设备列表顶栏只留标题。
 - 派派离线时头像变灰，只有详情的「信息」名片在名称后标注「离线」。恢复在线后，头像自动恢复原色。名片下方显示所属设备。主人在对话中让派派维护记忆。信息页仅显示最后更新时间，设备离线或授权失效后隐藏时间。
 - 在设备详情查看默认对话和默认执行。派派详情「信息」直接显示并预选生效的对话模型，改选保存只影响该派派。思考强度和速度只在模型提供相应档位时显示。
@@ -86,7 +86,7 @@ adb pull "/sdcard/Download/paico-tests/${RUN_DIR##*/}" "$RUN_DIR/android"
 
 验证账号后直接进入工作台，设备注册、状态检查和首次同步在后台进行。首次教学可随时点「暂不」，之后可在「设备 → 添加设备」查看接入方法，或点对话列表的「+」填写名称、用途和所属设备。配置成功后打开会话，配置失败时在原派派上重试。删除最后一位派派后保留工作台。
 
-沿用上面的隔离环境，按影响选用 `TopicsUiTest#navigation` 和 `HostFlowUiTest#chatIdentity`，平板传 `viewport=tablet`。前者核对侧栏主会话和话题状态、阅读位置与草稿（固定主标签、横滑和关闭重开仅验旧版），另用 `TopicsUiTest#mainAndTopics` 核对拆分、归档与恢复。后者用回环连接核对派派在线、离线、断流与恢复时的头像和读屏状态，确认聊天正文不重复头像，英文长名仅在详情显示离线文字。查看 `skiff-android-ux/` 中的 `host-flow-welcome` 和 `host-flow-info` 系列截图。用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.HostSyncTest.offlineAvatarRequiresConfirmedMatchingHost` 核对首次待确认、连续同步及切换账号或宿主的隔离。断线撤权和离线拒收分别选 `HostAccessUiTest#memorySummaryRequiresLivePermission`、`HostFlowUiTest#firstPaiThenMemoryAndDevices`。
+沿用上面的隔离环境，按影响选用 `TopicsUiTest#navigation` 和 `HostFlowUiTest#chatIdentity`，平板传 `viewport=tablet`。前者核对侧栏主会话和话题状态、阅读位置与草稿、顶部头像居中与方向拖动，另用 `TopicsUiTest#mainAndTopics` 核对拆分、归档与恢复。后者用回环连接核对派派在线、离线、断流与恢复时的头像和读屏状态，确认聊天正文不重复头像，英文长名仅在详情显示离线文字。查看 `skiff-android-ux/` 中的 `host-flow-welcome` 和 `host-flow-info` 系列截图。用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.HostSyncTest.offlineAvatarRequiresConfirmedMatchingHost` 核对首次待确认、连续同步及切换账号或宿主的隔离。断线撤权和离线拒收分别选 `HostAccessUiTest#memorySummaryRequiresLivePermission`、`HostFlowUiTest#firstPaiThenMemoryAndDevices`。
 
 ### 搜索与空列表
 
@@ -126,9 +126,9 @@ adb pull "/sdcard/Download/paico-tests/${RUN_DIR##*/}" "$RUN_DIR/android"
 - `railOverlay` 核对平板通知和头像菜单的悬停与点按。头像菜单只含账号和设置，从账号页查看用量和扩展、取消退出，偏好设置看语言、外观与字号，更新见关于。返回原话题后核对草稿和侧栏状态。竖向铰链允许双栏时，详情放在右半屏。
 - 离线运行 `./gradlew --offline :app:testUiTestUnitTest --tests com.paico.mobile.PaiMotionTest --tests com.paico.mobile.JellySceneTest`，检查体色、饰品与拍摄角度、四腕绑定、状态优先级、切换、打盹、隐藏及唤醒调度。
 - 单独交接设备后，在开启动画的隔离包用 `ThinkingTimeUiTest#headerMotion` 和 `#portraitSamples` 记录实际提交帧数；分辨连续、约 20 帧挂机与停止，不把测试时钟或目标帧率当实测。核对同派切话题、流式首字和设备派发、换装、后台、六色和八饰品。手动看游入、托腮轻点两次、打字与打盹。工作态每 1.776 秒交替八击，第一、五、八拍抬腕，四次摆头，抬眼后换侧起手；另验 46 dp 原大、侧转和切态，轻拖回正、纵滑、键盘、读屏、关闭动画和省电回退。
-- `adaptiveChatWindow` 验证长标题、热区、切换与历史保留（标签横滚、关闭仅适用旧版），或手机返回列表。按当前窗口传 `viewport`，例如 1280×800dp 用 `tablet`、800×1200 用 `portrait`、720×800 用 `fold`、520×800 用 `split`、360×800 用 `phone`。
+- `adaptiveChatWindow` 验证长标题、热区、切换与历史保留，或手机返回列表。按当前窗口传 `viewport`，例如 1280×800dp 用 `tablet`、800×1200 用 `portrait`、720×800 用 `fold`、520×800 用 `split`、360×800 用 `phone`。
 - `tabletResizeKeepsConversationAndDraft` 用横屏 1280×800dp，连续改变宿主宽度，核对焦点、草稿、详情和侧栏，注入水平和竖直分隔位置。铰链硬件上报需另测。自然方向为横屏且自动旋转开启时，`rotateOpenChat` 验证真实旋转并返回。
-- `hiddenTabLifecycleAndProtectedHistoryDeletion` 仅在旧版验证长按后台标签、取消和确认、从历史恢复及删除保护。纯逻辑用 `./gradlew :app:testUiTestUnitTest --tests com.paico.mobile.SessionTabsTest`。
+- `ChatActivityUiTest#activityControls`、`TopicsUiTest#navigation` 与 `SessionTabsUiTest#ringRowsAndViewportSpecificSessionTabs` 按手机、分栏、折叠和大字选测。空闲点头像打开会话；当前会话有协作或设备时头像及绿色灯胶囊都开进行中，不计纯思考、待答或队列。核对独立查看与单项停止确认，取消和并发新工作不误停；检查任务含已完成、选中露出、单行标题、切换保留草稿、阅读位置与焦点。离线单测 `ChatPanelTest`、`SessionTabsTest`、`TopicsTest`。
 
 ### Android 宿主 v1 隔离验证
 

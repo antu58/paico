@@ -65,9 +65,26 @@ internal fun ComposeTestRule.closeChatMemberDetails(phoneLabel: String = "Close"
     }
 }
 
-internal fun ComposeTestRule.openChatHistory(phoneLabel: String = "Details") {
-    openChatMemberDetails(phoneLabel)
-    onNodeWithText(if (phoneLabel == "详情") "话题" else "Topics").performClick()
+internal fun ComposeTestRule.openChatHistory() {
+    onNodeWithTag("pai-header").assertTouchTarget().performClick()
+    onNodeWithTag("chat-panel-Sessions").performClick().assertIsSelected()
+}
+
+internal fun ComposeTestRule.closeChatPanel() {
+    onNodeWithTag("chat-panel-close").assertTouchTarget().performClick()
+    onNodeWithTag("chat-panel").assertDoesNotExist()
+}
+
+internal fun ComposeTestRule.activitySession(id: String): SemanticsNodeInteraction {
+    val row = hasTestTag("activity-session-$id")
+    onNodeWithTag("activity-sessions").performScrollToNode(row)
+    return onNode(row).assertIsDisplayed().assertTouchTarget()
+}
+
+internal fun ComposeTestRule.chooseChat(id: String) {
+    openChatHistory()
+    activitySession(id).performClick()
+    onNodeWithTag("chat-panel").assertDoesNotExist()
 }
 
 internal fun ComposeTestRule.notificationEntry() =

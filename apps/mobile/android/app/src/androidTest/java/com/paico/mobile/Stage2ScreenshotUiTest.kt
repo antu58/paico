@@ -62,11 +62,11 @@ class Stage2ScreenshotUiTest {
 
             compose.runOnIdle { model.openChat("bot-1", "s-1") }
             compose.waitUntil(10_000) { !model.busy && model.selection.conversation == "s-1" }
-            compose.openChatHistory("详情")
-            compose.onNodeWithText("会话记录").assertIsSelected()
-            compose.onNode(hasText("移动端规划") and hasAnyAncestor(hasTestTag("member-details"))).performScrollTo().assertIsDisplayed()
+            compose.openChatHistory()
+            compose.activitySession("s-1").assertIsSelected().assertTextContains("移动端规划")
             capture(theme, "member-sessions")
-            compose.onNodeWithText("信息").performClick()
+            compose.closeChatPanel()
+            compose.openChatMemberDetails("详情")
             compose.onNodeWithTag("add-member-skills").performScrollTo().assertIsDisplayed()
             capture(theme, "member-info")
             compose.runOnIdle { model.openChat("bot-1", "s-1") }

@@ -113,22 +113,24 @@ class BotCollaborationUiTest {
         compose.onNodeWithTag("collaboration-c").performScrollTo().performClick()
         compose.waitUntil(10000) { model.viewedConversation == "s-5" && !model.busy }
         assertEquals("bot-1", model.book.sessions.single { it.id == "s-5" }.sourceBotId)
-        compose.openChatHistory(t("详情", "Details"))
+        compose.openChatHistory()
         val source = model.memberName(model.workspace.bots.first { it.id == "bot-1" })
         compose.waitUntil(10_000) { model.topics.rows("bot-2").any { it.id == "s-5" } }
         compose.onNodeWithText(t("来自 $source", "From $source")).assertIsDisplayed()
         capture("source")
+        compose.closeChatPanel()
         compose.runOnIdle { model.openChat("bot-1", "s-1") }
         compose.waitUntil(10000) { model.viewedConversation == "s-1" && !model.busy }
         compose.runOnIdle { status = "queued"; model.refresh() }
         compose.waitUntil(10000) { !model.busy }
-        compose.onNodeWithTag("runtime-device").performClick()
+        compose.onNodeWithTag("chat-activity").performClick()
         compose.onNodeWithTag("device-demo-mac").assertIsDisplayed()
-        compose.onNodeWithTag("runtime-device").assertTextContains(t("1 台设备在工作", "1 device at work"))
+        compose.onNodeWithText(t("1 台设备在工作", "1 device at work")).assertIsDisplayed()
         capture("bookmark")
         androidx.test.espresso.Espresso.pressBack()
-        compose.onNodeWithTag("runtime-collaboration").performClick()
+        compose.onNodeWithTag("pai-header").performClick()
         compose.onNodeWithTag("running-collaboration-c").performClick()
+        compose.onNodeWithTag("running-message-c").performClick()
         if (!compose.onNodeWithTag("collaboration-c").isDisplayed())
             compose.onNodeWithTag("activity-toggle-c").assertIsDisplayed().performClick()
         compose.onNodeWithTag("collaboration-c").performScrollTo().performClick()

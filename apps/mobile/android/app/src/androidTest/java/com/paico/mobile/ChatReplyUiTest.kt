@@ -788,7 +788,7 @@ class ChatReplyUiTest {
         val positions = listOf(text(intro), text(progress), tag("activity-toggle-mac"), text("T-1032"))
             .map { it.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y }
         assertTrue(positions.zipWithNext().all { (a, b) -> a < b })
-        tag("runtime-device").assertIsDisplayed()
+        tag("chat-activity").assertIsDisplayed()
         tag("stop-review").assertDoesNotExist()
         tag("pai-motion-Work").assertDoesNotExist()
         shot("tool-steps-$theme-device")

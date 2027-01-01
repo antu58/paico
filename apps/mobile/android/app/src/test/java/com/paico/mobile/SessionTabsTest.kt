@@ -13,8 +13,8 @@ class SessionTabsTest {
     private val c = Selection("a", "a-2")
     private fun Selection.session() = Conversation(id = conversation, botId = bot, lastMessageAt = now.minusSeconds(60).toString())
 
-    private fun SessionShelf.tabs(rows: List<Conversation>, current: Selection) =
-        visible(rows, current.bot, current = current).asTabs(current)
+    private fun SessionShelf.entries(rows: List<Conversation>, current: Selection) =
+        visible(rows, current.bot, current = current).map { Selection(it.botId, it.id) }
 
     @Test fun sortKeysFollowTimestampChangesAndKeepStableTies() {
         val row = a.session().copy(lastMessageAt = "2026-01-01T00:00:00Z")
@@ -24,17 +24,17 @@ class SessionTabsTest {
         assertEquals(listOf("z", "a", "b", "broken"), visibleConversations(rows).map { it.id })
     }
 
-    @Test fun defaultTabsEqualOnlyCurrentBotShortcutsIncludingAllUrgentStates() {
+    @Test fun shortcutsStayWithCurrentBotIncludingAllUrgentStates() {
         val old = c.session().copy(lastMessageAt = now.minusSeconds(72 * 3600).toString())
         val sessions = listOf(a.session(), b.session(), old,
             old.copy(id = "unread", unreadCount = 1), old.copy(id = "attention", needsYou = true),
             old.copy(id = "running", status = "running"))
         val shelf = SessionShelf()
-        val tabs = shelf.tabs(sessions, a)
-        assertEquals(shelf.visible(sessions, "a").map { it.id }, tabs.entries.map { it.conversation })
-        assertEquals(setOf("a-1", "unread", "attention", "running"), tabs.entries.map { it.conversation }.toSet())
-        assertEquals(a, tabs.active)
-        assertEquals(listOf(b), shelf.tabs(sessions, b).entries)
+        val rows = shelf.entries(sessions, a)
+        assertEquals(shelf.visible(sessions, "a").map { it.id }, rows.map { it.conversation })
+        assertEquals(setOf("a-1", "unread", "attention", "running"), rows.map { it.conversation }.toSet())
+        assertEquals(a, rows.single { it == a })
+        assertEquals(listOf(b), shelf.entries(sessions, b))
     }
 
     @Test fun closingAndHistoryReopeningShareOneInMemoryShelf() {
@@ -44,13 +44,13 @@ class SessionTabsTest {
         val initial = SessionShelf()
         val hidden = initial.hide(session)
         assertEquals(listOf(archived), hidden.visible(sessions, "a"))
-        assertEquals(listOf(c), hidden.tabs(sessions, a).entries)
+        assertEquals(listOf(c), hidden.entries(sessions, a))
         assertTrue(hidden.reconcile(sessions).hidden.contains(session.id))
         assertEquals(listOf(session, archived), SessionShelf().visible(sessions, "a"))
         val reopened = hidden.reopen(archived).reopen(session)
-        assertEquals(listOf(a, c), reopened.tabs(sessions, c).entries)
-        assertEquals(c, reopened.tabs(sessions, c).active)
-        assertEquals(listOf(b), reopened.tabs(sessions, b).entries)
+        assertEquals(listOf(a, c), reopened.entries(sessions, c))
+        assertEquals(c, reopened.entries(sessions, c).single { it == c })
+        assertEquals(listOf(b), reopened.entries(sessions, b))
         assertEquals(SessionShelf(), reopened.reconcile(emptyList()))
     }
 
@@ -63,7 +63,7 @@ class SessionTabsTest {
             val rows = history.reversed() + priority.take(count)
             val expected = priority.take(count) + history.take((4 - count).coerceAtLeast(0))
             assertEquals(expected, shelf.visible(rows, "a"))
-            assertEquals(expected.map { it.id }, shelf.tabs(rows, a).entries.map { it.conversation })
+            assertEquals(expected.map { it.id }, shelf.entries(rows, a).map { it.conversation })
         }
         assertEquals(history.first(), defaultConversation(history.reversed()))
         assertEquals(listOf("h6", "h1", "h2"), shelf.visible(history, "a", setOf("h6"), 1).map { it.id })
@@ -73,14 +73,14 @@ class SessionTabsTest {
     @Test fun activeHistorySurvivesFullShortlistUntilClosed() {
         val urgent = (1..5).map { Conversation("r$it", "a", status = "running") }
         val sessions = urgent + a.session()
-        val tabs = SessionShelf().tabs(sessions, a)
-        assertEquals(a, tabs.active)
-        assertEquals(a, tabs.entries.last())
-        assertEquals(6, tabs.entries.size)
-        val switched = SessionShelf().reopen(a.session()).tabs(sessions, Selection("a", "r1"))
-        assertTrue(a in switched.entries)
-        assertNull(SessionShelf().hide(a.session()).tabs(sessions, a).active)
-        assertNull(SessionShelf().tabs(urgent, a).active)
+        val visible = SessionShelf().entries(sessions, a)
+        assertEquals(a, visible.single { it == a })
+        assertEquals(a, visible.last())
+        assertEquals(6, visible.size)
+        val switched = SessionShelf().reopen(a.session()).entries(sessions, Selection("a", "r1"))
+        assertTrue(a in switched)
+        assertNull(SessionShelf().hide(a.session()).entries(sessions, a).find { it == a })
+        assertNull(SessionShelf().entries(urgent, a).find { it == a })
     }
 
     @Test fun onlyTextOrAttachmentsSurviveLeavingTheComposer() {
@@ -98,12 +98,12 @@ class SessionTabsTest {
         assertTrue(typed.edit("").discardOnLeave(false))
     }
 
-    @Test fun returningToMainOnlyChangesTheNextCloseTarget() {
-        val tabs = TopicTabs().visit(null, listOf("1","2","3")).visit("2", null).visit(null, null)
-        val third = tabs.visit("3", null)
-        assertEquals(tabs.open, third.open)
-        assertNull(third.close("3").history.last())
-        assertEquals(listOf("1", "2"), third.close("3").open)
+    @Test fun mainAndInactiveDraftAreReachableWithoutMutatingTheRecentPage() {
+        val main = a.session().copy(isMain = true)
+        val active = c.session().copy(isMain = false, topicStatus = "active")
+        val pending = NewSessionDraft(SessionDraftKey("account", a.bot)).render()
+        assertEquals(listOf(main, active, pending), activityRows(a.bot, null, main, listOf(active), main, pending))
+        assertEquals(listOf(main, active), activityRows(a.bot, null, main, listOf(active), active, null))
     }
 
     @Test fun closeAndDeleteConfirmationsProtectIndependentStates() {
@@ -174,10 +174,8 @@ class SessionTabsTest {
         val delegation = NewSessionDraft(key.copy(delegationId = "independent"))
         val (drafts, other) = NewSessionDrafts().put(draft).put(delegation).getOrCreate(key.copy(botId = "b"))
         assertEquals(draft, drafts.ordinary("account", "a"))
-        val tabs = SessionTabs(listOf(a), a).includingPending(draft.selection)
-        assertEquals(listOf(a, draft.selection), tabs.entries)
-        assertEquals(a, tabs.active)
-        assertEquals(tabs, tabs.includingPending(draft.selection))
+        assertEquals(draft.selection, drafts.find(draft.selection)?.selection)
+        assertNotEquals(draft.selection, delegation.selection)
         assertEquals(other, drafts.ordinary("account", "b"))
         assertEquals(draft, drafts.getOrCreate(key).second)
         assertNull(drafts.ordinary("other-account", "a"))
@@ -185,15 +183,13 @@ class SessionTabsTest {
         assertEquals(delegation, drafts.remove(draft).find(delegation.selection))
     }
 
-    @Test fun temporaryTabIsActiveOnlyAndDoesNotTouchShelfOrBook() {
+    @Test fun temporaryDraftStaysInThePanelAndDoesNotTouchShelfOrBook() {
         val (memory, draft) = NewSessionDrafts().getOrCreate(SessionDraftKey("account", a.bot))
         val sessions = listOf(a.session(), c.session(), b.session())
         val shelf = SessionShelf()
-        val tabs = shelf.tabs(sessions, draft.selection).withActiveDraft(draft.render(), draft.selection)
-        assertEquals(listOf(a, c, draft.selection), tabs.entries)
-        assertEquals(draft.selection, tabs.active)
-        assertEquals(listOf(a, c), shelf.tabs(sessions, a).withActiveDraft(draft.render(), a).entries)
-        assertEquals(listOf(b), shelf.tabs(sessions, b).withActiveDraft(draft.render(), b).entries)
+        val rows = activityRows(a.bot, null, null, sessions, draft.render(), draft.render())
+        assertEquals(listOf(a.conversation, c.conversation, draft.draftSessionId), rows.map { it.id })
+        assertEquals(listOf(b.conversation), activityRows(b.bot, null, null, sessions, draft.render(), null).map { it.id })
         assertEquals(setOf(a.conversation, c.conversation), shelf.visible(sessions, a.bot).map { it.id }.toSet())
         assertFalse(SessionBook(sessions).sessions.any { it.id == draft.draftSessionId })
         assertNull(memory.remove(draft).find(draft.selection))

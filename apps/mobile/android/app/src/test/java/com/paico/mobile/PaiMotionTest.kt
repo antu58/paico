@@ -30,6 +30,15 @@ class PaiMotionTest {
         assertEquals(PaiMotion.Ponder, motion(worker.copy(bot_id = "other")))
     }
 
+    @Test fun activePaiWorkWinsOverThinkingInEitherOrder() {
+        val acting = idle.copy(runtimeActivity = activity.copy(active_collaborations = 1))
+        val running = turn.copy(id = "other", messages = listOf(Message("assistant", "Tool", "m", activityTurnId = "t")))
+        for (job in listOf(acting, running)) {
+            assertEquals(PaiMotion.Work, paiMotion("pai", "me", listOf(turn, job), Workspace()))
+            assertEquals(PaiMotion.Work, paiMotion("pai", "me", listOf(job, turn), Workspace()))
+        }
+    }
+
     @Test fun firstBodyAndDispatchCloseThinkingEvenBeforeTheSessionSettles() {
         val stream = LiveChatStream(turn.id, "pai", "t", 0, "")
         fun motion(entry: LiveChatStreams.Entry, chat: Conversation = turn) =

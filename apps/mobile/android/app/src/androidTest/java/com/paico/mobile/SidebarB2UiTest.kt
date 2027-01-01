@@ -74,7 +74,7 @@ class SidebarB2UiTest {
         compose.waitUntil(10_000) { model.signedIn && model.preview && !model.busy }
         val wide = InstrumentationRegistry.getArguments().getString("viewport") == "tablet"
         fun tag(value: String) = compose.onNodeWithTag(value, useUnmergedTree = true)
-        if (wide) tag("session-tab-bar").assertExists() else tag("session-tab-bar").assertDoesNotExist()
+        if (wide) tag("pai-header").assertHasClickAction() else tag("pai-header").assertDoesNotExist()
         // Select the normal read row (not the completion still awaiting the user's attention).
         compose.runOnIdle { model.selectSession("secretary", "b2-read") }
         compose.waitUntil(10_000) { !model.busy && model.selection.conversation == "b2-read" }

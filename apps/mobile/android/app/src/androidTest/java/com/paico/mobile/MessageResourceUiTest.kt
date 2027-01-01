@@ -327,7 +327,7 @@ class MessageResourceUiTest {
         val bounds = node.boundsInWindow
         assertTrue(node.positionInRoot.y >= tag("chat-pane").fetchSemanticsNode().boundsInRoot.top - 1)
         assertEquals(node.size.height.toFloat(), bounds.height, 1f)
-        assertFalse(tag("session-tab-s-1").fetchSemanticsNode().boundsInWindow.contains(bounds.center))
+        assertFalse(tag("page-top-bar").fetchSemanticsNode().boundsInWindow.contains(bounds.center))
         link.performTouchInput { click() }
         waitFor("file-markdown")
         compose.onNodeWithText("Report").assertIsDisplayed()

@@ -376,8 +376,10 @@ class ThinkingTimeUiTest {
         }
         val dots = compose.onNodeWithTag("chat-thinking", useUnmergedTree = true)
         val timer = compose.onNodeWithTag("chat-thinking-time", useUnmergedTree = true)
-        compose.onNodeWithTag("session-tab-main").assertIsDisplayed().assertHasClickAction()
-        compose.onNodeWithTag("session-tab-s-1").assertIsSelected()
+        compose.openChatHistory()
+        compose.activitySession("main").assertHasClickAction()
+        compose.activitySession("s-1").assertIsSelected()
+        compose.closeChatPanel()
         stream("start", 0)
         val before = dots.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         timer.assertDoesNotExist()

@@ -28,7 +28,7 @@ class PaiInformationUiTest {
         compose.waitUntil(10_000) { state.signedIn && state.preview && !state.busy }
         compose.runOnIdle { state.openChat("bot-2", "s-5") }
         compose.openChatMemberDetails("详情")
-        compose.onNodeWithText("信息").performClick()
+        tag("member-details").assertIsDisplayed()
         tag("cloud-override").assertDoesNotExist()
         compose.onNodeWithText("此派派").assertDoesNotExist()
         compose.onNodeWithText("暂无技能").assertDoesNotExist()
@@ -53,9 +53,11 @@ class PaiInformationUiTest {
             state.changeLanguage(Language.zh)
             state.changeAppearance(Appearance.light)
         }
-        compose.onNodeWithText("话题").performClick()
+        compose.closeChatMemberDetails("收起")
+        compose.openChatHistory()
         compose.onNodeWithTag("cloud-override").assertDoesNotExist()
-        compose.onNodeWithText("信息").performClick()
+        compose.closeChatPanel()
+        compose.openChatMemberDetails("详情")
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("add-connector").fetchSemanticsNodes().isNotEmpty() }
         tag("add-connector").performClick()
         tag("add-webhook").assertIsDisplayed().performClick()

@@ -95,6 +95,7 @@ private class PortraitHandle {
 private fun Modifier.turnPortrait(handle: PortraitHandle) = pointerInput(handle) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
+        handle.texture?.poke()
         var dragging = false
         try {
             while (true) {
@@ -119,7 +120,7 @@ private fun Modifier.turnPortrait(handle: PortraitHandle) = pointerInput(handle)
 @Composable
 internal fun PaiHeaderAvatar(
     model: AppModel, member: Bot, paused: Boolean, diameter: Dp = 46.dp,
-    action: String? = null, open: (() -> Unit)? = null
+    action: String, open: () -> Unit
 ) = key(model.topics, member.id) {
     val context = LocalContext.current
     val name = model.memberName(member)
@@ -138,10 +139,9 @@ internal fun PaiHeaderAvatar(
         }
     }
     val handle = remember { PortraitHandle() }
-    val hit = if (open == null) Modifier else Modifier.clickable(
-        role = Role.Button, onClickLabel = action, indication = null, interactionSource = null
-    ) { handle.texture?.poke(); open() }
-    Box(Modifier.size(76.dp, 48.dp).testTag("pai-header").paiStatus(model, member)
+    val hit = Modifier.clickable(role = Role.Button, onClickLabel = action,
+        indication = null, interactionSource = null, onClick = open)
+    Box(Modifier.size(48.dp).testTag("pai-header").paiStatus(model, member)
         .semantics { contentDescription = name }.turnPortrait(handle).then(hit),
         contentAlignment = Alignment.Center) {
         val drawing = Modifier.offset(y = (-4).dp)
