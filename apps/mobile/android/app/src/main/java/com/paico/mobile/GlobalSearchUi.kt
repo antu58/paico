@@ -105,9 +105,9 @@ private fun SearchChip(
         Row(Modifier.then(if (active && !tab) Modifier.background(linear.selectionBg, LinearTokens.sm) else Modifier)
             .padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.widthIn(max = 144.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelLarge, color = tint,
+                style = LinearTokens.buttonLabel, color = tint,
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
-            if (removable) Text("×", Modifier.padding(start = 7.dp), style = MaterialTheme.typography.labelLarge, color = tint)
+            if (removable) Text("×", Modifier.padding(start = 7.dp), style = LinearTokens.buttonLabel, color = tint)
         }
         if (tab && active) Spacer(Modifier.align(Alignment.BottomCenter).size(22.dp, 2.dp).background(linear.link))
     }
@@ -485,7 +485,7 @@ private fun SearchResultRow(model: AppModel, hit: SearchHit, enabled: Boolean, i
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val originalTitle = hit !is SearchHit.SessionHit || hit.title == title
                 Text(searchAnnotated(title, if (titleHit && originalTitle) hit.ranges else emptyList(), emphasis), Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium, color = linear.ink,
+                    style = LinearTokens.body, fontWeight = FontWeight.Medium, color = linear.ink,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(searchDate(model, time), style = MaterialTheme.typography.labelSmall, color = linear.secondary, maxLines = 1)
             }

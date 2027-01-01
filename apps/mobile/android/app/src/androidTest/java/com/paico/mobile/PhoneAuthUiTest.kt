@@ -7,6 +7,14 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -54,6 +62,42 @@ class PhoneAuthUiTest {
     private fun shot(scene: String) {
         compose.waitForIdle()
         captureUxScreenshot("phone-auth-$scene")
+    }
+
+    @Test fun narrowCodeAndCountdown() {
+        val model = model(Transport { path, _, _, _ ->
+            when (path.substringBefore('?')) {
+                "/oauth2/login-options" -> HttpReply(json("login_options" to listOf(json("provider_id" to "self", "type" to "self"))))
+                "/oauth2/authorize" -> HttpReply(json("login_challenge" to "fixture"))
+                "/login/codes" -> HttpReply(json("status" to "accepted"))
+                else -> error("Unexpected request")
+            }
+        })
+        try {
+            compose.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.35f)) {
+                    Box(Modifier.width(320.dp)) { LinearTheme(false) { LoginScreen(model) } }
+                }
+            }
+            compose.onNodeWithText("Sign in with phone").performScrollTo().performClick()
+            phoneField.performScrollTo().assertHeightIsAtLeast(48.dp).performTextInput("13800138000")
+            assertTrue(regionButton.fetchSemanticsNode().touchBoundsInRoot.right <= phoneField.fetchSemanticsNode().touchBoundsInRoot.left)
+            compose.onNodeWithText("Send code").performScrollTo().performClick()
+            compose.waitUntil(10_000) { !model.busy && model.challengeIdentifier.isNotBlank() }
+            val code = compose.onNodeWithText("Code").performScrollTo()
+            code.performTextInput("123456")
+            val resend = compose.onNodeWithText("Resend", substring = true).assertIsNotEnabled()
+            assertTrue(code.fetchSemanticsNode().touchBoundsInRoot.right <= resend.fetchSemanticsNode().touchBoundsInRoot.left)
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText("Resend", substring = true, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertFalse(layouts.single().hasVisualOverflow)
+            assertEquals(14.sp, layouts.single().layoutInput.style.fontSize)
+            assertEquals(20.sp, layouts.single().layoutInput.style.lineHeight)
+            compose.onNodeWithText("Sign in").assertIsEnabled()
+        } finally {
+            compose.runOnIdle { models.clear() }
+        }
     }
 
     @Test fun phoneSignInUsesSelectedCountryAndHandlesWrongCodeBeforeSuccess() {

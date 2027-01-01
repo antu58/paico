@@ -53,7 +53,9 @@ class ChatReplyUiTest {
         bitmap.recycle()
     }
 
-    private fun open(dark: Boolean = false, attachments: Boolean = false, history: Boolean = false, timestamps: Boolean = false, failures: List<Message> = emptyList(),
+    private val note = Attachment("f", "Notes.txt", "text/plain", 20, "file", "")
+
+    private fun open(dark: Boolean = false, attachments: List<Attachment> = emptyList(), history: Boolean = false, timestamps: Boolean = false, failures: List<Message> = emptyList(),
                      table: String? = null, english: Boolean = dark, workspace: ((JsonObject) -> Unit)? = null) {
         val fixture = PreviewEndpoint(english)
         val card = QuestionCard("item-decision", "Review", "", "", emptyList(), version = 9)
@@ -80,9 +82,13 @@ class ChatReplyUiTest {
         }
         if (table != null) rows = listOf(line("table", table, table))
         if (failures.isNotEmpty()) rows = listOf(rows.first { it.id == "u" }) + failures
-        val drafts = if (attachments) listOf(Attachment("f", "Notes.txt", "text/plain", 20, "file", "")) else emptyList()
+        val drafts = attachments.toMutableList()
         val endpoint = object : Endpoint by fixture {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (method == "DELETE" && path.startsWith("/api/v1/attachments/")) {
+                    check(drafts.removeAll { it.id == path.substringAfterLast('/') })
+                    return JsonObject()
+                }
                 if (path == "/api/v1/sessions/s-1/retry") {
                     posts.add(requireNotNull(body))
                     return JsonObject()
@@ -164,6 +170,75 @@ class ChatReplyUiTest {
             addProperty("needs_you", false)
             add("messages", gson.toJsonTree(rows.map { it.wire() }))
         }
+    }
+
+    @Test fun attachmentRemovalTargets() {
+        open(attachments = listOf(Attachment("img", "Photo.png", "image/png", 3_000_000, "image", ""), note))
+        fun remove(name: String) = compose.onNodeWithContentDescription("移除附件 $name")
+            .assertIsDisplayed().assertHasClickAction().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        val image = remove("Photo.png")
+        val file = remove("Notes.txt")
+        assertTrue(image.fetchSemanticsNode().touchBoundsInRoot.right <= file.fetchSemanticsNode().touchBoundsInRoot.left)
+        image.performTouchInput { click(centerLeft.copy(x = 2.dp.toPx())) }
+        waitFor { model.drafts("s-1").map { it.attachment?.id } == listOf("f") }
+        remove("Notes.txt").performTouchInput { click(centerLeft.copy(x = 2.dp.toPx())) }
+        waitFor { model.drafts("s-1").isEmpty() }
+    }
+
+    @Test fun messagePreviewTextScale() {
+        compose.runOnIdle { model.changeLanguage(Language.zh) }
+        compose.enterPreviewIfSignedOut(model)
+        if (compose.onAllNodesWithTag("tablet-user-menu-trigger").fetchSemanticsNodes().isNotEmpty()) {
+            tag("tablet-user-menu-trigger").performClick()
+            tag("tablet-user-Settings").performClick()
+        } else tag("nav-Me").performClick()
+        compose.onNodeWithText("外观与字号").performScrollTo().performClick()
+        for (size in listOf(130, 100)) {
+            compose.runOnIdle { model.changeMessageSize(size) }
+            for ((text, height) in listOf("傍晚去哪儿散步" to 24.sp, "去河边吧" to 26.sp)) {
+                val input = layout(text).layoutInput
+                assertEquals(16.sp, input.style.fontSize)
+                assertEquals(height, input.style.lineHeight)
+                assertEquals(compose.density.fontScale * size / 100f, input.density.fontScale, .001f)
+            }
+        }
+    }
+
+    @Test fun messageTextScale() {
+        val long = (1..9).joinToString("\n") { "第${it}行" }
+        open { snapshot ->
+            rows = listOf(Message("user", "下午有空。", "u", createdAt = time),
+                Message("assistant", "我记下了。", "p", createdAt = time), Message("user", long, "long"))
+            snapshot.rows("sessions").first { it.str("id") == "s-1" }.apply {
+                addProperty("needs_you", false)
+                add("messages", gson.toJsonTree(rows.map { it.wire() }))
+            }
+        }
+        val system = compose.density.fontScale
+        for (size in listOf(90, 100, 115, 130)) {
+            compose.runOnIdle { model.changeMessageSize(size) }
+            for ((id, text) in listOf("u" to "下午有空。", "p" to "我记下了。")) {
+                tag("chat-history").performScrollToNode(hasTestTag("message-time-$id"))
+                val input = layout(text).layoutInput
+                assertEquals(16.sp, input.style.fontSize)
+                assertEquals(if (id == "u") 24.sp else 26.sp, input.style.lineHeight)
+                assertEquals(system * size / 100f, input.density.fontScale, .001f)
+                assertEquals(system, tag("message-time-$id").fetchSemanticsNode().layoutInfo.density.fontScale, .001f)
+            }
+            val hint = layout("发消息").layoutInput
+            assertEquals(16.sp, hint.style.fontSize)
+            assertEquals(24.sp, hint.style.lineHeight)
+            assertEquals(system, hint.density.fontScale, .001f)
+        }
+        tag("chat-history").performScrollToNode(hasTestTag("message-read-more"))
+        tag("message-read-more").performScrollTo().performClick()
+        val reader = compose.onNode(hasAnyAncestor(hasTestTag("message-reader")) and hasText(long))
+        val layouts = mutableListOf<TextLayoutResult>()
+        reader.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val input = layouts.single().layoutInput
+        assertEquals(16.sp, input.style.fontSize)
+        assertEquals(26.sp, input.style.lineHeight)
+        assertEquals(system * 1.3f, input.density.fontScale, .001f)
     }
 
     @Test fun messageReaderLight() = messageReader(false)
@@ -316,11 +391,15 @@ class ChatReplyUiTest {
         }
         waitFor { committed.get() }
         shot("markdown-$theme-top")
-        assertEquals(15.sp, layout("请核对").layoutInput.style.fontSize)
+        val user = layout("请核对").layoutInput.style
+        assertEquals(16.sp, user.fontSize)
+        assertEquals(24.sp, user.lineHeight)
         val body = layout("本轮核对了").layoutInput.style
-        val wide = compose.activity.resources.configuration.screenWidthDp >= 600
-        assertEquals(if (wide) 15.sp else 14.sp, body.fontSize)
-        assertEquals(1.78f, body.lineHeight.value / body.fontSize.value, .001f)
+        assertEquals(16.sp, body.fontSize)
+        assertEquals(26.sp, body.lineHeight)
+        assertEquals(16.sp, layout("阅读与交互").layoutInput.style.fontSize)
+        assertEquals(16.sp, layout("长路径换行").layoutInput.style.fontSize)
+        assertEquals(26.sp, layout("长路径换行").layoutInput.style.lineHeight)
         assertFalse(layout("reports/mobile/").hasVisualOverflow)
         assertTrue(layout("reports/mobile/").lineCount > 1)
         show("报告保存在", "path")
@@ -490,6 +569,9 @@ class ChatReplyUiTest {
         val title = compose.onNodeWithText("交付检查记录")
         val anchor = title.assertIsDisplayed().fetchSemanticsNode()
         val reply = tag("message-stream-review").fetchSemanticsNode()
+        val stream = layout("本轮核对了").layoutInput.style
+        assertEquals(16.sp, stream.fontSize)
+        assertEquals(26.sp, stream.lineHeight)
         val before = anchor.positionInRoot.y
         val frames = mutableListOf<Triple<Long, Float, Int>>()
         val done = AtomicBoolean()
@@ -749,7 +831,7 @@ class ChatReplyUiTest {
     }
 
     @Test fun rejectedAttachmentStaysWithOriginal() {
-        open(attachments = true)
+        open(attachments = listOf(note))
         fail = 409
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         admission = gate
@@ -986,7 +1068,7 @@ class ChatReplyUiTest {
     }
 
     @Test fun cancelWithAttachment() {
-        open(attachments = true)
+        open(attachments = listOf(note))
         click("message-reply-q2")
         draft("30 分钟")
         click("composer-send")

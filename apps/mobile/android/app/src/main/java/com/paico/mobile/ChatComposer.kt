@@ -251,7 +251,7 @@ internal fun ColumnScope.ChatComposer(
             .imePadding().padding(horizontal = gutter, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
-        val inputStyle = MaterialTheme.typography.bodyLarge
+        val inputStyle = LinearTokens.body
         Column(
             Modifier.widthIn(max = 756.dp).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)

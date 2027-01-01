@@ -76,7 +76,7 @@ private fun LanguageChoices(model: AppModel) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .selectable(selected, role = Role.RadioButton) { if (!selected) model.changeLanguage(key) }
                     .padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, Modifier.weight(1f), color = linear.ink)
+                    Text(label, Modifier.weight(1f), style = LinearTokens.body, color = linear.ink)
                     if (selected) Text("✓", Modifier.clearAndSetSemantics {}, color = linear.link)
                 }
             }
@@ -90,25 +90,27 @@ private fun AppearanceControls(model: AppModel) {
     Column(Modifier.fillMaxWidth().background(linear.canvas, ProfileStyle.shape).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(t("今天 16:20", "Today 16:20"), Modifier.align(Alignment.CenterHorizontally), color = linear.secondary, fontSize = 12.sp)
-        val size = (15 * model.messageSize / 100f).sp
         val lines = listOf(
             t("傍晚去哪儿散步？", "Where should we walk tonight?"),
             t("去河边吧，吹吹晚风。", "By the river, for the evening breeze."),
             t("从哪儿出发好？", "Where should we start?"),
             t("从老桥沿河走到码头，正好能看日落。", "Walk from the old bridge to the pier. We’ll catch the sunset.")
         )
-        lines.forEachIndexed { index, line ->
-            val bubble = if (index % 2 == 0) Modifier.align(Alignment.End)
-                .background(linear.userBubble, RoundedCornerShape(16.dp, 16.dp, 5.dp, 16.dp))
-                .padding(horizontal = 13.dp, vertical = 8.dp) else Modifier
-            Text(line, bubble, color = linear.ink, fontSize = size, lineHeight = size * 1.5f)
+        MessageTypography(model) {
+            lines.forEachIndexed { index, line ->
+                val user = index % 2 == 0
+                val bubble = if (user) Modifier.align(Alignment.End)
+                    .background(linear.userBubble, RoundedCornerShape(16.dp, 16.dp, 5.dp, 16.dp))
+                    .padding(horizontal = 13.dp, vertical = 8.dp) else Modifier
+                Text(line, bubble, color = linear.ink, style = if (user) LinearTokens.body else LinearTokens.replyBody)
+            }
         }
     }
     Spacer(Modifier.height(16.dp))
     ProfileCard {
         FlowRow(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
-            Text(t("外观", "Appearance"), color = linear.ink)
+            Text(t("外观", "Appearance"), style = LinearTokens.body, color = linear.ink)
             Row(Modifier.background(ProfileStyle.subtle, RoundedCornerShape(12.dp)).padding(3.dp)) {
                 Appearance.entries.forEach { theme ->
                     val selected = theme == model.display.appearance
@@ -126,7 +128,7 @@ private fun AppearanceControls(model: AppModel) {
         val current = model.sizeLabel()
         val index = sizes.indexOf(model.messageSize).coerceAtLeast(0)
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Text(title, Modifier.weight(1f), color = linear.ink)
+            Text(title, Modifier.weight(1f), style = LinearTokens.body, color = linear.ink)
             Text(current, color = linear.secondary)
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

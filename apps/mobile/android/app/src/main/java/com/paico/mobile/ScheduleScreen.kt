@@ -209,12 +209,12 @@ private fun ColumnScope.ScheduleDetail(model: AppModel, task: ScheduledTask, req
             LinearTextButton(
                 onClick = { model.runSchedule(task.id) }, enabled = !model.busy && task.canRun,
                 modifier = Modifier.heightIn(min = 48.dp).testTag("schedule-run-${task.id}"), contentPadding = padding
-            ) { Text(model.t("立即执行一次", "Run once"), style = MaterialTheme.typography.labelMedium) }
+            ) { Text(model.t("立即执行一次", "Run once")) }
             if (!task.session_id.isNullOrBlank()) {
                 LinearTextButton(
                     onClick = { model.openScheduleConversation(task) }, enabled = !model.busy,
                     modifier = Modifier.heightIn(min = 48.dp).testTag("schedule-chat-${task.id}"), contentPadding = padding
-                ) { Text(model.t("查看会话", "View chat"), style = MaterialTheme.typography.labelMedium) }
+                ) { Text(model.t("查看会话", "View chat")) }
             }
             LinearTextButton(
                 onClick = requestDelete, enabled = !model.busy,

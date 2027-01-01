@@ -449,7 +449,7 @@ internal fun NodeListCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(model.nodeDisplayName(node), fontWeight = if (wide && selected) FontWeight.Bold else FontWeight.SemiBold,
-                        style = if (wide) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                        style = if (wide) MaterialTheme.typography.bodyMedium else LinearTokens.body,
                         color = if (wide && !selected) linear.muted else linear.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false).testTag("node-name-" + node.node_id))
                     if (!node.isCloud && model.nodeOperations?.localNode == node.node_id) {
@@ -482,7 +482,7 @@ internal fun NodeListAction(label: String, icon: @Composable () -> Unit, open: (
         horizontalArrangement = Arrangement.spacedBy(if (wide) 9.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(if (wide) 28.dp else 36.dp), contentAlignment = Alignment.Center) { icon() }
-        Text(label, Modifier.weight(1f), style = if (wide) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+        Text(label, Modifier.weight(1f), style = if (wide) MaterialTheme.typography.bodyMedium else LinearTokens.body,
             color = linear.ink, fontWeight = FontWeight.Medium)
         LinearChevronRight()
     }

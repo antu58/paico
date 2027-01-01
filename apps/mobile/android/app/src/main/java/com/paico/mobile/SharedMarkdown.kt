@@ -345,16 +345,11 @@ internal fun MarkdownBlock(model: AppModel, node: MarkdownNode, readingMode: Boo
     val reply = LocalReply.current
     when (node) {
         is Heading -> {
-            val wide = LocalConfiguration.current.screenWidthDp >= 600
-            val headingStyle = if (reply) replyBody.copy(fontSize = if (node.level == 1) 17.sp else if (wide) 16.sp else 15.sp,
-                lineHeight = 24.sp) else if (readingMode) when (node.level) {
+            val headingStyle = if (readingMode) when (node.level) {
                 1 -> MaterialTheme.typography.headlineSmall
                 2 -> MaterialTheme.typography.titleLarge
                 else -> MaterialTheme.typography.titleMedium
-            } else when (node.level) {
-                1 -> MaterialTheme.typography.titleLarge
-                else -> MaterialTheme.typography.titleMedium
-            }
+            } else if (node.level == 1) LinearTokens.body.copy(fontSize = 17.sp) else LinearTokens.body
             if (reply && node.level in 2..3) {
                 val next = generateSequence(node.next) { it.next }.takeWhile { it !is Heading }
                     .flatMap { it.children() }.filterIsInstance<org.commonmark.node.Image>().firstOrNull()
@@ -370,11 +365,10 @@ internal fun MarkdownBlock(model: AppModel, node: MarkdownNode, readingMode: Boo
         is Paragraph -> {
             val warning = reply && (node.firstChild as? org.commonmark.node.Text)?.literal?.startsWith("⚠") == true
             val style = when {
-                !reply -> MaterialTheme.typography.bodyLarge
-                warning -> replyBody.copy(color = linear.replyWarning, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                node.parent is ListItem -> replyBody.copy(color = linear.replyMuted)
-                node.parent is BlockQuote -> replyBody.copy(color = linear.replyMuted, fontSize = 12.5.sp, lineHeight = 20.25.sp)
-                LocalConfiguration.current.screenWidthDp >= 600 -> replyBody.copy(color = linear.replyText, fontSize = 15.sp, lineHeight = 26.7.sp)
+                readingMode -> MaterialTheme.typography.bodyLarge
+                !reply -> LinearTokens.body
+                warning -> replyBody.copy(color = linear.replyWarning, fontWeight = FontWeight.SemiBold)
+                node.parent is ListItem || node.parent is BlockQuote -> replyBody.copy(color = linear.replyMuted)
                 else -> replyBody.copy(color = linear.replyText)
             }
             val modifier = if (warning) Modifier.fillMaxWidth().background(linear.replyWarningBg, LinearTokens.sm)
@@ -389,7 +383,11 @@ internal fun MarkdownBlock(model: AppModel, node: MarkdownNode, readingMode: Boo
                         Text(
                             if (node is OrderedList) "${start + index}." else "•",
                             color = if (reply) linear.replyMarker else linear.secondary,
-                            style = if (reply) replyBody else MaterialTheme.typography.bodyMedium
+                            style = when {
+                                reply -> replyBody
+                                readingMode -> MaterialTheme.typography.bodyMedium
+                                else -> LinearTokens.body
+                            }
                         )
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             item.children().forEach { MarkdownBlock(model, it, readingMode, streaming && item.next == null && it.next == null) }

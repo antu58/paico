@@ -104,7 +104,7 @@ internal fun PhoneNumberField(
     val pickerTitle = model.t("国家或地区区号", "Country or region code")
     var pickerOpen by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = linear.ink)
+        Text(label, style = LinearTokens.buttonLabel, color = linear.ink)
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -126,7 +126,7 @@ internal fun PhoneNumberField(
                     val (number, iso) = phoneEntry(text, region)
                     onChange(number, iso)
                 },
-                modifier = Modifier.weight(1f).height(44.dp).testTag("phone-number")
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("phone-number")
                     .semantics { contentDescription = label },
                 enabled = enabled,
                 singleLine = true,

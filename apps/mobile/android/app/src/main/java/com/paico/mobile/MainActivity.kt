@@ -680,7 +680,7 @@ fun LoginScreen(model: AppModel) {
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         LanguageGlyph(color = linear.secondary, size = 15.dp)
-                        Text(model.t("语言", "Language"), style = MaterialTheme.typography.bodySmall, color = linear.ink)
+                        Text(model.t("语言", "Language"), style = LinearTokens.buttonLabel, color = linear.ink)
                         LinearChevronDown(color = linear.secondary, size = 11.dp)
                     }
                 }
@@ -702,6 +702,7 @@ fun LoginScreen(model: AppModel) {
             contentAlignment = Alignment.Center
         ) {
             val framed = maxWidth >= 460.dp
+            val codeButtonMaxWidth = minOf(maxWidth / 2, 180.dp)
             Surface(
                 modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
                 shape = LinearTokens.xl,
@@ -774,7 +775,7 @@ fun LoginScreen(model: AppModel) {
                                     modifier = Modifier.weight(1f),
                                     enabled = !model.busy && codeRequested,
                                     label = { Text(model.t("验证码", "Code")) },
-                                    placeholder = { Text(model.t("六位验证码", "Six-digit code")) },
+                                    placeholder = { Text(model.t("六位验证码", "Six-digit code"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     singleLine = true,
                                     containerColor = linear.canvas,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -787,14 +788,12 @@ fun LoginScreen(model: AppModel) {
                                     },
                                     enabled = !model.busy && remaining == 0 &&
                                         if (phoneLogin) phone.isNotBlank() else identifier.contains("@") && !identifier.contains(" "),
-                                    modifier = Modifier.heightIn(min = 48.dp),
+                                    modifier = Modifier.widthIn(max = codeButtonMaxWidth).heightIn(min = 48.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
                                     Text(
                                         if (remaining > 0) model.t("重新发送", "Resend") + " (${remaining}s)"
-                                        else model.t("发送验证码", "Send code"),
-                                        maxLines = 1,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium)
+                                        else model.t("发送验证码", "Send code")
                                     )
                                 }
                             }
@@ -884,7 +883,7 @@ fun <T> Choice(
                 Text(
                     "$label: $currentLabel",
                     Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = LinearTokens.body,
                     color = if (enabled) linear.ink else linear.weak,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1098,7 +1097,7 @@ private fun MeEntry(model: AppModel, title: String, page: Page) {
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         PageGlyph(page, size = 20.dp, tint = linear.secondary)
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = linear.ink)
+        Text(title, Modifier.weight(1f), style = LinearTokens.body, color = linear.ink)
         if (page == Page.Tasks && model.workspace.tasks.any(TaskFilter.NeedsYou::includes)) {
             Text(taskStatusLabel(model, TaskFilter.NeedsYou.wire), color = linear.danger, style = MaterialTheme.typography.labelMedium)
         }

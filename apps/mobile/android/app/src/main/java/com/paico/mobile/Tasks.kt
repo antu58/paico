@@ -590,8 +590,9 @@ internal fun TaskListEntry(title: String, modifier: Modifier, open: () -> Unit,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.padding(top = 3.dp)) { glyph() }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontSize = if (LocalWide.current) 14.sp else 15.sp,
-                lineHeight = 23.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val titleStyle = if (LocalWide.current) MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 23.sp)
+                else LinearTokens.body
+            Text(title, style = titleStyle, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically, content = meta)
         }

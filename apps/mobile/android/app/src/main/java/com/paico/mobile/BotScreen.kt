@@ -333,7 +333,7 @@ private fun MemberList(
                                 Avatar(model, member, size = 30.dp, modifier = Modifier.testTag("pai-avatar-${member.id}"))
                                 Spacer(Modifier.width(7.dp))
                                 Text(model.memberName(member), Modifier.weight(1f).paiStatus(model, member),
-                                    style = MaterialTheme.typography.bodyMedium, fontSize = 15.sp,
+                                    style = if (wide) MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp) else LinearTokens.body,
                                     fontWeight = if (wide && active) FontWeight.Bold else FontWeight.SemiBold,
                                     color = if (wide && !active) linear.muted else linear.ink,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1146,7 +1146,7 @@ private fun UserMessageBubble(model: AppModel, conversation: Conversation, messa
 }
 
 @Composable
-private fun MessageTypography(model: AppModel, body: @Composable () -> Unit) {
+internal fun MessageTypography(model: AppModel, body: @Composable () -> Unit) {
     val density = LocalDensity.current
     CompositionLocalProvider(LocalChatMarkdown provides model, LocalDensity provides androidx.compose.ui.unit.Density(
         density.density, density.fontScale * model.messageSize / 100f), content = body)
@@ -1184,12 +1184,14 @@ private fun MessageBody(model: AppModel, session: String, message: Message, cont
         }
     }
     val blocks = remember(content) { messageBlocks(content) }
+    val reply = message.role == "assistant"
+    val messageDensity = LocalDensity.current
     // Allow half a line for fallback fonts and per-line rounding at large font scales.
-    val lines = rememberTextMeasurer(cacheSize = 1).measure("\n".repeat(7), MaterialTheme.typography.bodyLarge)
-    val previewHeight = with(LocalDensity.current) { lines.getLineBottom(5).toDp() }
+    val lines = rememberTextMeasurer(cacheSize = 1).measure("\n".repeat(7), if (reply) LinearTokens.replyBody else LinearTokens.body)
+    val previewHeight = with(messageDensity) { lines.getLineBottom(5).toDp() }
     // Resolve the visible branch during measurement, before the history anchors this row.
     SubcomposeLayout { constraints ->
-        val body = subcompose("body") { Box { MarkdownDocument(model, blocks) } }.single().measure(constraints)
+        val body = subcompose("body") { Box { MarkdownDocument(model, blocks, reply = reply) } }.single().measure(constraints)
         val visible = if (total == null && body.height <= lines.size.height + lines.getLineBottom(0) / 2) body else subcompose("preview") {
             Column {
                 Box(Modifier.height(previewHeight).clipToBounds().clearAndSetSemantics {}
@@ -1198,7 +1200,7 @@ private fun MessageBody(model: AppModel, session: String, message: Message, cont
                         val mask = Brush.verticalGradient(0.62f to Color.Black, 1f to Color.Transparent)
                         onDrawWithContent { drawContent(); drawRect(mask, blendMode = BlendMode.DstIn) }
                     }) {
-                    Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true)) { MarkdownDocument(model, blocks.take(6)) }
+                    Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true)) { MarkdownDocument(model, blocks.take(6), reply = reply) }
                     // Keep links, code and table controls inside the clipped document out of the hit path.
                     Spacer(Modifier.matchParentSize().clickable { open() })
                 }
@@ -1206,7 +1208,7 @@ private fun MessageBody(model: AppModel, session: String, message: Message, cont
                 Text(model.t(if (total == null) "查看全文（$count 字）" else "查看全文（共 $count 字）", "Read more ($count characters)"),
                     Modifier.testTag("message-read-more").clickable(role = Role.Button) { open() }
                         .heightIn(min = 48.dp).wrapContentHeight(),
-                    style = MaterialTheme.typography.labelLarge, color = linear.link)
+                    style = LinearTokens.buttonLabel, color = linear.link)
             }
         }.single().measure(constraints)
         layout(visible.width, visible.height) { visible.placeRelative(0, 0) }
@@ -1243,7 +1245,9 @@ private fun MessageBody(model: AppModel, session: String, message: Message, cont
         Box(Modifier.testTag("message-reader").verticalScroll(rememberScrollState()).padding(20.dp),
             contentAlignment = Alignment.TopCenter) {
             val openTask = LocalTaskLink.current
-            CompositionLocalProvider(LocalTaskLink provides { code -> original = null; openTask?.invoke(code) }) {
+            // The dialog has its own Compose root. Reuse the scaled density without applying the preference twice.
+            CompositionLocalProvider(LocalDensity provides messageDensity,
+                LocalTaskLink provides { code -> original = null; openTask?.invoke(code) }) {
                 Box(Modifier.widthIn(max = 780.dp).fillMaxWidth()) { MarkdownDocument(model, remember(full) { messageBlocks(full) }, reply = true) }
             }
         }
@@ -1655,7 +1659,7 @@ private fun DecisionNote(
 ) {
     LinearInput(value, onChange, modifier = modifier, enabled = enabled, singleLine = true,
         placeholder = {
-            Text(hint, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis)
         })
 }
 

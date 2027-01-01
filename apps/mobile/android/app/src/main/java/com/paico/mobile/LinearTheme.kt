@@ -69,7 +69,9 @@ internal object LinearTokens {
     val xl = RoundedCornerShape(16.dp)
     val xxl = RoundedCornerShape(24.dp)
     val pill = RoundedCornerShape(50)
-    val replyBody = type(14f, line = 1.78f)
+    val body = type(16f)
+    val replyBody = body.copy(lineHeight = 26.sp)
+    val buttonLabel = type(14f, FontWeight.Medium).copy(lineHeight = 20.sp)
     val mono = TextStyle(
         fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Normal,
         fontSize = 12.5.sp, lineHeight = 19.sp, letterSpacing = 0.sp
@@ -274,7 +276,7 @@ internal fun LinearPrimaryButton(
         border = if (focused) BorderStroke(1.5.dp, LinearTokens.accentHover.copy(alpha = 0.6f)) else null,
         contentPadding = contentPadding, interactionSource = interactions
     ) {
-        ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(color = LocalContentColor.current)) { content() }
+        ProvideTextStyle(LinearTokens.buttonLabel.copy(color = LocalContentColor.current)) { content() }
     }
 }
 
@@ -311,7 +313,7 @@ internal fun LinearSecondaryButton(
         elevation = null, border = outline,
         contentPadding = contentPadding, interactionSource = interactions
     ) {
-        ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(color = LocalContentColor.current)) { content() }
+        ProvideTextStyle(LinearTokens.buttonLabel.copy(color = LocalContentColor.current)) { content() }
     }
 }
 
@@ -328,7 +330,7 @@ internal fun LinearDangerButton(
         ),
         elevation = null, contentPadding = contentPadding
     ) {
-        ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(color = LocalContentColor.current)) { content() }
+        ProvideTextStyle(LinearTokens.buttonLabel.copy(color = LocalContentColor.current)) { content() }
     }
 }
 
@@ -343,7 +345,7 @@ internal fun LinearTextButton(
         onClick, modifier.heightIn(min = 36.dp), enabled, shape = LinearTokens.md,
         colors = colors, contentPadding = contentPadding
     ) {
-        ProvideTextStyle(MaterialTheme.typography.labelLarge.copy(color = LocalContentColor.current)) { content() }
+        ProvideTextStyle(LinearTokens.buttonLabel.copy(color = LocalContentColor.current)) { content() }
     }
 }
 
@@ -356,7 +358,7 @@ internal fun LinearInput(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
-    textStyle: TextStyle = MaterialTheme.typography.bodyMedium,
+    textStyle: TextStyle = LinearTokens.body,
     isError: Boolean = false,
     containerColor: Color = linear.panel,
     trailingIcon: @Composable (() -> Unit)? = null,
@@ -384,7 +386,7 @@ internal fun LinearInput(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (label != null) {
                         CompositionLocalProvider(LocalContentColor provides if (enabled) linear.ink else linear.secondary) {
-                            ProvideTextStyle(MaterialTheme.typography.labelMedium) { label() }
+                            ProvideTextStyle(LinearTokens.buttonLabel) { label() }
                         }
                     }
                     val verticalPadding = when {

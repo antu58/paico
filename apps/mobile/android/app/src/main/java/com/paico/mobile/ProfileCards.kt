@@ -90,8 +90,8 @@ internal fun ProfileOption(label: String, value: String, modifier: Modifier, ico
         Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { icon() }
         FlowRow(Modifier.weight(1f).padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween,
             itemVerticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.padding(end = 8.dp), color = linear.ink, style = MaterialTheme.typography.bodyMedium)
-            Text(value, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
+            Text(label, Modifier.padding(end = 8.dp), color = linear.ink, style = LinearTokens.body)
+            Text(value, color = linear.secondary, style = MaterialTheme.typography.bodyMedium)
         }
         LinearChevronRight(color = linear.secondary, size = 14.dp)
     }
