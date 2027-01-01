@@ -26,7 +26,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
   const bot=workspace.bots[0].id, user="f".repeat(32), now=new Date().toISOString();
   const row=(id,title,status="active")=>({id,user_id:user,bot_id:bot,title,is_main:!status,topic_status:status,
     updated_at:now,last_message_at:now,status:"idle",unread_count:0,messages:[]});
-  const height=app && width===780?560:portrait?872:820;
+  const height=app && width===780?560:portrait?872:stress==="anchor" && mobile?844:820;
   const workers=[];
   const bots=portrait || palette ? [{...workspace.bots[0],avatar:portrait ?? photos["mascot:design"]}] : workspace.bots;
   const main=row(workspace.onboarding.first_session_id,"default",null);
@@ -258,7 +258,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     if(stress==="anchor"){
       if(mobile)await heading.tap();
       await dismissSetup();
-      await require("./chat-portrait.cjs").verifyAnchor({page,main,topics,workers,reconnect,emit,bot,now,name,shot});
+      await require("./chat-portrait.cjs").verifyAnchor({page,mobile,main,topics,workers,reconnect,emit,bot,now,name,shot});
       assert.deepEqual(unexpected,[]);
       return console.log("PASS",name);
     }
@@ -726,7 +726,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
 (async()=>{
   const cases = [
     ["chrome",1264,"light","zh",4,false,"anchor"],["chrome",390,"dark","zh",4,false,"anchor"],
-    ["electron",1080,"dark","zh",4,false,"anchor"],
+    ["electron",1080,"dark","zh",4,false,"anchor"],["electron",1080,"light","en",4,false,"anchor"],
+    ["chrome",1264,"light","en",4,false,"anchor"],["chrome",390,"dark","en",4,false,"anchor"],
     ["chrome",392,"dark","zh",4,false,"portrait"],["chrome",1278,"light","zh",4,false,"portrait"],
     ["electron",1278,"dark","zh",4,false,"portrait"],["electron",780,"light","zh",4,false,"portrait"],
     ["chrome",1180,"dark","zh",0,false,"history"],["electron",1180,"light","zh",0,false,"history"],

@@ -3894,6 +3894,9 @@ body:has(.chat-avatar-entry) .toast-stack { top:calc(anchor(--chat-controls bott
   .chat-area { --chat-signal-height:28px; }
   .chat-signal { height:44px; margin-bottom:calc(var(--chat-signal-height) - 44px); align-items:flex-start; }
   .chat-signal > span { font-size:13px; }
+  /* Move 20px of the first date’s 24px gap above it for the extra 16px
+     touch target and 4px focus ring. The first message stays put. */
+  .chat-inner > .date-rule:first-child { margin-block:20px 4px; }
   .chat-hub [role=tab], .chat-hub button, .chat-hub-row button { min-height:44px; min-width:44px; }
   .chat-hub [role=tablist] { margin-inline:12px; }
   .chat-hub [role=tabpanel] { padding-inline:12px; }

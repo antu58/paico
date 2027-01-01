@@ -70,7 +70,59 @@ exports.recover=async function(page,original,whileLost){
   await handle.dispose();
 };
 
-exports.verifyAnchor=async function({page,main,topics,workers,reconnect,emit,bot,now,name,shot}){
+async function checkTop(page,mobile,view,pill,shot){
+  const avatar=page.locator('.chat-avatar-entry'),hub=page.locator('dialog.chat-hub[open]');
+  const hit=(x,y)=>mobile?page.touchscreen.tap(x,y):page.mouse.click(x,y);
+  const rect=el=>el.getBoundingClientRect();
+  await view.evaluate(el=>el.scrollTop=0);
+  const a=await avatar.evaluate(rect),p=await pill.evaluate(rect);
+  assert(a.width>=54 && a.height>=54 && a.bottom<=p.top);
+  assert(p.width>=44 && p.height>=(mobile?44:24));
+  const date=view.locator('.chat-inner > .date-rule:first-child span');
+  async function tapDate(){
+    const d=await date.evaluate(rect),x=d.x+d.width/2,y=d.y+d.height/2;
+    const onDate=await date.evaluate((el,[x,y])=>el.contains(document.elementFromPoint(x,y)),[x,y]);
+    // A locator click would wait for the occluding control to go away.
+    await hit(x,y);
+    const opened=await hub.count();
+    console.log('date hit',JSON.stringify({top:d.top,center:[x,y],buttonBottom:p.bottom,onDate,opened}));
+    assert.equal(opened,0);
+    assert(onDate);
+    return d;
+  }
+  await tapDate();
+  for(const box of [a,p]){
+    await hit(box.x+box.width/2,box.bottom-2);
+    await hub.locator('[data-kind=device]').waitFor();
+    await page.keyboard.press('Escape');
+    await hub.waitFor({state:'detached'});
+  }
+  // Escape should restore a complete, visible focus ring to the opener.
+  const edge=await pill.evaluate(el=>{
+    if(!el.matches(':focus-visible'))return null;
+    const css=getComputedStyle(el);
+    return el.getBoundingClientRect().bottom+parseFloat(css.outlineWidth)+parseFloat(css.outlineOffset);
+  });
+  await shot('anchor-focus');
+  const d=await tapDate();
+  const first=await view.locator('#message-plan0').evaluate(rect);
+  assert(edge>p.bottom && d.top>=edge && d.bottom<=first.top,JSON.stringify({edge,date:d,first}));
+  const x=p.right+28,y=p.y+p.height/2;
+  assert(await view.evaluate((el,[x,y])=>el.contains(document.elementFromPoint(x,y)),[x,y]));
+  await hit(x,y);
+  assert.equal(await hub.count(),0);
+  if(mobile){
+    const client=await page.context().newCDPSession(page);
+    await client.send('Input.synthesizeScrollGesture',{x,y,yDistance:-60,gestureSourceType:'touch',preventFling:true});
+    await client.detach();
+  }else{
+    await page.mouse.move(x,y);
+    await page.mouse.wheel(0,60);
+  }
+  await page.waitForFunction(()=>document.querySelector('.chat-scroll').scrollTop>0);
+}
+
+exports.verifyAnchor=async function({page,mobile,main,topics,workers,reconnect,emit,bot,now,name,shot}){
   const view=page.locator('.chat-scroll'),pill=page.locator('.chat-signal');
   const worker={id:'visit',bot_id:bot,session_id:main.id,task:'Review',engine:'codex',node_id:'mac',updated_at:now,status:'running'};
   topics[0].runtime_activity={running:true,active_turn:false,running_workers:0,active_collaborations:1,pending_receipts:0,queued_messages:0};
@@ -84,12 +136,13 @@ exports.verifyAnchor=async function({page,main,topics,workers,reconnect,emit,bot
   await view.locator('#message-plan24').waitFor();
   await busy(true);
   await page.locator('canvas[data-motion="work"]').waitFor();
+  await checkTop(page,mobile,view,pill,shot);
   // A fixed scrollTop can still move the message. Track the same row every frame.
-  for(const index of [8,24,0]){
-    const sample=await view.evaluateHandle(async(el,index)=>{
+  for(const [index,offset] of [[8],[24],[0,2],[0,0]]){
+    const sample=await view.evaluateHandle(async(el,{index,offset})=>{
       const row=el.querySelector('#message-plan'+index),input=document.querySelector('.composer textarea');
       const y=()=>row.getBoundingClientRect().top;
-      el.scrollTop=index===0?0:index===24?el.scrollHeight:el.scrollTop+y()-innerHeight/3;
+      el.scrollTop=index===0?offset:index===24?el.scrollHeight:el.scrollTop+y()-innerHeight/3;
       await new Promise(requestAnimationFrame);
       const start=y(),field=input.getBoundingClientRect().top;
       let id,drift=0;
@@ -101,17 +154,18 @@ exports.verifyAnchor=async function({page,main,topics,workers,reconnect,emit,bot
       return stop=>{
         if(stop)cancelAnimationFrame(id);
         const head=document.querySelector('.compact-chat-heading'),date=el.querySelector('.date-rule');
-        return {start,end:y(),drift,gap:el.scrollHeight-el.clientHeight-el.scrollTop,
-          clear:date.getBoundingClientRect().top-head.getBoundingClientRect().bottom,height:head.offsetHeight};
+        const control=head.querySelector('.chat-signal') || head;
+        return {start,end:y(),drift,field,top:el.scrollTop,gap:el.scrollHeight-el.clientHeight-el.scrollTop,
+          clear:date.getBoundingClientRect().top-control.getBoundingClientRect().bottom,height:head.offsetHeight};
       };
-    },index);
-    if(!index)await shot("anchor-first");
+    },{index,offset});
+    if(offset===0)await shot("anchor-first");
     for(const show of [false,true,false,true]){
       await busy(show);
       const result=await sample.evaluate(read=>read(false));
-      assert(result.start>0 && result.start<820 && result.start===result.end && result.drift===0,JSON.stringify({name,index,show,...result}));
+      assert(result.start>0 && result.start<result.field && result.start===result.end && result.drift===0,JSON.stringify({name,index,show,...result}));
       if(index===24)assert(Math.abs(result.gap)<1);
-      if(index===0)assert(result.clear>=0);
+      if(index===0)assert(result.top===offset && result.clear>=0);
       if(!show)assert.equal(result.height,54);
     }
     console.log(name,'anchor',index,await sample.evaluate(read=>read(true)));
