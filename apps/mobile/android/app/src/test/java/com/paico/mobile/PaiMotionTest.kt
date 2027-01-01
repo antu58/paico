@@ -15,6 +15,7 @@ class PaiMotionTest {
         assertNull(motion(idle.copy(runtimeActivity = activity), work.copy(botId = "other"), work.copy(userId = "other")))
         assertEquals(PaiMotion.Ponder, motion(turn))
         assertEquals(PaiMotion.Ponder, motion(idle.copy(runtimeActivity = activity.copy(active_turn = true))))
+        assertEquals(PaiMotion.Device, motion(work))
         assertEquals(PaiMotion.Ponder, motion(turn, work))
         assertEquals(PaiMotion.Ponder, motion(work, turn))
         assertEquals(PaiMotion.Work, motion(idle.copy(runtimeActivity = activity.copy(active_collaborations = 1))))
@@ -56,10 +57,35 @@ class PaiMotionTest {
         assertEquals(PaiMotion.Ponder, motion(start.copy(stream = stream.copy(turnId = "receipt")), turn.copy(messages = listOf(sent))))
     }
 
+    @Test fun deviceAloneParksButAnIndependentTurnWinsAndCanEndFirst() {
+        val device = Worker("w", "pai", "job", "running", "node", "agent", session_id = idle.id)
+        val state = Workspace(workers = listOf(device))
+        val card = json("kind" to "request", "to_kind" to "device", "id" to device.id, "status" to device.status).decode<HandoffCard>()
+        val sent = idle.copy(activeTurnId = "dispatch", messages = listOf(
+            Message("assistant", "", "order", task_card = card, activityTurnId = "dispatch")))
+        fun motion(vararg rows: Conversation) = paiMotion("pai", "me", rows.toList(), state)
+        assertNull(LiveChatStreams().waitingRow(sent))
+        assertEquals(PaiMotion.Device, motion(sent))
+        val acting = turn.copy(runtimeActivity = activity.copy(active_collaborations = 1))
+        for (other in listOf(turn, acting)) {
+            val expected = if (other == acting) PaiMotion.Work else PaiMotion.Ponder
+            assertEquals(expected, motion(sent, other))
+            assertEquals(expected, motion(other, sent))
+            assertEquals(PaiMotion.Device, motion(sent, other.copy(activeTurnId = null, runtimeActivity = null)))
+        }
+        assertNotNull(LiveChatStreams().waitingRow(turn))
+        val schedule = ScheduledTask("s", executor_bot_id = "pai", running_at = "now")
+        assertEquals(PaiMotion.Work, paiMotion("pai", "me", listOf(sent), state.copy(schedules = listOf(schedule))))
+        assertNull(paiMotion("pai", "me", listOf(idle), Workspace()))
+    }
+
     @Test fun dispatchedDeviceNeverAnimatesPai() {
         val worker = Worker("w", "pai", "job", "queued", "node", "agent", session_id = "unloaded")
         fun motion(worker: Worker) = paiMotion("pai", "me", listOf(idle), Workspace(workers = listOf(worker)))
-        assertNull(motion(worker))
+        assertEquals(PaiMotion.Device, motion(worker))
+        assertEquals(PaiMotion.Device, motion(worker.copy(status = "running")))
+        assertNull(motion(worker.copy(status = "succeeded")))
+        assertNull(motion(worker.copy(user_id = "other")))
         assertNull(motion(worker.copy(status = "waiting_user")))
         assertNull(motion(worker.copy(bot_id = "other")))
     }
@@ -87,7 +113,7 @@ class PaiMotionTest {
         fun motion(row: Conversation) = paiMotion("pai", "me", listOf(row), state)
         assertNull(motion(work))
         assertEquals(PaiMotion.Ponder, motion(work.copy(activeTurnId = "reply")))
-        assertNull(motion(work.copy(runtimeActivity = activity.copy(running_workers = 2))))
+        assertEquals(PaiMotion.Device, motion(work.copy(runtimeActivity = activity.copy(running_workers = 2))))
         assertNull(motion(work.copy(deletingAt = "now")))
     }
 
@@ -121,7 +147,7 @@ class PaiMotionTest {
         val cancelled = first.copy(status = "canceled")
         val live = mergeWorkspace(start, snapshot(second, cancelled))
         assertEquals(PaiMotion.Ponder, motion(live, idle, turn))
-        assertNull(motion(mergeWorkspace(Workspace(), snapshot(cancelled, second), full = true), idle))
+        assertEquals(PaiMotion.Device, motion(mergeWorkspace(Workspace(), snapshot(cancelled, second), full = true), idle))
         val done = mergeWorkspace(live, snapshot(cancelled, second.copy(status = "succeeded")))
         assertEquals(PaiMotion.Ponder, motion(done, turn))
         assertNull(motion(done, idle))

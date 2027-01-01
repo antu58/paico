@@ -26,7 +26,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.abs
 import kotlin.math.tanh
 
-internal enum class PaiMotion { Work, Ponder }
+internal enum class PaiMotion { Work, Ponder, Device }
 
 internal fun paiMotion(
     bot: String, owner: String?, sessions: List<Conversation>, workspace: Workspace,
@@ -45,9 +45,16 @@ internal fun paiMotion(
             return PaiMotion.Work
     }
     var thinking = false
+    var device = false
     for (row in sessions) {
         if (!owns(row)) continue
         if ((row.runtimeActivity?.active_collaborations ?: 0) > 0) return PaiMotion.Work
+        // The summary also counts tasks waiting for confirmation. Don't park
+        // for a known question, but do cover jobs whose details haven't arrived.
+        val workers = row.runtimeActivity?.running_workers ?: 0
+        if (!device && workers > 0) device = workers > workspace.workers.count {
+            it.session_id == row.id && it.status == "waiting_user"
+        }
         val chats = streams(row)
         val live = chats.entryFor(row)
         val turn = chats.foregroundTurn(row)
@@ -67,7 +74,12 @@ internal fun paiMotion(
             row.messages.none { it.role == "user" && it.turnId == turn }) return PaiMotion.Work
         thinking = true
     }
-    return if (thinking) PaiMotion.Ponder else null
+    if (thinking) return PaiMotion.Ponder
+    if (device || workspace.workers.any {
+            it.bot_id == bot && (it.status == "queued" || it.status == "running") &&
+                (it.user_id.isNullOrEmpty() || it.user_id == owner) && accepts(it.session_id)
+        }) return PaiMotion.Device
+    return null
 }
 
 @Composable

@@ -822,7 +822,13 @@ class ChatReplyUiTest {
             }
             if (dots) tag("chat-thinking").assertIsDisplayed() else tag("chat-thinking").assertDoesNotExist()
             if (turn == null) tag("composer-send").assertExists() else tag("stop-$turn").assertIsDisplayed()
-            if (count > 0) compose.onNodeWithText(if (dark) "1 device at work" else "1 台设备在工作", useUnmergedTree = true).assertIsDisplayed()
+            if (count > 0) {
+                tag("chat-activity").assertIsDisplayed().performClick()
+                tag("chat-panel-Running").assertIsSelected()
+                compose.onNodeWithText(if (dark) "1 device at work" else "1 台设备在工作", useUnmergedTree = true).assertIsDisplayed()
+                tag("stop-device-demo-mac").assertIsDisplayed()
+                compose.closeChatPanel()
+            } else tag("chat-activity").assertDoesNotExist()
             if (text != null) compose.onNodeWithText(text, substring = true, useUnmergedTree = true).assertIsDisplayed()
             shot("device-$name")
         }

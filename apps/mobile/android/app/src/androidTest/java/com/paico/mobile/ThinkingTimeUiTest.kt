@@ -211,19 +211,35 @@ class ThinkingTimeUiTest {
             compose.waitUntil(6_000) { !model.busy && compose.onAllNodesWithTag("pai-motion-Work", true).fetchSemanticsNodes().isEmpty() }
             assertEquals(avatar, model.workspace.secretary?.avatarId)
             compose.onNodeWithTag("pai-motion-Ponder", true).assertDoesNotExist()
-            await("Idle", phase)
+            await(if (device) "Device" else "Idle", phase)
+            if (device) {
+                val view = checkNotNull(texture())
+                compose.waitUntil(6_000) { view.parked }
+                compose.onNodeWithTag("pai-still", true).assertDoesNotExist()
+                compose.onNodeWithTag("chat-thinking", true).assertDoesNotExist()
+            }
         }
         idle("before")
         compose.runOnIdle { device = true; model.refresh() }
         idle("dispatched")
         compose.runOnIdle { collaboration = true; model.refresh() }
         await("Work", "active")
+        val originalView = checkNotNull(texture())
+        val start = originalView.frames
+        compose.waitUntil(6_000) { originalView.frames > start + 2 }
         compose.runOnIdle { collaboration = false; model.refresh() }
         idle("after")
-        val originalView = checkNotNull(texture())
-        compose.waitUntil(6_000) { originalView.frames > 1 }
+        assertEquals(originalView, texture())
+        val settled = originalView.frames
+        repeat(4) { compose.waitForIdle() }
+        assertEquals(settled, originalView.frames)
+        compose.onNodeWithTag("pai-header").performTouchInput { swipeLeft() }
+        compose.waitUntil(6_000) { originalView.frames > settled && originalView.parked }
+        compose.onNodeWithTag("chat-panel").assertDoesNotExist()
+        compose.onNodeWithTag("chat-activity").assertIsDisplayed()
         compose.onNodeWithTag("pai-header").performClick()
         compose.onNodeWithTag("chat-panel-Running").assertIsSelected()
+        compose.onNodeWithTag("stop-device-demo-mac").assertIsDisplayed()
         compose.waitUntil(4_000) { originalView.parked }
         val coveredFrames = originalView.frames
         compose.closeChatPanel()
@@ -238,16 +254,24 @@ class ThinkingTimeUiTest {
         val node = compose.onNodeWithTag("pai-motion-Ponder", true).fetchSemanticsNode().id
         compose.runOnIdle { model.openChat("secretary", "other") }
         assertEquals(node, compose.onNodeWithTag("pai-motion-Ponder", true).fetchSemanticsNode().id)
+        compose.onNodeWithTag("chat-thinking", true).assertIsDisplayed()
         compose.runOnIdle {
             model.receiveLiveStream(WorkspaceEvent("2", "chat.stream.delta", "other",
                 json("session_id" to "other", "bot_id" to "secretary", "turn_id" to "reply", "seq" to 1, "delta" to "已")))
         }
-        compose.onNodeWithTag("pai-motion-Ponder", true).assertDoesNotExist()
+        await("Device", "after-first-token")
+        compose.waitUntil(6_000) { originalView.parked }
+        assertEquals(originalView, texture())
+        compose.onNodeWithTag("chat-thinking", true).assertDoesNotExist()
         compose.runOnIdle {
             model.receiveLiveStream(WorkspaceEvent("3", "chat.stream.end", "other",
                 json("session_id" to "other", "bot_id" to "secretary", "turn_id" to "reply", "seq" to 2, "status" to "completed")))
         }
-        compose.runOnIdle { collaboration = true; model.refresh() }
+        compose.runOnIdle { device = false; model.refresh() }
+        idle("device-finished")
+        val idleFrames = originalView.frames
+        compose.waitUntil(6_000) { originalView.frames > idleFrames + 2 }
+        compose.runOnIdle { device = true; collaboration = true; model.refresh() }
         await("Work")
         compose.runOnIdle { model.setActive(false) }
         compose.onNodeWithTag("pai-motion-Work", true).assertDoesNotExist()
@@ -333,7 +357,7 @@ class ThinkingTimeUiTest {
             preview("Work")
             compose.runOnIdle { collaboration = false; device = true; model.refresh() }
             compose.waitUntil(6_000) { !model.busy && compose.onAllNodesWithTag("pai-motion-Work", true).fetchSemanticsNodes().isEmpty() }
-            preview("Idle")
+            preview("Device")
             scrollToFade()
             compose.onNodeWithTag("chat-history").assertIsDisplayed()
         }

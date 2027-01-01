@@ -64,6 +64,62 @@ class JellySceneTest {
         assertEquals(0f, clock.swim, .001f)
     }
 
+    @Test fun deviceReturnsToThePhotoAndStaysParkedUntilInputOrRealIdle() {
+        val chat = Conversation("s", "pai", runtimeActivity = RuntimeActivity(true, false, 1, 0, 0, 0))
+        val device = paiMotion("pai", null, listOf(chat), Workspace())
+        val look = PaiAppearance(0x138883, 7, 1630, -3410)
+        val scene = JellyScene(packed, look)
+        val photo = JellyTransform.camera(look.yaw, look.tilt) * JellyTransform.artist.inverse() * JellyTransform.bind
+        val clock = JellyTimeline(device)
+        fun settle() {
+            repeat(120) { if (clock.delayMillis != null) clock.step(1f / 60) }
+            assertNull(clock.delayMillis)
+            scene.animate(clock)
+            assertArrayEquals(photo.array(), scene.body.array(), .00001f)
+            for (arm in scene.arms) for (i in arm.bones.indices)
+                assertEquals(if ((i % 16) % 5 == 0) 1f else 0f, arm.bones[i], .00001f)
+            for (value in listOf(clock.eyeX, clock.eyeY, clock.blink, clock.wobble, clock.doze,
+                clock.work, clock.typing.show, clock.typing.beat, clock.reach, clock.swim))
+                assertEquals(0f, value, 0f)
+        }
+        settle()
+        for (mode in listOf(PaiMotion.Work, PaiMotion.Ponder)) {
+            clock.pose(mode)
+            repeat(100) { clock.step(.02f) }
+            assertEquals(0L, clock.delayMillis)
+            assertTrue(if (mode == PaiMotion.Work) clock.typing.show > 0f else clock.reach > 0f)
+            clock.pose(device)
+            assertEquals(0L, clock.delayMillis)
+            settle()
+            // Even a surface redraw, well past the idle nap, cannot schedule a wake.
+            repeat(1400) {
+                clock.step(.05f)
+                clock.pose(device)
+                assertNull(clock.delayMillis)
+                assertFalse(clock.sleeping)
+            }
+            settle()
+        }
+        clock.poke()
+        assertEquals(0L, clock.delayMillis)
+        clock.step(.06f)
+        assertNotEquals(0f, clock.wobble)
+        settle()
+        clock.drag(.5f, -.2f)
+        clock.step(.05f)
+        assertTrue(clock.yaw > .1f)
+        clock.release()
+        settle()
+        clock.pose(null)
+        repeat(1190) { clock.step(.05f) }
+        assertEquals(42L, clock.delayMillis)
+        assertEquals(0f, clock.doze, 0f)
+        repeat(80) { clock.step(.05f) }
+        assertTrue(clock.sleeping)
+        clock.pose(device)
+        settle()
+    }
+
     @Test fun keyboardSharesTheStageAndOnlyItsTwoFrontFingertipsPressTheAssignedKeys() {
         val clock = JellyTimeline(PaiMotion.Work)
         val scene = JellyScene(packed, PaiAppearance(0x6068DE, 1))
