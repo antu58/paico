@@ -470,7 +470,12 @@ def private_dir(path):
 
 
 def isolated(owner=None):
-    if os.environ.get('PAICO_DEV_ACCOUNT') not in ('fg-admin', 'fg-admin@feitianchengzi.com'):
+    allowed = {
+        entry for entry in (part.strip() for part in os.environ.get('PAICO_QA_ALLOWED_ACCOUNTS', '').split(','))
+        if entry and '*' not in entry
+    }
+    account = os.environ.get('PAICO_DEV_ACCOUNT', '')
+    if not allowed or not account or account not in allowed:
         raise ValueError('dev isolation')
     home = private_dir(Path(os.environ['PAICO_QA_HOME']))
     if home.is_relative_to(ROOT) or home in ROOT.parents or home.is_relative_to((Path.home()/'.codex').resolve()):

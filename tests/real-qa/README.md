@@ -21,7 +21,7 @@
 
 ## 00 是正式测试，不是预置
 
-仅 dev 专用 `fg-admin`，不得访问个人账号、正式桌面实例、默认浏览器或日常目录。MacBook 测试端以独立的 `--user-data-dir="$PAICO_QA_HOME"` 启动，目录为仓外本轮新建的 0700 私有目录。隔离网页、SSE 和计时先启动，再登录测试端、核上线、在指定宿主经真实入口建三位 `temporary: true` 派派（统筹开发、美术设计、复核）。不支持确认临时策略则停，不退回永久派。记录建派耗时、错误、宿主归属、`setup_status=ready`、模型档位与页面刷新。甲乙各有独立工作目录，不用保留云空间，空闲对照机不计实际参与。
+仅使用经 `PAICO_QA_ALLOWED_ACCOUNTS` 显式授权的隔离测试账号，不得访问个人账号、正式桌面实例、默认浏览器或日常目录。MacBook 测试端以独立的 `--user-data-dir="$PAICO_QA_HOME"` 启动，目录为仓外本轮新建的 0700 私有目录。隔离网页、SSE 和计时先启动，再登录测试端、核上线、在指定宿主经真实入口建三位 `temporary: true` 派派（统筹开发、美术设计、复核）。不支持确认临时策略则停，不退回永久派。记录建派耗时、错误、宿主归属、`setup_status=ready`、模型档位与页面刷新。甲乙各有独立工作目录，不用保留云空间，空闲对照机不计实际参与。
 
 按[桌面托管规则](../../apps/desktop/README.md)核账号级 `cli-home/.codex`。由获准操作者将本机现有 Agy OAuth 授权和 dev 无头节点现有**专用 Codex 测试身份**的 `auth.json` 分别安全注入隔离端对应引擎的托管目录，不共享或链接日常 `~/.gemini` 与 `~/.codex`；只有双机 OAuth 刷新互踢时才在隔离端补登一次。凭据代号在本机映射，不入仓、不进记录。桌面按账号设置 `CODEX_HOME`，探针可接收同路径做一致性校验，不读取或拷贝凭据，不接触默认 `~/.codex`。核实每台机器使用获准模型，记录可见的用量来源。
 
@@ -60,7 +60,7 @@
 
 ## 获准后的接线入口
 
-从仓根按[记录隔离](../shared/environment.md)分配并导出活动 `RUN_DIR`。先在安全环境配置现有 `PAICO_E2E_BASE_URL`、`PAICO_E2E_AUTH_FILE`（仓外 0600）、`PAICO_DEV_ACCOUNT`、`PAICO_QA_HOME`、`NODE_PATH`。目录允许 `/tmp` 等父路径别名，末级仍须是本人 0700 实目录。`PAICO_E2E_HOST` 留空或设为 `auto` 时，00 只绑定基线后唯一新增、当前账号拥有且在线的桌面节点；已知节点可事先指定 ID。下例直接接线，真实动作仍由操作者确认。
+从仓根按[记录隔离](../shared/environment.md)分配并导出活动 `RUN_DIR`。先在安全环境配置现有 `PAICO_E2E_BASE_URL`、`PAICO_E2E_AUTH_FILE`（仓外 0600）、`PAICO_QA_ALLOWED_ACCOUNTS`、`PAICO_DEV_ACCOUNT`、`PAICO_QA_HOME`、`NODE_PATH`。目录允许 `/tmp` 等父路径别名，末级仍须是本人 0700 实目录。`PAICO_E2E_HOST` 留空或设为 `auto` 时，00 只绑定基线后唯一新增、当前账号拥有且在线的桌面节点；已知节点可事先指定 ID。下例直接接线，真实动作仍由操作者确认。
 
 ```sh
 qa=tests/real-qa/e2e

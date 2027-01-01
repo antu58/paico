@@ -213,11 +213,38 @@ class ProbeTest(Fixture):
             self.assertEqual(auth.call_count, 1)
 
     def test_isolated_account(self):
-        with patch.dict(os.environ, PAICO_QA_HOME=str(self.root.resolve())):
-            for account in ('fg-admin', 'fg-admin@feitianchengzi.com'):
+        home = str(self.root.resolve())
+        # 未配置允许列表或账号时必须拒绝，绝不默认放行。
+        for allowed, account in (
+            (None, 'qa-admin'),
+            ('', 'qa-admin'),
+            (' , ', 'qa-admin'),
+            ('*', 'qa-admin'),
+            ('qa-admin,qa-admin@example.test', None),
+            ('qa-admin,qa-admin@example.test', ''),
+        ):
+            env = {'PAICO_QA_HOME': home}
+            if allowed is not None:
+                env['PAICO_QA_ALLOWED_ACCOUNTS'] = allowed
+            if account is not None:
+                env['PAICO_DEV_ACCOUNT'] = account
+            with self.subTest(allowed=allowed, account=account), patch.dict(os.environ, env, clear=True):
+                with self.assertRaises(ValueError):
+                    probe.isolated()
+
+        with patch.dict(os.environ, PAICO_QA_HOME=home,
+                        PAICO_QA_ALLOWED_ACCOUNTS='qa-admin,qa-admin@example.test', clear=True):
+            for account in ('qa-admin', 'qa-admin@example.test'):
                 os.environ['PAICO_DEV_ACCOUNT'] = account
                 probe.isolated()
-            for account in ('antu0_0', 'fg-admin@example.org', 'fg-admin@feitianchengzi.com.extra', ''):
+            for account in (
+                'other-user',
+                'qa-admin@example.org',
+                'qa-admin@example.test.invalid',
+                'prefix-qa-admin@example.test',
+                'qa-admin ',
+                '',
+            ):
                 with self.subTest(account=account), self.assertRaises(ValueError):
                     os.environ['PAICO_DEV_ACCOUNT'] = account
                     probe.isolated()
@@ -230,7 +257,8 @@ class ProbeTest(Fixture):
         (base/'link').symlink_to(base/'qa', target_is_directory=True)
         (base/'repo').mkdir(mode=0o700)
         (base/'.codex').mkdir(mode=0o700)
-        with patch.dict(os.environ, PAICO_DEV_ACCOUNT='fg-admin', PAICO_QA_HOME=str(alias/'qa')), \
+        with patch.dict(os.environ, PAICO_QA_ALLOWED_ACCOUNTS='qa-admin',
+                        PAICO_DEV_ACCOUNT='qa-admin', PAICO_QA_HOME=str(alias/'qa')), \
                 patch('probe.ROOT', base/'repo'), patch('probe.Path.home', return_value=base):
             probe.isolated()
             for name in ('link', 'repo', '.codex'):
@@ -258,7 +286,8 @@ class ProbeTest(Fixture):
         codex = home/'accounts'/suffix/'node-state'/owner/'cli-home'/'.codex'
         codex.mkdir(parents=True, mode=0o700)
         with patch.dict(os.environ, PAICO_QA_HOME=str(home), CODEX_HOME=str(codex),
-                        PAICO_DEV_ACCOUNT='fg-admin', PAICO_E2E_BASE_URL=gateway):
+                        PAICO_QA_ALLOWED_ACCOUNTS='qa-admin',
+                        PAICO_DEV_ACCOUNT='qa-admin', PAICO_E2E_BASE_URL=gateway):
             probe.isolated(owner)
             alias = home/'tmp'
             alias.symlink_to(home, target_is_directory=True)
@@ -316,11 +345,11 @@ class ProbeTest(Fixture):
 
     def test_baseline_authorize_guard(self):
         auth_file = self.root.resolve() / 'auth.json'
-        auth_file.write_text(json.dumps(dict(account='fg-admin', environment='skiff-dev', origin='https://fixture.invalid',
+        auth_file.write_text(json.dumps(dict(account='qa-admin', environment='skiff-dev', origin='https://fixture.invalid',
                                              token_endpoint='https://fixture.invalid/oauth2/token')))
         with patch('baseline.connect') as login, patch.dict(os.environ, {
             'PAICO_E2E_AUTH_FILE': str(auth_file),
-            'PAICO_DEV_ACCOUNT': 'fg-admin',
+            'PAICO_DEV_ACCOUNT': 'qa-admin',
             'PAICO_E2E_BASE_URL': 'https://fixture.invalid',
         }, clear=True):
             auth_file.chmod(0o644)

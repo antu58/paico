@@ -1,6 +1,7 @@
 .PHONY: check check-selectors check-skills
 check:
 	python3 scripts/check/check_eng_structure.py --dir .
+	python3 -B scripts/check/check_public_boundary.py --dir .
 	python3 -B scripts/check/validate_tests.py --strict
 	python3 -B tests/check_release_exit.py
 	python3 -B tests/run.py api --dry-run
