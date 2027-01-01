@@ -530,6 +530,8 @@ import XCTest
                 XCTAssertLessThan(t, 1)
                 XCTAssertLessThan(t * 0.65, t, "The inner blur mask must fade down, not up")
                 XCTAssertLessThan(edge.outerFadeStart, edge.extent)
+                XCTAssertLessThanOrEqual(edge.extent, edge.outerFadeEnd)
+                XCTAssertLessThanOrEqual(edge.outerFadeEnd, edge.extent + ChatHeaderLayout.clearance)
             }
         }
     }
@@ -538,7 +540,9 @@ import XCTest
         // Keep one backdrop pass intact through the pill, including its sides.
         for (bottom, center, compact): (CGFloat, CGFloat, Bool) in [(142, 124, false), (112, 94, false), (64, 46, true)] {
             let edge = ChatEdgeMetrics(headerBottom: bottom, pillCenter: center, compact: compact)
-            XCTAssertGreaterThanOrEqual(edge.outerFadeStart, center + 6)
+            XCTAssertEqual(edge.outerFadeStart, center + 6)
+            XCTAssertEqual(edge.outerFadeEnd, bottom + ChatHeaderLayout.clearance)
+            XCTAssertEqual(edge.outerFadeEnd - edge.outerFadeStart, 16)
             XCTAssertLessThan(edge.outerFadeStart, edge.extent)
             XCTAssertLessThanOrEqual(edge.extent, bottom)
         }
@@ -557,6 +561,7 @@ import XCTest
             let edge = ChatEdgeMetrics(headerBottom: bottom, pillCenter: anchor, compact: false)
             XCTAssertLessThanOrEqual(edge.extent, bottom)
             if anchor != nil { XCTAssertEqual(edge.transition, center + 6) }
+            else { XCTAssertEqual(edge.outerFadeEnd, edge.extent) }
         }
     }
 

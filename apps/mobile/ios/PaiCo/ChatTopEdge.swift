@@ -6,7 +6,7 @@ extension View {
         if enabled {
             // Inset only the controls. The backdrop is a sibling of the live transcript:
             // never flatten a ScrollView (including horizontal attachments) into a shader.
-            safeAreaInset(edge: .top, spacing: 4) {
+            safeAreaInset(edge: .top, spacing: ChatHeaderLayout.clearance) {
                 bar().frame(maxWidth: .infinity)
                     .backgroundPreferenceValue(ActivityPillCenter.self) { center in
                         ChatEdge(center: center).allowsHitTesting(false).accessibilityHidden(true)
@@ -50,10 +50,10 @@ private struct ActivityPillCenter: PreferenceKey {
 struct ChatEdgeMetrics {
     let extent: CGFloat
     let transition: CGFloat
-    let outerFadeStart: CGFloat
+    let outerFadeStart, outerFadeEnd: CGFloat
 
     init(headerBottom: CGFloat, pillCenter: CGFloat?, compact: Bool) {
-        // The header includes the reading margin. Stop before the 4 pt row gap.
+        // The tint and strong blur stay inside the header.
         let limit: CGFloat = compact ? 64 : pillCenter.map { max(144, ($0 + 6) / 0.84) } ?? 136
         extent = min(limit, max(1, headerBottom))
         // The first layout pass can put the pill above the window. Keep both
@@ -63,6 +63,8 @@ struct ChatEdgeMetrics {
         // Overlapping fades let sharp strokes through beside the pill. Keep
         // the lighter blur intact until the stronger one has faded out.
         outerFadeStart = pillCenter == nil ? transition * 0.86 : transition
+        // Only the light blur can feather into the empty gap before row one.
+        outerFadeEnd = extent + (pillCenter == nil ? 0 : ChatHeaderLayout.clearance)
     }
 }
 
@@ -80,7 +82,10 @@ private struct ChatEdge: View {
             let t = edge.transition / edge.extent
             ZStack {
                 if !reduced {
-                    EdgeBlur(strength: 0.09, start: edge.outerFadeStart / edge.extent, end: 1)
+                    EdgeBlur(strength: 0.09, start: edge.outerFadeStart / edge.outerFadeEnd, end: 1,
+                             midpointOpacity: center == nil ? 0.5 : 0.72)
+                        .frame(height: edge.outerFadeEnd)
+                        .frame(height: edge.extent, alignment: .top)
                     EdgeBlur(strength: 0.22, start: t * 0.65, end: t)
                 }
                 LinearGradient(stops: [
@@ -101,6 +106,7 @@ private struct EdgeBlur: UIViewRepresentable {
     let strength: CGFloat
     let start: CGFloat
     let end: CGFloat
+    var midpointOpacity: CGFloat = 0.5
 
     final class Backdrop: UIVisualEffectView {
         private var animator: UIViewPropertyAnimator?
@@ -110,7 +116,6 @@ private struct EdgeBlur: UIViewRepresentable {
             isUserInteractionEnabled = false
             let fade = UIView()
             fade.layer.addSublayer(gradient)
-            gradient.colors = [UIColor.black.cgColor, UIColor.clear.cgColor]
             mask = fade
             // Freeze a fraction of the system blur instead of tinting the full bar
             // with an opaque material. No animation runs while messages scroll.
@@ -137,7 +142,11 @@ private struct EdgeBlur: UIViewRepresentable {
     }
 
     func updateUIView(_ view: Backdrop, context: Context) {
-        view.gradient.locations = [NSNumber(value: Double(start)), NSNumber(value: Double(end))]
+        // Ease in the sharp transcript rather than revealing half a stroke
+        // immediately at the pill. Other masks keep their linear ramp.
+        view.gradient.colors = [UIColor.black.cgColor, UIColor.black.withAlphaComponent(midpointOpacity).cgColor,
+                                UIColor.clear.cgColor]
+        view.gradient.locations = [start, (start + end) / 2, end].map { NSNumber(value: Double($0)) }
     }
 
     static func dismantleUIView(_ view: Backdrop, coordinator: ()) { view.stop() }
