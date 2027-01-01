@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { paiPortrait } from "../api/avatars";
 import type { Bot, Session, Workspace } from "../api/models";
 import { persistedTurn, visibleChat, type LiveChats } from "../api/chatStreams";
+import { isActiveWorker } from "../api/sessions";
 import { Avatar } from "./ui";
-import { animate, type Mode, type Motion } from "./jelly/motion";
+import { animate, type Camera, type Mode, type Motion } from "./jelly/motion";
 import { useMediaQuery } from "./overlays";
 
 function activity(sessions: Session[], state: Workspace, bot: string, streams?: LiveChats):Mode {
@@ -15,10 +16,11 @@ function activity(sessions: Session[], state: Workspace, bot: string, streams?: 
       state.collaborations?.some(c=>(c.status==="queued" || c.status==="running") &&
         ((c.to_bot_id===bot && accepts(c.target_session_id)) ||
          (c.from_bot_id===bot && c.expect_reply!==false && accepts(c.origin_session_id))))) return "work";
-  let thinking = false;
+  let thinking = false, device = false;
   for (const s of sessions) {
     if (!owns(s)) continue;
     if (s.runtime_activity?.active_collaborations) return "work";
+    if (s.runtime_activity?.running_workers) device=true;
     const live = streams && visibleChat(streams,s);
     const turn = live && !live.ended ? live.turn_id : s.active_turn_id;
     const last = streams?.get(s.session_id);
@@ -37,16 +39,18 @@ function activity(sessions: Session[], state: Workspace, bot: string, streams?: 
     if (!live && s.turn_revision!=null && !s.history_pending && !s.messages.some(m=>m.role==="user" && m.turn_id===turn)) return "work";
     thinking = true;
   }
-  return thinking ? "ponder" : "idle";
+  if (thinking) return "ponder";
+  if (device || state.workers.some(w=>w.bot_id===bot && isActiveWorker(w.status) && accepts(w.session_id))) return "still";
+  return "idle";
 }
 
-function Portrait({mode,color,ornament,failed,control}:{
-  mode:Mode; color:string; ornament:number; failed:()=>void; control:RefObject<Motion|null>;
+function Portrait({mode,camera,color,ornament,failed,control}:{
+  mode:Mode; camera?:Camera; color:string; ornament:number; failed:()=>void; control:RefObject<Motion|null>;
 }) {
   const canvas=useRef<HTMLCanvasElement>(null);
-  const currentMode=useRef(mode);
-  currentMode.current=mode;
-  useEffect(()=>{control.current?.mode(mode);},[mode,control]);
+  const current=useRef({mode,camera});
+  current.current={mode,camera};
+  useEffect(()=>{control.current?.mode(mode,camera);},[mode,camera,control]);
   useEffect(()=>{
     const target=canvas.current!;
     let disposed=false,onscreen=typeof IntersectionObserver==="undefined",background=false,awake=true;
@@ -74,7 +78,7 @@ function Portrait({mode,color,ornament,failed,control}:{
       if(disposed)return;
       const renderer=createRenderer(target,color,ornament);
       release=renderer.dispose;
-      control.current=animate(currentMode.current,renderer.draw,fail);
+      control.current=animate(current.current.mode,renderer.draw,fail,current.current.camera);
       update();
     }).catch(fail);
     return ()=>{
@@ -91,7 +95,7 @@ function Portrait({mode,color,ornament,failed,control}:{
       release?.();
     };
   },[color,ornament,control]);
-  return <canvas ref={canvas} data-motion={mode==="idle"?undefined:mode} aria-hidden="true"/>;
+  return <canvas ref={canvas} data-motion={mode==="work"||mode==="ponder"?mode:undefined} aria-hidden="true"/>;
 }
 
 export function PaiMotion({bot, state, sessions, streams, offline, control}: {
@@ -101,12 +105,12 @@ export function PaiMotion({bot, state, sessions, streams, offline, control}: {
   const local=useRef<Motion|null>(null);
   const [failed,setFailed]=useState("");
   const reduced=useMediaQuery("(prefers-reduced-motion: reduce)");
-  const {animate:enabled,color,ornament}=useMemo(()=>paiPortrait(bot),[bot.avatar,bot.avatar_filename,bot.kind]);
+  const {animate:enabled,color,ornament,camera}=useMemo(()=>paiPortrait(bot),[bot.avatar,bot.avatar_filename,bot.kind]);
   const look=bot.bot_id+":"+color+":"+ornament;
   const live=enabled && !offline && !reduced && failed!==look && navigator.hardwareConcurrency>2 &&
     typeof WebGLRenderingContext!=="undefined";
   return <span className="pai-motion">
-    {live ? <Portrait key={look} color={color} ornament={Number(ornament)} control={control??local}
+    {live ? <Portrait key={look} camera={camera} color={color} ornament={Number(ornament)} control={control??local}
       mode={activity(sessions,state,bot.bot_id,streams)} failed={()=>setFailed(look)}/> : <Avatar bot={bot} size={54}/>}
   </span>;
 }

@@ -43,7 +43,7 @@ function fixture(){
   return {root,host,bot,main,topic,work,show,image,clip,advance,cores,media,seed,streams,renderer,dispose,draws,runtime};
 }
 
-it("ignores device-only sessions and ends pondering at the first body, including stream replacement",()=>mount(async h=>{
+it("keeps device-only sessions still and ends pondering at the first body, including stream replacement",()=>mount(async h=>{
   const {seed,bot,topic,show,clip,streams,runtime}=h;
   const job={...seed.workers[0],bot_id:bot.bot_id,session_id:"w",status:"running" as const};
   await show([{...h.main,background_running:true,runtime_activity:{...runtime,running_workers:2}}],bot.avatar,{workers:[job]});
@@ -172,6 +172,57 @@ it("keeps native lock, focus and window hiding independent",()=>mount(async h=>{
   expect(h.draws.mock.calls.length).toBeGreaterThan(count);
   await h.show([h.work],h.bot.avatar,{},true);
   expect(detach).toHaveBeenCalledTimes(2);
+}));
+
+it("rests on the original 3D portrait with no RAF or nap alarm while only devices run",()=>mount(async h=>{
+  const {show,advance,bot,main,work,topic,draws}=h;
+  const job={...h.seed.workers[0],bot_id:bot.bot_id,session_id:main.session_id,status:"running" as const};
+  const only={...main,runtime_activity:{...h.runtime,running_workers:1}};
+  await show([only]);
+  const canvas=h.image();
+  expect(canvas).not.toBeNull();
+  async function settled(){
+    await advance(900);
+    const count=draws.mock.calls.length;
+    expect(count).toBeGreaterThan(0);
+    expect(vi.getTimerCount()).toBe(0);
+    const pose=draws.mock.calls.at(-1)![0];
+    expect(pose).toMatchObject({rest:1,doze:0,work:0,ponder:0,swim:0,blink:0});
+    expect(Math.abs(pose.look)).toBe(0);
+    await show([main],bot.avatar,{workers:[job]});
+    await advance(70000);
+    expect(h.image()).toBe(canvas);
+    expect(draws).toHaveBeenCalledTimes(count);
+  }
+  await settled();
+  for(const session of [topic,work]){
+    await show([main,session],bot.avatar,{workers:[job]});
+    await advance(1100);
+    expect(h.clip()).toBe(session===topic?"ponder":"work");
+    expect(draws.mock.calls.at(-1)![0][session===topic?"ponder":"work"]).toBe(1);
+    await show([main],bot.avatar,{workers:[job]});
+    await settled();
+  }
+  await show([main],bot.avatar,{workers:[{...job,status:"completed"}]});
+  await advance(64000);
+  expect(draws.mock.calls.at(-1)![0].doze).toBe(1);
+  expect(vi.getTimerCount()).toBe(1);
+  // A worker arriving in deep sleep cancels the alarm and wakes to the photo.
+  await show([only]);
+  await settled();
+  expect(h.renderer).toHaveBeenCalledOnce();
+}));
+
+it("applies a new saved angle including zero to a settled portrait without replaying entry",()=>mount(async h=>{
+  const photo=JSON.parse(readFileSync("../../server/assets/default-photos.json","utf8"))["mascot:panda"];
+  for(const yaw of [37,0]){
+    await h.show([{...h.main,runtime_activity:{...h.runtime,running_workers:1}}],photo.replace(":-3300:-1600:",":"+yaw*100+":0:"));
+    await h.advance(900);
+    expect(h.draws.mock.calls.at(-1)![0]).toMatchObject({camera:{yaw,tilt:0},rest:1,swim:0});
+    expect(vi.getTimerCount()).toBe(0);
+    h.draws.mockClear();
+  }
+  expect(h.renderer).toHaveBeenCalledOnce();
 }));
 
 it("renders the idle mesh directly, sleeps once and stops scheduling until genuine activity",()=>mount(async h=>{

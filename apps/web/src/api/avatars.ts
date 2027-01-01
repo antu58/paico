@@ -43,7 +43,7 @@ function preset(id?: string | null) {
 export function paiPortrait({avatar, avatar_filename, kind}: Partial<Pick<Bot,"avatar"|"avatar_filename"|"kind">>) {
   const ella = kind === "secretary";
   const photo = jellyImage(avatar, ella);
-  const shot = photo ? avatar!.split(":", 4) : undefined;
+  const shot = photo ? avatar!.split(":", 6) : undefined;
   const file = avatar_filename && avatarFormat(avatar_filename);
   const match = shot && presets.find(a => a.color === "#" + shot[2] && String(a.ornament) === shot[3]);
   const known = match ? "mascot:" + match.id : knownPreset(avatar) ?? (file ? knownPreset("mascot:" + file.slug) : undefined);
@@ -52,6 +52,7 @@ export function paiPortrait({avatar, avatar_filename, kind}: Partial<Pick<Bot,"a
   return {
     id, photo, editor:photo ? avatar! : id, thumbnail:thumbnails[id],
     color:shot?.[2] ?? look.color.slice(1), ornament:shot?.[3] ?? String(look.ornament),
+    camera:shot && {yaw:Number(shot[4])/100,tilt:Number(shot[5])/100},
     animate:!!(photo || (known && (ella || known !== ellaAvatarId))),
   };
 }

@@ -11,12 +11,34 @@ async function measure(page,ms){
 
 exports.instrument=async page=>page.addInitScript(()=>{
   window.portraitFrames=0;
-  const clear=WebGLRenderingContext.prototype.clear;
+  const clear=WebGLRenderingContext.prototype.clear,upload=WebGLRenderingContext.prototype.uniform4fv;
+  // The default photo is the E-camera bind pose. Check joint transforms sent
+  // to the GPU, not a mode label, a timeout or sampled image colors.
+  WebGLRenderingContext.prototype.uniform4fv=function(location,data){
+    if(this.canvas.closest('.pai-motion')){
+      window.bell??=Array.from(data.subarray(0,12));
+      for(let i=0;window.bindPose && i<data.length;i++)if(Math.abs(data[i]-window.bell[i%12])>1e-6)window.bindPose=false;
+    }
+    return upload.apply(this,arguments);
+  };
   WebGLRenderingContext.prototype.clear=function(mask){
-    if(this.canvas.closest('.pai-motion'))window.portraitFrames++;
+    if(this.canvas.closest('.pai-motion')){window.portraitFrames++;window.bindPose=true;window.bell=null;}
     return clear.call(this,mask);
   };
 });
+
+exports.verifyRest=async function(page,original,yaw=-33){
+  await page.locator('.chat-signal').waitFor();
+  await page.locator('.pai-motion canvas:not([data-motion])').waitFor();
+  await page.waitForFunction(()=>window.bell && window.bindPose);
+  const m=await page.evaluate(()=>window.bell);
+  const delta=(yaw+33)*Math.PI/180;
+  assert(Math.abs(m[0]-Math.cos(delta))<1e-6 && Math.abs(m[2]+Math.sin(delta)*Math.cos(16*Math.PI/180))<1e-6);
+  const stats=await measure(page,720);
+  console.log('device-only frames/ms',stats);
+  assert.equal(stats[0],0);
+  assert(await original.evaluate(el=>el.isConnected && !el.getContext('webgl').isContextLost()));
+};
 
 exports.verifyAnchor=async function({page,main,topics,workers,reconnect,emit,bot,now,name,shot}){
   const view=page.locator('.chat-scroll'),pill=page.locator('.chat-signal');

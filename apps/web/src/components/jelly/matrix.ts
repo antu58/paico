@@ -26,10 +26,20 @@ export const unrotate=(m:Matrix,v:number[],w=1)=>[0,1,2].map(i=>m[i]*(v[0]-w*m[3
 export const plus=(p:number[],q:number[],s=1)=>p.map((v,i)=>v+q[i]*s);
 
 const yaw=-33*PI/180,tilt=-16*PI/180;
-export const B=[cos(yaw),sin(yaw),0,0,
-  -sin(yaw)*sin(tilt),cos(yaw)*sin(tilt),cos(tilt),0,
-  sin(yaw)*cos(tilt),-cos(yaw)*cos(tilt),sin(tilt),0];
+const view=(a:number,b:number)=>[cos(a),sin(a),0,0,
+  -sin(a)*sin(b),cos(a)*sin(b),cos(b),0,
+  sin(a)*cos(b),-cos(a)*cos(b),sin(b),0];
+export const B=view(yaw,tilt);
 export const Bt=[B[0],B[4],B[8],0,B[1],B[5],B[9],0,B[2],B[6],B[10],0];
 export const down=[B[2],B[6],B[10]];
 const center=[-4.26439142227,-6.56658744812,-1.71803295612].map((v,i)=>v-8*B[8+i]);
 export const project=(x:number,y:number,z:number)=>plus(transform(B,plus([x,y,z],center,-1)),[0,.084,.07]);
+
+// The editor orbits the bell centre for user shots. Our vertices are already
+// projected into camera E, so apply just the relative rotation, by the short arc.
+const orbit=project(0,0,.5066944232811641/cos(tilt));
+export function photoView(camera:{yaw:number;tilt:number},amount:number) {
+  const delta=camera.yaw*PI/180-yaw;
+  const saved=view(yaw+Math.atan2(sin(delta),cos(delta))*amount,mix(tilt,camera.tilt*PI/180,amount));
+  return pivot(join(saved,Bt),orbit[0],orbit[1],orbit[2]);
+}

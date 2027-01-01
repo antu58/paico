@@ -1,11 +1,11 @@
 import {expect,it} from "vitest";
 import {createModel} from "./model";
-import {matrix,transform} from "./matrix";
+import {B,matrix,transform} from "./matrix";
 import {writing,typingPath,keyboard,travel} from "./keyboard";
 import {armBones,thought,poseRig} from "./rig";
 import type {Pose} from "./motion";
 
-const still:Pose={t:0,ponder:0,work:0,doze:0,wake:0,flop:0,blink:0,look:0,poke:0,swim:0,
+const still:Pose={rest:0,t:0,ponder:0,work:0,doze:0,wake:0,flop:0,blink:0,look:0,poke:0,swim:0,
   dragX:0,dragY:0,move:0,workTime:0,thinkTime:0};
 const parts=createModel("6068DE",0);
 const arms=parts.flatMap(p=>p.arm?[p.arm]:[]);
@@ -21,6 +21,25 @@ it("binds two front and two rear arms to the editor mesh, including all eight ac
       expect(p.indices.length%3).toBe(0);
       expect(p.indices.every(v=>v<p.vertices.length/11)).toBe(true);
     }
+  }
+});
+
+it("restores every original joint, eye and accessory in the saved camera, without a keyboard",()=>{
+  const model=createModel("FF8811",6);
+  for(const camera of [undefined,{yaw:0,tilt:0}]){
+    const drawn=new Set();
+    poseRig(model,6,{...still,t:3.1,rest:1,camera},(part,joints,eye)=>{
+      drawn.add(part);
+      if(eye)expect(eye[1]).toBe(0);
+      for(const m of joints){
+        // An untilted front camera sees the model's X axis horizontally.
+        if(camera){
+          const axis=transform(m,transform(B,[1,0,0],0),0);
+          axis.forEach((x,i)=>expect(x).toBeCloseTo(i?0:1,6));
+        }else m.forEach((x,i)=>expect(x).toBeCloseTo(matrix()[i],6));
+      }
+    });
+    expect(drawn).toEqual(new Set(model));
   }
 });
 

@@ -171,7 +171,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
         await window.skiffDesktop.storeAuthSession({...login,gateway:baseUrl,clientId});
       } else localStorage.setItem("skiff.auth.session", JSON.stringify(login));
     },app);
-    if(stress==="portrait")await require("./chat-portrait.cjs").instrument(page);
+    if(stress==="portrait" || palette || width===1291)await require("./chat-portrait.cjs").instrument(page);
     await page.reload();
     const loc = selector => page.locator(selector);
     const button = (scope, label) => scope.getByRole("button", {name:label,exact:true});
@@ -180,7 +180,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
         [...document.querySelectorAll(".topic-split button,.topic-context button")].every(el=>{
           const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1;
         })));
-      if (stress || palette || !process.env.SKIFF_QA_CASE || process.env.SKIFF_QA_CASE==="all" || ["initial","topics-archived-empty","archive-fallback"].includes(step))
+      if (stress || palette || !process.env.SKIFF_QA_CASE || process.env.SKIFF_QA_CASE==="all" || ["initial","camera","topics-archived-empty","archive-fallback"].includes(step))
         await page.screenshot({path:join(out,name+"-"+step+".png"),scale:palette?"device":"css"});
     };
     const heading=loc(".sidebar-pai-main").first(), rows=loc(".sidebar-session-row");
@@ -241,14 +241,14 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
         topics[0].runtime_activity={...runtime,active_collaborations:1};
         await reconnect();
         await loc('.pai-motion [data-motion="work"]').waitFor();
+        const original=await motion.elementHandle();
         assert(await motion.evaluate(c=>!c.getContext("webgl").getError()));
         await shot(id+"-work");
         delete topics[0].runtime_activity;
         main.runtime_activity={...runtime,running_workers:1};
         workers.push({id:"visit",bot_id:bot,session_id:main.id,task:"整理周末参观计划",engine:"codex",node_id:"mac",updated_at:now,status:"running"});
         await reconnect();
-        await loc(".chat-signal").waitFor();
-        await loc(".pai-motion canvas:not([data-motion])").waitFor();
+        await require("./chat-portrait.cjs").verifyRest(page,original);
         await shot(id+"-dispatched");
       }
       assert.deepEqual(unexpected,[]);
@@ -336,6 +336,15 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       assert.equal(await loc("#message-active, #message-old, #message-older").count(),0);
       const work=loc('.pai-motion canvas[data-motion="work"]');
       assert.equal(await work.count(),0);
+      const rest=()=>require("./chat-portrait.cjs").verifyRest(page,original,37);
+      await rest();
+      await shot("camera");
+      const box=await avatar.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+      await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+95,y+15,{steps:8});
+      await page.waitForFunction(()=>!window.bindPose);
+      await page.mouse.up();
+      await rest();
+      assert.equal(await hub.count(),0);
       topics[1].runtime_activity={running:true,active_turn:false,running_workers:0,active_collaborations:1,pending_receipts:0,queued_messages:0};
       await reconnect();
       await work.waitFor();
@@ -353,6 +362,15 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       await shot("remaining");
       const collaboration=topics[1].runtime_activity;
       delete topics[1].runtime_activity;
+      await reconnect();
+      await rest();
+      topics[1].runtime_activity={...collaboration,active_turn:true,active_collaborations:0};
+      await reconnect();
+      await loc('.pai-motion canvas[data-motion="ponder"]').waitFor();
+      await page.waitForFunction(()=>!window.bindPose);
+      delete topics[1].runtime_activity;
+      await reconnect();
+      await rest();
       workers.at(-1).status="succeeded";
       await reconnect();
       await work.waitFor({state:"detached"});
@@ -724,7 +742,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
         const saved=await editor.evaluate(async black=>{
           let result;
           window.Ella={postMessage:value=>{result=JSON.parse(value).avatar}};
-          await window.ellaOpen(black?"jelly:1:000000:7:-3300:-1600:":"jelly:1:393878:1:-3300:-1600:","zh",true);
+          await window.ellaOpen(black?"jelly:1:000000:7:-3300:-1600:":"jelly:1:388DE4:1:-3300:-1600:","zh",true);
+          if(!black)for(let i=0;i<14;i++)document.querySelector("canvas").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft"}));
           document.getElementById("capture").click();
           if(black){
             const c=document.querySelector("canvas"),y=Math.ceil(c.height*.7);
@@ -740,7 +759,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
           return result;
         },palette);
         await editor.close();
-        assert.match(saved,palette ? /^jelly:1:000000:7:/ : /^jelly:1:393878:1:/);
+        assert.match(saved.slice(0,30),palette ? /^jelly:1:000000:7:/ : /^jelly:1:388DE4:1:3700:-1600:/);
         if(palette) photos["mascot:black"]=saved;
         else portrait=saved;
       }

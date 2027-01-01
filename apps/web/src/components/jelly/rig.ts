@@ -1,4 +1,4 @@
-import {B,Bt,join,matrix,mix,pivot,sat,step,type Matrix} from "./matrix";
+import {B,Bt,join,matrix,mix,photoView,pivot,sat,step,type Matrix} from "./matrix";
 import {keyboard,keyPose,typingPath,writing,type Writing} from "./keyboard";
 import type {Arm,Mesh} from "./model";
 import type {Pose} from "./motion";
@@ -45,10 +45,11 @@ export function armBones(o:Arm,parent:Matrix,f:Pose,h:Thought,g:Writing,body:Mat
  const {front,side,bind,socket,length}=o
  const type=front&&g.reach?typingPath(o,g,body):null
  const phase=2.3*t+side*1.3+(front?0:1.15)
- const sway=.017*sin(phase)+.024*move+.022*doze+.016*flop*side
- const dx=sway+side*.012+socket[0]*wake*(front?.40:.20)+(front?0:-.087+g.drive*.088*(g.late-g.rock))
- const dy=.018*cos(phase)-.026*flop+socket[1]*wake*(front?.40:.20)
- const dz=-.011*(1+sin(phase))-.04*wake
+ const float=1-f.rest
+ const sway=float*.017*sin(phase)+.024*move+.022*doze+.016*flop*side
+ const dx=sway+float*side*.012+socket[0]*wake*(front?.40:.20)+(front?0:-.087*float+g.drive*.088*(g.late-g.rock))
+ const dy=float*.018*cos(phase)-.026*flop+socket[1]*wake*(front?.40:.20)
+ const dz=-.011*float*(1+sin(phase))-.04*wake
  const bones=[]
  for(let k=0;k<16;k++){
   const u=k/15,u2=u*u
@@ -79,8 +80,9 @@ export function poseRig(parts:Mesh[],ornament:number,f:Pose,draw:Draw) {
  const {t,ponder:P,work:W,doze:D,wake:A,flop:F,blink,look,poke,move,swim,dragX,dragY}=f
  const h=thought(f.thinkTime,P*(1-step(.84,.92,W)))
  const g=writing(f)
- const bob=.027*sin(t*2.12)+h.glance*.04+h.idea*.057
- const roll=h.lean*.21-h.answer*.091-.32*D+.065*A+.014*sin(t*1.36)+move*.028+poke*.032
+ const float=1-f.rest
+ const bob=float*.027*sin(t*2.12)+h.glance*.04+h.idea*.057
+ const roll=h.lean*.21-h.answer*.091-.32*D+.065*A+float*.014*sin(t*1.36)+move*.028+poke*.032
  // The rigid view transform is shared by the board and character.
  const jointView=step(.015,.58,W)
  const stage=matrix(0,swim+.138*W+.105*Math.max(0,dragY)*W,0,
@@ -95,8 +97,9 @@ export function poseRig(parts:Mesh[],ornament:number,f:Pose,draw:Draw) {
  const body=matrix(-.097*H*lead,bob+lift-.092*room-.033*D+.097*A+move*.024+.068*poke*(1-.68*room)+.03*P+.16*Math.max(0,dragY)*P+W*(.034*g.check-.031*g.nod),0,
    dragY*(1-jointView)*(1-.38*P)+.24*D+W*(.102-.136*g.check+.079*g.nod)+groovePitch-.05*h.glance-.046*F,dragX*(1-jointView)+.024*look+.044*W*g.sweep-.045*H*late,
    roll+swing+W*(1-H)*.019*(g.hands[0].fall-g.hands[1].fall))
- const bell=join(stage,body)
- const accessory=join(bell,pivot(matrix(0,.02*sin(t*3)+.015*lag+.055*F-.026*poke*(1-.6*room),0,.055*move,0,.115*lag+.038*sin(t*2.12-.7)-F*.13+poke*.11-.026*W*g.nod+D*.063),0,.65,0))
+ const character=join(stage,body)
+ const bell=f.rest && f.camera ? join(character,photoView(f.camera,step(.46,1,f.rest))) : character
+ const accessory=join(bell,pivot(matrix(0,float*.02*sin(t*3)+.015*lag+.055*F-.026*poke*(1-.6*room),0,.055*move,0,.115*lag+float*.038*sin(t*2.12-.7)-F*.13+poke*.11-.026*W*g.nod+D*.063),0,.65,0))
 
  for(const o of parts){
   if(o.kind===0)draw(o,[bell])
