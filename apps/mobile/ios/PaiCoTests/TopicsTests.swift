@@ -529,11 +529,19 @@ import XCTest
                 XCTAssertGreaterThan(t * 0.92, 0.14, "The second tint stop must follow the opaque cap")
                 XCTAssertLessThan(t, 1)
                 XCTAssertLessThan(t * 0.65, t, "The inner blur mask must fade down, not up")
+                XCTAssertLessThan(edge.outerFadeStart, edge.extent)
             }
         }
     }
 
     func testChatEdgeGeometry() {
+        // Keep one backdrop pass intact through the pill, including its sides.
+        for (bottom, center, compact): (CGFloat, CGFloat, Bool) in [(142, 124, false), (112, 94, false), (64, 46, true)] {
+            let edge = ChatEdgeMetrics(headerBottom: bottom, pillCenter: center, compact: compact)
+            XCTAssertGreaterThanOrEqual(edge.outerFadeStart, center + 6)
+            XCTAssertLessThan(edge.outerFadeStart, edge.extent)
+            XCTAssertLessThanOrEqual(edge.extent, bottom)
+        }
         let busy = ChatEdgeMetrics(headerBottom: 162, pillCenter: 120, compact: false)
         XCTAssertEqual(busy.transition, 126, accuracy: 0.01)
         XCTAssertLessThanOrEqual(busy.extent, 162)

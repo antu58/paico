@@ -50,6 +50,7 @@ private struct ActivityPillCenter: PreferenceKey {
 struct ChatEdgeMetrics {
     let extent: CGFloat
     let transition: CGFloat
+    let outerFadeStart: CGFloat
 
     init(headerBottom: CGFloat, pillCenter: CGFloat?, compact: Bool) {
         // The header includes the reading margin. Stop before the 4 pt row gap.
@@ -59,6 +60,9 @@ struct ChatEdgeMetrics {
         // masks ordered and the 0.92 × transition tint stop past the 0.14 cap.
         let target = pillCenter.map { $0 + 6 } ?? extent * 0.8
         transition = min(extent * 0.94, max(extent * 0.16, target))
+        // Overlapping fades let sharp strokes through beside the pill. Keep
+        // the lighter blur intact until the stronger one has faded out.
+        outerFadeStart = pillCenter == nil ? transition * 0.86 : transition
     }
 }
 
@@ -76,7 +80,7 @@ private struct ChatEdge: View {
             let t = edge.transition / edge.extent
             ZStack {
                 if !reduced {
-                    EdgeBlur(strength: 0.09, start: t * 0.86, end: 1)
+                    EdgeBlur(strength: 0.09, start: edge.outerFadeStart / edge.extent, end: 1)
                     EdgeBlur(strength: 0.22, start: t * 0.65, end: t)
                 }
                 LinearGradient(stops: [

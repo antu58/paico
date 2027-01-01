@@ -44,7 +44,7 @@ Xcode 将 `PaiCo/` 和 `Application/` 编进同一应用。前者提供公共视
 - 竖横屏往返：用 `ChatTimelineFollowTests/testReadingAtTopSurvivesRotation`、`PaiCoUITests/testChatFirstRowOnRotation` 在 iPhone 和 iPad 打开 `controls-multi`，下拉到顶再转屏，第一问与胶囊的间距不变。另从正文中段和贴底各转一次，核对原消息、跟随最新和草稿；不要为保首行把中段拉回开头。
 - iPhone 横屏分栏：用 `testChatLandscapeDetails` 从忙碌会话转横屏，核对右上详情和收栏后的左上按钮完整留在屏内，实点详情上部能打开；头像和胶囊保持居中。检查三点图标及玻璃圆边，不把系统导航栏的外框当作分栏按钮。
 - 顶缘与附件合成回归：独立包串行选测 `PaiCoUITests/PaiCoUITests/testChatMarkdownImage` 和 `testChatImagePreview`。在 iPhone、iPad 分栏和窄窗中，把 Release notes 拖到顶部。`--preview-images` 分别带和不带 `--preview-markdown-image`：逐张看青色单图、橙紫双图和正文图，点各图中心进入对应全屏，再退出，确认原位可继续滚动。点单图右侧、双图 6 pt 间隙和右侧空白不得打开预览，`TopicsTests/testChatThumbnailHitArea` 覆盖圆角和边界。仅有空位或辅助功能节点不算显示。慢拖图文到顶再回退，首行停靠时完整清楚，导航下逐渐失焦、淡出，导航和头像不变糊；减少透明度时控件保持可读。
-- `PaiCoTests/TopicsTests/testChatEdgeGeometry` 校验忙闲、紧凑横屏和分栏内的渐隐范围。视觉效果不由几何测试判定。
+- `PaiCoTests/TopicsTests/testChatEdgeGeometry` 校验忙闲、紧凑横屏和分栏内的渐隐范围。忙时让长句和折线慢慢经过胶囊两侧，检查间隙是否只透色、不透字形和线条；继续下拉到顶，首行不被染色或模糊。视觉效果不由几何测试判定。
 
 真机调试在本机选择签名团队和可用的 Bundle ID。APNs 需要启用 Push Notifications；正式应用通过 TestFlight / App Store 分发。不要提交本机配置、签名身份或证书。
 
