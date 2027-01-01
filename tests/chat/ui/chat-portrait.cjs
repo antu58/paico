@@ -74,52 +74,137 @@ async function checkTop(page,mobile,view,pill,shot){
   const avatar=page.locator('.chat-avatar-entry'),hub=page.locator('dialog.chat-hub[open]');
   const hit=(x,y)=>mobile?page.touchscreen.tap(x,y):page.mouse.click(x,y);
   const rect=el=>el.getBoundingClientRect();
+  const under=(el,[x,y])=>el.contains(document.elementFromPoint(x,y));
+  const close=async()=>{
+    await hub.locator('[data-kind=device]').waitFor();
+    await page.keyboard.press('Escape');
+    await hub.waitFor({state:'detached'});
+  };
+  const client=mobile && await page.context().newCDPSession(page);
+  const scroll=async(x,y,dy,speed=100)=>{
+    const before=await view.evaluate(el=>el.scrollTop);
+    if(mobile){
+      await client.send('Input.synthesizeScrollGesture',{x,y,yDistance:-dy,speed,gestureSourceType:'touch',preventFling:true});
+    }else{
+      await page.mouse.move(x,y);
+      await page.mouse.wheel(0,dy);
+    }
+    await page.waitForFunction(top=>document.querySelector('.chat-scroll').scrollTop>top,before);
+    assert.equal(await hub.count(),0);
+  };
   await view.evaluate(el=>el.scrollTop=0);
   const a=await avatar.evaluate(rect),p=await pill.evaluate(rect);
   assert(a.width>=54 && a.height>=54 && a.bottom<=p.top);
   assert(p.width>=44 && p.height>=(mobile?44:24));
   const date=view.locator('.chat-inner > .date-rule:first-child span');
-  async function tapDate(){
-    const d=await date.evaluate(rect),x=d.x+d.width/2,y=d.y+d.height/2;
-    const onDate=await date.evaluate((el,[x,y])=>el.contains(document.elementFromPoint(x,y)),[x,y]);
-    // A locator click would wait for the occluding control to go away.
-    await hit(x,y);
-    const opened=await hub.count();
-    console.log('date hit',JSON.stringify({top:d.top,center:[x,y],buttonBottom:p.bottom,onDate,opened}));
-    assert.equal(opened,0);
-    assert(onDate);
-    return d;
-  }
-  await tapDate();
-  for(const box of [a,p]){
-    await hit(box.x+box.width/2,box.bottom-2);
-    await hub.locator('[data-kind=device]').waitFor();
-    await page.keyboard.press('Escape');
-    await hub.waitFor({state:'detached'});
-  }
-  // Escape should restore a complete, visible focus ring to the opener.
-  const edge=await pill.evaluate(el=>{
-    if(!el.matches(':focus-visible'))return null;
-    const css=getComputedStyle(el);
-    return el.getBoundingClientRect().bottom+parseFloat(css.outlineWidth)+parseFloat(css.outlineOffset);
+  const trace=await page.evaluateHandle(()=>{
+    const events=[],abort=new AbortController();
+    for(const type of ['pointerdown','pointerup','pointercancel','click'])document.addEventListener(type,e=>{
+      const target=e.target.closest('button')?.className || e.target.tagName;
+      events.push([type,e.pointerType,e.pointerId,e.clientX,e.clientY,target]);
+    },{capture:true,signal:abort.signal});
+    return stop=>{if(stop)abort.abort();return events.splice(0);};
   });
-  await shot('anchor-focus');
-  const d=await tapDate();
-  const first=await view.locator('#message-plan0').evaluate(rect);
-  assert(edge>p.bottom && d.top>=edge && d.bottom<=first.top,JSON.stringify({edge,date:d,first}));
-  const x=p.right+28,y=p.y+p.height/2;
-  assert(await view.evaluate((el,[x,y])=>el.contains(document.elementFromPoint(x,y)),[x,y]));
-  await hit(x,y);
-  assert.equal(await hub.count(),0);
-  if(mobile){
-    const client=await page.context().newCDPSession(page);
-    await client.send('Input.synthesizeScrollGesture',{x,y,yDistance:-60,gestureSourceType:'touch',preventFling:true});
-    await client.detach();
-  }else{
-    await page.mouse.move(x,y);
-    await page.mouse.wheel(0,60);
+  // A locator click would wait for occlusion to end. Check the original
+  // hit point separately from Chromium's adjusted event target and click.
+  const probe=async(el,x,y)=>{
+    assert(await el.evaluate(under,[x,y]));
+    await trace.evaluate(read=>read());
+    await hit(x,y);
+    const events=await trace.evaluate(read=>read());
+    const [[type,pointer,,downX,downY]]=events;
+    assert.equal(type,'pointerdown');
+    assert.equal(pointer,mobile?'touch':'mouse');
+    assert(Math.abs(downX-x)<1 && Math.abs(downY-y)<1);
+    assert.equal(events.at(-1)[0],'click');
+    return events;
+  };
+  const opened=[];
+  for(const offset of [0,6]){
+    if(offset){
+      const x=p.right+28,y=p.y+p.height/2;
+      assert(await view.evaluate(under,[x,y]));
+      await hit(x,y);
+      assert.equal(await hub.count(),0);
+      // Send the short drag in one step: rounding several deltas can land at 5 or 7px.
+      await scroll(x,y,offset,10000);
+    }
+    assert.equal(await view.evaluate(el=>el.scrollTop),offset);
+    assert.deepEqual(await pill.evaluate(rect),p);
+    const d=await date.evaluate(rect),x=d.x+d.width/2;
+    assert(d.top>=p.bottom && d.bottom<=(await view.locator('#message-plan0').evaluate(rect)).top);
+    for(const focus of [false,true]){
+      for(const y of [d.top+1,d.y+d.height/2,d.bottom-1]){
+        if(focus){
+          // Tap just inside the full button, not the painted capsule.
+          await hit(p.x+p.width/2,p.bottom-1);
+          await close();
+          const edge=await pill.evaluate(el=>{
+            if(!el.matches(':focus-visible'))return null;
+            const css=getComputedStyle(el);
+            return el.getBoundingClientRect().bottom+parseFloat(css.outlineWidth)+parseFloat(css.outlineOffset);
+          });
+          assert(edge>p.bottom);
+          if(!offset){
+            assert(d.top>=edge);
+            if(y===d.top+1)await shot('anchor-focus');
+          }
+        }else await pill.blur();
+        const events=await probe(date,x,y);
+        const count=await hub.count();
+        console.log('date hit',JSON.stringify({offset,focus,x,y,buttonBottom:p.bottom,events,opened:count}));
+        if(count){opened.push({offset,focus,y});await close();}
+      }
+    }
   }
-  await page.waitForFunction(()=>document.querySelector('.chat-scroll').scrollTop>0);
+  assert.deepEqual(opened,[]);
+  for(const box of [a,p]){
+    await view.evaluate(el=>el.scrollTop=0);
+    const y=box.y+box.height/2;
+    console.log('side hit',JSON.stringify(await probe(view,box.right+6,y)));
+    assert.equal(await hub.count(),0);
+    await scroll(box.right+28,y,24);
+    await hit(box.x+box.width/2,box.bottom-1);
+    await close();
+    assert(await (box===a?avatar:pill).evaluate(el=>el===document.activeElement));
+    await scroll(box.right+6,y,24);
+  }
+  if(mobile){
+    await view.evaluate(el=>el.scrollTop=0);
+    await trace.evaluate(read=>read());
+    await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:p.right+6,y:p.y+p.height/2}]});
+    await client.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+    const events=await trace.evaluate(read=>read());
+    assert.equal(events.at(-1)[0],'pointercancel');
+    console.log('cancel',JSON.stringify(events));
+  }
+  // Assistive activation has no preceding pointer sequence of its own.
+  await page.getByRole('button',{name:/^(进行中|In progress)$/}).evaluate(el=>el.click());await close();
+  await pill.press('Enter');await close();
+  await avatar.press('Space');await close();
+
+  const file=view.locator('#message-plan12 .attachment-file'),preview=page.locator('dialog.preview-surface');
+  for(const box of [a,p]){
+    const y=box.y+box.height/2;
+    await file.evaluate((el,y)=>{
+      const r=el.getBoundingClientRect();
+      el.closest('.chat-scroll').scrollTop+=r.y+r.height/2-y;
+    },y);
+    const b=await file.evaluate(rect);
+    const x=mobile?box.left-6:b.x+b.width/2;
+    const top=await view.evaluate(el=>el.scrollTop);
+    console.log('file hit',JSON.stringify(await probe(file,x,y)));
+    await preview.locator('pre').filter({hasText:'notes'}).waitFor();
+    assert.equal(await hub.count(),0);
+    await page.keyboard.press('Escape');
+    await preview.waitFor({state:'detached'});
+    assert.equal(await view.evaluate(el=>el.scrollTop),top);
+    await scroll(x,y,24);
+    assert.equal(await preview.count(),0);
+  }
+  if(mobile)await client.detach();
+  await trace.evaluate(read=>read(true));
+  await trace.dispose();
 }
 
 exports.verifyAnchor=async function({page,mobile,main,topics,workers,reconnect,emit,bot,now,name,shot}){
@@ -138,7 +223,7 @@ exports.verifyAnchor=async function({page,mobile,main,topics,workers,reconnect,e
   await page.locator('canvas[data-motion="work"]').waitFor();
   await checkTop(page,mobile,view,pill,shot);
   // A fixed scrollTop can still move the message. Track the same row every frame.
-  for(const [index,offset] of [[8],[24],[0,2],[0,0]]){
+  for(const [index,offset] of [[8],[24],[0,6],[0,2],[0,1],[0,0]]){
     const sample=await view.evaluateHandle(async(el,{index,offset})=>{
       const row=el.querySelector('#message-plan'+index),input=document.querySelector('.composer textarea');
       const y=()=>row.getBoundingClientRect().top;

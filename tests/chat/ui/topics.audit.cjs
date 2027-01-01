@@ -42,6 +42,11 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       "把上午的安排再放慢一点。","那就十点出发，先看水彩展。午餐可以选河边的小店，书店放在下午三点。"];
     main.messages=Array.from({length:stress==="anchor"?25:24},(_,i)=>message("plan"+i,{role:i%2?"assistant":"user",content:lines[i%lines.length]}));
   }
+  if(stress==="anchor"){
+    if(lang==="en")main.messages[0].created_at="2024-09-28T12:00:00Z";
+    main.messages[12].attachments=[{id:"notes",filename:"notes.txt",kind:"file",mime_type:"text/plain",
+      size_bytes:5,source:"transferred",content_url:"/api/v1/attachments/notes/content"}];
+  }
   const history=stress==="history" && require("./topic-history.cjs")(main,message);
   const transfer=stress==="transfer" && require("./topic-transfer.cjs")({main,message,bot,workers,split,now});
   const long=t("跨设备协作中的设计评审、历史记录整理和会前资料准备清单","Design review and meeting notes across devices");
@@ -70,6 +75,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     const send = (data, status = 200) => res.writeHead(status, {"Content-Type":"application/json", "Cache-Control":"no-store"}).end(JSON.stringify(data));
     if (path === "/oauth2/browser-session") return send({protocol_version:1, active:true});
     if (req.headers.authorization !== "Bearer synthetic") return send({}, 401);
+    if(stress==="anchor" && path==="/api/v1/attachments/notes/content")return res.writeHead(200,{"Content-Type":"text/plain"}).end("notes");
     if(transfer && path.startsWith("/api/v1/attachments/"))return transfer.content(res,path);
     if (path === "/api/me") return send({subject:"fixture", user_id:user});
     if (path === "/notifications/stream") {
@@ -153,7 +159,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       await page.waitForLoadState();
     } else {
       relay = createPageServer({webRoot:resolve(desktop,"../web/dist"), packaged:true, gateway:()=>url, proxyFor:async()=>undefined});
-      browser = await chrome.newContext({viewport:{width,height}, deviceScaleFactor:palette?2:1, hasTouch:mobile, serviceWorkers:"block"});
+      const deviceScaleFactor=palette || (stress==="anchor" && mobile && lang==="en")?2:1;
+      browser = await chrome.newContext({viewport:{width,height}, deviceScaleFactor, hasTouch:mobile, serviceWorkers:"block"});
       page = await browser.newPage();
       await page.goto(await relay.pageURL());
     }

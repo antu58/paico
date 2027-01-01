@@ -71,14 +71,16 @@ function ActivityRow({item,zh,disabled,close}: {item:Activity;zh:boolean;disable
 // starting on a control; outside the controls the browser scrolls natively.
 function usePortraitGesture(scroll:Props["scroll"],session?:string){
   const motion=useRef<Motion|null>(null);
-  const touch=useRef<{id:number;x:number;y:number;top:number;axis?:"x"|"y"}>(undefined);
-  const moved=useRef(false);
+  const touch=useRef<{id:number;x:number;y:number;top:number;outside:boolean;axis?:"x"|"y"}>(undefined);
+  const skipClick=useRef<number|null>(null);
   const pending=useRef<number>(undefined);
   const cancel=()=>clearTimeout(pending.current);
   useLayoutEffect(()=>cancel,[session]);
   function release(event:React.PointerEvent<HTMLButtonElement>){
-    if(touch.current?.id!==event.pointerId)return;
-    if(touch.current.axis==="x")motion.current?.drag(0,0);
+    const start=touch.current;
+    if(start?.id!==event.pointerId)return;
+    if(start.axis==="x")motion.current?.drag(0,0);
+    skipClick.current=event.type==="pointerup" && (start.outside || start.axis)?start.id:null;
     touch.current=undefined;
   }
   const handlers={
@@ -89,25 +91,26 @@ function usePortraitGesture(scroll:Props["scroll"],session?:string){
     onPointerDown(event:React.PointerEvent<HTMLButtonElement>){
       if(!event.isPrimary || event.button!==0)return;
       cancel();
-      moved.current=false;
-      touch.current={id:event.pointerId,x:event.clientX,y:event.clientY,top:scroll.current?.scrollTop??0};
-      event.currentTarget.setPointerCapture(event.pointerId);
+      const {pointerId:id,clientX:x,clientY:y,currentTarget:button}=event;
+      // Chrome can snap a nearby touch to the button and move the click inside it.
+      // Hit-test the original point; a snapped gesture can still scroll the transcript.
+      const outside=event.pointerType==="touch" && !button.contains(document.elementFromPoint(x,y));
+      skipClick.current=null;
+      touch.current={id,x,y,outside,top:scroll.current?.scrollTop??0};
+      if(!outside)button.setPointerCapture(id);
     },
     onPointerMove(event:React.PointerEvent<HTMLButtonElement>){
       const start=touch.current;
       if(!start || start.id!==event.pointerId)return;
       const dx=event.clientX-start.x,dy=event.clientY-start.y;
-      if(!start.axis && Math.hypot(dx,dy)>4){
-        start.axis=Math.abs(dx)>Math.abs(dy)?"x":"y";
-        moved.current=true;
-      }
+      if(!start.axis && Math.hypot(dx,dy)>4)start.axis=!start.outside && Math.abs(dx)>Math.abs(dy)?"x":"y";
       if(start.axis==="y" && scroll.current)scroll.current.scrollTop=start.top-dy;
       if(start.axis==="x" && event.currentTarget.classList.contains("chat-avatar-entry"))
         motion.current?.drag(dx,dy);
     },
     onPointerUp:release,onPointerCancel:release,onLostPointerCapture:release,
   };
-  return {handlers,motion,moved,pending,cancel};
+  return {handlers,motion,skipClick,pending,cancel};
 }
 
 export function ChatActivity({author,portrait,scroll,items,topics,disabled,...tasks}:Props) {
@@ -118,11 +121,13 @@ export function ChatActivity({author,portrait,scroll,items,topics,disabled,...ta
   const opener=useRef<HTMLButtonElement>(null);
   const id=useId();
   const active=items.length>0;
-  const {handlers,motion,moved,pending,cancel}=usePortraitGesture(scroll,tasks.session?.session_id);
+  const {handlers,motion,skipClick,pending,cancel}=usePortraitGesture(scroll,tasks.session?.session_id);
   const busy=useRef(active);
   busy.current=active;
   const launch=(event:React.MouseEvent<HTMLButtonElement>)=>{
-    if(event.detail && moved.current)return;
+    const skip=skipClick.current;
+    skipClick.current=null;
+    if(event.detail && skip!==null && (!("pointerId" in event.nativeEvent) || event.nativeEvent.pointerId===skip))return;
     cancel();
     const button=event.currentTarget;
     const open=()=>{
