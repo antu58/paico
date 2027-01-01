@@ -25,10 +25,10 @@ module.exports = async (page) => {
     const mobile=width<768;
     await page.locator(".sidebar-member-row").filter({hasText:"开发派派"}).first().locator(".sidebar-pai-main").click();
     await page.locator(".bot-workspace").waitFor();
-    const details=page.locator(mobile?".phone-pai":".bot-panel:visible");
+    const details=page.locator(".chat-hub");
     async function topics(){
-      if(!await details.count())await button(mobile?"展开 派派详情":"展开派派详情").click();
-      if(!await details.locator(".new-topic").isVisible())await button("话题",details).click();
+      await page.locator(".chat-avatar-entry").click();
+      await details.getByRole("tab").first().click();
     }
     const shot=async name=>{await page.locator(".toast").waitFor({state:"detached"});await page.screenshot({animations:"disabled",path:`${process.env.SKIFF_QA_DIR}/${theme}-${width}-${name}.png`});};
     const boundary=async(locator)=>{const x=await locator.boundingBox();assert(x&&x.x>=-1&&x.y>=-1&&x.x+x.width<=width+1&&x.y+x.height<=height+1,`overlay out of bounds: ${JSON.stringify(x)}`);};
@@ -47,7 +47,9 @@ module.exports = async (page) => {
     await details.locator(".new-topic").click();
     await page.locator("dialog[open] input").fill("附件测试");
     await page.locator("dialog[open] .primary").click();
-    await page.locator(".session-tab.active",{hasText:"附件测试"}).waitFor();
+    await details.waitFor({state:"detached"});
+    await topics();await details.locator(".all-session-row.selected",{hasText:"附件测试"}).waitFor();
+    await details.locator("header button").click();
     const draftId=await page.locator(".bot-workspace").getAttribute("data-session-id");
     const selectFiles=async files=>{const [chooser]=await Promise.all([page.waitForEvent("filechooser"),button("添加附件").click()]);assert(chooser.isMultiple(),"file chooser is not multiple");await chooser.setFiles(files);};
     await selectFiles([]);

@@ -1,0 +1,138 @@
+const assert=require('node:assert/strict');
+
+// Count submitted frames, not scheduled callbacks, screenshots or pixel deltas.
+async function measure(page,ms){
+  return page.evaluate(async ms=>{
+    const before=window.portraitFrames,start=performance.now();
+    await new Promise(resolve=>setTimeout(resolve,ms));
+    return [window.portraitFrames-before,Math.round(performance.now()-start)];
+  },ms);
+}
+
+exports.instrument=async page=>page.addInitScript(()=>{
+  window.portraitFrames=0;
+  const clear=WebGLRenderingContext.prototype.clear;
+  WebGLRenderingContext.prototype.clear=function(mask){
+    if(this.canvas.closest('.pai-motion'))window.portraitFrames++;
+    return clear.call(this,mask);
+  };
+});
+
+exports.verify=async function({page,browser,mobile,app,main,topics,workers,reconnect,shot,tap,bot,now,name,selectChat}){
+  const loc=s=>page.locator(s),avatar=loc('.chat-avatar-entry'),signal=loc('.chat-signal');
+  const canvas=avatar.locator('canvas'),hub=loc('dialog.chat-hub[open]'),scroll=loc('.chat-scroll');
+  const choose=i=>hub.getByRole('tab').nth(i);
+  const runtime={running:true,active_turn:true,running_workers:0,active_collaborations:0,pending_receipts:0,queued_messages:0};
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.bringToFront();
+  await page.waitForFunction(()=>window.portraitFrames>1);
+  const original=await canvas.elementHandle();
+  assert.equal(await signal.count(),0);
+  assert.equal(await avatar.evaluate(el=>el.offsetHeight),54);
+  if(app){
+    assert.deepEqual(await avatar.evaluate(el=>{
+      const bar=document.querySelector('.workspace-titlebar');
+      const region=(node,pseudo)=>getComputedStyle(node,pseudo).getPropertyValue('-webkit-app-region');
+      return [region(bar),region(bar,'::after'),region(el)];
+    }),['drag','no-drag','no-drag']);
+  }
+  await avatar.focus();await page.keyboard.press('Enter');
+  await choose(0).waitFor();
+  assert.equal(await choose(0).getAttribute('aria-selected'),'true');
+  await choose(0).focus();await page.keyboard.press('End');
+  assert.equal(await choose(2).getAttribute('aria-selected'),'true');
+  await page.keyboard.press('Escape');await hub.waitFor({state:'hidden'});
+  assert(await avatar.evaluate(el=>document.activeElement===el));
+  await measure(page,850); // exclude the swim-in
+  const idle=await measure(page,2000);
+  if(mobile){
+    await measure(page,67000);
+    const asleep=await measure(page,900);
+    console.log(name,"post-nap frames/ms",asleep);
+    assert.equal(asleep[0],0);
+  }
+  topics[0].runtime_activity=runtime;
+  await reconnect();await loc('canvas[data-motion="ponder"]').waitFor();
+  const thinking=await measure(page,2000);
+  await shot('ponder');
+  topics[1].runtime_activity={...runtime,active_turn:false,active_collaborations:1};
+  workers.push({id:'visit',bot_id:bot,session_id:main.id,task:'Review',engine:'codex',node_id:'mac',updated_at:now,status:'running'});
+  await reconnect();await loc('canvas[data-motion="work"]').waitFor();await signal.waitFor();
+  const working=await measure(page,2000);
+  assert(idle[0] && thinking[0] && working[0]);
+  assert(await original.evaluate(el=>el.isConnected && !el.getContext('webgl').getError()));
+  const layout=await signal.evaluate(el=>{
+    const box=el.firstElementChild.getBoundingClientRect(),edge=document.querySelector('.chat-top-edge');
+    const pane=document.querySelector('.chat-scroll'),r=el.getBoundingClientRect();
+    return {delta:edge.getBoundingClientRect().bottom-(box.top+box.bottom)/2,
+      through:pane.contains(document.elementFromPoint(r.right+10,r.y+5)),
+      layers:new Set([...edge.children].filter(i=>getComputedStyle(i).maskImage.includes('gradient')).map(i=>getComputedStyle(i).backdropFilter)).size};
+  });
+  assert(layout.through && layout.layers>=3);
+  assert(Math.abs(layout.delta-6)<=1,JSON.stringify(layout));
+  await scroll.evaluate(el=>el.scrollTop=(el.scrollHeight-el.clientHeight)/2);
+  await shot('work');
+  const box=await avatar.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+  const client=mobile && await browser.newCDPSession(page);
+  const drag=async(dx,dy)=>{
+    const touch=(type,x,y)=>client.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y}]});
+    if(mobile){await touch('touchStart',x,y);await touch('touchMove',x+dx,y+dy);}
+    else {await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+dx,y+dy,{steps:9});}
+    if(dx){
+      const n=await page.evaluate(()=>window.portraitFrames);
+      await page.waitForFunction(n=>window.portraitFrames>n+5,n);
+      await shot('turned');
+    }
+    if(mobile)await touch('touchEnd');else await page.mouse.up();
+  };
+  await drag(115,0);
+  const before=await scroll.evaluate(el=>el.scrollTop);
+  await drag(0,90);
+  if(mobile)await client.detach();
+  await page.waitForFunction(before=>document.querySelector('.chat-scroll').scrollTop<before,before);
+  assert.equal(await hub.count(),0);
+  for(const control of [signal,avatar]){
+    await tap(control);await choose(1).waitFor();
+    assert.equal(await choose(1).getAttribute('aria-selected'),'true');
+    assert.equal(await hub.locator('[data-kind=device]').count(),1);
+    assert.equal((await measure(page,240))[0],0);
+    if(control===avatar)await shot('busy');
+    await hub.locator('header button').click();await hub.waitFor({state:'hidden'});
+  }
+  await selectChat(1);await selectChat(0);
+  assert(await original.evaluate(el=>el.isConnected));
+  // Playwright forces focus by default, masking Electron visibility changes.
+  const windowHandle=app && await browser.browserWindow(page);
+  if(app){
+    const cdp=await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setFocusEmulationEnabled",{enabled:false});
+    await windowHandle.evaluate(w=>w.hide());
+  }
+  else await page.evaluate(()=>document.querySelector('.chat-heading').style.display='none');
+  if(app)assert(await windowHandle.evaluate(w=>!w.isVisible()));
+  else await page.waitForFunction(()=>!document.querySelector('.chat-heading').offsetWidth);
+  await measure(page,150);
+  const hidden=await measure(page,600);
+  if(app)assert(!await page.evaluate(()=>document.hasFocus()));
+  assert.equal(hidden[0],0);
+  if(app)await windowHandle.evaluate(w=>{w.show();w.focus();});
+  else await page.evaluate(()=>document.querySelector('.chat-heading').style.removeProperty('display'));
+  await page.bringToFront();
+  const resumed=await measure(page,850);
+  assert(resumed[0]>0);
+  console.log(name,'WebGL frames/ms',{idle,thinking,working,hidden,resumed,layout});
+  workers.length=0;delete topics[0].runtime_activity;delete topics[1].runtime_activity;
+  await reconnect();await signal.waitFor({state:'hidden'});
+  await page.emulateMedia({reducedMotion:'reduce'});await canvas.waitFor({state:'detached'});
+  await avatar.locator('img').waitFor();
+  assert.equal((await measure(page,200))[0],0);
+  await tap(avatar);await choose(0).waitFor();await hub.locator('.topic-more').first().waitFor();await shot('chats');
+  await page.keyboard.press('Escape');
+  const beforeLoss=await page.evaluate(()=>window.portraitFrames);
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.waitForFunction(n=>window.portraitFrames>n,beforeLoss);
+  await canvas.evaluate(c=>c.getContext('webgl').getExtension('WEBGL_lose_context').loseContext());
+  await avatar.locator('img').waitFor();
+  await tap(avatar);await choose(0).waitFor();
+  await page.keyboard.press('Escape');
+};

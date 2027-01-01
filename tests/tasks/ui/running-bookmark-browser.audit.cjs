@@ -52,22 +52,8 @@ async function inside(page, locator) {
 }
 
 async function checkPills(page) {
-  const tabs = page.locator(".runtime-tabs button");
-  const composer = await frame(page.locator(".composer"));
-  const panel = await inside(page,page.locator(".runtime-panel"));
-  assert.equal(panel.width,composer.width);
-  assert.equal(panel.x,composer.x);
-  assert.equal(await page.locator(".attention-bookmark").count(),0);
-  assert.ok(await tabs.count() > 0);
-  for (const tab of await tabs.all()) {
-    await inside(page, tab);
-    const style = await tab.evaluate(el => {
-      const s = getComputedStyle(el);
-      return [s.borderBottomLeftRadius, s.borderBottomWidth, s.boxShadow, s.backgroundColor];
-    });
-    assert.deepEqual(style.slice(0,3),["7px","0px","none"]);
-    assert.equal(style[3]==="rgba(0, 0, 0, 0)",(await tab.getAttribute("data-kind"))==="device");
-  }
+  await inside(page,page.locator(".chat-signal"));
+  assert.equal(await page.locator(".runtime-tabs [data-kind]:not([data-kind=queue]),.attention-bookmark").count(),0);
 }
 
 async function flow(page, platform, lang, theme, width) {
@@ -115,32 +101,32 @@ async function flow(page, platform, lang, theme, width) {
     await checkPills(page);
     assert.equal(await page.locator(".worker-card").count(),0);
     await capture("conversation-dual");
-    await page.locator(".runtime-tabs [data-kind=device]").click();
-    const panel = page.locator("dialog.working-devices");
-    const rows=panel.locator(".running-worker-row");
+    const running=page.locator(".chat-signal");
+    await running.click();
+    const panel = page.locator("dialog.chat-hub");
+    const rows=panel.locator("[data-kind=device]");
+    const names=rows.locator("strong");
     await rows.nth(1).waitFor();
     assert.equal(await rows.count(),2);
-    const phone = platform==="web" && width<768;
-    assert.equal(await panel.evaluate(el=>el.classList.contains("phone")),phone);
     const box=await inside(page,panel);
     const viewport=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
     assert.ok(Math.abs(box.x+box.width/2-viewport.width/2)<=1);
-    assert.ok(Math.abs(phone ? box.bottom-viewport.height : box.y+box.height/2-viewport.height/2)<=1);
-    assert.equal(await panel.locator("h3").textContent(),lang==="zh"?"2 台设备在工作":"2 devices at work");
-    assert.deepEqual(await rows.locator(".runtime-title").allTextContents(),["MacBook Pro","Linux Server"]);
+    assert.ok(Math.abs(box.y+box.height/2-viewport.height/2)<=1);
+    assert.equal(await running.innerText(),lang==="zh"?"进行中":"In progress");
+    assert.deepEqual(await names.allTextContents(),["MacBook Pro","Linux Server"]);
     for(const row of await rows.all()){
       assert.match(await row.locator("time").textContent(),/^01:\d\d$/);
       assert.ok((await inside(page,row.locator(".runtime-stop"))).height>=44);
     }
     await capture("devices");
     await rows.last().locator(".runtime-stop").click();
+    await page.locator(".chat-stop .danger").click();
     await rows.nth(1).waitFor({state:"detached"});
-    await panel.getByText(lang==="zh"?"1 台设备在工作":"1 device at work",{exact:true}).waitFor();
     const workers=await page.evaluate(()=>JSON.parse(localStorage.getItem("skiff.preview.v2")).workers);
     assert.deepEqual(workers.map(w=>w.status),["running","waiting_user","queued","canceled","canceled","running"]);
-    assert.equal(await rows.locator(".runtime-title").textContent(),"MacBook Pro");
+    assert.equal(await names.textContent(),"MacBook Pro");
     await capture("remaining");
-    await rows.locator(".runtime-title").click();
+    await names.click();
     await page.locator(".task-detail").waitFor();
     await seed(page, lang, theme, "single");
     await openTasks(page, lang);
@@ -149,8 +135,7 @@ async function flow(page, platform, lang, theme, width) {
     await page.locator(target).waitFor();
     await checkPills(page);
     await capture("conversation-single");
-    const running = page.locator(".runtime-tabs [data-kind=device]");
-    const pillColors = () => running.evaluate(el => {
+    const pillColors = () => running.locator("span").evaluate(el => {
       const style = getComputedStyle(el);
       return [style.backgroundColor, style.color];
     });

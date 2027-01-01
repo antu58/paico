@@ -76,18 +76,18 @@ async function verify(browser, width, height, theme) {
     const actions=find(".workspace-action-card .worker-decision-actions button");
     const [confirm,cancel]=await Promise.all([actions.first().boundingBox(),actions.last().boundingBox()]);
     assert.ok(confirm.height>=44 && cancel.height>=44 && confirm.x+confirm.width+10<=cancel.x);
-    // UI-01. Touch both the center and arrow with the collaboration panel closed and open.
+    // UI-01. Touch both the center and arrow before and after a trip through Activity.
     for (const expanded of [false,true]) {
       if (expanded) {
-        await find(".runtime-tabs [data-kind=collaboration]").tap();
-        await find(".runtime-panel [data-kind=collaboration]").first().waitFor();
+        await find(".chat-signal").tap();
+        await find(".chat-hub [data-kind=collaboration]").first().waitFor();
+        await find(".chat-hub header button").tap();
         await settle();
-        // The panel takes room from the transcript. Scroll to the earlier handoff before testing its hit target.
         await card.evaluate(el=>el.scrollIntoView({block:"nearest"}));
       }
       await settle();
       const rect = await card.boundingBox();
-      assert.ok(rect.y+rect.height <= (await find(".composer-overlay").boundingBox()).y);
+      assert.ok(rect.y+rect.height <= (await find(".composer").boundingBox()).y);
       assert.ok(await card.locator(".activity-heading").evaluate(el=>el.scrollHeight<=el.clientHeight+1 && el.scrollWidth<=el.clientWidth+1));
       const arrow = card.locator("svg").last();
       await hit(expanded ? arrow : card);
@@ -96,7 +96,7 @@ async function verify(browser, width, height, theme) {
       assert.equal(await find(".attention-popover").count(),0);
       await settle();
       const detail = await find(".handoff-card .activity-content").boundingBox();
-      assert.ok(detail.y + detail.height <= (await find(".composer-overlay").boundingBox()).y + 1);
+      assert.ok(detail.y + detail.height <= (await find(".composer").boundingBox()).y + 1);
       await shot(expanded?"expanded-with-panel":"expanded");
       assert.ok(await card.evaluate(el=>{
         const r=el.getBoundingClientRect();
@@ -105,31 +105,32 @@ async function verify(browser, width, height, theme) {
       await hit(expanded ? card : arrow);
       await find(".handoff-card .activity-content").waitFor({state:"hidden"});
     }
-    assert.deepEqual(await find(".runtime-tabs button").evaluateAll(tabs=>tabs.map(tab=>tab.dataset.kind)),["device","collaboration"]);
-    await find(".runtime-tabs [data-kind=collaboration]").tap();
-    // UI-04. Both edges and the selected title remain visible after changing the sidebar.
+    // UI-04. Keep the selected conversation in the same directory across sidebar changes.
     if (width>=768) {
-      assert.ok(await find(".session-tab-title").evaluateAll(els=>els.length>=5 && els.every(el=>el.clientWidth>=Math.min(48,el.scrollWidth))));
-      await find(".session-tab-select").last().click();
-      for (const name of ["收起左侧栏","展开左侧栏"]) {
+      const chats=async()=>{
+        await find(".chat-avatar-entry").click();
+        await find(".chat-hub [role=tab]").first().click();
+        await find(".chat-hub .topic-more").first().waitFor();
+        return find(".chat-hub .session-row");
+      };
+      await (await chats()).last().click();
+      for(const name of ["收起左侧栏","展开左侧栏"]){
         await page.getByRole("button",{name,exact:true}).click();
-        await page.waitForFunction(()=>{
-          const tab=document.querySelector(".session-tab.active").getBoundingClientRect();
-          const bar=document.querySelector(".session-tabs").getBoundingClientRect();
-          return tab.x>=bar.x-1 && tab.right<=bar.right+1;
-        });
+        await chats();
+        await find(".chat-hub .selected .session-row").waitFor();
+        await page.keyboard.press("Escape");
       }
-      await find(".session-tab-select").filter({hasText:"技能清理"}).click();
+      await (await chats()).filter({hasText:"技能清理"}).click();
       await find(".workspace-action-card").waitFor();
       await settle();
-      assert.equal(await find(".composer-overlay,.session-runtime,.attention-bookmark").count(),0);
-      await find(".session-tab-select").filter({hasText:"发布与配置"}).click();
+      assert.equal(await find(".composer-overlay,.chat-signal,.attention-bookmark").count(),0);
+      await (await chats()).filter({hasText:"发布与配置"}).click();
     }
     // UI-03. Title whitespace opens details and never stops execution.
-    await find(".runtime-tabs [data-kind=device]").tap();
-    const title = find(".working-devices button.runtime-title");
+    await find(".chat-signal").tap();
+    const title = find(".chat-hub [data-kind=device] button.runtime-title");
     await title.waitFor();
-    for (const loc of [title,find(".working-devices [data-kind=device] .runtime-stop")]) {
+    for (const loc of [title,find(".chat-hub [data-kind=device] .runtime-stop")]) {
       assert.ok(await loc.evaluate(el=>{
         const {x,y,width:w,height:h}=el.getBoundingClientRect();
         return w>=44 && h>=44 && [1,h/2,h-1].every(dy=>el.contains(document.elementFromPoint(x+w/2,y+dy)));
@@ -165,7 +166,8 @@ async function verify(browser, width, height, theme) {
       await first.locator(".structured-task-link").tap();
       await source.tap();
       await find(".runtime-tabs [data-kind=queue]").waitFor();
-      assert.deepEqual(await find(".runtime-tabs button").evaluateAll(tabs=>tabs.map(tab=>tab.dataset.kind)),["queue","device","collaboration"]);
+      assert.deepEqual(await find(".runtime-tabs button").evaluateAll(tabs=>tabs.map(tab=>tab.dataset.kind)),["queue"]);
+      await find(".chat-signal").waitFor();
       await shot("mixed");
     }
     console.log("PASS",width,height,theme);

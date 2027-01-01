@@ -41,7 +41,7 @@ async function prepare(page, theme, lang) {
   assert.equal(await page.locator("html").getAttribute("data-theme"),theme);
 }
 const runningOnly=process.argv[2]==="running";
-async function checkRunning(page, input, tab, panel, check, capture) {
+async function checkRunning(page, input, panel, capture) {
   if (runningOnly) {
     await page.locator("#message-ask .message-reply").click();
     await page.locator(".composer-quote").waitFor();
@@ -52,39 +52,43 @@ async function checkRunning(page, input, tab, panel, check, capture) {
   if (runningOnly) await page.locator(".chat-scroll").evaluate(el=>el.scrollTop=220);
   const initial=await anchor();
   if (runningOnly) assert.equal(initial[0],220);
-  await tab("device").click();
-  await panel.locator("[data-kind=device] .runtime-stop").waitFor();
-  await check();
-  await capture("running");
-  await tab("collaboration").click();
-  await panel.locator("[data-kind=collaboration] .runtime-stop").waitFor();
-  assert.equal(await panel.locator("[data-kind=device]").count(),0);
-  assert.deepEqual(await anchor(),initial);
-  await tab("collaboration").click();
-  await panel.waitFor({state:"detached"});
-  assert.deepEqual(await input.evaluate(el=>[el.value,el.selectionStart,el.selectionEnd]),["Draft 草稿",1,4]);
-  for (const kind of ["collaboration","device"]) {
-    await tab(kind).click();
-    await panel.locator(".runtime-stop").click();
-    await tab(kind).waitFor({state:"detached"});
+  {
+    const entry=page.locator(".chat-signal"), hub=page.locator("dialog.chat-hub");
+    await entry.click();
+    assert.equal(await hub.locator(".runtime-stop").count(),2);
+    await capture("running");
+    await page.keyboard.press("Escape");
+    await hub.waitFor({state:"detached"});
+    assert.deepEqual(await input.evaluate(el=>[el.value,el.selectionStart,el.selectionEnd]),["Draft 草稿",1,4]);
+    await entry.click();
+    for(const kind of ["collaboration","device"]){
+      const row=hub.locator("[data-kind="+kind+"]");
+      await row.locator(".runtime-stop").click();
+      await page.locator(".chat-stop .danger").click();
+      await row.waitFor({state:"detached"});
+    }
+    await entry.waitFor({state:"detached"});
+    await page.keyboard.press("Escape");
+    await hub.waitFor({state:"detached"});
+    assert.deepEqual(await anchor(),initial);
   }
-  assert.deepEqual(await anchor(),initial);
   if (runningOnly) {
-    await tab("queue").click();
     await panel.locator(".queued-turn").waitFor();
     await page.locator(".composer-quote").waitFor();
     await page.evaluate(()=>{
       const key="skiff.preview.v2", state=JSON.parse(localStorage.getItem(key));
       state.workers=Array.from({length:12},(_,i)=>({...state.workers.find(w=>w.worker_id==="worker-web"),
+        node_id:"desk-"+i,
         session_id:"qa-queue",worker_id:"long-"+i,status:"running",title:"Long task title for release preparation "+i}));
       localStorage.setItem(key,JSON.stringify(state));
       window.dispatchEvent(new StorageEvent("storage",{key}));
       document.documentElement.style.fontSize="22px";
     });
-    await tab("device").click();
-    const last=panel.locator(".runtime-stop").last();
+    await page.locator(".chat-signal").click();
+    const list=page.locator(".chat-hub [role=tabpanel]");
+    const last=list.locator(".runtime-stop").last();
     await last.scrollIntoViewIfNeeded();
-    assert.equal(await panel.evaluate(el=>el.scrollTop>0),true);
+    assert.equal(await list.evaluate(el=>el.scrollTop>0),true);
     await capture("large");
     assert.equal(await input.inputValue(),"Draft 草稿");
   }
@@ -204,7 +208,7 @@ async function review(page,lang,prefix) {
       assert.equal(await dots.count(),1);
       assert.equal(await page.locator(".queued-turn").count(),1);
       if(wide){
-        const mark=page.locator(".session-tabs .session-status-ring");
+        const mark=page.locator(".chat-avatar-entry .session-status-ring");
         await mark.waitFor({state:"detached"});
         await page.getByRole("button",{name:lang==="en"?"Collapse sidebar":"收起左侧栏",exact:true}).click();
         assert.equal(await mark.count(),0);await capture("folded");
@@ -213,19 +217,18 @@ async function review(page,lang,prefix) {
       }
     }
     if(scene==="multi"){
-      const tab=kind=>page.locator(".runtime-tabs [data-kind="+kind+"]");
+      const queue=page.locator(".runtime-tabs [data-kind=queue]");
       const panel=page.locator(".runtime-panel");
-      assert.equal(await page.locator(".runtime-tabs .running-bookmark").count(),3);
+      assert.equal(await page.locator(".runtime-tabs .running-bookmark").count(),1);
       const check=async()=>{
         const [top,bottom]=await Promise.all([panel.boundingBox(),page.locator(".composer").boundingBox()]);
         assert.equal(top.x,bottom.x);assert.equal(top.width,bottom.width);
-        const stop=panel.locator(".runtime-stop > span");
-        if(await stop.count()) assert.equal(await stop.evaluate(el=>getComputedStyle(el,"::after").width),"8.5px");
+        assert.equal(await panel.locator(".runtime-stop").count(),0);
       };
       await check();assert.equal(await page.locator(".user-message").count(),1);
       await capture("multi");
       if (runningOnly) {
-        await checkRunning(page, input, tab, panel, check, capture);
+        await checkRunning(page, input, panel, capture);
         continue;
       }
       await input.fill("先通知，@开");
@@ -241,9 +244,9 @@ async function review(page,lang,prefix) {
       await panel.waitFor();
       assert.equal(await page.locator(".queued-turn").count(),1);
       await input.fill("");
-      await tab("queue").click();await panel.waitFor({state:"detached"});
+      await queue.click();await panel.waitFor({state:"detached"});
       assert.equal(await stop.isVisible(),true);
-      await checkRunning(page, input, tab, panel, check, capture);
+      await checkRunning(page, input, panel, capture);
     } else {
       const card=page.locator(".worker-decision-card");
       const choice=card.locator(".decision-option").first(), confirm=card.locator("button.primary");
@@ -268,7 +271,7 @@ async function flow(page,theme,lang,prefix) {
   const queued=text=>page.locator('.queued-turn').filter({hasText:text});
   const live=page.locator("[data-live-stream=true]");
   const stopped=page.locator(".stopped-turn");
-  const task=page.locator(".runtime-tabs [data-kind=device]");
+  const task=page.locator(".chat-signal");
   const snap=async name=>{
     if(process.env.SKIFF_QA_CASE==="all" || ["typing-card","failed","dialog","queued","steered"].includes(name))
       await page.screenshot({path:join(out,prefix+"-"+name+".png"),animations:"disabled"});
@@ -475,6 +478,7 @@ async function flow(page,theme,lang,prefix) {
           win.setSize(width,900);
         },width);
         if (width<768) await page.waitForFunction(()=>innerWidth<768);
+        await page.addLocatorHandler(page.locator("dialog.host-onboarding"),dialog=>dialog.locator(".secondary").click());
         await flow(page,theme,lang,`electron-${theme}-${lang}-${width}`);
       }finally{await app?.close();cleanup();}
     }

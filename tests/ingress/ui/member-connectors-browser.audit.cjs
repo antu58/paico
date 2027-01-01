@@ -122,7 +122,7 @@ async function auditPage(page, {width, theme, lang, out, platform = "chrome"}) {
   await source.waitFor();
   assert.equal(await source.innerText(),"Webhook");
   assert(await source.evaluate(el=>el.clientWidth>=el.scrollWidth),name+": clipped channel");
-  assert.equal(await page.locator(".session-tab.active").count(),1);
+  assert.equal(await page.locator(".chat-avatar-entry").count(),1);
   assert.deepEqual(errors,[]);
   return shots;
 }

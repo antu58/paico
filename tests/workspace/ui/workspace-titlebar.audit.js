@@ -23,7 +23,8 @@ module.exports = async page => {
       const chat=await rect(".chat-area");
       const center=web ? chat.x+chat.width/2 : p.viewportSize().width/2;
       assert(Math.abs(face.x+face.width/2-center)<=0.5,name+" Pai center");
-      assert(face.y+face.height<=(await rect(".session-tabs")).y);
+      assert(face.y+face.height<=(await rect(".chat-top-boundary")).y);
+      assert.equal(face.height,54);
     };
     const shot=async label=>{
       if(!await menu.count())await p.mouse.move(3,120);
@@ -141,19 +142,20 @@ module.exports = async page => {
       const axis=await p.evaluate(()=>{
         const mid=el=>{const r=el.getBoundingClientRect();return r.y+r.height/2;};
         return {
-          titles:[...document.querySelectorAll(".search-rail-button,.chat-sidebar .sidebar-head,.bot-panel .tabs")].map(mid),
+          titles:[...document.querySelectorAll(".search-rail-button,.chat-sidebar .sidebar-head")].map(mid),
           chrome:[...document.querySelectorAll(".workspace-titlebar button")].map(mid),
           buttons:[...document.querySelectorAll(".rail-button")].map(el=>[el.offsetWidth,el.offsetHeight,mid(el)]),
         };
       });
       const y=web?47:72;
-      assert.deepEqual(axis.titles,[y,y,y]);
+      assert.deepEqual(axis.titles,[y,y]);
       assert.equal(axis.chrome.length,web?0:platform==="darwin"?3:6);
       assert.deepEqual(axis.chrome,axis.chrome.map(()=>22));
       assert.deepEqual(axis.buttons,axis.buttons.map((_,i)=>[40,40,y+i*50]));
       assert.equal(await loc(".session-tabs .session-tab-close,.workspace-titlebar .session-tabs,.bot-panel .panel-close").count(),0);
-      const active=loc('.session-tabs [aria-selected="true"]');
-      const selected=await active.getAttribute("aria-label");
+      const active=loc(".bot-workspace");
+      const selected=await active.getAttribute("data-session-id");
+      assert(selected);
       if(full || scene==="header")await shot("open");
       await checkSelection(".sidebar-session-row.selected");
       const other=loc(".sidebar-session-row:not(.selected)").first();
@@ -222,7 +224,7 @@ module.exports = async page => {
         await p.keyboard.press("Escape");
         await closed();
       }
-      assert.equal(await active.getAttribute("aria-label"),selected);
+      assert.equal(await active.getAttribute("data-session-id"),selected);
       assert.equal(await loc(".composer textarea").inputValue(),"draft "+name);
       assert.equal(await scroll.evaluate(el=>el.scrollTop),top);
       assert.equal(await loc('.panel-anchor[aria-expanded="false"]').count(),2);

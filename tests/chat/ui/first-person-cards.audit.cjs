@@ -225,7 +225,7 @@ async function check(page,platform,theme,lang) {
     assert.equal(await toggle("run").getAttribute("aria-expanded"),"true");
     await stop.click();
     await stop.waitFor({state:"detached"});
-    await page.locator(".runtime-tabs [data-kind=device]").waitFor({state:"detached"});
+    await page.locator(".chat-signal").waitFor({state:"detached"});
     assert.equal(await toggle("run").getAttribute("aria-expanded"),"true");
     assert.doesNotMatch(await toggle("run").innerText(),/取消|cancel/i);
     await toggle("send").click();

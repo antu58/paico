@@ -20,7 +20,7 @@
 - [自动] #1020 `npm --prefix apps/web test -- BotView.test.tsx components.test.tsx -t 'reply Markdown|folds only long tables|reuses chat Markdown'`。同文复用缓存时只有派派回复显示语言栏、警告和数字列对齐。追加列表、代码时复用前文，块内空行与跨段引用保持完整。代码复制不带光标或按钮，展开与全屏仍保留全部行。
 - [实拍复核] #1020 以 `VITE_MODE=remote VITE_API_BASE=/` 构建 Web 和桌面，按[长回复入口](../index.md)选择 `markdown`。本机逐片推送后上滑，核对阅读位置、流式转历史、隔离剪贴板和复制反馈。另选 `chrome dark 320 zh markdown` 检查浏览器最小字号 18px 下的代码横滚、复制热区与长路径。深浅原图分别检查标题、列表、代码、引用和全屏表格，等弹窗淡入结束后再截取表头。
 - [自动] `npm --prefix apps/web test -- PaiMotion jelly`。本派跨话题按工作、思考、挂机排序，公开工具、后台轮次和协作优先，首字后不再思考，设备单独运行不做敲键动作。按实际模型核验四腕前后及固定根部、八款饰品、1.776 秒八连敲与换侧起手、第一五八拍抬腕及键程、主体刚性；换装和图形失败不破坏聊天。首屏直接绘制网格，只创建一个渲染器。切话题和增量不重播。假钟核对约 20 fps 挂机、60 秒后打盹、熟睡与静止停调度、遮挡和后台暂停、恢复不追帧。
-- [实拍复核] `SKIFF_QA_CASE=chrome-392-dark-zh python3 tests/run.py tests/chat/ui/topics.audit.cjs`，另选 `chrome-1278-light-zh` 和 `electron-1278-dark-zh`。忙时渐隐下缘在胶囊中心下约 6 px，正文起读位置独立保留。竖滑优先，轻拖旋转松开回正且不打开，轻戳只打开一次，留白透传，键盘可开关，短窗和触屏可操作。记录实际 WebGL 绘制次数，检查离线、减弱动态、无 WebGL 退回原照且入口仍可用。抽查饰品上缘、首行和胶囊边界；慢滚文字和图表、托腮轻点、敲键时四下摇头、后腕和饰品延迟跟随、抬眼点头由人现场体验。
+- [实拍复核] `SKIFF_QA_CASE=chrome-392-dark-zh python3 tests/run.py tests/chat/ui/topics.audit.cjs`，另选 `chrome-1278-light-zh`、`electron-780-light-zh` 和 `electron-1278-dark-zh`。其中 `tests/chat/ui/chat-portrait.cjs` 记录真实绘制。忙时渐隐下缘在胶囊中心下约 6 px，正文起读位置独立保留。竖滑优先，轻拖旋转松开回正且不打开，轻戳只打开一次，留白透传，键盘可开关，短窗和触屏可操作。记录实际 WebGL 绘制次数，检查离线、减弱动态、无 WebGL 退回原照且入口仍可用。抽查饰品上缘、首行和胶囊边界；慢滚文字和图表、托腮轻点、敲键时四下摇头、后腕和饰品延迟跟随、抬眼点头由人现场体验。
 
 - [实拍复核] `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh steps`、`node apps/web/src/components/ChatReply.audit.cjs electron dark 1152 en steps` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。
 - [自动] `apps/web/src/api/chatStreams.test.ts` 主人轮出现工具摘要后停止等待动画，仍可打断，正式终答单独显示。
@@ -69,7 +69,7 @@
 - [自动] `topicDirectory.test.tsx` 直达后马上换会话，迟到的首页不抢当前选择。重连只复核受影响的会话，失败不视为删除，切号或撤权清除阅读位置。
 - [自动] `apps/web/src/api/topicDirectory.test.tsx` 验证远端归档、删除回退主会话，网络故障不误判删除。
 - [自动] `App.test.tsx`、`tests/chat/ui/topics.audit.cjs` 核对无横排标签和重复入口，0、1、4、5+ 个话题，同名按 ID 选中，关面板不写会话，不改变最近四个排序。切回主会话或打开详情不丢文字、引用或附件。右键、Shift+F10 或更多按钮可管理，主会话无管理菜单。
-- [自动] 活动居中标题、右上关闭，键盘可切换会话、进行中、任务。仅会话列表右下有「＋ 新建」，主会话首行，其后话题单行。忙时水母和无数字箭头的绿点胶囊均默认进行中；空闲无胶囊，水母默认会话。仅显示当前会话协作和去重设备，确认后才停止所选工作。任务含已完成，点进详情，其他会话任务不出现。
+- [自动] `npm --prefix apps/web test -- App.test.tsx SessionTitle.test.tsx`。活动居中标题、右上关闭，键盘可切换会话、进行中、任务。仅会话列表右下有「＋ 新建」，主会话首行，其后话题单行。忙时水母和无数字箭头的绿点胶囊均默认进行中；空闲无胶囊，水母默认会话。仅显示当前会话协作和去重设备，确认后才停止所选工作。任务含已完成，点进详情，其他会话任务不出现。
 - [实拍复核] `PAICO_PHONE_ONLY=1 python3 tests/run.py tests/chat/ui/topics.audit.cjs` 按需抽查手机聊天页。右上横向三点无内圈，读屏保留详情名称，点按直接进派派详情，返回仍选中原话题。按[共通用例](../checklist.md#主会话与话题)从空闲头像开会话，忙时头像和胶囊都开进行中。主会话置顶，长标题单行，触屏管理可长按或用读屏操作，热区至少 44 px。检查轻引用定位与取消，关面板再开保留草稿。
 - [实拍复核] `tests/chat/ui/topics.audit.cjs` 按影响抽查 Chrome 或 Electron，叠加窄窗或长英文。派派名与灰色 # 后标题左齐，单行选中，柔红需要你、芒果橙运行环、绿色未读点各归其行。大屏铃铛在左轨头像上方，Electron 头像按整窗居中，Web 按会话区居中。手机保留返回和身份。会话末尾切换归档列表，返回保持位置。长标题单行省略，右键、键盘或长按可管理，关闭面板不归档、不标记后台已读、不写会话。拆分、拒绝、跳转和归档禁发时按钮与摘要完整，无重复正文。
 - [自动] `tests/chat/ui/topics.audit.cjs` 手机对话列表右上依次为搜索和建派。搜索自动聚焦，筛选、结果跳转与返回保留上下文。底栏仅有对话、设备、通知、我的，通知页可独立进入，未读绿色点不因进页消失，进入聊天隐藏底栏。
