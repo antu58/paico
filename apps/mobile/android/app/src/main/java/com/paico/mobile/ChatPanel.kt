@@ -92,13 +92,13 @@ private fun ActivityPill(model: AppModel, active: Boolean, translucent: Boolean,
     val animate = active && model.foreground && LocalWindowInfo.current.isWindowFocused && portraitMotionEnabled()
     val alpha = if (animate) rememberInfiniteTransition(label = "activity").animateFloat(
         1f, .55f, infiniteRepeatable(tween(1350), RepeatMode.Reverse), label = "activity pulse") else null
-    Box(Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).then(gestures)
+    Box(Modifier.sizeIn(minWidth = PillTarget, minHeight = PillTarget).then(gestures)
         .testTag("chat-activity").clickable(role = Role.Button, onClick = open),
         contentAlignment = Alignment.TopCenter) {
         Row(Modifier.chatControl(activity = true).padding(horizontal = 6.dp, vertical = PillMargin)
             .shadow(4.dp, CircleShape)
             .background(if (translucent) linear.floating.copy(alpha = .94f) else linear.floating, CircleShape)
-            .heightIn(min = 28.dp).padding(horizontal = 12.dp),
+            .heightIn(min = PillBody).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(model.t("进行中", "In progress"), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelMedium, color = linear.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)

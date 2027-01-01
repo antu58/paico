@@ -480,7 +480,8 @@ class ChatReplyUiTest {
 
     private inner class ActivityChat {
         val messages = List(38) { i ->
-            Message("assistant", "第 $i 项评审记录。\n\n确认后把检查结果补进下周的计划。", "item$i", createdAt = time)
+            val title = if (i == 0) "第 0 条校验基线，首行经过进行中位置" else "第 $i 项评审记录。"
+            Message("assistant", "$title\n\n确认后把检查结果补进下周的计划。", "item$i", createdAt = time)
         }
         val worker = Worker("visit", "bot-1", "整理计划", "running", "demo-mac", "codex", session_id = "s-1")
         var device = false
@@ -511,20 +512,77 @@ class ChatReplyUiTest {
                 json("session_id" to "s-1", "bot_id" to "bot-1", "turn_id" to turn, "seq" to seq,
                     "delta" to "核对第 $seq 项。\n\n".repeat(4))))
         }
+
+        fun useRequestedHinge() {
+            if (InstrumentationRegistry.getArguments().getString("viewport") == "fold") {
+                compose.runOnIdle {
+                    compose.activity.setContent {
+                        LinearTheme(false) { AppShell(model, WorkspaceFold(true, 420.dp, 440.dp)) }
+                    }
+                }
+                waitFor { model.viewedConversation == "s-1" }
+                val origin = bounds("workspace-rail").left
+                assertTrue(bounds("member-list").right <= origin + 420 * compose.density.density + 1)
+                assertTrue(bounds("chat-pane").left >= origin + 440 * compose.density.density - 1)
+            }
+        }
+
+        val pillHeight get() = with(compose.density) { (PillBody.roundToPx() + 2 * PillMargin.roundToPx()).toFloat() }
+    }
+
+    @Test fun activityReleaseAtTop() = with(ActivityChat()) {
+        useRequestedHinge()
+        history.performScrollToIndex(0)
+        val rows = listOf("message-item0", "message-item1", "message-body-item0", "message-time-item0")
+        fun top(name: String): Float {
+            val row = tag(name)
+            val node = if (name == "message-time-item0") row.onChildren().filterToOne(hasText(":", substring = true)) else row
+            return node.assertIsDisplayed().fetchSemanticsNode().positionInWindow.y
+        }
+        val origin = rows.associateWith { top(it) }
+        val input = bounds("chat-composer")
+        fun checkReading(phase: String, offset: Float) {
+            val scroll = history.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            assertEquals(phase, offset, scroll, 0f)
+            val hitBottom = if (device && offset <= 1f) bounds("chat-activity").bottom else null
+            for ((name, y) in origin) {
+                val actual = top(name)
+                assertEquals("$phase $name device=$device", y - offset, actual, 0f)
+                if (hitBottom != null) assertTrue("$phase $name behind activity", actual >= hitBottom)
+            }
+            assertEquals(input, bounds("chat-composer"))
+        }
+
+        val slop = android.view.ViewConfiguration.get(compose.activity).scaledTouchSlop
+        repeat(2) {
+            history.performTouchInput {
+                down(center)
+                moveBy(Offset(0f, -slop - pillHeight))
+            }
+            checkReading("dragging", pillHeight)
+            // Switch only once without lifting the finger. The last pixel
+            // reaches scroll zero before the gesture has finished.
+            toggle()
+            checkReading("switched", pillHeight)
+            history.performTouchInput { moveBy(Offset(0f, pillHeight - 1f)) }
+            checkReading("held one pixel away", 1f)
+            history.performTouchInput { moveBy(Offset(0f, 1f)) }
+            checkReading("held at top", 0f)
+            history.performTouchInput { advanceEventTime(200); up() }
+            checkReading("released at top", 0f)
+        }
+        repeat(2) {
+            history.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1f) }
+            checkReading("one pixel away", 1f)
+            toggle()
+            checkReading("one pixel after switch", 1f)
+            history.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -1f) }
+            checkReading("one pixel back", 0f)
+        }
     }
 
     @Test fun activityNearTop() = with(ActivityChat()) {
-        if (InstrumentationRegistry.getArguments().getString("viewport") == "fold") {
-            compose.runOnIdle {
-                compose.activity.setContent {
-                    LinearTheme(false) { AppShell(model, WorkspaceFold(true, 420.dp, 440.dp)) }
-                }
-            }
-            waitFor { model.viewedConversation == "s-1" }
-            val origin = bounds("workspace-rail").left
-            assertTrue(bounds("member-list").right <= origin + 420 * compose.density.density + 1)
-            assertTrue(bounds("chat-pane").left >= origin + 440 * compose.density.density - 1)
-        }
+        useRequestedHinge()
         // A clipped rectangle follows the mask, not the message. Compare the
         // actual layout positions of both rows, even when the first is partly hidden.
         fun positions() = List(2) { i ->
@@ -539,18 +597,16 @@ class ChatReplyUiTest {
             repeat(2) { toggle(); checkPosition(before) }
         }
         history.performScrollToIndex(0)
-        val idle = positions()
+        val start = positions()
         toggle()
-        val busy = positions()
-        assertTrue(busy[0] >= bounds("chat-activity").bottom)
-        val rise = busy[0] - idle[0]
-        assertTrue(rise > 0f)
+        assertEquals(start, positions())
+        assertTrue(start[0] >= bounds("chat-activity").bottom)
         // Previously the placeholder also owned the inter-item gap, but
         // not the wide pane's additional outer padding.
         val gap = with(compose.density) { 16.dp.roundToPx().toFloat() }
-        for (start in listOf(busy, idle)) {
-            val boundary = if (device) rise + gap else gap
-            for (distance in listOf(1f, rise - 1, rise, rise + 2, boundary - 1, boundary, boundary + 1)) {
+        repeat(2) {
+            val boundary = if (device) pillHeight + gap else gap
+            for (distance in listOf(1f, pillHeight - 1, pillHeight, pillHeight + 2, boundary - 1, boundary, boundary + 1)) {
                 history.performScrollToIndex(0)
                 checkPosition(start)
                 history.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, distance) }
@@ -558,7 +614,7 @@ class ChatReplyUiTest {
                 cycle()
             }
             history.performScrollToIndex(0)
-            val drag = rise + android.view.ViewConfiguration.get(compose.activity).scaledTouchSlop
+            val drag = pillHeight + android.view.ViewConfiguration.get(compose.activity).scaledTouchSlop
             history.performTouchInput {
                 down(Offset(width * .75f, height * .69f))
                 moveBy(Offset(0f, -drag))
@@ -573,7 +629,7 @@ class ChatReplyUiTest {
             history.performScrollToIndex(0)
             toggle()
         }
-        checkPosition(busy)
+        checkPosition(start)
     }
 
     @Test fun activityKeepsReadingPosition() = with(ActivityChat()) {

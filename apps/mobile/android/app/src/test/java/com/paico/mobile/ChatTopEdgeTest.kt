@@ -1,6 +1,8 @@
 package com.paico.mobile
 
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.roundToInt
@@ -8,12 +10,12 @@ import kotlin.math.roundToInt
 class ChatTopEdgeTest {
     private fun edge(header: Int, control: Int = 27, pill: Int = Int.MIN_VALUE,
                      scale: Float = 1f, sdk: Int = 31, hardware: Boolean = true, contrast: Boolean = false,
-                     toolbar: Int = header) =
-        chatEdgeGeometry(header, toolbar, control, pill, scale, chatBlurEnabled(sdk, hardware, contrast))
+                     controls: Int = header) =
+        chatEdgeGeometry(header, controls, control, pill, scale, chatBlurEnabled(sdk, hardware, contrast))
 
     @Test fun toolbarUsesItsOwnCoordinatesNotTheStatusBarOrFold() {
         for (inset in listOf(0, 4, 40)) assertEquals(ChatEdge(27.dp), edge(inset + 54, inset + 27))
-        assertEquals(ChatEdge(10.dp, 20.dp, padding = 0.dp), edge(74, 64, toolbar = 54)) // source below the toolbar
+        assertEquals(ChatEdge(10.dp), edge(74, 64)) // source below the toolbar
         assertEquals(ChatEdge(27.dp), edge(162, 81, scale = 3f))
     }
 
@@ -64,7 +66,7 @@ class ChatTopEdgeTest {
         assertEquals(ChatEdge(), edge(54, hardware = false))
         assertEquals(ChatEdge(), edge(54, sdk = 36, contrast = true))
         assertEquals(8.dp, edge(80, control = 72, pill = 74).extent)
-        assertEquals(0.dp, edge(90, pill = 72, sdk = 30, toolbar = 54).overlay)
+        assertEquals(0.dp, edge(90, pill = 72, sdk = 30, controls = 54).overlay)
     }
 
     @Test fun nativeViewportDoesNotMoveEvenBeforeTheFirstMessageReachesTheToolbar() {
@@ -73,12 +75,33 @@ class ChatTopEdgeTest {
                 for (source in listOf(0, (20 * scale).roundToInt())) {
                     val header = bar + source
                     val control = if (source == 0) bar / 2 else bar + source / 2
-                    val idle = edge(header, control, scale = scale, sdk = sdk, toolbar = bar)
-                    val busy = edge(header + pill, control, header + pill / 2, scale, sdk, toolbar = bar)
+                    val idle = edge(header, control, scale = scale, sdk = sdk)
+                    val busy = edge(header + pill, control, header + pill / 2, scale, sdk, controls = header)
                     assertEquals(header - (idle.overlap.value * scale).roundToInt(),
                         header + pill - (busy.overlap.value * scale).roundToInt())
                     assertEquals(idle.padding, busy.padding)
                 }
+            }
+        }
+    }
+
+    @Test fun aSingleSwitchKeepsTheSameClearanceAtZeroAndOnePixelFromTheTop() {
+        for (scale in listOf(1f, 2.625f, 3f)) {
+            val density = Density(scale)
+            val bar = (54 * scale).roundToInt()
+            for (sdk in listOf(30, 31)) for (wide in listOf(false, true)) for (line in listOf(16.sp, 44.sp)) {
+                val height = with(density) { maxOf(28.dp.roundToPx(), line.roundToPx()) + 2 * 4.dp.roundToPx() }
+                val hit = maxOf(height, (48 * scale).roundToInt())
+                fun first(active: Boolean): Int {
+                    val header = if (active) bar + height else bar
+                    val center = if (active) bar + height / 2 else Int.MIN_VALUE
+                    val state = edge(header, bar / 2, center, scale, sdk, controls = bar)
+                    val origin = header - (state.overlap.value * scale).roundToInt()
+                    return origin + (state.contentTop(density, line, wide).value * scale).roundToInt()
+                }
+                val atTop = first(false)
+                assertEquals(atTop, first(true))
+                assertTrue(atTop - 1 >= bar + hit)
             }
         }
     }
@@ -88,13 +111,11 @@ class ChatTopEdgeTest {
             val toolbar = (54 * scale).roundToInt()
             for (extra in listOf(0, 96, 150, 0)) {
                 val header = toolbar + extra
-                val edge = edge(header, toolbar / 2, if (extra == 0) Int.MIN_VALUE else header - extra / 2, scale, sdk, toolbar = toolbar)
+                val edge = edge(header, toolbar / 2, if (extra == 0) Int.MIN_VALUE else header - extra / 2, scale, sdk, controls = toolbar)
                 val pane = header - (edge.overlay.value * scale).roundToInt()
                 val origin = pane - ((edge.overlap - edge.overlay).value * scale).roundToInt() +
                     (edge.padding.value * scale).roundToInt()
-                val first = origin + (edge.leading.value * scale).roundToInt()
                 assertEquals(toolbar, origin)
-                assertEquals(header, first)
                 assertTrue(edge.overlap >= edge.extent)
                 assertEquals(sdk < 31, edge.extent == 0.dp)
             }

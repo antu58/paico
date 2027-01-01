@@ -490,16 +490,6 @@ private fun Chat(
     val bottomIndex = messages.size + local.size
     val searchTarget = model.searchMessageTarget?.takeIf { it.sessionId == conversation?.id }
     val list = key(conversation?.id) { rememberLazyListState(if (searchTarget == null) bottomIndex else 0) }
-    // Keep the first real message as the key, including in the first few
-    // pixels of a drag. Only a list resting at its start needs fresh clearance.
-    val atStart by remember(list) {
-        derivedStateOf {
-            !list.isScrollInProgress && list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0
-        }
-    }
-    var savedLeading by rememberSaveable(conversation?.id) { mutableFloatStateOf(topEdge.leading.value) }
-    val leading = if (atStart) topEdge.leading else savedLeading.dp
-    if (atStart && savedLeading != leading.value) SideEffect { savedLeading = leading.value }
     DisposableEffect(list) {
         scroll.value = list
         onDispose { if (scroll.value === list) scroll.value = null }
@@ -521,12 +511,11 @@ private fun Chat(
     LaunchedEffect(conversation?.id, followBottom, window != null, searchTarget, covered) {
         conversation?.let { model.setReadingEarlier(it.id, covered || !followBottom || window != null || searchTarget != null) }
     }
-    val searchOffset = with(LocalDensity.current) { (leading - topEdge.leading).roundToPx() }
     LaunchedEffect(searchTarget, searchIndex) {
         if (searchTarget != null && searchIndex >= 0) {
             followBottom = false
             highlighted = null
-            list.animateScrollToItem(searchIndex, if (searchIndex == 0) 0 else searchOffset)
+            list.animateScrollToItem(searchIndex)
             highlighted = searchTarget.messageId
             model.consumeSearchMessageTarget(searchTarget)
         }
@@ -580,7 +569,8 @@ private fun Chat(
                     state = list,
                     contentPadding = PaddingValues(
                         start = if (wide) 24.dp else 14.dp, end = if (wide) 24.dp else 14.dp,
-                        top = topEdge.padding + leading + (if (wide) 20.dp else 16.dp), bottom = 52.dp
+                        top = topEdge.contentTop(LocalDensity.current, MaterialTheme.typography.labelMedium.lineHeight, wide),
+                        bottom = 52.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
