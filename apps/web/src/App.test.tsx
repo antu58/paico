@@ -1598,6 +1598,21 @@ describe("workspace title bar", () => {
     expect(selected()).toBe(session);
     expect(Boolean(host.querySelector(".context-sidebar"))).toBe(width >= 768);
   });
+  it.each([false,true])("labels both new actions in narrow Pai details with desktop=%s", async desktop => {
+    if(desktop) bridge.desktop = {isDesktop:true,hostname:"Mock desktop",runnerStatus:async()=>({running:false,configured:false})} as DesktopBridge;
+    const lang = desktop ? "en" : "zh";
+    localStorage.setItem("skiff.language", lang);
+    await render(desktop ? 624 : 390);
+    await click(member(desktop ? "Ella" : "艾拉"));
+    await click(desktop ? titleButton("Expand Pai Details") : topbarDetail("展开"));
+    const panel = document.querySelector<HTMLElement>(".bot-panel")!;
+    for(const label of desktop ? ["Add skills","Add connector"] : ["添加技能","添加连接器"]) {
+      const add = panel.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+      expect(add.title).toBe(label);
+      expect(add.querySelector("svg.lucide-plus[aria-hidden]")).not.toBeNull();
+      expect(add.textContent).toBe(desktop ? "New" : "新建");
+    }
+  });
   it("restores the preferred sidebar after temporary folding and lets the list reclaim space", async () => {
     await render(834);
     await click(titleButton("收起左侧栏"));

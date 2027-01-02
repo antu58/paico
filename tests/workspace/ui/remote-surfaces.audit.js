@@ -185,11 +185,18 @@ module.exports = async (page) => {
       const memory = page.locator(".host-origin").filter({ hasText: "长期记忆" });
       await check(memory);
       assert.equal(await memory.locator("a,button,input,textarea,[role=button]").count(), 0);
-      if (scene === "member" && width >= 768) {
-        const panel=page.locator(".bot-panel");
-        const add=btn("添加技能",panel);
+      const panel=page.locator(".bot-panel");
+      for (const label of ["添加技能", "添加连接器"]) {
+        const add=btn(label,panel);
+        await check(add);
         assert.equal(await add.innerText(),"新建");
-        let previous=await add.boundingBox();
+        if (width < 768) {
+          assert(await add.evaluate(el => el.clientWidth >= 44 && el.clientHeight >= 44 &&
+            el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
+        }
+      }
+      if (scene === "member" && width >= 768) {
+        let previous=await btn("添加技能",panel).boundingBox();
         for(const [i,skill] of fixture.skills.entries()){
           const remove=btn("移除技能 "+skill.name,panel);
           await check(remove);
@@ -199,7 +206,6 @@ module.exports = async (page) => {
           assert(box.y>=previous.y+previous.height && box.width*box.height>=44*44);
           previous=box;
         }
-        await check(btn("添加连接器",panel));
         await btn("修改名称",panel).click();
         await top.locator("input").fill("取消修改");
         await btn("取消",top).click();
