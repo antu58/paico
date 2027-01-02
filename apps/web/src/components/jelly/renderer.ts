@@ -1,6 +1,7 @@
 import {createModel,type Mesh} from "./model";
 import {keyboard} from "./keyboard";
 import {poseRig} from "./rig";
+import {stageSize,stageSpan} from "./matrix";
 import type {Pose} from "./motion";
 
 // Static mesh and pigment; the only per-frame upload is the joint palette.
@@ -20,7 +21,7 @@ void main(){
   vec3 p=vec3(dot(a,rest),dot(b,rest),dot(c,rest));
   float dx=position.x-eye.x;
   p.y+=eye.y*dx*dx;
-  gl_Position=vec4(p.xy*(2./4.2),-p.z*.2,1.);
+  gl_Position=vec4(p.xy*(2./${stageSpan}),-p.z*.2,1.);
   N=vec3(dot(a.xyz,normal),dot(b.xyz,normal),dot(c.xyz,normal));
   vec2 d=position.xy-shadow.xy;
   color=pigment*(1.-shadow.z*exp(-37.*dot(d,d))*vec3(.83,.78,.32));
@@ -74,7 +75,7 @@ export function createRenderer(canvas:HTMLCanvasElement,color:string,ornament:nu
     const root=palette.subarray(0,12);
     if(gl.getError()!==gl.NO_ERROR)throw Error("Portrait setup failed");
     return {dispose,draw(pose:Pose){
-      const size=Math.round(92*Math.min(3,Math.max(2,window.devicePixelRatio)));
+      const size=Math.round(stageSize*Math.min(3,Math.max(2,window.devicePixelRatio)));
       if(canvas.width!==size)canvas.width=canvas.height=size;
       gl.viewport(0,0,size,size);
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);

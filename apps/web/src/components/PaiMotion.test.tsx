@@ -9,6 +9,8 @@ import type { LiveChat } from "../api/chatStreams";
 import { previewSeed } from "../api/seed";
 import { PaiMotion } from "./PaiMotion";
 import { createRenderer } from "./jelly/renderer";
+import { createModel } from "./jelly/model";
+import { photoView, transform } from "./jelly/matrix";
 
 vi.mock("./jelly/renderer",()=>({createRenderer:vi.fn()}));
 afterEach(()=>{delete document.documentElement.dataset.modalOpen;vi.restoreAllMocks();vi.useRealTimers();vi.unstubAllGlobals();});
@@ -339,6 +341,28 @@ it("renders the idle mesh directly, sleeps once and stops scheduling until genui
   expect(pose.ponder).toBeGreaterThan(0);
   expect(pose.ponder).toBeLessThan(1);
   expect(pose.swim).toBe(0);
+}));
+
+it("keeps the editor photo at the live portrait scale, including expanded headphone framing",()=>mount(async h=>{
+  const photo=JSON.parse(readFileSync("../../server/assets/default-photos.json","utf8"))["mascot:panda"];
+  const width=()=>54*Number(h.host.querySelector("img")!.style.scale || 1);
+  const pxPerUnit=92/4.2, span=2.4729169819062413;
+  await h.show();
+  await act(async()=>h.image()!.dispatchEvent(new Event("webglcontextlost",{cancelable:true})));
+  expect(width()).toBeCloseTo(pxPerUnit*span,1);
+  await act(async()=>{Object.assign(h.media,{matches:true});h.media.dispatchEvent(new Event("change"));});
+  const model=createModel("388DE4",1);
+  for(const [yaw,tilt] of [[-33,-16],[37,-16],[7,-16],[-8,0],[90,81]]){
+    await h.show([h.work],photo.replace(":-3300:-1600:",`:${yaw*100}:${tilt*100}:`));
+    // Reproduce the editor's framing from all projected vertices, not the DOM box.
+    const m=photoView({yaw,tilt},1);
+    let radius=0;
+    for(const {vertices:v} of model)for(let i=0;i<v.length;i+=11){
+      const [x,y]=transform(m,[v[i],v[i+1],v[i+2]]);
+      radius=Math.max(radius,Math.abs(x),Math.abs(y-.084));
+    }
+    expect(Math.abs(width()-pxPerUnit*Math.max(span,2*radius+.018))).toBeLessThan(.1);
+  }
 }));
 
 it("reuses the renderer across live changes, reloads custom looks and handles context loss",()=>mount(async h=>{

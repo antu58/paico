@@ -35,6 +35,21 @@ export const down=[B[2],B[6],B[10]];
 const center=[-4.26439142227,-6.56658744812,-1.71803295612].map((v,i)=>v-8*B[8+i]);
 export const project=(x:number,y:number,z:number)=>plus(transform(B,plus([x,y,z],center,-1)),[0,.084,.07]);
 
+// Match the live stage, not the enlargement used by compact list avatars.
+export const stageSize=92, stageSpan=4.2;
+export function portraitPhotoWidth(ornament:number,camera?:{yaw:number;tilt:number}) {
+  let span=2.4729169819062413; // editor.html: E camera
+  if (ornament===1 && camera) {
+    // Only the headphone stars can expand the editor frame. Project their five
+    // tips (the opposite cup mirrors X and Y) without loading the mesh on fallback.
+    const tips=[[.053,-.195],[-.116,0],[.134,-.053],[-.102,-.159],[.031,.062]];
+    const m=view(camera.yaw*PI/180,camera.tilt*PI/180);
+    const reach=(i:number)=>Math.max(...tips.map(([y,z])=>Math.abs(1.269*m[i]+y*m[i+1])+Math.abs(z*m[i+2])));
+    span=Math.max(span,2*Math.max(reach(0),reach(4))+.018);
+  }
+  return span*stageSize/stageSpan;
+}
+
 // The editor orbits the bell centre for user shots. Our vertices are already
 // projected into camera E, so apply just the relative rotation, by the short arc.
 const orbit=project(0,0,.5066944232811641/cos(tilt));

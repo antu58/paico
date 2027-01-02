@@ -1056,10 +1056,12 @@ code {
 .compact-chat-heading button { pointer-events: auto; }
 .pai-motion { position:relative; display:grid; place-items:center; width:54px; height:54px; pointer-events:none; }
 .pai-motion > canvas {
-  /* 46px on the editor's 2.1-unit reference; extra transparent room for the wrist, keyboard and ornaments. */
+  /* The stage includes transparent room for the wrist, keyboard and ornaments. */
   position:absolute; top:calc(50% - 4px); left:50%; translate:-50% -50%;
   width:92px; height:92px;
 }
+/* The mesh sits .084 units above the centre of the 92px / 4.2-unit stage. */
+.pai-motion > .avatar { translate:0 calc(-4px - .084 * 92px / 4.2); }
 .chat-avatar-entry:has(canvas) { cursor:grab; }
 .chat-avatar-entry:has(canvas):active { cursor:grabbing; }
 .chat-avatar-entry, .chat-signal { touch-action:pinch-zoom; user-select:none; -webkit-touch-callout:none; }
