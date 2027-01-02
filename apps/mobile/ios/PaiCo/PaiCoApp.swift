@@ -2029,6 +2029,7 @@ extension EnvironmentValues {
     @Entry var workbenchGap: CGFloat = 0
     @Entry var workbenchDetails: Binding<PaiDetailsTarget?>?
     @Entry var chatObscured = false
+    @Entry var phoneProfileHome = false
 }
 
 enum ProfileRoute: Hashable { case account, privacy }
@@ -2045,17 +2046,22 @@ struct ProfileView: View {
     @State private var accountSheet = false
 
     var body: some View {
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    ProfileCard {
-                        if UIDevice.current.userInterfaceIdiom == .pad {
-                            Button { accountSheet = true } label: { ProfileIdentityRow() }
-                        } else {
-                            NavigationLink(value: ProfileRoute.account) { ProfileIdentityRow() }
-                        }
+                    let extensions = state.hostExtensions.view(.accountExtensions)
+                    ProfileGroup {
+                        Group {
+                            if UIDevice.current.userInterfaceIdiom == .pad {
+                                Button { accountSheet = true } label: { ProfileIdentityRow() }
+                            } else {
+                                NavigationLink(value: ProfileRoute.account) { ProfileIdentityRow() }
+                            }
+                        }.buttonStyle(.plain).accessibilityIdentifier("skiff-account-center")
+                        if phone { extensions }
                     }
-                    state.hostExtensions.view(.accountExtensions)
+                    if !phone { extensions }
 
                     VStack(alignment: .leading, spacing: 8) {
                         SkiffSectionHeader(p.text("扩展", "Extensions")).padding(.horizontal, 10)
@@ -2083,7 +2089,7 @@ struct ProfileView: View {
                         ProfileGroup {
                             AboutEntry()
                             NavigationLink(value: ProfileRoute.privacy) {
-                                SkiffSurfaceRow(title: p.text("隐私政策", "Privacy Policy"), chevron: true, leading: {
+                                ProfileMenuRow(title: p.text("隐私政策", "Privacy Policy"), leading: {
                                     Image(systemName: "hand.raised")
                                         .font(.system(size: 15, weight: .medium))
                                         .foregroundStyle(SkiffTheme.muted)
@@ -2095,6 +2101,7 @@ struct ProfileView: View {
                     }
                 }
                 .padding(.horizontal, 15).padding(.vertical, 8)
+                .environment(\.phoneProfileHome, phone)
             }
         }
         .navigationTitle(p.text("我的", "Me"))
@@ -2123,16 +2130,16 @@ struct ProfileView: View {
     }
 
     private func sectionRow(_ area: Area) -> some View {
-        Button { section.wrappedValue = area } label: {
-            SkiffSurfaceRow(title: area.label(p), chevron: true) {
+        let attention = area == .tasks && state.workspace.tasks.contains(where: TaskFilter.needsYou.includes)
+        let title = area.label(p)
+        return Button { section.wrappedValue = area } label: {
+            ProfileMenuRow(title: title, summary: attention ? TaskFilter.needsYou.label(p) : nil,
+                           summaryColor: SkiffTheme.statusAttention) {
                 area.icon.image(size: 17).foregroundStyle(SkiffTheme.muted).frame(width: 22)
-            } trailing: {
-                if area == .tasks, state.workspace.tasks.contains(where: TaskFilter.needsYou.includes) {
-                    Text(TaskFilter.needsYou.label(p)).font(.footnote).foregroundStyle(SkiffTheme.statusAttention)
-                }
             }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(attention ? title + ", " + TaskFilter.needsYou.label(p) : title)
     }
 }
 
@@ -2168,12 +2175,32 @@ struct ProfileSeparator: View {
     }
 }
 
-private struct ProfileCard<Link: View>: View {
-    @ViewBuilder let link: () -> Link
+struct ProfileMenuRow<Leading: View>: View {
+    @Environment(\.phoneProfileHome) private var phone
+    let title: String
+    var summary: String?
+    var summaryColor = SkiffTheme.muted
+    @ViewBuilder let leading: () -> Leading
 
     var body: some View {
-        ProfileGroup {
-            link().buttonStyle(.plain).accessibilityIdentifier("skiff-account-center")
+        if phone {
+            HStack(spacing: 11) {
+                leading().accessibilityHidden(true)
+                Text(title).font(.body).foregroundStyle(SkiffTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    .foregroundStyle(SkiffTheme.weak).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 11)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        } else {
+            SkiffSurfaceRow(title: title, chevron: true, leading: leading) {
+                if let summary {
+                    Text(summary).font(.footnote).foregroundStyle(summaryColor).multilineTextAlignment(.trailing)
+                }
+            }
         }
     }
 }
@@ -2242,10 +2269,8 @@ struct PreferenceRows: View {
     }
 
     private func row(_ title: String, _ symbol: String, _ summary: String) -> some View {
-        SkiffSurfaceRow(title: title, chevron: true) {
+        ProfileMenuRow(title: title, summary: summary) {
             Image(systemName: symbol).foregroundStyle(SkiffTheme.muted).frame(width: 22)
-        } trailing: {
-            Text(summary).font(.footnote).foregroundStyle(SkiffTheme.muted).multilineTextAlignment(.trailing)
         }
     }
 
@@ -2399,10 +2424,8 @@ private struct AboutEntry: View {
     @EnvironmentObject private var p: Preferences
     var body: some View {
         NavigationLink(value: SettingsRoute.updates) {
-            SkiffSurfaceRow(title: p.text("派派协作", "PaiCo"), chevron: true) {
+            ProfileMenuRow(title: p.text("派派协作", "PaiCo"), summary: AppUpdate.version) {
                 Image(systemName: "info.circle").foregroundStyle(SkiffTheme.muted).frame(width: 22)
-            } trailing: {
-                Text(AppUpdate.version).font(.footnote).foregroundStyle(SkiffTheme.muted)
             }
         }.buttonStyle(.plain).accessibilityIdentifier("skiff-updates")
         ProfileSeparator(inset: 47)

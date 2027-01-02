@@ -140,6 +140,7 @@ import SwiftUI
 }
 
 struct AccountUsageCard: View {
+    @Environment(\.phoneProfileHome) private var grouped
     @Environment(\.dynamicTypeSize) private var typeSize
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -156,35 +157,57 @@ struct AccountUsageCard: View {
         }
     }
 
+    private var summaryText: some View {
+        Text(subtitle()).accessibilityLabel(subtitle(exact: true))
+            .font(.footnote).monospacedDigit().foregroundStyle(SkiffTheme.muted)
+    }
+
+    private var entry: some View {
+        Button { usage.period = .today; usage.presented = true } label: {
+            if grouped {
+                ProfileMenuRow(title: p.text("Token 用量", "Token usage")) {
+                    Image(systemName: "chart.bar").frame(width: 22).foregroundStyle(SkiffTheme.muted)
+                }
+            } else {
+                HStack(spacing: 11) {
+                    Image(systemName: "chart.bar").frame(width: 22).foregroundStyle(SkiffTheme.muted)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(p.text("Token 用量", "Token usage"))
+                            .font(.subheadline.weight(.medium)).foregroundStyle(SkiffTheme.ink)
+                        ZStack(alignment: .leading) {
+                            if typeSize >= .xxLarge { Text("\n").hidden() }
+                            summaryText
+                        }.font(.footnote)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(SkiffTheme.weak)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("account-usage")
+    }
+
     var body: some View {
         Group {
             if usage.access != .revoked {
-                ProfileGroup {
-                    Button { usage.period = .today; usage.presented = true } label: {
-                        HStack(spacing: 11) {
-                            Image(systemName: "chart.bar").frame(width: 22).foregroundStyle(SkiffTheme.muted)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(p.text("Token 用量", "Token usage"))
-                                    .font(.subheadline.weight(.medium)).foregroundStyle(SkiffTheme.ink)
-                                ZStack(alignment: .leading) {
-                                    if typeSize >= .xxLarge { Text("\n").hidden() }
-                                    Text(subtitle()).accessibilityLabel(subtitle(exact: true))
-                                }
-                                .font(.footnote).monospacedDigit().foregroundStyle(SkiffTheme.muted)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold)).foregroundStyle(SkiffTheme.weak)
+                Group {
+                    if grouped {
+                        VStack(spacing: 0) {
+                            ProfileSeparator().padding(.trailing, 15)
+                            entry
                         }
-                        .padding(.horizontal, 14).padding(.vertical, 11)
-                        .contentShape(Rectangle())
+                    } else {
+                        ProfileGroup { entry }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("account-usage")
                 }
                 .sheet(isPresented: $usage.presented) {
-                    AccountUsageDetails(usage: usage).skiffSheetNavigation(background: ProfileStyle.canvas)
+                    AccountUsageDetails(usage: usage, summary: grouped ? summaryText : nil)
+                        .skiffSheetNavigation(background: ProfileStyle.canvas)
                 }
             }
         }
@@ -202,13 +225,15 @@ struct AccountUsageCard: View {
     }
 }
 
-private struct AccountUsageDetails: View {
+private struct AccountUsageDetails<Summary: View>: View {
     @EnvironmentObject private var p: Preferences
     @Bindable var usage: AccountUsage
+    let summary: Summary?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                summary
                 Picker(p.text("时间范围", "Period"), selection: $usage.period) {
                     Text(p.text("今日", "Today")).tag(AccountUsage.Period.today)
                     Text(p.text("近 7 天", "Last 7 days")).tag(AccountUsage.Period.week)

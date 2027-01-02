@@ -1960,6 +1960,12 @@ final class PaiCoUITests: XCTestCase {
             let appearance = app.buttons["skiff-appearance"].firstMatch
             XCTAssertTrue(appearance.waitForExistence(timeout: 8))
             XCTAssertTrue(appearance.isHittable)
+            if phone {
+                XCTAssertEqual(appearance.label, zh ? "外观与字号" : "Appearance and text size")
+                XCTAssertEqual(app.buttons["skiff-language"].label, zh ? "语言" : "Language")
+                XCTAssertEqual(app.buttons["skiff-updates"].label, zh ? "派派协作" : "PaiCo")
+                XCTAssertGreaterThanOrEqual(appearance.frame.height, 48)
+            }
             XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(
                 format: "label == %@ OR label == %@ OR identifier BEGINSWITH %@",
                 "App Icon", "应用图标", "skiff-app-icon"
