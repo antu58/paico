@@ -1,5 +1,6 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
+- [自动] iOS #1123 `testMessageTaskSheet`、`testTaskTabs`、`testSchedulesReturnToFilteredTasks`、`testFirstPersonCards`、`testCompactInspectorBack` 核对独立详情左关、中间标题、右侧原生操作。手机列表压栈只用系统返回，消息链接保留短长高度、编辑与原阅读位置。
 - [实拍复核] iPhone 和 iPad 对照 `testExecutionCardActions`、`testFirstPersonCards` 截图。派发、回执都只在目标行描边约 1.5 秒，正文无灰底，消退后仍展开。收起再展开或刷新不闪，重新定位再闪，切换目标时旧计时不清新描边。减少动态效果下到时直接消失。
 
 - [自动] Android #1178 `Stage4ScheduleUiTest#scheduleActionLabels` 核对定时任务的立即执行、查看会话、删除都用 14/20 sp，逐行核对实际文字在可见边界内，末尾完整、没有省略，取消删除后任务仍在。

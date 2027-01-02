@@ -696,6 +696,10 @@ final class PaiCoUITests: XCTestCase {
                 row.tap()
                 XCTAssertTrue(button("schedule-run-preview-schedule-" + id).waitForExistence(timeout: 5))
                 XCTAssertEqual(app.switches["skiff-schedule-toggle-preview-schedule-" + id].exists, id != "completed")
+                if !phone {
+                    let bar = app.navigationBars.containing(.button, identifier: "skiff-schedule-delete-preview-schedule-" + id).firstMatch
+                    XCTAssertLessThan(bar.buttons["关闭"].frame.midX, bar.frame.midX)
+                }
                 screenshot(prefix + "schedule-" + id)
                 back()
             }
@@ -1118,7 +1122,15 @@ final class PaiCoUITests: XCTestCase {
         let menu = app.buttons["skiff-task-menu-sample-short"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         XCTAssertTrue(close.isHittable)
-        XCTAssertLessThan(menu.frame.midX, close.frame.midX)
+        func checkBar(_ code: String, menu: XCUIElement) {
+            let bar = app.navigationBars.containing(.button, identifier: "message-task-close").firstMatch
+            XCTAssertTrue(bar.exists)
+            XCTAssertLessThan(close.frame.midX, bar.frame.midX)
+            XCTAssertEqual(bar.staticTexts[code].frame.midX, bar.frame.midX, accuracy: 3)
+            XCTAssertGreaterThan(menu.frame.midX, bar.frame.midX)
+            XCTAssertEqual(app.buttons.matching(identifier: "message-task-close").count, 1)
+        }
+        checkBar("T-031", menu: menu)
         let shortTop = close.frame.minY
         screenshot("message-task-short-" + theme)
         menu.tap()
@@ -1140,6 +1152,7 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertEqual(short.frame.minY, y, accuracy: 2)
         long.tap()
         XCTAssertTrue(app.buttons["skiff-task-menu-sample-long"].waitForExistence(timeout: 5))
+        checkBar("T-032", menu: app.buttons["skiff-task-menu-sample-long"])
         XCTAssertLessThan(close.frame.minY, shortTop)
         screenshot("message-task-long-" + theme)
         let handle = app.buttons["message-task-grabber"]
@@ -1368,6 +1381,10 @@ final class PaiCoUITests: XCTestCase {
             item.tap()
             let close = phone ? app.navigationBars["T-006"].buttons.firstMatch : app.buttons["skiff-task-close"]
             XCTAssertTrue(close.waitForExistence(timeout: 5))
+            let bar = app.navigationBars["T-006"]
+            XCTAssertLessThan(close.frame.midX, bar.frame.midX)
+            XCTAssertGreaterThan(bar.buttons["skiff-task-menu-task-preview-plan"].frame.midX, bar.frame.midX)
+            XCTAssertEqual(app.buttons.matching(identifier: "skiff-task-close").count, phone ? 0 : 1)
             capture("detail")
             close.tap()
             XCTAssertTrue(item.waitForExistence(timeout: 5))
@@ -1710,6 +1727,12 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts["校对下载地址"].firstMatch.waitForExistence(timeout: 6))
             Thread.sleep(forTimeInterval: 2)
             XCTAssertTrue(expanded.isHittable)
+            let bar = app.navigationBars["T-138"]
+            XCTAssertTrue(bar.exists)
+            XCTAssertEqual(bar.buttons.matching(identifier: "关闭").count, 1)
+            XCTAssertLessThan(bar.buttons["关闭"].frame.midX, bar.frame.midX)
+            XCTAssertGreaterThan(bar.buttons["skiff-task-menu-past"].frame.midX, bar.frame.midX)
+            XCTAssertEqual(bar.staticTexts["T-138"].frame.midX, bar.frame.midX, accuracy: 3)
             screenshot("cards-" + theme + "-past")
             let toggle = app.buttons["task-toggle-receipt"]
             toggle.tap()
@@ -2232,6 +2255,9 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertTrue(more.waitForExistence(timeout: 5))
         let editor = app.descendants(matching: .any)["skiff-chat-composer"].firstMatch
         XCTAssertFalse(editor.isHittable)
+        let bar = app.navigationBars.containing(.button, identifier: "skiff-close-pai-details").firstMatch
+        XCTAssertLessThan(bar.buttons["skiff-close-pai-details"].frame.midX, bar.frame.midX)
+        XCTAssertGreaterThan(bar.buttons["skiff-member-more"].frame.midX, bar.frame.midX)
         screenshot("Inspector-compact")
         closePaiDetails(app)
         XCTAssertTrue(more.waitForNonExistence(timeout: 5))
@@ -3711,6 +3737,9 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertFalse(app.staticTexts["此派派"].exists)
             XCTAssertFalse(app.staticTexts["暂无技能"].exists)
             XCTAssertFalse(app.staticTexts["暂无连接器"].exists)
+            let bar = app.navigationBars.containing(.button, identifier: "skiff-close-pai-details").firstMatch
+            XCTAssertLessThan(bar.buttons["skiff-close-pai-details"].frame.midX, bar.frame.midX)
+            XCTAssertGreaterThan(bar.buttons["skiff-member-more"].frame.midX, bar.frame.midX)
             screenshot("682-" + mode)
             if mode == "minimal" {
                 XCTAssertFalse(app.staticTexts["暂无任务"].exists)

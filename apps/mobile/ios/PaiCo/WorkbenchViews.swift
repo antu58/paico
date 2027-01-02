@@ -810,9 +810,7 @@ private struct MessageTaskSheet: View {
                 Text(verbatim: link.id).font(.footnote.monospaced()).foregroundStyle(SkiffTheme.muted)
                     .lineLimit(1)
             }
-            if task == nil {
-                ToolbarItem(placement: .topBarTrailing) { MessageTaskClose() }
-            }
+            ToolbarItem(placement: .topBarLeading) { MessageTaskClose() }
         }
         .skiffSheetNavigation()
         .task {
@@ -1165,10 +1163,6 @@ struct TaskCardView: View {
         }
     }
 
-    @ViewBuilder private var actions: some View {
-        if fromMessage { taskMenu } else { taskMenu.buttonStyle(.plain) }
-    }
-
     private var taskMenu: some View {
         Menu {
             if canOpenSource {
@@ -1208,7 +1202,7 @@ struct TaskCardView: View {
                 .accessibilityIdentifier("skiff-task-reopen-" + task.id)
             }
         } label: {
-            if fromMessage {
+            if detail {
                 Image(systemName: "ellipsis")
             } else {
                 Image(systemName: "ellipsis")
@@ -1235,18 +1229,9 @@ struct TaskCardView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel([task.title, task.code, p.taskStatus(task.status), memberName].joined(separator: " · "))
                     .accessibilityIdentifier("skiff-task-" + task.id)
-                    actions
+                    taskMenu.buttonStyle(.plain)
                 }
             } else {
-                if let close {
-                    HStack(spacing: 0) {
-                        Text(task.code).font(.subheadline.monospaced()).foregroundStyle(SkiffTheme.muted)
-                        Spacer()
-                        actions
-                        TabletBarButton(symbol: "xmark", label: p.text("关闭", "Close"), action: close)
-                            .accessibilityIdentifier("skiff-task-close")
-                    }
-                }
                 Text(task.title).taskDetailTitle()
                 if fromMessage {
                     ViewThatFits(in: .horizontal) {
@@ -1286,11 +1271,14 @@ struct TaskCardView: View {
             }
         }
         .toolbar {
-            if detail && close == nil {
-                ToolbarItem(placement: .topBarTrailing) { actions }
-                if fromMessage {
-                    ToolbarItem(placement: .topBarTrailing) { MessageTaskClose() }
+            if let close {
+                ToolbarItem(placement: .topBarLeading) {
+                    SkiffSheetButton(.close, action: close)
+                        .accessibilityIdentifier("skiff-task-close")
                 }
+            }
+            if detail {
+                ToolbarItem(placement: .topBarTrailing) { taskMenu }
             }
         }
         .padding(.vertical, detail ? 4 : 0)
@@ -1647,7 +1635,7 @@ struct TaskListView: View {
                     .modifier(TabletListPanel(width: sidebarWidth))
                     Group {
                         if selected {
-                            detail
+                            NavigationStack { detail }
                         } else {
                             let empty = list.scheduled ? state.workspace.schedules.isEmpty : rows.isEmpty
                             RiverEmptyState(scene: .lookout, title: empty
@@ -1655,7 +1643,6 @@ struct TaskListView: View {
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .toolbar(.hidden, for: .navigationBar)
             } else {
                 content
                     .navigationTitle(Area.tasks.label(p))
