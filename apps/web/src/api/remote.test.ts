@@ -1104,7 +1104,9 @@ it("uses the authoritative 202 queue receipt and precise stop/interrupt/cancel w
   const all=await api.mutate({type:"session.stop",session_id:"session",scope:"all"});
   expect(all.sessions[0].runtime_activity).toMatchObject({running:false,running_workers:0});
   await api.mutate({type:"session.queue.interrupt",session_id:"session",message_id:"server-id",turn_id:"next"});
-  await api.mutate({type:"session.queue.cancel",session_id:"session",message_id:"server-id"});
+  const confirmed=vi.fn();
+  await api.mutate({type:"session.queue.cancel",session_id:"session",message_id:"server-id"},confirmed);
+  expect(confirmed).toHaveBeenCalledOnce();
   expect(calls).toEqual([
     ["/api/v1/bots/bot/chat","POST",{message:"Queue",client_message_id:expect.any(String),session_id:"session",execute:false}],
     ["/api/v1/bots/bot/chat","POST",{message:"Interrupt",client_message_id:expect.any(String),session_id:"session",execute:false,delivery:"interrupt",turn_id:"observed"}],

@@ -238,9 +238,9 @@ async function review(page,lang,prefix) {
       }
     }
     if(scene==="multi"){
-      const queue=page.locator(".runtime-tabs [data-kind=queue]");
+      const queue=page.locator(".queue-heading");
       const panel=page.locator(".runtime-panel");
-      assert.equal(await page.locator(".runtime-tabs .running-bookmark").count(),1);
+      assert.equal(await queue.count(),0);
       const check=async()=>{
         const [top,bottom]=await Promise.all([panel.boundingBox(),page.locator(".composer").boundingBox()]);
         assert.equal(top.x,bottom.x);assert.equal(top.width,bottom.width);
@@ -256,16 +256,16 @@ async function review(page,lang,prefix) {
       const mentions = page.locator(".mention-panel");
       await mentions.waitFor();
       assert.equal(await panel.isVisible(),false);
-      const [tabs,list,frame] = await Promise.all([page.locator(".runtime-tabs .running-bookmark").first().boundingBox(),
+      const [list,frame] = await Promise.all([
         mentions.boundingBox(),page.locator(".composer").boundingBox()]);
-      assert.ok(tabs.y + tabs.height <= list.y && list.y + list.height <= frame.y);
+      assert.ok(list.y + list.height <= frame.y);
       await capture("queued-mention");
       await input.press("Tab");
       assert.equal(await input.inputValue(),"先通知，@开发派派 ");
       await panel.waitFor();
       assert.equal(await page.locator(".queued-turn").count(),1);
       await input.fill("");
-      await queue.click();await panel.waitFor({state:"detached"});
+      assert.equal(await queue.count(),0);
       assert.equal(await stop.isVisible(),true);
       await checkRunning(page, input, panel, capture);
     } else {
@@ -305,6 +305,41 @@ async function flow(page,theme,lang,prefix) {
   const waitPartial=()=>page.waitForFunction(()=>{const p=document.querySelector('[data-live-stream=true] .markdown');return p&&p.textContent.length>8;});
   async function sendText(text) {await input.fill(text);await input.press("Enter");}
   await prepare(page,theme,lang);
+  if(process.argv[2]==="withdraw"){
+    await page.evaluate(()=>{
+      const key="skiff.preview.v2", state=JSON.parse(localStorage.getItem(key)), session=state.sessions[0];
+      session.active_turn_id="turn";
+      const created_at=session.updated_at;
+      session.messages=[{message_id:"origin",role:"user",content:"这周的更新记录已经整理好了吗？",reply_kind:"message",created_at},
+        {message_id:"ask",role:"assistant",content:"需要附上测试记录吗？",reply_kind:"question",created_at},
+        ...["Alpha","补充本周的更新说明","检查手机端和桌面端的排版","列出下周的安排"].map((content,i)=>({
+          message_id:"queued"+i,role:"user",content,status:"queued",created_at}))];
+      localStorage.setItem(key,JSON.stringify(state));
+    });
+    await openQueue(page);
+    await page.locator("#message-origin .message-reply").click();
+    await input.fill("Beta");
+    const heading=page.locator(".queue-heading");
+    assert.equal(await page.locator(".reply-bookmark").count(),1);
+    const sizes=await bar.locator(".composer-attach,.composer-queue").evaluateAll(buttons=>buttons.map(b=>[b.offsetWidth,b.offsetHeight]));
+    assert.equal(sizes.length,2);
+    assert.deepEqual(sizes[0],sizes[1]);
+    assert.equal(await page.locator(".queue-list").evaluate(el=>el.clientHeight===3*el.firstElementChild.offsetHeight && el.scrollHeight>el.clientHeight),true);
+    await heading.click();
+    assert.match(await heading.textContent(),/4/);
+    assert.equal(await page.locator(".queued-turn").count(),0);
+    await heading.click();
+    await queued("Alpha").locator(".queue-more").click();
+    await snap("queued");
+    await queued("Alpha").locator(".queue-withdraw").click();
+    await queued("Alpha").waitFor({state:"detached"});
+    assert.equal(await input.inputValue(),"Alpha\nBeta");
+    await page.locator(".quote-cancel").click();
+    assert.equal(await input.inputValue(),"Alpha\nBeta");
+    assert.deepEqual(errors,[]);
+    console.log(prefix,"PASS");
+    return;
+  }
   if(process.argv[2]==="typing"){
     await page.evaluate(()=>{
       const key="skiff.preview.v2", state=JSON.parse(localStorage.getItem(key));
@@ -422,6 +457,7 @@ async function flow(page,theme,lang,prefix) {
   assert.equal(await page.locator(".user-message").count(),1);
   assert.equal(await input.inputValue(),"");
   await queued(nextText).scrollIntoViewIfNeeded();
+  await queued(nextText).locator(".queue-more").click();
   await inside(queued(nextText));await inside(queued(nextText).getByRole("button",{name:t("引导","Steer")}));
   const actions = queued(nextText).locator(".queue-actions button");
   const minHeight = await page.evaluate(() => matchMedia("(pointer: coarse), (max-width: 767px)").matches ? 44 : 30);
@@ -430,8 +466,12 @@ async function flow(page,theme,lang,prefix) {
     assert.ok(box.width >= 44 && box.height >= minHeight, JSON.stringify(box));
   }
   await snap("queued");
-  await queued(cancelText).getByRole("button",{name:t("取消排队","Cancel queued message"),exact:true}).click();
+  await queued(cancelText).locator(".queue-more").click();
+  await queued(cancelText).locator(".queue-withdraw").click();
   await queued(cancelText).waitFor({state:"detached"});
+  assert.equal(await input.inputValue(),cancelText);
+  await input.fill("");
+  await queued(nextText).locator(".queue-more").click();
   await queued(nextText).getByRole("button",{name:t("引导","Steer"),exact:true}).click();
   await stopped.first().waitFor();await waitPartial();
   const secondTurn=(await current()).active_turn_id;
@@ -462,7 +502,7 @@ async function flow(page,theme,lang,prefix) {
   const surface=process.env.SKIFF_QA_SURFACE;
   assert(surface===undefined||["chrome","electron"].includes(surface),"Unknown SKIFF_QA_SURFACE");
   assert(!surface || process.env.SKIFF_QA_CASE!=="all","conflicting SKIFF_QA_SURFACE");
-  assert(process.argv.length===2||process.argv.length===3&&["running","typing","resend"].includes(process.argv[2]),"Unknown queue action");
+  assert(process.argv.length===2||process.argv.length===3&&["running","typing","resend","withdraw"].includes(process.argv[2]),"Unknown queue action");
   const cases=[];
   for(const theme of ["light","dark"])for(const lang of ["zh","en"]){
     if(surface!=="electron")for(const width of [1440,390])cases.push(["chrome",theme,lang,width]);

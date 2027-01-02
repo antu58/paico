@@ -1691,9 +1691,35 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   async function chatOperation(action: Extract<Action,{type:"session.stop"|"session.queue.cancel"|"session.queue.interrupt"}>) {
     if(workspaceRef.current?.offline)return false;
     const epoch=authEpoch.current, before=liveChatsRef.current;
+    const id=action.session_id;
+    let deleted=false;
     try {
       revision.current++;
-      const next=await api.mutate(action);
+      let next:Workspace;
+      if(action.type==="session.queue.cancel"){
+        const session=workspaceRef.current?.sessions.find(s=>s.session_id===id);
+        const message=session?.messages.find(m=>m.message_id===action.message_id);
+        if(!session || message?.status!=="queued" || message.source?.kind==="collaboration")return false;
+        const draft=drafts.composer(id);
+        const original=()=>epoch===authEpoch.current && workspaceRef.current?.sessions.find(s=>
+          s.session_id===id && s.bot_id===session.bot_id && !s.deleting_at &&
+          s.created_at===session.created_at && s.history_cleared_through===session.history_cleared_through);
+        const text=message.full_text_length ? await api.messageFullText?.(session,message.message_id) : message.content;
+        if(text===undefined || (message.full_text_length && Array.from(text).length!==message.full_text_length))
+          throw Error("Incomplete queued text");
+        const current=original();
+        if(!current || !current.messages.some(m=>m.message_id===message.message_id && m.status==="queued"))return false;
+        const confirmed=()=>{
+          if(deleted || !original())return;
+          deleted=true;
+          draft.restore(text);
+          setState(prev=>prev && ({...prev,sessions:prev.sessions.map(s=>s.session_id===id?
+            {...s,messages:s.messages.filter(m=>m.message_id!==message.message_id)}:s)}));
+        };
+        next=await api.mutate(action,confirmed);
+        // Preview has no separate refresh after the mutation.
+        confirmed();
+      } else next=await api.mutate(action);
       if(epoch!==authEpoch.current)return false;
       localTurns.observe(next.sessions);
       setState(prev=>reconcileWorkspace(prev,next));updateLiveChats(settleLiveChats(liveChatsRef.current,before,next));
@@ -1702,8 +1728,13 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       return true;
     } catch(error) {
       if(epoch!==authEpoch.current)return false;
+      if(deleted){
+        noticeError(lang==="zh"?"已撤回，暂时无法刷新会话。":"Withdrawn. Could not refresh the chat.");
+        return true;
+      }
       if(error instanceof RemoteRequestError&&error.status===409) {
-        const hint=chatConflict(error.code);
+        const hint=chatConflict(error.code) ?? (action.type==="session.queue.cancel" ?
+          (lang==="zh"?"排队状态已变化，无法撤回。":"The queue changed. Could not withdraw.") : undefined);
         if(hint)noticeError(hint);
         try {
           const next=await (api.sync?.({sessionIds:[action.session_id]})??api.load());

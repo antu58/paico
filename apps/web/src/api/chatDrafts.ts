@@ -38,6 +38,7 @@ export type ChatDraft = {
 };
 
 export type DraftText = {
+  composition?: (active:boolean) => void;
   read: () => string;
   subscribe: (notify: () => void) => () => void;
 };
@@ -49,12 +50,14 @@ export function useChatDrafts(accountScope: string | undefined) {
   const registry = useRef(new Map<string,ChatDraft>());
   // Replacing this map invalidates pending send callbacks even on re-login as the same user.
   const texts = useRef(new Map<string, string | symbol>());
+  const composing = useRef(new Map<string,string[]>());
   const replies = useRef(new Map<string, ReplyDraft>());
   const fileSlots = useRef(new Map<string, FileSlot>());
   const scope = useRef(accountScope);
   if(scope.current!==accountScope) {
     registry.current.clear();
     texts.current = new Map();
+    composing.current.clear();
     replies.current.clear();
     fileSlots.current = new Map();
     scope.current=accountScope;
@@ -119,10 +122,24 @@ export function useChatDrafts(accountScope: string | undefined) {
         if(value)entries.set(id,value);else entries.delete(id);
         edited(id,previous,value);
       };
+      const restore=(text:string)=>{
+        if(entries!==texts.current || !text)return;
+        const pending=composing.current.get(id);
+        if(pending){pending.push(text);return;}
+        const value=entries.get(id);
+        setText(typeof value==="string" && value ? text+"\n"+value : text);
+      };
       const current=entries.get(id);
       const reply=replies.current.get(id);
       return {
-        ...source(id), setText,
+        ...source(id), setText, restore,
+        composition(active:boolean) {
+          if(entries!==texts.current)return;
+          const pending=composing.current.get(id);
+          if(active){if(!pending)composing.current.set(id,[]);return;}
+          composing.current.delete(id);
+          pending?.forEach(restore);
+        },
         reply:reply?.target,
         setReply(target?:ReplyTarget) {
           if(entries!==texts.current)return;
@@ -211,6 +228,6 @@ export function useChatDrafts(accountScope: string | undefined) {
       registry.current.set(draftSessionId,draft);changed();return draft;
     },
     clearBot(botId:string) {for(const draft of registry.current.values())if(draft.botId===botId)remove(draft);},
-    clear() {texts.current=new Map();replies.current.clear();fileSlots.current=new Map();registry.current.clear();changed();},
+    clear() {texts.current=new Map();composing.current.clear();replies.current.clear();fileSlots.current=new Map();registry.current.clear();changed();},
   };
 }
