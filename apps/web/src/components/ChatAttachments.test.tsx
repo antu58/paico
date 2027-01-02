@@ -25,6 +25,7 @@ beforeEach(()=>{
   HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   HTMLDialogElement.prototype.close=function(){this.open=false;};
   HTMLElement.prototype.scrollTo=()=>{};
+  vi.stubGlobal("ResizeObserver",class {observe(){} disconnect(){}});
   vi.stubGlobal("matchMedia",vi.fn(()=>({matches:false,addEventListener:()=>{},removeEventListener:()=>{}})));
   createUrl=vi.fn(()=>"blob:attachment-preview-"+Math.random());revokeUrl=vi.fn();
   URL.createObjectURL=createUrl;URL.revokeObjectURL=revokeUrl;
@@ -132,7 +133,6 @@ it("opens a multi-file picker, pastes and drops files, cancels drafts, sends onl
   const data=new Map<string,string>(),api=createPreviewApi({getItem:k=>data.get(k)||null,setItem:(k,v)=>{data.set(k,v);}},0);
   const sendSpy=vi.fn(),notify=vi.fn(),seed=previewSeed();
   Object.assign(workspaceApi,{hosts:fixtureHosts(seed)});
-  vi.stubGlobal("ResizeObserver",class {observe(){} disconnect(){}});
   function Harness() {
     const [state,setState]=useState<Workspace>(seed);
     const session=state.sessions.find(s=>s.session_id===scope.session_id);
