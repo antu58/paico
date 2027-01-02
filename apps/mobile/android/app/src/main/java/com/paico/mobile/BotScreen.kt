@@ -338,7 +338,7 @@ private fun MemberList(
                                     fontWeight = if (wide && active) FontWeight.Bold else FontWeight.SemiBold,
                                     color = if (wide && !active) linear.muted else linear.ink,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (main != null && !preparing) SidebarIndicator(model, main, active)
+                                if (main != null && !preparing) SidebarIndicator(model, main)
                             }
                             if (preparing) {
                                 val failed = model.hosts?.failedSetup(member.id) != null
@@ -360,21 +360,10 @@ private fun MemberList(
     }
 }
 
-private fun Conversation.topicPreview(model: AppModel): String {
-    val card = messages.lastOrNull()?.takeIf { it.text.isBlank() }?.task_card
-    if (card == null) return markdownSummary(preview).takeIf { it != sessionTitle(model, this) }.orEmpty()
-    val incoming = card.incoming(botId)
-    val peer = if (incoming) card.from_name else card.to_name
-    return card.line(peer.orEmpty(), model.display.english(), incoming).label
-}
-
 @Composable
 private fun SidebarConversationRow(model: AppModel, session: Conversation, wide: Boolean, selected: Boolean, open: () -> Unit) {
     val state = sidebarRingState(session, model.workspace)
     val emphasized = selected || state != SessionRingState.CompletedRead
-    val compact = wide && session.topicStatus != null
-    val stackLabel = compact && (state == SessionRingState.NeedsYou || session.id in model.textDraftIds) &&
-        LocalWorkspaceListWidth.current < 105.dp + with(LocalDensity.current) { 13.sp.toDp() * 10 }
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).sidebarRow(wide, selected)
             .semantics { this.selected = selected }
@@ -384,41 +373,24 @@ private fun SidebarConversationRow(model: AppModel, session: Conversation, wide:
             .padding(start = SidebarLeadingInset),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (wide) Spacer(Modifier.width(30.dp)) else Text("#", Modifier.width(30.dp).clearAndSetSemantics {}, textAlign = TextAlign.Center, fontSize = 16.sp,
+        Text("#", Modifier.width(30.dp).clearAndSetSemantics {}, textAlign = TextAlign.Center, fontSize = 16.sp,
             color = linear.weak)
         Spacer(Modifier.width(7.dp))
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            val title = Modifier.weight(1f, fill = false)
-            Column(title) {
-                Text(sessionTitle(model, session), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium, fontSize = 14.sp,
-                    fontWeight = when {
-                        !selected -> FontWeight.Normal
-                        wide -> FontWeight.SemiBold
-                        else -> FontWeight.Medium
-                    }, color = if (emphasized) linear.ink else linear.secondary)
-                if (session.collaborationId != null || session.handoffPreview || session.messages.lastOrNull()?.task_card != null) {
-                    val preview = session.topicPreview(model)
-                    if (preview.isNotEmpty()) Text(preview, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall, color = linear.secondary)
-                }
-                if (wide) ConnectorSource(model, session)
-                if (stackLabel) SidebarIndicator(model, session, selected, state, compact = true)
-            }
-            if (!wide) ConnectorSource(model, session)
-        }
-        if (!stackLabel) SidebarIndicator(model, session, selected, state, compact)
+        Text(sessionTitle(model, session), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodyMedium, fontSize = 14.sp,
+            fontWeight = if (selected || session.unread) FontWeight.Medium else FontWeight.Normal,
+            color = if (emphasized) linear.ink else linear.secondary)
+        SidebarIndicator(model, session, state, compact = wide)
     }
 }
 
 @Composable
 internal fun SidebarIndicator(
-    model: AppModel, session: Conversation, selected: Boolean, state: SessionRingState = sidebarRingState(session, model.workspace),
-    compact: Boolean = false, showDraft: Boolean = true
+    model: AppModel, session: Conversation, state: SessionRingState = sidebarRingState(session, model.workspace),
+    compact: Boolean = false
 ) {
     val mark = Modifier.testTag("session-ring-${session.id}")
-    val slot = if (compact) Modifier else Modifier.widthIn(min = SidebarSlot).height(SidebarSlot)
+    val slot = if (compact) Modifier.widthIn(min = 20.dp) else Modifier.widthIn(min = SidebarSlot).height(SidebarSlot)
     Box(slot.testTag("sidebar-status-slot-${session.id}"),
         contentAlignment = Alignment.Center) {
         when {
@@ -426,9 +398,6 @@ internal fun SidebarIndicator(
                 mark.padding(horizontal = if (compact) 0.dp else 8.dp).background(linear.dangerSurface, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
                 maxLines = 1, style = MaterialTheme.typography.labelSmall, color = linear.danger)
             state != SessionRingState.CompletedRead -> SidebarStatusGlyph(model, state, if (compact) mark.padding(start = 6.dp) else mark, unread = session.unread)
-            showDraft && !selected && session.isMain == false && session.id in model.textDraftIds ->
-                Text(model.t("草稿", "Draft"), Modifier.padding(horizontal = if (compact) 0.dp else 8.dp), style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight(550), color = linear.draftPrefix)
         }
     }
 }

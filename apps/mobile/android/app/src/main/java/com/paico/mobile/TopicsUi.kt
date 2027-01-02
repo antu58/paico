@@ -54,59 +54,53 @@ internal fun TopicPageStatus(model: AppModel, bot: String, archived: Boolean) {
 /** The panel is a projection, not a second navigation history. A deep-linked
  * selection can be outside the first page. Never promote it to a sidebar shortcut. */
 internal fun activityRows(bot: String, owner: String?, main: Conversation?, topics: List<Conversation>,
-                          current: Conversation?, draft: Conversation?): List<Conversation> =
+                          current: Conversation?, draft: Conversation?, archived: Boolean = false): List<Conversation> =
     (listOfNotNull(main) + topics + listOfNotNull(current, draft)).filter {
-        it.botId == bot && it.deletingAt.isEmpty() && it.topicStatus != "archived" &&
-            (it.userId.isEmpty() || it.userId == owner) && (it.isMain != true || it.id == main?.id)
+        val inPage = if (archived) it.isMain == false && it.topicStatus == "archived"
+            else it.topicStatus != "archived" && (it.isMain != true || it.id == main?.id)
+        inPage && it.botId == bot && it.deletingAt.isEmpty() && (it.userId.isEmpty() || it.userId == owner)
     }.distinctBy { it.id }
 
 @Composable
 internal fun ColumnScope.TopicsPanel(
     model: AppModel, bot: String, listState: LazyListState, select: (String) -> Unit,
-    cleanup: (SessionCleanup) -> Unit, close: () -> Unit, archive: MutableState<Boolean>
+    cleanup: (SessionCleanup) -> Unit, close: () -> Unit, archived: Boolean, openArchive: () -> Unit,
+    changeStatus: (Conversation) -> Unit, revealed: MutableState<String?>
 ) {
     val topics = model.topics
-    val rows = model.activitySessions(bot)
+    val rows = model.activitySessions(bot, archived)
     val current = model.selection.conversation
-    val selectedArchive = topics.session(current)?.takeIf { it.topicStatus == "archived" && it.botId == bot }
-    var archived by archive
     if (archived) ObserveTopics(model, bot, archived = true)
-    val old = if (archived) (topics.rows(bot, true) + listOfNotNull(selectedArchive)).distinctBy { it.id } else emptyList()
-    val index = if (selectedArchive == null) rows.indexOfFirst { it.id == current }
-        else if (archived) rows.size + 2 + old.indexOfFirst { it.id == current } else -1
+    val index = rows.indexOfFirst { it.id == current }
     LaunchedEffect(listState, current, index) {
-        if (index >= 0 && listState.layoutInfo.visibleItemsInfo.none {
+        // Reveal once per selection. Returning from Archived must keep the user's scroll position.
+        if (index < 0 || revealed.value == current) return@LaunchedEffect
+        if (listState.layoutInfo.visibleItemsInfo.none {
                 it.index == index && it.offset >= 0 && it.offset + it.size <= listState.layoutInfo.viewportEndOffset
             }) listState.scrollToItem(index)
+        revealed.value = current
     }
     LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("activity-sessions"), state = listState,
         contentPadding = PaddingValues(vertical = 8.dp)) {
-        fun androidx.compose.foundation.lazy.LazyListScope.entries(items: List<Conversation>) {
-            items(items, key = { it.id }) { row ->
-                ActivitySession(model, row, current == row.id, cleanup) { select(row.id) }
-                TopicError(model, row.id)
-            }
+        items(rows, key = { it.id }) { row ->
+            ActivitySession(model, row, current == row.id, cleanup, changeStatus) { select(row.id) }
+            TopicError(model, row.id)
         }
-        entries(rows)
         item {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val page = topics.list(bot)
-                if (page == null || page.more || topics.key(bot, false) in topics.failures)
-                    TopicPageStatus(model, bot, false)
+                val page = topics.list(bot, archived)
+                if (page == null || page.more || rows.isEmpty() || topics.key(bot, archived) in topics.failures)
+                    TopicPageStatus(model, bot, archived)
             }
         }
-        item {
-            LinearTextButton({ archived = !archived }, Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                .testTag("activity-archive").semantics { selected = archived }) {
-                Text(model.t("已归档", "Archived"), color = linear.secondary)
+        if (!archived) item {
+            LinearTextButton(openArchive, Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("activity-archive")) {
+                Text(model.t("已归档", "Archived"), Modifier.weight(1f), color = linear.secondary)
+                LinearChevronRight()
             }
-        }
-        if (archived) {
-            entries(old)
-            item { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { TopicPageStatus(model, bot, true) } }
         }
     }
-    LinearIconAction("+", model.t("新建话题", "New topic"),
+    if (!archived) LinearIconAction("+", model.t("新建话题", "New topic"),
         Modifier.align(Alignment.End).testTag("topic-add"), tint = linear.link) {
         close()
         topics.failures.remove("create")
@@ -117,7 +111,8 @@ internal fun ColumnScope.TopicsPanel(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ActivitySession(
-    model: AppModel, session: Conversation, selected: Boolean, cleanup: (SessionCleanup) -> Unit, open: () -> Unit
+    model: AppModel, session: Conversation, selected: Boolean, cleanup: (SessionCleanup) -> Unit,
+    changeStatus: (Conversation) -> Unit, open: () -> Unit
 ) {
     val status = sidebarRingState(session, model.workspace)
     val manageable = session.isMain == false && session.topicStatus != null
@@ -154,10 +149,9 @@ private fun ActivitySession(
                         fontWeight = if (session.unread || selected) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }
-            ConnectorSource(model, session)
-            SidebarIndicator(model, session, selected, status, compact = true, showDraft = false)
+            SidebarIndicator(model, session, status, compact = true)
         }
-        if (manageable) SessionActions(model, session, menu, cleanup)
+        if (manageable) SessionActions(model, session, menu, cleanup, changeStatus)
     }
 }
 
@@ -291,7 +285,8 @@ internal data class SessionCleanup(val repo: Repository, val session: Conversati
 
 @Composable
 private fun SessionActions(
-    model: AppModel, session: Conversation, menuState: MutableState<Boolean>, cleanup: (SessionCleanup) -> Unit
+    model: AppModel, session: Conversation, menuState: MutableState<Boolean>, cleanup: (SessionCleanup) -> Unit,
+    changeStatus: (Conversation) -> Unit
 ) {
     var menu by menuState
     Box {
@@ -303,7 +298,7 @@ private fun SessionActions(
                 { menu = false; model.markRead(session.id) }, enabled = !model.busy)
             val active = session.topicStatus == "active"
             LinearDropdownItem(if (active) model.t("归档", "Archive") else model.t("重新激活", "Reactivate"),
-                { menu = false; model.topics.archive(session) },
+                { menu = false; changeStatus(session) },
                 Modifier.testTag("topic-archive-${session.id}"), enabled = session.id !in model.topics.pending)
             if (session.isMain == false && active) LinearDropdownItem(model.t("删除话题", "Delete topic"), {
                 menu = false

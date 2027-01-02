@@ -503,13 +503,18 @@ class SessionTabsUiTest {
         compose.closeChatMemberDetails("收起")
         compose.openChatHistory()
         tag("activity-sessions").performScrollToNode(hasTestTag("activity-archive"))
-        tag("activity-archive").performClick().assertIsSelected()
+        tag("activity-archive").performClick()
+        tag("activity-archive-back").assertIsDisplayed()
+        tag("chat-panel-Sessions").assertDoesNotExist()
         captureUxScreenshot("inner-archived")
         resize(510)
         tag("rail-Bots").assertDoesNotExist()
+        tag("activity-archive-back").assertIsDisplayed()
+        tag("topic-add").assertDoesNotExist()
+        pressSystemBack()
         tag("chat-panel-Sessions").assertIsSelected()
-        tag("activity-sessions").performScrollToNode(hasTestTag("activity-archive"))
-        tag("activity-archive").assertIsSelected()
+        tag("activity-archive").assertIsDisplayed()
+        tag("topic-add").assertIsDisplayed()
         pressSystemBack()
         compose.waitUntil(5000) { compose.onAllNodesWithTag("chat-panel").fetchSemanticsNodes().isEmpty() }
         assertEquals("t0", model.selection.conversation)
@@ -990,7 +995,8 @@ class SessionTabsUiTest {
                 else mark.assertContentDescriptionEquals(if (i == 2) "Running, unread" else "Completed, unread")
                 val statusBounds = mark.fetchSemanticsNode().boundsInRoot
                 val titleBounds = text.fetchSemanticsNode().boundsInRoot
-                assertTrue(statusBounds.left >= titleBounds.right || statusBounds.top >= titleBounds.bottom)
+                assertTrue(statusBounds.left >= titleBounds.right)
+                assertEquals(titleBounds.center.y, statusBounds.center.y, 1f)
                 assertSidebarColor(mark, state, palette)
                 // The unread dot has a 2dp radius. Exclude antialiased edge pixels at mdpi.
                 if (i == 2) assertColor(mark, palette.success, minPixels = (8 * compose.density.density * compose.density.density).toInt())

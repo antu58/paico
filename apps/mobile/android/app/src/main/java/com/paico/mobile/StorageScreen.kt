@@ -31,15 +31,25 @@ internal fun StorageEntry(model: AppModel) {
 }
 
 @Composable
-private fun StorageRow(name: String, size: String, tag: String, open: () -> Unit, subtitle: String = "", icon: (@Composable () -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().heightIn(min = if (icon == null) 58.dp else 68.dp).testTag(tag)
-        .clickable(role = Role.Button, onClick = open).padding(horizontal = 16.dp, vertical = 8.dp),
+private fun StorageRow(
+    name: String, size: String, tag: String, open: () -> Unit, subtitle: String = "",
+    singleLine: Boolean = false, icon: (@Composable () -> Unit)? = null
+) {
+    val minHeight = when {
+        singleLine -> 48.dp
+        icon == null -> 58.dp
+        else -> 68.dp
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min = minHeight).testTag(tag)
+        .clickable(role = Role.Button, onClick = open).padding(horizontal = 16.dp, vertical = if (singleLine) 0.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         icon?.invoke()
         Column(Modifier.weight(1f)) {
-            Text(name, color = linear.ink, fontSize = if (icon == null) 15.sp else 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) Text(subtitle, color = linear.secondary, fontSize = 13.sp)
+            Text(name, color = linear.ink, fontSize = if (icon == null) 15.sp else 16.sp,
+                maxLines = if (singleLine) 1 else 2, overflow = TextOverflow.Ellipsis)
+            if (!singleLine && subtitle.isNotBlank()) Text(subtitle, color = linear.secondary, fontSize = 13.sp)
         }
+        if (singleLine && subtitle.isNotBlank()) Text(subtitle, color = linear.secondary, fontSize = 13.sp, maxLines = 1)
         Text(size, style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"), color = linear.secondary)
         LinearChevronRight(color = linear.secondary, size = 14.dp)
     }
@@ -149,7 +159,7 @@ private fun StorageTopics(model: AppModel, member: Bot, open: (String) -> Unit) 
         rows.forEachIndexed { index, row ->
             if (index > 0) ProfileDivider()
             StorageRow(sessionTitle(model, row), "0 B", "storage-topic-${row.id}", { open(row.id) },
-                if (row.topicStatus == "archived") model.t("已归档", "Archived") else "")
+                if (row.topicStatus == "archived") model.t("已归档", "Archived") else "", singleLine = true)
         }
     }
 }

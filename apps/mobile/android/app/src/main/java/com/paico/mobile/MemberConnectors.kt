@@ -28,11 +28,6 @@ internal fun sourceLabel(model: AppModel, session: Conversation): String? =
         if (session.closedAt.isEmpty()) channel else channel + model.t(" · 已关闭", " · Closed")
     }
 
-@Composable
-internal fun ConnectorSource(model: AppModel, session: Conversation) {
-    sourceLabel(model, session)?.let { LinearStatus(it) }
-}
-
 internal data class ConnectorEditorState(val kind: String, val initial: Connector? = null)
 
 internal class MemberConnectorRoutes {
