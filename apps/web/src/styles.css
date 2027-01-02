@@ -3109,9 +3109,7 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 .session-status-ring.running { color: var(--status-running); animation: session-ring-spin 1.05s linear infinite; }
 .session-status-ring.attention { color: var(--status-attention); }
 .session-status-ring.complete-unread { color: var(--status-complete); }
-.session-status-ring.complete-read { color: var(--status-complete-read); }
 @keyframes session-ring-spin { to { transform: rotate(360deg); } }
-.session-row.unread .session-name { color: var(--text); font-weight: 650; }
 .all-sessions { display: flex; flex-direction: column; }
 
 .history-title { display: flex; gap: 8px; align-items: baseline; line-height: 20px; }
@@ -3741,12 +3739,6 @@ dialog.device-terminal-dialog { width:min(860px,calc(100vw - 28px)); }
 .workspace-brand:hover { background: var(--hover); }
 .workspace-titlebar .icon-button { width: var(--titlebar-action-size); height: var(--titlebar-action-size); }
 .workspace-titlebar-actions { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
-.all-session-row .session-status-ring.complete-read {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-}
 @media (min-width: 768px) {
   .sidebar-head { height: var(--titlebar-height); }
   .sidebar-brand { display: none; }
@@ -3932,7 +3924,6 @@ body:has(.chat-avatar-entry) .toast-stack { top:calc(anchor(--chat-controls bott
 .compact-hub .sessions-empty:only-child { display:grid; place-items:center; height:100%; margin:0; }
 .compact-hub .all-session-row.selected { background:light-dark(#eef0f4,#2c2f39); }
 .compact-hub .all-session-row > .session-row { padding-left:12px; gap:11px; }
-.compact-hub .session-status-ring.complete-read { position:static; width:15px; height:15px; }
 .compact-hub .topic-actions {
   display:flex; align-items:center; justify-content:space-between; flex:none;
   height:55px; border-top:1px solid var(--line); padding-bottom:3px;

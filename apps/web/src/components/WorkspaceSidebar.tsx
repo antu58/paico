@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, type ReactNode } from "react";
 import { useTopics } from "../api/topics";
 import { PaiStatus } from "./PaiPresence";
-import { sessionDisplayTitle, sidebarSessionStatus, type SidebarSessionStatus } from "../api/sessions";
+import { sessionDisplayTitle, sessionStatusLabel, sidebarSessionStatus, type SidebarSessionStatus } from "../api/sessions";
 import { RiverEmpty } from "./RiverEmpty";
 import { SessionChannel } from "./SessionChannel";
 import { memberDisplayName } from "../api/memberNames";
@@ -71,12 +71,7 @@ function SidebarStatus({status, lang}: {
   lang: "zh" | "en";
 }) {
   if (status === "complete-read") return <span className="sidebar-status-slot" aria-hidden="true"/>;
-  const labels = {
-    attention: {zh: "需要你", en: "Needs you"},
-    running: {zh: "进行中", en: "Running"},
-    "complete-unread": {zh: "完成（未读）", en: "Completed (unread)"},
-  };
-  const label = labels[status][lang];
+  const label = sessionStatusLabel(status, lang);
   return <span className="sidebar-status-slot" role="img" aria-label={label} title={label}>
     <span className="sidebar-status-mark" data-status={status} aria-hidden="true">{status==="attention" && label}</span>
   </span>;

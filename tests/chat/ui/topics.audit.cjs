@@ -62,6 +62,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       message("review",{session_id:topics[2].id,content:review,question_card:{kind:"item-decision",title:review}})]});
   }
   if(stress==="activity" && count===4){
+    topics[0].unread_count=1;
     ["整理参展作品目录","核对场地平面图","确认评审日期","周末摄影展筹备"].forEach((title,i)=>topics[i].title=title);
     topics[3].messages=["帮我梳理一下布展流程。","先按主题分区，核对展品尺寸后，再确定每面墙的布局。",
       "还需要准备哪些材料？","作品说明、展签和现场导览图。入口处再留一份参观路线。",
@@ -324,9 +325,22 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     await dismissSetup();
     if(stress==="activity"){
       if(count)await openRow(3);
-      await avatar.click();
+      await tap(avatar);
       await list.locator(count?".selected":".sessions-empty").waitFor();
-      assert.equal(await entries.count(),Math.min(count,30));
+      assert.equal(await entries.count(),Math.min(count,30)+Number(mobile));
+      if(count===4){
+        const expected=["进行中","完成（未读）","需要你",null];
+        if(mobile)expected.unshift(null);
+        assert.deepEqual(await entries.evaluateAll(rows=>rows.map(el=>el.getAttribute("aria-description"))),expected);
+        assert.equal(await entries.nth(Number(mobile)).locator("circle").count(),1);
+        assert.equal(await entries.locator("desc").count(),0);
+      }
+      if(mobile){
+        await button(list,"主会话").waitFor();
+        await shot("activity");
+        assert.deepEqual(unexpected,[]);
+        return console.log("PASS",name,count);
+      }
       const tabs=hub.getByRole("tab"),archive=hub.locator(".archive-toggle");
       const box=await hub.boundingBox();
       assert.equal(box.width,474);
@@ -807,6 +821,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     ["electron",1210,"dark","zh",0,false,"transfer"],
     ...["chrome","electron"].flatMap(platform=>["light","dark"].map(theme=>[platform,1280,theme,"zh",1,true])),
     ...["chrome","electron"].flatMap(platform=>[[platform,1291,"light","zh",4],[platform,1291,"dark","en",1]]),
+    ["chrome",391,"light","zh",4,false,"activity"],
     ["chrome",1320,"light","zh",4,false,"activity"],["electron",1320,"dark","zh",4,false,"activity"],
     ["chrome",1100,"dark","en",0,false,"activity"],["electron",1100,"light","en",31,false,"activity"],
     ["chrome",320,"dark","en",0], ["chrome",390,"light","zh",1],

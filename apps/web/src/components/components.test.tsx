@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CollaborationCard } from "./CollaborationCard";
+import { sessionStatusLabel, sidebarSessionStatus } from "../api/sessions";
 import { SessionStatusRing } from "./SessionStatusRing";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
@@ -33,18 +34,6 @@ describe("core components", () => {
       "<details",
     );
   });
-  it("conversation order keeps the unread mark inside a running ring",()=>{
-    const html=renderToStaticMarkup(<SessionStatusRing session={{status:"running",unread_count:2,needs_you:false}}/>);
-    expect(html).toContain('data-status="running"');
-    expect(html).toContain("有未读消息");
-    expect(html.match(/<circle/g)).toHaveLength(2);
-  });
-  it("only hides the running indicator when the active sidebar ring is visible", () => {
-    const status = {status: "running" as const, needs_you: false, unread_count: 0};
-    expect(renderToStaticMarkup(<SessionStatusRing session={status} hideRunning />)).toBe("");
-    expect(renderToStaticMarkup(<SessionStatusRing session={status} hideRunning={false} />)).toContain("running");
-    expect(renderToStaticMarkup(<SessionStatusRing session={{...status, needs_you:true}} hideRunning />)).toContain("attention");
-  });
   it("keeps a collaboration card readable when the server sends an unfamiliar status", () => {
     const order = {status: "future_status", title: "协作", progress_note: "**进展**"} as unknown as
       React.ComponentProps<typeof CollaborationCard>["order"];
@@ -54,25 +43,29 @@ describe("core components", () => {
     expect(html).not.toContain("**进展**");
   });
   it.each([
-    ["running", true, true, "attention", "75 25", "需要你", "Needs you"],
-    ["running", true, false, "attention", "75 25", "需要你", "Needs you"],
-    ["running", false, true, "running", "68 32", "进行中", "Running"],
-    ["running", false, false, "running", "68 32", "进行中", "Running"],
-    ["idle", true, true, "attention", "75 25", "需要你", "Needs you"],
-    ["idle", true, false, "attention", "75 25", "需要你", "Needs you"],
-    ["idle", false, true, "complete-unread", undefined, "完成（未读）", "Completed (unread)"],
-    ["idle", false, false, "complete-read", undefined, "已完成", "Completed"],
-  ] as const)("renders exclusive ring for %s, needs_you=%s, unread=%s", (status, needs_you, unread, state, dash, zh, en) => {
-    for (const [lang, label] of [["zh", zh], ["en", en]] as const) {
-      const html = renderToStaticMarkup(<SessionStatusRing session={{status, needs_you, unread_count:Number(unread)}} lang={lang} />);
-      expect(html).toContain(`class="session-status-ring ${state}"`);
+    ["running", true, true, "attention", "需要你", "Needs you"],
+    ["running", true, false, "attention", "需要你", "Needs you"],
+    ["running", false, true, "running", "进行中", "Running"],
+    ["running", false, false, "running", "进行中", "Running"],
+    ["idle", true, true, "attention", "需要你", "Needs you"],
+    ["idle", true, false, "attention", "需要你", "Needs you"],
+    ["idle", false, true, "complete-unread", "完成（未读）", "Completed (unread)"],
+    ["idle", false, false, "complete-read", undefined, undefined],
+  ] as const)("renders exclusive ring for %s, needs_you=%s, unread=%s", (status, needs_you, unread, state, zh, en) => {
+    const resolved = sidebarSessionStatus({status, needs_you, unread_count:Number(unread)});
+    expect(resolved).toBe(state);
+    expect(sessionStatusLabel(resolved,"zh")).toBe(zh);
+    expect(sessionStatusLabel(resolved,"en")).toBe(en);
+    const html = renderToStaticMarkup(<SessionStatusRing status={resolved}/>);
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).not.toMatch(/<desc|aria-label/);
+    if (state === "complete-read") {
+      expect(html).not.toMatch(/svg|data-status/);
+    } else {
       expect(html).toContain(`data-status="${state}"`);
-      expect(html).toContain(`aria-label="${label}"`);
-      expect(html).toContain(`<title>${label}</title>`);
-      expect(html).toContain('width="15" height="15"');
-      expect(html).toContain('stroke-width="1.7"');
-      if (dash) expect(html).toContain(`stroke-dasharray="${dash}"`);
-      else expect(html).not.toContain("stroke-dasharray");
+      expect(html.match(/<circle/g)).toHaveLength(1);
+      if (state === "running") expect(html).toContain('stroke-dasharray="68 32"');
+      if (state === "complete-unread") expect(html).toContain('fill="currentColor"');
     }
   });
   it("exposes the toggle state", () => {
