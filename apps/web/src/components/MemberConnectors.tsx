@@ -1,7 +1,8 @@
+import {InfoNew, useInfoList} from "./PaiInfo";
 import { recoverRead } from "../api/recoverRead";
 import { useToast } from "./Toast";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Link, Ellipsis, History, KeyRound, MessageSquare, MessagesSquare, Pencil, Plus, Send, Trash2, Webhook, Zap } from "lucide-react";
+import { Link, Ellipsis, History, KeyRound, MessageSquare, MessagesSquare, Pencil, Send, Trash2, Webhook, Zap } from "lucide-react";
 import type { ConnectorKind, ConnectorStatus, MemberConnector, MemberConnectorApi, MemberConnectorResult } from "../api/types";
 import type { Lang } from "../preferences";
 import { ConnectorForm, connectorName, CopyValue } from "./ConnectorForms";
@@ -157,13 +158,14 @@ function ConnectorMenu({label, children, items, disabled}: {label: string; child
 type Dialog = {kind: "create"; channel: ConnectorKind} | {kind: "edit" | "rotate" | "history" | "delete"; id: string}
   | {kind: "credentials"; url: string; secret: string};
 
-export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion, unavailable, openSession}: {
-  phone?:boolean; botId: string; snapshot?: MemberConnector[]; api: MemberConnectorApi; lang: Lang; syncVersion: number;
+export function MemberConnectors({phone, wide=false, botId, snapshot, api, lang, syncVersion, unavailable, openSession}: {
+  phone?:boolean; wide?:boolean; botId: string; snapshot?: MemberConnector[]; api: MemberConnectorApi; lang: Lang; syncVersion: number;
   unavailable: string; openSession: (id: string) => Promise<boolean>;
 }) {
   const t = translate(lang);
   const {show: toast} = useToast();
   const [rows, setRows] = useState(snapshot || []);
+  const list=useInfoList(rows,4,wide,lang==="zh");
   const [loading, setLoading] = useState(!snapshot?.length);
   const [dialog, setDialog] = useState<Dialog>();
   const [busy, setBusy] = useState(false);
@@ -200,6 +202,7 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
   }
   function put(result: MemberConnectorResult) {
     const {inbound_secret, ...row} = result;
+    if(dialog?.kind==="create")list.expand();
     setRows(current => current.some(c => c.id === row.id) ? current.map(c => c.id === row.id ? row : c) : [...current, row]);
     show(inbound_secret ? {kind: "credentials", secret: inbound_secret, url: row.config.inbound_url || ""} : undefined);
   }
@@ -226,10 +229,12 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
       const channel = id as ConnectorKind;
       return {label: channel === "webhook" ? t("自定义 Webhook", "Custom Webhook") : connectorName(channel, lang),
         icon: <Icon size={16}/>, action: () => show({kind: "create", channel})};
-    })}><Plus size={16}/></ConnectorMenu>;
-  const section = <Section title={t("连接器", "Connectors")} action={rows.length ? add :
-    status ? <span className="muted">{status}</span> : error || add}>
-    {!!rows.length && <div className="member-connectors">{rows.map(c => {
+    })}><InfoNew wide={wide} zh={lang==="zh"}/></ConnectorMenu>;
+  const section = <Section title={t("连接器", "Connectors")} action={<>{list.count}{rows.length ? add :
+    status ? <span className="muted">{status}</span> : error || add}</>}>
+    {!!rows.length && <div className="member-connectors">{list.rows.map(c => {
+      const Channel=channels[c.kind];
+      const type=connectorName(c.kind,lang);
       const status = states[c.enabled ? c.status : "disabled"] || states.disconnected;
       const items: MenuItem[] = [
         {label: t("测试连接", "Test connection"), icon: <Zap size={15}/>, disabled: !c.configured || saving, action: () => void run(() => test(c))},
@@ -241,7 +246,11 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
       );
       items.push({label: t("删除", "Delete"), icon: <Trash2 size={15}/>, danger: true, disabled: saving, action: () => show({kind: "delete", id: c.id})});
       return <article className="member-connector" key={c.id}>
-        <div className="member-connector-heading"><strong title={c.name}>{c.name}</strong>{!phone && <span className="webhook-tag">{connectorName(c.kind, lang)}</span>}
+        <div className="member-connector-heading">
+          {wide && <span className="info-channel" title={type} role="img" aria-label={type}><Channel size={15}/></span>}
+          <strong title={c.name}>{c.name}</strong>
+          {wide ? <span className={"member-connector-status status-"+(c.enabled?c.status:"disabled")}>{t(...status)}</span>
+            : !phone && <span className="webhook-tag">{type}</span>}
           <Toggle checked={c.enabled} disabled={saving} label={t("启用", "Enable ") + c.name}
             onChange={enabled => void run(async () => {
               put(await api.updateBotConnector(botId, c.id, {enabled}));
@@ -249,7 +258,7 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
             })}/>
           <ConnectorMenu label={t(c.name + "的操作", c.name + " actions")} items={items} disabled={busy}><Ellipsis size={17}/></ConnectorMenu>
         </div>
-        <div className="member-connector-status"><span className={"connector-status-dot status-" + (c.enabled ? c.status : "disabled")}/>{phone && connectorName(c.kind, lang) + " · "}{t(...status)}</div>
+        {!wide && <div className="member-connector-status"><span className={"connector-status-dot status-" + (c.enabled ? c.status : "disabled")}/>{phone && connectorName(c.kind, lang) + " · "}{t(...status)}</div>}
         {c.topic_unavailable && <small className="muted">{t("原话题不可用，已恢复主会话。可编辑重选。","The topic is unavailable. New messages go to Main. Edit to choose another.")}</small>}
         {c.last_tested_at && <div className={"member-connector-test" + (c.last_test_ok ? "" : " danger-text")} role="status">
           {c.last_test_ok ? t("测试通过", "Test passed") : testFailure(c.last_test_error || "", lang)}
@@ -257,6 +266,7 @@ export function MemberConnectors({phone, botId, snapshot, api, lang, syncVersion
         </div>}
       </article>;
     })}</div>}
+    {list.toggle}
     {(dialog?.kind === "create" || (row && dialog?.kind === "edit")) &&
       <ConnectorForm botId={botId} kind={dialog.kind === "create" ? dialog.channel : row!.kind} row={row} lang={lang} busy={saving} close={() => show()}
         save={(input, patch) => void run(async () => {

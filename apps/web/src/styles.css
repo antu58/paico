@@ -3382,18 +3382,18 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 .metadata, .description, .info-grid strong, .notice, .field small { overflow-wrap: anywhere; }
 .primary, .secondary, .danger { max-width: 100%; }
 .panel-scroll .section:last-child { border-bottom: 1px solid var(--line); }
-.bot-panel .panel-scroll > .section:has(> .section-heading:only-child) {
+.bot-panel:not(.pai-info) .panel-scroll > .section:has(> .section-heading:only-child) {
   border: 0;
   h3 { font-size: 14px; font-weight: 400; letter-spacing: normal; }
   .icon-button { margin-inline-end: -6px; }
 }
-.bot-panel .panel-scroll > .section:has(> .section-heading:only-child),
+.bot-panel:not(.pai-info) .panel-scroll > .section:has(> .section-heading:only-child),
 .node-detail-scroll .device-secrets:has(> .section-heading:only-child) {
   padding: 0;
   .section-heading { min-height: 44px; margin: 0; }
   .node-add-agent { min-height:44px; }
 }
-.bot-panel .panel-scroll > .section:has(> .section-heading:only-child) {
+.bot-panel:not(.pai-info) .panel-scroll > .section:has(> .section-heading:only-child) {
   .node-add-agent { margin-right: 0; border-radius: 7px; }
   &[inert] .node-add-agent { color: var(--muted); }
 }

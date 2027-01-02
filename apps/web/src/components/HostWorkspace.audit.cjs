@@ -561,9 +561,9 @@ async function audit(origin,electron) {
     }
   };
   const changeAvatar=async()=>{
-    assert.equal(await page.locator(".member-profile .avatar").count(),0);
-    await page.locator(".member-profile-heading button").click();
-    await page.getByRole("button",{name:/^(更换头像|Change avatar)$/}).click();
+    assert.equal(await page.locator(".member-profile .avatar").count(),Number(await page.evaluate(()=>innerWidth>=768)));
+    await page.locator(".member-profile-heading [aria-haspopup=menu]").click();
+    await page.locator(".agent-menu").getByRole("button",{name:/^(更换头像|Change avatar)$/}).click();
   };
   const verifyPresence=async(width,en)=>{
     const phone=width<768, prefix=[electron?"electron":"web",width,en?"dark-en":"light-zh"].join("-");
@@ -797,7 +797,7 @@ async function audit(origin,electron) {
         Object.assign(pai,{online:false,host_online:false,availability:"host_offline",effective_chat:null});
         await afterSync(()=>emit("node.updated"));
         await visible(".member-profile-heading .pai-offline");
-        assert.equal(await panel.locator(".member-profile .avatar").count(),0);
+        assert.equal(await panel.locator(".member-profile .avatar img[data-offline]").count(),1);
         assert.equal(await page.locator(".pai-motion > .avatar img").first().evaluate(img=>getComputedStyle(img).filter),"grayscale(1)");
         await shot(prefix+"-offline");
       }

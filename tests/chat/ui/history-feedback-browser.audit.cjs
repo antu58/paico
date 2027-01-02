@@ -79,7 +79,7 @@ async function audit(page, {url, width, theme, lang, path, stacked, retry = fals
     await trash("Empty").waitFor({state:"detached"});
     assert.equal(await modal.count(),0);
   } else {
-    await button(panel,t("信息","Info")).click();
+    await panel.locator(".member-profile-heading").waitFor();
     const names = {feishu:t("研发群","Engineering"),wecom:t("客户服务","Customer support"),hook:t("发布事件","Release events")};
     const card = name => panel.locator(".member-connector").filter({has:page.getByText(name,{exact:true})});
     async function action(name, label) {
@@ -95,11 +95,11 @@ async function audit(page, {url, width, theme, lang, path, stacked, retry = fals
     const rotate = kind === "rotate";
     const result = rotate || path === "hook-new";
     const value = "Review " + path;
-    const trigger = profile ? panel.locator(".member-profile-heading button") : create ?
+    const trigger = profile ? panel.locator(".member-profile-heading [aria-haspopup=menu]") : create ?
       button(panel,t("添加连接器","Add connector")) : card(names[rotate ? "hook" : kind]).locator("[aria-haspopup=menu]");
     if (profile) {
       await trigger.click();
-      await page.locator(".agent-menu button").nth(kind === "name" ? 0 : 1).click();
+      await page.locator(".agent-menu button").nth(kind === "name" ? 0 : 2).click();
       await modal.locator("input, textarea").fill(value);
     } else {
       if (create) {

@@ -139,7 +139,7 @@ async function openDetails(lang: "zh" | "en" = "zh") {
 }
 async function changeAvatar() {
   await click(titleButton("派派更多操作"));
-  await click(titleButton("更换头像"));
+  await click(document.querySelector<HTMLButtonElement>('.agent-menu [aria-label="更换头像"]')!);
 }
 async function openHistory() {
   await click(host.querySelector<HTMLButtonElement>(".chat-avatar-entry")!);
@@ -984,7 +984,7 @@ describe("member connectors", () => {
       emit({event_id:"connector-change",type:"connector.updated",user_id:"preview",resource_type:"connector",resource_id:"hook",occurred_at:new Date().toISOString(),payload:{}});
       await vi.advanceTimersByTimeAsync(150);
     });
-    expect(row("External update").textContent).toContain("Webhook");
+    expect(row("External update").querySelector(".info-channel")?.getAttribute("aria-label")).toBe("Webhook");
     expect(list.mock.calls.length).toBeGreaterThan(count);
   });
 });
@@ -1396,7 +1396,7 @@ describe("workspace title bar", () => {
     await render();
     await openDetails();
     const sync = api.hosts!, base = sync.confirmed!;
-    const avatars = [...document.querySelectorAll<HTMLImageElement>(".sidebar-pai-main img, .pai-motion .avatar img")];
+    const avatars = [...document.querySelectorAll<HTMLImageElement>(".sidebar-pai-main img, .pai-motion .avatar img, .member-profile .avatar img")];
     const sources = avatars.map(img=>img.src);
     const badge = () => document.querySelector(".member-profile-heading .pai-offline");
     const check = (offline:boolean) => {
@@ -1405,7 +1405,7 @@ describe("workspace title bar", () => {
       expect(document.querySelectorAll(".pai-offline")).toHaveLength(offline ? 1 : 0);
       expect(badge()?.textContent).toBe(offline ? "离线" : undefined);
     };
-    expect(document.querySelector(".member-profile .avatar")).toBeNull();
+    expect(document.querySelector(".member-profile .avatar")).not.toBeNull();
     expect(avatars.length).toBeGreaterThan(1);
     check(false);
     const offline = {...base, bots:base.bots.map(bot=>({...bot,online:false,host_online:false,availability:"host_offline" as const}))};
@@ -1763,7 +1763,7 @@ describe("workspace title bar", () => {
     expect(panel.querySelector(".panel-title, .bot-identity")).toBeNull();
     expect(panel.querySelector(".panel-close")).toBeNull();
     expect(panel.querySelector(".tabs,.topic-filters")).toBeNull();
-    expect(panel.querySelector(".member-profile .avatar, .member-avatar-button")).toBeNull();
+    expect(panel.querySelector('.member-avatar-button .avatar[data-variant="circle"]')).not.toBeNull();
     expect(host.querySelector('.sidebar-member-row .avatar[data-variant="transparent"] img')).not.toBeNull();
     await changeAvatar();
     expect(document.querySelector("dialog[open] iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
@@ -2172,6 +2172,25 @@ describe("member profile autosave and skill picker", () => {
     await render();
     return openDetails();
   }
+  it("edits Pai info directly with the same dialogs, including a missing summary", async () => {
+    const panel = await info();
+    const mutate = vi.spyOn(api,"mutate");
+    const direct = (label:string) => panel.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    await click(direct("更换头像"));
+    expect(document.querySelector(".pai-avatar-modal iframe")).not.toBeNull();
+    await click(document.querySelector<HTMLButtonElement>('dialog[open] button[aria-label="关闭"]')!);
+    await click(direct("修改名称"));
+    await edit(document.querySelector<HTMLInputElement>(".modal[open] input")!,"未保存");
+    await click(document.querySelector<HTMLButtonElement>(".modal[open] .modal-footer .secondary")!);
+    expect(mutate).not.toHaveBeenCalled();
+    for(const value of ["","整理资料"]){
+      await click(direct(value?"添加简介":"编辑简介"));
+      await edit(document.querySelector<HTMLTextAreaElement>(".modal[open] textarea")!,value);
+      await click(document.querySelector<HTMLButtonElement>(".modal[open] button[type=submit]")!);
+      expect(mutate.mock.calls.at(-1)?.[0]).toMatchObject({type:"bot.profile",patch:{summary:value}});
+      expect(currentMember().summary||"").toBe(value);
+    }
+  });
   it("uses read-only fields, validates and saves profile patches in centered dialogs", async () => {
     const panel = await info();
     const mutate = vi.spyOn(api, "mutate");
@@ -2278,14 +2297,37 @@ describe("member profile autosave and skill picker", () => {
     expect(panel.querySelector('[role="alert"]')).toBeNull();
     expect(add()).toBeNull();
     await act(async () => window.dispatchEvent(new Event("online")));
-    expect(add()?.textContent).toBe("");
+    expect(add()?.textContent).toBe("新建");
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     await act(async () => window.dispatchEvent(new Event("offline")));
     expect([...panel.querySelectorAll(".section-heading")].map(row => row.textContent)).toEqual(["技能离线","连接器离线"]);
     expect(panel.querySelector(".section-heading button")).toBeNull();
+    const actions=panel.querySelectorAll<HTMLButtonElement>(".member-profile :is(.info-edit,.member-avatar-button,[aria-haspopup=menu])");
+    expect(actions).toHaveLength(4);
+    for(const button of actions)expect(button.disabled).toBe(true);
+    expect(titleButton("收起派派详情").disabled).toBe(false);
     online.mockReturnValue(true);
     await act(async () => window.dispatchEvent(new Event("online")));
-    expect(add()?.textContent).toBe("");
+    expect(add()?.textContent).toBe("新建");
+  });
+
+  it("shows six skills before expanding and preserves bindings when folding again", async () => {
+    const data = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+    data.skills = Array.from({length: 8}, (_, i) => ({...data.skills[0], skill_id: "skill-" + i, name: "技能 " + i}));
+    const ids = data.skills.map((skill: {skill_id: string}) => skill.skill_id);
+    data.bots.find((bot: {kind: string}) => bot.kind === "secretary").skill_ids = ids;
+    localStorage.setItem("skiff.preview.v2", JSON.stringify(data));
+    const panel = await info();
+    const rows = () => panel.querySelectorAll(".compact-row .member-remove");
+    const toggle = panel.querySelector<HTMLButtonElement>(".section .info-fold")!;
+    expect(rows()).toHaveLength(6);
+    expect(toggle.textContent).toContain("展开其余 2 项");
+    await click(toggle);
+    expect(rows()).toHaveLength(8);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await click(toggle);
+    expect(rows()).toHaveLength(6);
+    expect(currentMember().skill_ids).toEqual(ids);
   });
 
   it("opens an empty skill picker without bindings and skips unchanged saves", async () => {
@@ -2295,8 +2337,8 @@ describe("member profile autosave and skill picker", () => {
     const panel = await info();
     const mutate = vi.spyOn(api, "mutate");
     expect(panel.querySelector(".section-empty")).toBeNull();
-    expect(panel.querySelector('[aria-label="添加技能"]')?.textContent).toBe("");
-    expect(panel.querySelector('[aria-label="添加连接器"]')?.textContent).toBe("");
+    expect(panel.querySelector('[aria-label="添加技能"]')?.textContent).toBe("新建");
+    expect(panel.querySelector('[aria-label="添加连接器"]')?.textContent).toBe("新建");
     await click(panel.querySelector<HTMLButtonElement>('[aria-label="添加技能"]')!);
     const picker = document.querySelector<HTMLDialogElement>("dialog.skill-picker-modal[open]")!;
     expect(picker.textContent).toContain("未找到匹配的技能");
@@ -2749,7 +2791,7 @@ it("only accepts the active sandbox and releases a failed photo save for retry",
   await click(member("开发派派"));
   await click(findSession("开发派派", "Dev recent"));
   const panel = await openDetails();
-  expect(panel.querySelector(".member-profile img")).toBeNull();
+  expect(panel.querySelector(".member-profile img")).not.toBeNull();
   const change = member("开发派派");
   const before = change.querySelector("img")!.src;
   const write = vi.spyOn(api, "mutate").mockRejectedValueOnce(new Error("save failed"));
