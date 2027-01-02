@@ -1098,17 +1098,76 @@ final class PaiCoUITests: XCTestCase {
         screenshot("tool-steps-\(theme)-handoff")
     }
 
+    @MainActor func testMessageTaskSheet() {
+        let theme = UIDevice.current.userInterfaceIdiom == .pad ? "dark" : "light"
+        let app = openMarkdownReply("[T-031](task:T-031)\n\n[T-032 校对样张](task:T-032)",
+                                    theme: theme, large: theme == "dark", taskLinks: true)
+        defer { app.terminate() }
+        let chat = app.scrollViews["skiff-chat-message-list"]
+        let short = chat.links["task:T-031"]
+        let long = chat.links["task:T-032"]
+        XCTAssertTrue(short.waitForExistence(timeout: 8))
+        let start = chat.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.35))
+        let before = short.frame.minY
+        start.press(forDuration: 0.08, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 80)),
+                    withVelocity: .slow, thenHoldForDuration: 0.4)
+        let y = short.frame.minY
+        XCTAssertGreaterThan(y, before + 20)
+        short.tap()
+        let close = app.buttons["message-task-close"]
+        let menu = app.buttons["skiff-task-menu-sample-short"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        XCTAssertTrue(close.isHittable)
+        XCTAssertLessThan(menu.frame.midX, close.frame.midX)
+        let shortTop = close.frame.minY
+        screenshot("message-task-short-" + theme)
+        menu.tap()
+        app.buttons["编辑标题/摘要"].firstMatch.tap()
+        XCTAssertTrue(app.textFields["skiff-task-edit-title"].waitForExistence(timeout: 4))
+        let title = app.textFields["skiff-task-edit-title"]
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.16, dy: 0.5)).tap()
+        title.typeText("A")
+        XCTAssertTrue((title.value as? String)?.contains("A") == true)
+        app.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        app.buttons["skiff-task-status"].tap()
+        app.buttons["进行中"].firstMatch.tap()
+        XCTAssertTrue(app.textFields["skiff-task-edit-title"].waitForExistence(timeout: 4))
+        app.buttons["取消"].firstMatch.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: 4))
+        close.tap()
+        XCTAssertTrue(long.waitForExistence(timeout: 5))
+        XCTAssertEqual(short.frame.minY, y, accuracy: 2)
+        long.tap()
+        XCTAssertTrue(app.buttons["skiff-task-menu-sample-long"].waitForExistence(timeout: 5))
+        XCTAssertLessThan(close.frame.minY, shortTop)
+        screenshot("message-task-long-" + theme)
+        let handle = app.buttons["message-task-grabber"]
+        if handle.exists { handle.tap() } else { app.scrollViews["message-task-content"].swipeUp() }
+        let row = app.buttons["task-source-sample-run"]
+        for _ in 0..<10 where !row.isHittable { app.scrollViews["message-task-content"].swipeUp() }
+        XCTAssertTrue(row.isHittable)
+        XCTAssertTrue(row.label.contains("连接中断"))
+        XCTAssertTrue(close.isHittable)
+        screenshot("message-task-activity-" + theme)
+        close.tap()
+        XCTAssertTrue(short.waitForExistence(timeout: 5))
+        XCTAssertEqual(short.frame.minY, y, accuracy: 2)
+        XCTAssertEqual(app.descendants(matching: .any)["skiff-chat-composer"].firstMatch.value as? String, "草稿保留")
+    }
+
     @MainActor func testMarkdownReplyLight() throws { try checkMarkdownReply("light") }
     @MainActor func testMarkdownReplyDark() throws { try checkMarkdownReply("dark") }
     @MainActor func testMarkdownReplyLarge() throws { try checkMarkdownReply("dark", large: true) }
 
-    @MainActor private func openMarkdownReply(_ source: String, theme: String, large: Bool = false, user: String? = nil) -> XCUIApplication {
+    @MainActor private func openMarkdownReply(_ source: String, theme: String, large: Bool = false, user: String? = nil, taskLinks: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["PREVIEW_CHAT_REPLY"] = source
         app.launchEnvironment["PREVIEW_CHAT_USER"] = user
         let english = user != nil && theme == "dark"
         app.launchArguments = ["--preview", "--ui-testing-fresh", english ? "--preview-en" : "--preview-zh", "--preview-" + theme]
+        if taskLinks { app.launchArguments.append("--preview-message-tasks") }
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"] }
         app.launch()
         if UIDevice.current.userInterfaceIdiom == .phone {

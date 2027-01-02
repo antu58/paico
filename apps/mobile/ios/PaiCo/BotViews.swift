@@ -486,7 +486,7 @@ struct BotChat: View {
         var id: String { task.id }
     }
     @State private var runningTask: ChatTask?
-    @State private var linkedCode: String?
+    @State private var messageTask: MessageTaskLink?
     @State private var questionCursor: String?
     @State private var searchHighlight: SearchMessageJump?
     @State private var openingJump: SearchMessageJump?
@@ -531,7 +531,7 @@ struct BotChat: View {
     private var panel: Binding<ChatPanelTab?> { workbenchPanel ?? $localPanel }
     private var covered: Bool {
         detailsSheet || (workbenchPanel == nil && workbenchDetails?.wrappedValue != nil) || runningTask != nil || photo != nil ||
-        document != nil || resource != nil || camera || showPhotos || importing
+        document != nil || resource != nil || camera || showPhotos || importing || messageTask != nil
     }
 
     var body: some View {
@@ -541,14 +541,13 @@ struct BotChat: View {
                     if current.window != nil || !state.outbox(for: current).isEmpty || current.messages.contains(where: { !$0.system || $0.isSystemNotice }) || replying || state.liveChatStreams.message(for: current.id) != nil {
                         let scope = state.topics.readingScope(current.id)
                         messageList(current, scope: scope).id(ObjectIdentifier(scope))
-                            .environment(\.taskLink, $linkedCode)
-                            .task(id: linkedCode) {
-                                guard let code = linkedCode else { return }
-                                let task = await state.linkedTask(code)
-                                guard !Task.isCancelled, linkedCode == code else { return }
-                                linkedCode = nil
-                                if let task, selected == current.id { runningTask = ChatTask(task: task) }
-                            }
+                            .environment(\.taskLink, Binding(get: { messageTask?.id }, set: { code in
+                                guard let code, selected == current.id, !covered, !obscured,
+                                      panel.wrappedValue == nil, currentChatStack else { return }
+                                bottomScroll.willReflow()
+                                composerRef.editor?.resignFirstResponder()
+                                messageTask = MessageTaskLink(id: code, source: current.id)
+                            }))
                     } else {
                         RiverEmptyState(scene: .call, title: p.text("开始一段新对话", "Start a conversation"))
                     }
@@ -615,13 +614,14 @@ struct BotChat: View {
             runningTask = ChatTask(task: task, activityID: activity)
         })
         .onChange(of: selected) {
-            streamed = VisibleReplies(); photo = nil; resource = nil; document = nil; linkedCode = nil
+            streamed = VisibleReplies(); photo = nil; resource = nil; document = nil; messageTask = nil
             if showsConversationToolbar, let current {
                 workbenchTabs?.wrappedValue.open(SessionTab(botID: bot.id, sessionID: current.id), temporary: current.archived)
             }
         }
-        .onChange(of: state.draftGeneration) { streamed = VisibleReplies(); photo = nil; resource = nil; document = nil; linkedCode = nil; runningTask = nil }
+        .onChange(of: state.draftGeneration) { streamed = VisibleReplies(); photo = nil; resource = nil; document = nil; messageTask = nil; runningTask = nil }
         .onChange(of: current?.history_cleared_through) { streamed = VisibleReplies() }
+        .modifier(MessageTaskPresenter(link: $messageTask))
         .sheet(item: $runningTask) { task in
             // The chat already lives inside the selected tab's navigation stack.
             // Keep this detail independent of changes to that tab's selection.
@@ -716,7 +716,7 @@ struct BotChat: View {
         }
         .onDisappear {
             // A native full-screen cover hides the presenting view without leaving its conversation.
-            guard resource == nil, document == nil, photo == nil else { return }
+            guard resource == nil, document == nil, photo == nil, messageTask == nil else { return }
             visible = false
             if let selected {
                 let preserve = camera || showPhotos || importing || panel.wrappedValue != nil || detailsSheet || workbenchDetails?.wrappedValue != nil
@@ -1332,7 +1332,7 @@ struct BotChat: View {
             .onDisappear {
                 guard scope.valid else { return }
                 // A detail push can lose the offset inside a message taller than the viewport.
-                if detailsSheet, selected == session.id {
+                if detailsSheet || messageTask != nil, selected == session.id {
                     bottomScroll.suspend(session.id)
                     return
                 }
@@ -3834,6 +3834,7 @@ private struct ChatMarkdownImage: View {
 private struct MarkdownInline: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.chatResults) private var results
+    @Environment(\.taskLink) private var taskLink
     let source: String
     let style: MessageStyle?
     private var reply: MessageStyle? { style?.reply }
@@ -3882,6 +3883,17 @@ private struct MarkdownInline: View {
         return Text(value)
     }
 
+    @ViewBuilder private func span(_ value: AttributedString, tail: Bool, tint: Bool) -> some View {
+        let line = StreamingText(text: text(value), streaming: tail, tintCode: tint)
+        // Selectable SwiftUI text swallows taps on custom-scheme links. Keep
+        // selection elsewhere, including other paragraphs of this message.
+        if taskLink != nil && value.runs.contains(where: { $0.link.flatMap(NativeMarkdown.taskCode) != nil }) {
+            line.textSelection(.disabled)
+        } else {
+            line.textSelection(.enabled)
+        }
+    }
+
     var body: some View {
         let value = NativeMarkdown.inline(source, results: results?.links ?? [:])
         let tint = reply != nil && source.contains("`")
@@ -3890,8 +3902,8 @@ private struct MarkdownInline: View {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(parts.indices, id: \.self) { i in
                     switch parts[i] {
-                    case .text(let span):
-                        StreamingText(text: text(span), streaming: tail && i == parts.count - 1, tintCode: tint)
+                    case .text(let part):
+                        span(part, tail: tail && i == parts.count - 1, tint: tint)
                     case .images(let images):
                         HStack(alignment: .top, spacing: sizeClass == .regular ? 12 : 8) {
                             ForEach(images.indices, id: \.self) { j in
@@ -3902,7 +3914,7 @@ private struct MarkdownInline: View {
                 }
             }
         } else {
-            StreamingText(text: text(value), streaming: tail, tintCode: tint)
+            span(value, tail: tail, tint: tint)
         }
     }
 }
@@ -3916,7 +3928,6 @@ private struct MarkdownBlockView: View, Equatable {
 
     private func inline(_ source: String, list: Bool = false) -> some View {
         MarkdownInline(source: source, style: style, tail: tail, list: list)
-            .textSelection(.enabled)
     }
 
     var body: some View {

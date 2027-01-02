@@ -9446,6 +9446,10 @@ final class PaiCoTests: XCTestCase {
     }
 
     func testTaskMarkdownLink() throws {
+        for title in ["T-031", "T-031 校对样张 ↗"] {
+            let link = try XCTUnwrap(NativeMarkdown.inline("[\(title)](task:T-031)").runs.first?.link)
+            XCTAssertEqual(NativeMarkdown.taskCode(link), "T-031")
+        }
         let link = try XCTUnwrap(NativeMarkdown.inline("[任务](TaSk:t-0021)").runs.first?.link)
         XCTAssertEqual(NativeMarkdown.taskCode(link), "T-0021")
         XCTAssertFalse(NativeMarkdown.safeLink(link))
@@ -9453,6 +9457,17 @@ final class PaiCoTests: XCTestCase {
             XCTAssertNil(NativeMarkdown.inline("[任务](\(url))").runs.first?.link)
         }
         XCTAssertNil(NativeMarkdown.inline("`[任务](task:T-021)`").runs.first?.link)
+    }
+
+    func testMessageTaskHeight() {
+        let short = messageTaskHeight(content: 220, available: 800)
+        let long = messageTaskHeight(content: 8_000, available: 800)
+        XCTAssertGreaterThan(short, 220)
+        XCTAssertLessThan(short, long)
+        XCTAssertLessThan(long, 800)
+        XCTAssertGreaterThan(long, 400)
+        XCTAssertLessThanOrEqual(messageTaskHeight(content: 8_000, available: 280), 280)
+        XCTAssertGreaterThan(messageTaskHeight(content: 0, available: 640), 0)
     }
 
     func testStageOneMarkdownBlocksAndSafeLinks() throws {

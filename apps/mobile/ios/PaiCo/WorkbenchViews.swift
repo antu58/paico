@@ -671,7 +671,6 @@ struct TaskEditSheet: View {
             }
         }
         .skiffSheetNavigation()
-        .presentationDetents([.medium])
     }
 }
 
@@ -686,6 +685,145 @@ struct TaskEditSheet: View {
     return String(format: "%02d-%02d", parts.month ?? 0, parts.day ?? 0)
 }
 
+struct MessageTaskLink: Identifiable {
+    let id: String
+    let source: String
+}
+
+func messageTaskHeight(content: CGFloat, available: CGFloat) -> CGFloat {
+    // Content includes the grabber on iPad. Reserve space for the system toolbar.
+    min(max(240, content + 64), max(280, available * 0.72), available)
+}
+
+struct MessageTaskPresenter: ViewModifier {
+    @Binding var link: MessageTaskLink?
+    @State private var available: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // Regular-width system sheets float in the middle. Keep the same
+            // presentation when the iPad window moves between split sizes.
+            content.fullScreenCover(item: $link) { item in
+                MessageTaskSheet(link: item, phoneHeight: nil)
+                    .presentationBackground(.clear)
+            }
+        } else {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height + $0.safeAreaInsets.top } action: {
+                    if $0 > 0 { available = $0 }
+                }
+                .sheet(item: $link) { item in
+                    MessageTaskSheet(link: item, phoneHeight: available)
+                }
+        }
+    }
+}
+
+private struct MessageTaskClose: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        SkiffSheetButton(.close) { dismiss() }
+            .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier("message-task-close")
+    }
+}
+
+private struct MessageTaskSheet: View {
+    @EnvironmentObject private var state: AppState
+    @EnvironmentObject private var p: Preferences
+    @Environment(\.dismiss) private var dismiss
+    let link: MessageTaskLink
+    let phoneHeight: CGFloat?
+    @State private var task: WorkspaceTask?
+    @State private var contentHeight: CGFloat = 0
+    @State private var expanded = false
+    @GestureState private var drag: CGFloat = 0
+
+    var body: some View {
+        if let phoneHeight {
+            let compact = PresentationDetent.height(messageTaskHeight(content: contentHeight, available: phoneHeight))
+            detail
+                .presentationDetents([compact, .large], selection: Binding(
+                    get: { expanded ? .large : compact }, set: { expanded = $0 == .large }
+                ))
+                .presentationDragIndicator(.visible)
+                .presentationCompactAdaptation(.sheet)
+        } else {
+            GeometryReader { geometry in
+                let available = geometry.size.height
+                let compact = messageTaskHeight(content: contentHeight + 44, available: available)
+                let height = expanded ? available : compact
+                ZStack(alignment: .bottom) {
+                    SkiffTheme.scrim.ignoresSafeArea().onTapGesture { dismiss() }
+                        .accessibilityHidden(true)
+                    VStack(spacing: 0) {
+                        grabber
+                        detail
+                    }
+                    .frame(maxWidth: 640)
+                    .frame(height: min(available, height - min(drag, 0)))
+                    .background {
+                        UnevenRoundedRectangle(topLeadingRadius: 24, topTrailingRadius: 24)
+                            .fill(SkiffTheme.canvas).ignoresSafeArea(.container, edges: .bottom)
+                    }
+                    .offset(y: max(0, drag))
+                    .animation(.snappy, value: expanded)
+                    .animation(.snappy, value: compact)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            }
+            .accessibilityAction(.escape) { dismiss() }
+        }
+    }
+
+    private var grabber: some View {
+        Button { expanded.toggle() } label: {
+            Capsule().fill(SkiffTheme.weak.opacity(0.55)).frame(width: 36, height: 5)
+                .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(expanded ? p.text("收起", "Collapse") : p.text("展开", "Expand"))
+        .accessibilityIdentifier("message-task-grabber")
+        .simultaneousGesture(DragGesture().updating($drag) { value, offset, _ in
+            offset = value.translation.height
+        }.onEnded { value in
+            let distance = value.predictedEndTranslation.height
+            if distance < -44 { expanded = true }
+            else if distance > 44 {
+                if expanded { expanded = false } else { dismiss() }
+            }
+        })
+    }
+
+    private var detail: some View {
+        Group {
+            if let task {
+                TaskDetail(initial: task, source: link.source, messageHeight: $contentHeight)
+                    .accessibilityIdentifier("message-task-content")
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(verbatim: link.id).font(.footnote.monospaced()).foregroundStyle(SkiffTheme.muted)
+                    .lineLimit(1)
+            }
+            if task == nil {
+                ToolbarItem(placement: .topBarTrailing) { MessageTaskClose() }
+            }
+        }
+        .skiffSheetNavigation()
+        .task {
+            guard task == nil else { return }
+            let result = await state.linkedTask(link.id)
+            guard !Task.isCancelled else { return }
+            if let result { task = result } else { dismiss() }
+        }
+    }
+}
+
 struct TaskDetail: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
@@ -694,6 +832,7 @@ struct TaskDetail: View {
     var source: String? = nil
     var activityID: String?
     var close: (() -> Void)?
+    var messageHeight: Binding<CGFloat>?
     private var task: WorkspaceTask {
         guard let current = state.workspace.tasks.first(where: { $0.id == initial.id }),
               (current.version ?? 0) >= (initial.version ?? 0) else { return initial }
@@ -702,8 +841,11 @@ struct TaskDetail: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                TaskCardView(task: task, source: source, activityID: activityID, close: close)
+                TaskCardView(task: task, source: source, activityID: activityID, close: close, fromMessage: messageHeight != nil)
                     .padding(.horizontal, 20).padding(.bottom, 20).frame(maxWidth: 740)
+                    .onGeometryChange(for: CGFloat.self) { messageHeight == nil ? 0 : ceil($0.size.height) } action: {
+                        messageHeight?.wrappedValue = $0
+                    }
             }
             .onAppear {
                 if let activityID { proxy.scrollTo(activityID, anchor: .center) }
@@ -713,7 +855,7 @@ struct TaskDetail: View {
             if let activityID, task.handoffActivity(activityID) == nil { dismiss() }
         }
         .background(SkiffTheme.canvas)
-        .navigationTitle(task.code)
+        .navigationTitle(messageHeight == nil ? task.code : "")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: state.workspace.tasks.contains { $0.id == initial.id }) { _, active in
             if initial.isActive != active {
@@ -731,6 +873,8 @@ private struct TaskTimeline: View {
     let name: String
     let source: String?
     let activityID: String?
+    let fromMessage: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private func action(_ item: TaskActivity) -> String {
         let receipt = item.activity_type == "receipt"
@@ -773,10 +917,15 @@ private struct TaskTimeline: View {
                 Task { await state.openTaskActivity(activity, returningTo: source) }
             }
         }
-        let row = HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: title).lineLimit(item != nil && item?.id == activityID ? nil : 1)
-                    .foregroundStyle(waiting ? SkiffTheme.amber : SkiffTheme.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        let stacked = fromMessage && typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+        let row = layout {
+            Text(verbatim: title).lineLimit(stacked || (item != nil && item?.id == activityID) ? nil : 1)
+                .foregroundStyle(waiting ? SkiffTheme.amber : SkiffTheme.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
                 if jump != nil && waiting {
                     Text(p.text("去处理", "Review")).font(.caption).foregroundStyle(SkiffTheme.amber).fixedSize()
                 }
@@ -785,8 +934,10 @@ private struct TaskTimeline: View {
                 if jump != nil {
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
                 }
+            }
         }
         .font(.subheadline)
+        .padding(.vertical, fromMessage ? 6 : 0)
         .frame(minHeight: 44)
         .padding(.leading, 27)
         .contentShape(Rectangle())
@@ -794,7 +945,7 @@ private struct TaskTimeline: View {
         .background(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
                 if !last {
-                    Rectangle().fill(SkiffTheme.line).frame(width: 1)
+                    Rectangle().fill(SkiffTheme.line.opacity(fromMessage ? 0.75 : 1)).frame(width: 1)
                         .padding(.leading, 9).padding(.vertical, 8).offset(y: 22)
                 }
                 Circle().strokeBorder(ring, lineWidth: 1.5)
@@ -810,7 +961,7 @@ private struct TaskTimeline: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(p.text("动态", "Activity")).font(.headline).padding(.vertical, 16)
+            Text(p.text("动态", "Activity")).font(fromMessage ? .subheadline.weight(.semibold) : .headline).padding(.vertical, 16)
             entry(nil, last: task.activities.isEmpty)
             let rows = task.activities.sorted {
                 (Conversation.parseDate($0.created_at ?? $0.updated_at), $0.created_seq ?? 0, $0.reply_to_card_id == nil ? 0 : 1)
@@ -909,6 +1060,7 @@ extension View {
 struct TaskCardView: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
+    @Environment(\.dismiss) private var dismiss
     let task: WorkspaceTask
     var open: (() -> Void)?
     var compact = false
@@ -917,6 +1069,7 @@ struct TaskCardView: View {
     var activityID: String?
 
     var close: (() -> Void)?
+    var fromMessage = false
     @State private var draftStatus: String?
     @State private var cancelVersion: Int?
     @State private var confirmingCancel = false
@@ -962,12 +1115,42 @@ struct TaskCardView: View {
         }.font(.caption).foregroundStyle(SkiffTheme.muted)
     }
 
-    private var actions: some View {
+    private func openChat() {
+        if fromMessage { dismiss() }
+        Task { await state.openTask(task) }
+    }
+
+    private var statusMenu: some View {
+        TaskStatusMenu(status: task.status, choices: TaskFilter.active, select: { draftStatus = $0 })
+            .disabled(!task.isActive)
+            .accessibilityIdentifier("skiff-task-status")
+    }
+
+    @ViewBuilder private var owner: some View {
+        let label = HStack(spacing: 6) {
+            if let bot = state.workspace.bots.first(where: { $0.id == task.bot_id }) {
+                MemberAvatar(bot: bot, size: 18)
+            }
+            Text(verbatim: memberName).multilineTextAlignment(.leading)
+        }
+        .font(.subheadline).foregroundStyle(SkiffTheme.muted)
+        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        if !memberName.isEmpty {
+            if canOpenSource {
+                Button(action: openChat) { label }.buttonStyle(.plain)
+                    .accessibilityHint(p.text("查看对话", "Open chat"))
+            } else { label }
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if fromMessage { taskMenu } else { taskMenu.buttonStyle(.plain) }
+    }
+
+    private var taskMenu: some View {
         Menu {
             if canOpenSource {
-                Button(p.text("查看对话", "Open chat"), systemImage: "bubble.left") {
-                    Task { await state.openTask(task) }
-                }
+                Button(p.text("查看对话", "Open chat"), systemImage: "bubble.left", action: openChat)
             }
             if task.isActive {
                 Button {
@@ -1003,13 +1186,16 @@ struct TaskCardView: View {
                 .accessibilityIdentifier("skiff-task-reopen-" + task.id)
             }
         } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(SkiffTheme.muted)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+            if fromMessage {
+                Image(systemName: "ellipsis")
+            } else {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(SkiffTheme.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
         }
-        .buttonStyle(.plain)
         .disabled(inFlight)
         .accessibilityLabel(p.text("任务操作", "Task actions") + " · " + task.title)
         .accessibilityIdentifier("skiff-task-menu-" + task.id)
@@ -1040,11 +1226,14 @@ struct TaskCardView: View {
                     }
                 }
                 Text(task.title).taskDetailTitle()
-                HStack(spacing: 12) {
-                    TaskStatusMenu(status: task.status, choices: TaskFilter.active, select: { draftStatus = $0 })
-                        .disabled(!task.isActive)
-                        .accessibilityIdentifier("skiff-task-status")
-                    meta
+                if fromMessage {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 18) { statusMenu; owner }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 0) { statusMenu; owner }
+                    }
+                    .padding(.bottom, 8)
+                } else {
+                    HStack(spacing: 12) { statusMenu; meta }
                 }
                 if task.isPlanned {
                     Button(p.text("开始执行", "Start task")) {
@@ -1062,7 +1251,8 @@ struct TaskCardView: View {
                     Text((task.status == "done" ? p.text("完成说明：", "Completion note: ") : p.text("取消原因：", "Cancellation reason: ")) + note)
                 }
                 Divider().padding(.top, 8)
-                TaskTimeline(task: task, name: memberName.isEmpty ? p.text("你", "You") : memberName, source: source, activityID: activityID)
+                TaskTimeline(task: task, name: memberName.isEmpty ? p.text("你", "You") : memberName,
+                             source: source, activityID: activityID, fromMessage: fromMessage)
             }
 
             if !errorText.isEmpty {
@@ -1075,11 +1265,17 @@ struct TaskCardView: View {
         .toolbar {
             if detail && close == nil {
                 ToolbarItem(placement: .topBarTrailing) { actions }
+                if fromMessage {
+                    ToolbarItem(placement: .topBarTrailing) { MessageTaskClose() }
+                }
             }
         }
         .padding(.vertical, detail ? 4 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: Binding(get: { draftStatus != nil }, set: { if !$0 { draftStatus = nil } })) {
+        .sheet(isPresented: Binding(get: { !fromMessage && draftStatus != nil }, set: { if !$0 { draftStatus = nil } })) {
+            TaskEditSheet(task: task, status: draftStatus).presentationDetents([.medium])
+        }
+        .fullScreenCover(isPresented: Binding(get: { fromMessage && draftStatus != nil }, set: { if !$0 { draftStatus = nil } })) {
             TaskEditSheet(task: task, status: draftStatus)
         }
         .alert(p.text("取消任务？", "Cancel task?"), isPresented: $confirmingCancel) {

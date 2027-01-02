@@ -279,6 +279,20 @@ extension PreviewRepository {
         }
         if state.storage.isIsolated, let reply = ProcessInfo.processInfo.environment["PREVIEW_CHAT_REPLY"] {
             var chat = state.previewMain("preview-bot")
+            if previewArgs.contains("--preview-message-tasks") {
+                let now = Conversation.now()
+                var run = TaskActivity(id: "sample-run", activity_type: "device_run", status: "failed",
+                                       bot_id: chat.botID, session_id: chat.id, node_name: "工作站", updated_at: now)
+                run.channel_status = .disconnected
+                state.workspace.tasks = [
+                    WorkspaceTask(id: "sample-short", bot_id: chat.botID, session_id: chat.id,
+                                  title: "核对页码", status: "todo", created_at: now, code: "T-031"),
+                    WorkspaceTask(id: "sample-long", bot_id: chat.botID, session_id: chat.id,
+                                  title: "校对春季图册的封面、目录与内页样张，确认印刷前最后一轮修订",
+                                  description: (1...18).map { "第\($0)页　核对图注、页边距和跨页插画的位置。" }.joined(separator: "\n\n"),
+                                  status: "doing", created_at: now, activities: [run], code: "T-032")
+                ]
+            }
             if let source = ProcessInfo.processInfo.environment["PREVIEW_CHAT_USER"] {
                 let eight = "周一\n校对说明\n整理截图\n更新清单\n\n周二\n复现问题\n核对结果"
                 var failed = ChatMessage(id: "nine", user: true, content: eight + "\n确认交付 🧭")
@@ -294,7 +308,15 @@ extension PreviewRepository {
                 chat.messages = [ChatMessage(user: true, content: "请核对 `CODE_1020` 的交付记录。"),
                                  ChatMessage(user: false, content: reply)]
             }
+            if previewArgs.contains("--preview-message-tasks") {
+                let history = (1...18).map { ChatMessage(user: false, content: "已校对第\($0)组样张。") }
+                chat.messages = history + chat.messages + [
+                    ChatMessage(user: true, content: "还有几张需要复核？"),
+                    ChatMessage(user: false, content: "还剩封面和目录。")
+                ]
+            }
             state.conversations.upsert(chat)
+            if previewArgs.contains("--preview-message-tasks") { state.setDraftText("草稿保留", sessionID: chat.id) }
         }
         if state.storage.isIsolated, let raw = ProcessInfo.processInfo.environment["PREVIEW_CHAT_MESSAGES"],
            let rows = try? JSONDecoder().decode([TranscriptRow].self, from: Data(raw.utf8)) {
