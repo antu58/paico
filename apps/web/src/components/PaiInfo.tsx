@@ -2,8 +2,8 @@ import {useLayoutEffect, useRef, useState} from "react";
 import {ChevronDown, ChevronUp, Pencil, Plus} from "lucide-react";
 import "./pai-info.css";
 
-export function InfoNew({zh,wide}:{zh:boolean;wide:boolean}) {
-  return <><Plus size={16} aria-hidden/>{wide && (zh?"新建":"New")}</>;
+export function InfoNew({zh}:{zh:boolean}) {
+  return <><Plus size={16} aria-hidden/>{zh?"新建":"New"}</>;
 }
 
 export function useInfoList<T>(items:T[], limit:number, wide:boolean, zh:boolean) {

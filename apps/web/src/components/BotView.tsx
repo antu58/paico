@@ -353,7 +353,7 @@ export function BotPanel({lang="zh",phone=false,wide=!phone,bot,state,mutate,clo
   const skills = <Section title={zh?"技能":"Skills"} action={<>{skillList.count}
     {!mounted.length && unavailable ? <span className="muted">{unavailable}</span> :
       <button type="button" className="icon-button member-skill-add" aria-label={addSkill} title={addSkill}
-        disabled={locked} onClick={()=>setSkillsOpen(true)}><InfoNew wide={wide} zh={zh}/></button>}
+        disabled={locked} onClick={()=>setSkillsOpen(true)}><InfoNew zh={zh}/></button>}
   </>}>
     {skillList.rows.map(s=>{
       const remove=(zh?"移除技能 ":"Remove skill ")+s.name;

@@ -2077,10 +2077,9 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 }
 .member-profile { padding: 16px 0; border-bottom: 1px solid var(--line); }
 .member-avatar-button { flex: none; display: grid; place-items: center; padding: 0; border-radius: 50%; }
-.bot-panel :is(.member-skill-add,.member-remove), .bot-panel .section-heading .connector-menu-wrap .icon-button {
-  width: 44px; height: 44px; color: var(--muted); flex: none;
+.bot-panel .member-remove {
+  width: 44px; height: 44px; color: var(--ink-muted); flex: none; opacity: .65;
 }
-.bot-panel .member-remove { color: var(--ink-muted); opacity: .65; }
 .bot-panel .member-remove:is(:hover,:focus-visible) { opacity: 1; color: var(--text); }
 .webhook-tag { max-width: 100%; display: inline-flex; align-items: center; gap: 4px; background: var(--subtle-fill); border-radius: 5px; padding: 1px 6px; color: var(--muted); font-size: 11px; line-height: 17px; white-space: nowrap; }
 .webhook-verified { color: var(--success); }
@@ -3389,7 +3388,6 @@ button.local-file-card:focus-visible { outline: 2px solid var(--accent); outline
 .bot-panel:not(.pai-info) .panel-scroll > .section:has(> .section-heading:only-child) {
   border: 0;
   h3 { font-size: 14px; font-weight: 400; letter-spacing: normal; }
-  .icon-button { margin-inline-end: -6px; }
 }
 .bot-panel:not(.pai-info) .panel-scroll > .section:has(> .section-heading:only-child),
 .node-detail-scroll .device-secrets:has(> .section-heading:only-child) {
