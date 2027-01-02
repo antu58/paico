@@ -944,11 +944,12 @@ export function BotView({
         </div>
       </div>
   );
-  const topics = (close:()=>void) => <TopicPanel botId={bot.bot_id} lang={lang}
+  const phone = mobile && !desktop;
+  const topics = (close:()=>void) => <TopicPanel botId={bot.bot_id} lang={lang} compact={!phone}
     offline={!!(bot.deleting_at || state.offline || state.loading || disconnected)}
     sessions={sessions} bots={state.bots}
     selected={session?.session_id} mutate={mutate} onOpened={close}
-    main={main && openPai ? {session:main,open:()=>openPai(bot)} : undefined}/>;
+    main={phone && main && openPai ? {session:main,open:()=>openPai(bot)} : undefined}/>;
   const botPanel = (
     <BotPanel
       lang={lang}
@@ -957,7 +958,7 @@ export function BotView({
       state={state}
       mutate={mutate}
       close={() => setPanel(false)}
-      phone={mobile && !desktop}
+      phone={phone}
       showClose={panelLayout !== "inline"}
       requestDeleteMember={requestDeleteMember}
       connectorApi={connectorApi}
@@ -979,6 +980,7 @@ export function BotView({
               author={author} lang={lang} session={session} items={activities} disabled={composerDisabled || disconnected}
               tasks={tasks} offline={!!state.offline || disconnected} revision={taskRevision} load={attachmentApi.listWorkspaceTasks}
               openTask={openActivity} topics={topics} scroll={scroll}
+              desktopSessions={phone ? undefined : sessions}
               portrait={{bot,state,sessions,streams:streamStore?.current,offline:!!state.offline || disconnected || paiOffline}}/>
             {archived && <small>{zh?"已归档":"Archived"}</small>}
             <PaiStatus bot={bot} lang={lang}/>

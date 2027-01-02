@@ -61,6 +61,13 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     Object.assign(topics[2],{needs_you:true,status:"running",unread_count:1,messages:[
       message("review",{session_id:topics[2].id,content:review,question_card:{kind:"item-decision",title:review}})]});
   }
+  if(stress==="activity" && count===4){
+    ["整理参展作品目录","核对场地平面图","确认评审日期","周末摄影展筹备"].forEach((title,i)=>topics[i].title=title);
+    topics[3].messages=["帮我梳理一下布展流程。","先按主题分区，核对展品尺寸后，再确定每面墙的布局。",
+      "还需要准备哪些材料？","作品说明、展签和现场导览图。入口处再留一份参观路线。",
+      "志愿者几点到场合适？","建议八点半到。先检查灯光，再分组核对展签和导览图，九点半开放入场。"]
+      .map((content,i)=>message("plan"+i,{session_id:topics[3].id,role:i%2?"assistant":"user",content}));
+  }
   const external={...row("inbound","Not a topic"),connector_kind:"feishu"};
   const clients=new Set(),unexpected=[],writes=[],changes=[];
   let reads=0;
@@ -208,8 +215,13 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       await list.waitFor();
     };
     const selectChat=async index=>{
+      if(!mobile && index===0){
+        if(await hub.count())await page.keyboard.press("Escape");
+        await heading.click();
+        return;
+      }
       await openChats();
-      await tap(entries.nth(index));
+      await tap(entries.nth(mobile?index:index-1));
       await hub.waitFor({state:"hidden"});
     };
     const reconnect=async()=>{
@@ -310,6 +322,59 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       await loc(".toast").waitFor({state:"detached"});
     }
     await dismissSetup();
+    if(stress==="activity"){
+      if(count)await openRow(3);
+      await avatar.click();
+      await list.locator(count?".selected":".sessions-empty").waitFor();
+      assert.equal(await entries.count(),Math.min(count,30));
+      const tabs=hub.getByRole("tab"),archive=hub.locator(".archive-toggle");
+      const box=await hub.boundingBox();
+      assert.equal(box.width,474);
+      assert.equal(box.height,count>5?385:count?309:199);
+      assert(await hub.evaluate(el=>{
+        const rect=s=>el.querySelector(s).getBoundingClientRect();
+        const center=s=>rect(s).top+rect(s).height/2;
+        const group=rect('[role=tablist]'),left=rect(".archive-toggle"),right=rect(".new-topic");
+        const titles=Array.from(el.querySelectorAll(".history-title"),t=>t.getBoundingClientRect().x);
+        return new Set(titles).size<=1 && Math.abs(center("h2")-center('[role=tablist]'))<1 &&
+          Math.abs(center("header button")-center("h2"))<1 && Math.abs(group.left+group.right-innerWidth)<2 &&
+          Math.abs(left.top-right.top)<1 && left.right<right.left;
+      }));
+      await page.mouse.move(0,0);
+      await shot("activity");
+      if(count===4){
+        await hub.locator(".topic-more").nth(1).click();
+        await button(loc(".agent-menu"),"标为已读").waitFor();
+        await page.keyboard.press("Escape");
+        await loc(".agent-menu").waitFor({state:"hidden"});
+        await selected("row3");
+      }
+      await tabs.first().focus();
+      for(const [key,index] of [["ArrowRight",1],["End",2],["Home",0]]){
+        await page.keyboard.press(key);
+        assert(await tabs.nth(index).evaluate(el=>el===document.activeElement && el.getAttribute("aria-selected")==="true"));
+        assert.deepEqual(await hub.boundingBox(),box);
+      }
+      if(count>5){
+        await entries.last().scrollIntoViewIfNeeded();
+        const top=await list.evaluate(el=>el.scrollTop);
+        assert(top>0);
+        await archive.press("Enter");
+        await list.locator(".sessions-empty").waitFor();
+        assert(await archive.evaluate(el=>el===document.activeElement));
+        await page.keyboard.press("Enter");
+        await entries.first().waitFor();
+        assert(await archive.evaluate(el=>el===document.activeElement));
+        assert.equal(await list.evaluate(el=>el.scrollTop),top);
+      }
+      await page.keyboard.press("Escape");
+      await hub.waitFor({state:"hidden"});
+      assert(await avatar.evaluate(el=>el===document.activeElement));
+      await heading.click();
+      await selected(main.id);
+      assert.deepEqual(unexpected,[]);
+      return console.log("PASS",name,count);
+    }
     await create.waitFor();
     assert.equal(await page.getByText("compatibility text",{exact:true}).count(),0);
     assert.equal(await loc(".sidebar-compose,.workspace-titlebar-actions .session-more,.compact-chat-heading .session-more,.session-tabs [data-status]").count(),0);
@@ -466,10 +531,10 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       await selectChat(0);await selected(main.id);
     }
     await openChats();
-    assert.equal(await list.locator(".all-session-row.selected").count(),1);
-    assert.equal(await entries.first().getAttribute("aria-label"),t("主会话","Main"));
+    assert.equal(await list.locator(".all-session-row.selected").count(),mobile?1:0);
+    assert.equal(await button(list,t("主会话","Main")).count(),mobile?1:0);
     if(count){
-      const topic=entries.nth(1);
+      const topic=entries.nth(mobile?1:0);
       await topic.waitFor();
       assert((await topic.getAttribute("aria-label")).includes(long));
       if(mobile)assert((await topic.boundingBox()).height>=44);
@@ -485,12 +550,12 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
         await blocked;
         await route.fulfill({status:403,json:{}});
       },{times:1});
-      await tap(list.locator(".archive-toggle"));
+      await tap(hub.locator(".archive-toggle"));
       await list.getByRole("status").waitFor();releaseFailure();
       await list.getByRole("alert").waitFor();
-      await tap(list.locator(".archive-toggle"));
+      await tap(hub.locator(".archive-toggle"));
     }
-    await tap(list.locator(".archive-toggle"));
+    await tap(hub.locator(".archive-toggle"));
     await list.getByText(t("暂无已归档话题","No archived topics")).waitFor();
     assert.equal(await hub.locator(".new-topic").count(),0);
     await shot("topics-archived-empty");
@@ -647,7 +712,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       await aborted;
       await openChats();
       assert.equal(await details.getByText("Team review",{exact:true}).count(),0);
-      await button(details,t("已归档","Archived")).click();
+      await button(hub,t("已归档","Archived")).click();
       await first.filter({hasText:"Team review"}).locator(".history-title").click();
       await loc(".topic-archived").waitFor();
       assert.equal(await loc(".composer textarea:enabled").count(),0);
@@ -702,7 +767,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
       await item.waitFor({state:"hidden"});await match.waitFor({state:"hidden"});
       await openChats();
       await shot("archive-fallback");
-      await button(details,t("已归档","Archived")).click();await item.waitFor();
+      await button(hub,t("已归档","Archived")).click();await item.waitFor();
       remote.topic_status="active";notify("update");
       await item.waitFor({state:"hidden"});await match.waitFor();
       await details.locator(".archive-toggle").click();await item.waitFor();
@@ -742,6 +807,8 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     ["electron",1210,"dark","zh",0,false,"transfer"],
     ...["chrome","electron"].flatMap(platform=>["light","dark"].map(theme=>[platform,1280,theme,"zh",1,true])),
     ...["chrome","electron"].flatMap(platform=>[[platform,1291,"light","zh",4],[platform,1291,"dark","en",1]]),
+    ["chrome",1320,"light","zh",4,false,"activity"],["electron",1320,"dark","zh",4,false,"activity"],
+    ["chrome",1100,"dark","en",0,false,"activity"],["electron",1100,"light","en",31,false,"activity"],
     ["chrome",320,"dark","en",0], ["chrome",390,"light","zh",1],
     ["chrome",960,"dark","en",4], ["chrome",1360,"light","zh"], ["chrome",1360,"dark","en"],
     ["chrome",360,"light","zh"], ["chrome",360,"dark","en"],

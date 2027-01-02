@@ -154,6 +154,7 @@ async function check(platform, width, theme, lang, chrome, historyOnly) {
     await loc('[data-auth-state="signed-in"]').waitFor();
     await loc(`html[data-theme="${theme}"]`).waitFor();
     assert.deepEqual(await page.evaluate(()=>[innerWidth,document.documentElement.dataset.theme,!!window.skiffDesktop?.isDesktop]),[width,theme,app]);
+    if(app)await button(loc("dialog.host-onboarding"),t("暂不","Not now")).click();
     if(!mobile)await row(second).click();
     await row(first).click();
     await composer.fill(draft);
@@ -175,7 +176,7 @@ async function check(platform, width, theme, lang, chrome, historyOnly) {
       const rows = panel.locator(".all-session-row:has(.topic-more)");
       const target = rows.filter({hasText:second}), more = target.locator(".topic-more");
       await target.waitFor();
-      assert.equal(await panel.locator(".history-title strong").first().innerText(),t("主会话","Main"));
+      assert.equal(await titles.first().innerText(),mobile?t("主会话","Main"):first);
       assert.equal(await panel.locator(".history-meta,.draft-preview,.session-source,time").count(),0);
       await page.mouse.move(0,0);
       await panel.screenshot({path:join(out,name+"-history.png"),scale:"css"});
@@ -225,7 +226,8 @@ async function check(platform, width, theme, lang, chrome, historyOnly) {
       assert.equal(await composer.inputValue(),draft);
       assert.equal(await loc(".chat-scroll").evaluate(el=>el.scrollTop),scroll);
     };
-    await selectChat(t("主会话","Main"));
+    if(mobile)await selectChat(t("主会话","Main"));
+    else await loc(".sidebar-pai-main").first().click();
     await selectChat(first);
     await checkReading();
     if(mobile){
@@ -294,7 +296,7 @@ async function check(platform, width, theme, lang, chrome, historyOnly) {
     assert.equal(await input.inputValue(),planned);
     assert(!(await dialog.innerText()).includes("private-diagnostic"));
     if (lang==="zh") await shot("error");
-    assert.deepEqual(await titles.allTextContents(),[t("主会话","Main"),first,second]);
+    assert.deepEqual(await titles.allTextContents(),mobile?[t("主会话","Main"),first,second]:[first,second]);
     await input.fill("  "+planned+"  ");
     (await request(()=>save.click(),active,planned)).send({code:"SESSION_ACCESS_DENIED",error:"private-diagnostic"},403);
     await dialog.getByText(/无权编辑|permission to edit/).waitFor();
@@ -362,7 +364,7 @@ async function check(platform, width, theme, lang, chrome, historyOnly) {
     other.title=candidate;
     override.send({...other,updated_at:new Date().toISOString()});
     await dialog.waitFor({state:"hidden"});
-    assert.deepEqual(await titles.allTextContents(),[t("主会话","Main"),planned,candidate]);
+    assert.deepEqual(await titles.allTextContents(),mobile?[t("主会话","Main"),planned,candidate]:[planned,candidate]);
     assert.equal(await loc(".bot-workspace").getAttribute("data-session-id"),active.id);
     await hideTopics();
     if (!mobile) await row(candidate).waitFor();

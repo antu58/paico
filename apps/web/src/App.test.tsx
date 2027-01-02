@@ -1171,8 +1171,10 @@ describe("member sidebar navigation", () => {
       const panel=await openHistory();
       expect(panel.querySelector("header h2")?.textContent).toBe("活动");
       expect([...panel.querySelectorAll("[role=tab]")].map(tab=>tab.textContent)).toEqual(["会话","进行中","任务"]);
-      expect(panel.querySelector(".history-title strong")?.textContent).toBe("主会话");
-      expect(panel.querySelector(".all-session-row .session-recovery-actions")).toBeTruthy();
+      const phone=!desktop && width<768;
+      expect(panel.querySelector(".history-title strong")?.textContent).toBe(phone?"主会话":"Dev recent");
+      expect(!!panel.querySelector(".all-session-row .session-recovery-actions")).toBe(phone);
+      expect(!!panel.querySelector(".chat-topics .archive-toggle")).toBe(phone);
       expect(titleButton("打开话题 Dev recent").getAttribute("aria-current")).toBe("true");
       expect(panel.querySelector(".history-meta,time,.session-source,[aria-describedby]")).toBeNull();
       expect(titleButton("话题操作 Dev recent")).toBeTruthy();
@@ -1520,8 +1522,10 @@ describe("workspace title bar", () => {
     await click(titleButton("打开话题 Dev recent"));
     expect(selected()).toBe("Dev recent");
     expect(document.querySelector(".chat-hub")).toBeNull();
-    await openHistory();
-    await click(titleButton("主会话"));
+    if(width<768){
+      await openHistory();
+      await click(titleButton("主会话"));
+    }else await click(member("开发派派"));
     expect(selected()).toBe("Dev main");
   });
   it.each([false,true])("creates and selects a topic from the avatar with desktop=%s", async desktop => {
@@ -1683,8 +1687,7 @@ describe("workspace title bar", () => {
     await click(titleButton("打开话题 Dev previous"));
     await typeText(input(),"Keep this");
     const mutate=vi.spyOn(api,"mutate");
-    await openHistory();
-    await click(titleButton("主会话"));
+    await click(member("开发派派"));
     expect(selected()).toBe("Dev main");
     expect(findSession("开发派派","Dev unread").querySelector('[data-status="complete-unread"]')).toBeTruthy();
     await click(member("研究员"));
@@ -2006,8 +2009,7 @@ describe("session close and history", () => {
     await openHistory();
     await click(history(title));
     expect(selected()).toBe(title);
-    await openHistory();
-    await click(titleButton("主会话"));
+    await click(member("开发派派"));
     expect(selected()).toBe("Dev main");
     await openHistory();
     expect(history(title)).not.toBeNull();
@@ -2969,8 +2971,7 @@ describe("global notifications and async member deletion", () => {
     await click(document.querySelector<HTMLButtonElement>('[aria-label="打开话题 老会话"]')!);
     expect(selected()).toBe("old");
     expect(findSession("开发派派","老会话")).toBeUndefined();
-    await openHistory();
-    await click(titleButton("主会话"));
+    await click(member("开发派派"));
     expect(selected()).toBe("Dev main");
     await openHistory();
     await click(titleButton("打开话题 老会话"));
@@ -3062,7 +3063,10 @@ describe("device activity and directed messages", () => {
     expect(host.querySelector(".chat-signal")).toBeNull();
     await click(host.querySelector<HTMLButtonElement>(".chat-avatar-entry")!);
     expect(panel()?.querySelector("[aria-selected=true]")?.textContent).toBe("会话");
-    expect(panel()?.querySelector(".all-session-row .session-row")?.getAttribute("aria-label")).toBe("主会话");
+    expect(panel()?.querySelector('[aria-label="主会话"]')).toBeNull();
+    expect(panel()?.querySelector(".all-session-row.selected")).toBeNull();
+    await click(panel()!.querySelector<HTMLButtonElement>('[aria-label="话题操作 Dev unread"]')!);
+    expect(document.querySelector(".agent-menu")?.textContent).toContain("标为已读");
   });
 
   it("opens only this chat's current and finished tasks from the activity tabs", async()=>{

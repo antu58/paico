@@ -14,6 +14,7 @@ import { recoverRead } from "../api/recoverRead";
 import { useTopics } from "../api/topics";
 
 type SessionListProps = {
+  compact?: boolean;
   sessions: Session[];
   bots?: Bot[];
   selected?: string;
@@ -29,6 +30,8 @@ export function TopicPanel({botId,offline,main,onOpened, ...props}: SessionListP
   const [archived,setArchived] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const location = useRef({top:0,offset:0});
+  const archiveButton = useRef<HTMLButtonElement>(null);
+  const focusArchive = useRef(false);
   const reveal = useRef(props.selected);
   const seen = useRef(new Set<string>());
   const [offset,setOffset] = useState(0);
@@ -55,11 +58,16 @@ export function TopicPanel({botId,offline,main,onOpened, ...props}: SessionListP
     if(archived===next && offset===start)return;
     reveal.current=undefined;
     if (next && !archived) location.current={top:list.current?.scrollTop??0,offset};
+    focusArchive.current=!!props.compact && archived!==next;
     setRows(undefined);
     setArchived(next);
     setOffset(start);
   }
   useLayoutEffect(()=>{
+    if(focusArchive.current){
+      archiveButton.current?.focus({preventScroll:true});
+      focusArchive.current=false;
+    }
     if(rows && !archived && location.current.top && list.current){
       list.current.scrollTop=location.current.top;
       location.current.top=0;
@@ -69,9 +77,16 @@ export function TopicPanel({botId,offline,main,onOpened, ...props}: SessionListP
     const detail=props.sessions.find(s=>s.session_id===row.session_id && s.bot_id===botId);
     return detail?.topic_status ? detail : row;
   }).filter(row=>row.topic_status===(archived ? "archived" : "active"));
+  const createButton=<button type="button" className="new-topic" disabled={offline} title={zh?"新建话题":"New topic"}
+    aria-label={zh?"新建话题":"New topic"} onClick={()=>setCreating(true)}>
+    <Plus size={16} aria-hidden/>{zh?"新建":"New"}
+  </button>;
+  const archive=<button className="archive-toggle" ref={archiveButton} onClick={()=>show(true,0)}>
+    <Archive size={16} aria-hidden/>{zh?"已归档":"Archived"}
+  </button>;
   return <>
     <div className="chat-topics" ref={list}>
-      {archived && <button className="archive-toggle" onClick={()=>show(false,location.current.offset)}>
+      {archived && <button className="archive-toggle" ref={archiveButton} onClick={()=>show(false,location.current.offset)}>
         <ChevronLeft size={16} aria-hidden/>{zh?"已归档":"Archived"}
       </button>}
       {main && !archived && <AllSessions {...props} sessions={[main.session]} select={()=>{main.open();onOpened?.();}}/>}
@@ -85,14 +100,9 @@ export function TopicPanel({botId,offline,main,onOpened, ...props}: SessionListP
         {offset>0 && <button className="text-button" onClick={()=>show(archived,offset-30)}>{zh?"上一页":"Previous"}</button>}
         {rows.has_more && <button className="text-button" onClick={()=>show(archived,offset+30)}>{zh?"下一页":"Next"}</button>}
       </div>}
-      {!archived && <button className="archive-toggle" onClick={()=>show(true,0)}>
-        <Archive size={16} aria-hidden/>{zh?"已归档":"Archived"}
-      </button>}
+      {!archived && !props.compact && archive}
     </div>
-    {!archived && <button type="button" className="new-topic" disabled={offline} title={zh?"新建话题":"New topic"}
-      aria-label={zh?"新建话题":"New topic"} onClick={()=>setCreating(true)}>
-      <Plus size={16} aria-hidden/>{zh?"新建":"New"}
-    </button>}
+    {!archived && (props.compact ? <footer className="topic-actions">{archive}{createButton}</footer> : createButton)}
     {creating && <SessionTitleEditor lang={lang} initial="" offline={offline}
       close={()=>setCreating(false)} confirm={async title=>{await create(botId,title);show(false,0);onOpened?.();}}/>}
   </>;
@@ -100,6 +110,7 @@ export function TopicPanel({botId,offline,main,onOpened, ...props}: SessionListP
 
 export function AllSessions({
   sessions,
+  compact,
   bots = [],
   selected,
   select,
@@ -128,43 +139,26 @@ export function AllSessions({
     anchor.current?.focus({preventScroll:true});
     setMenuId(undefined);
   }
+  function recovery(s:Session) {
+    if(s.topic_status==="archived" || (!s.unread_count && !s.needs_you))return null;
+    const buttons=<>
+      {s.unread_count>0 && <button className="text-button" aria-label={readLabel} onClick={()=>{
+        if(compact)closeMenu();
+        void mutate({type:"session.read",session_id:s.session_id,through_revision:s.revision});
+      }}><MailOpen size={16} aria-hidden/><span>{readLabel}</span></button>}
+      {s.needs_you && !s.collaboration_needs_you && !s.messages.some(m=>m.question_card||m.execution_route) &&
+        <button className="text-button" aria-label={resolvedLabel} onClick={()=>{
+          if(compact)closeMenu();
+          void mutate({type:"session.state",session_id:s.session_id,patch:{needs_you:false}});
+        }}><CircleCheck size={16} aria-hidden/><span>{resolvedLabel}</span></button>}
+    </>;
+    return compact ? buttons : <div className="session-recovery-actions">{buttons}</div>;
+  }
   return (
     <>
       <div className="all-sessions">
         {sessions.map((s) => {
           const title = sessionDisplayTitle(s,lang);
-          const recovery = s.topic_status !== "archived" && (s.unread_count > 0 || s.needs_you) && (
-            <div className="session-recovery-actions">
-              {s.unread_count > 0 && (
-                <button
-                  className="text-button" aria-label={readLabel}
-                  onClick={() =>
-                    void mutate({
-                      type: "session.read",
-                      session_id: s.session_id,
-                      through_revision: s.revision,
-                    })
-                  }
-                >
-                  <MailOpen size={16} aria-hidden/><span>{readLabel}</span>
-                </button>
-              )}
-              {s.needs_you && !s.collaboration_needs_you && !s.messages.some(m=>m.question_card||m.execution_route) && (
-                <button
-                  className="text-button" aria-label={resolvedLabel}
-                  onClick={() =>
-                    void mutate({
-                      type: "session.state",
-                      session_id: s.session_id,
-                      patch: { needs_you: false },
-                    })
-                  }
-                >
-                  <CircleCheck size={16} aria-hidden/><span>{resolvedLabel}</span>
-                </button>
-              )}
-            </div>
-          );
           return <div className="all-session-entry" key={s.session_id}>
             <div className={"all-session-row" + (s.session_id === selected ? " selected" : "")}>
               <button
@@ -188,7 +182,7 @@ export function AllSessions({
                 aria-current={s.session_id === selected || undefined}
                 aria-label={s.is_main ? title : `${zh ? "打开话题" : "Open topic"} ${title}`}
               >
-                <SessionStatusRing session={s} lang={lang} />
+                <SessionStatusRing compact={compact} session={s} lang={lang} />
                 <span className="all-session-text">
                   <span className="history-title">
                     <strong title={title}>{title}</strong>
@@ -196,7 +190,7 @@ export function AllSessions({
                   </span>
                 </span>
               </button>
-              {recovery}
+              {!compact && recovery(s)}
               {!s.is_main && <button
                 type="button"
                 className="icon-button topic-more"
@@ -218,6 +212,7 @@ export function AllSessions({
       </div>
       {menu && <Popover anchor={anchor} label={actions} close={()=>setMenuId(undefined)} className="agent-menu" placement="below">
         <EditTitleAction session={menu} lang={lang} beforeEdit={closeMenu}/>
+        {compact && recovery(menu)}
         <TopicStatusAction key={menu.session_id} session={menu} lang={lang} done={closeMenu}/>
         {menu.topic_status === "active" && <button className="danger" disabled={busy} onClick={event=>{
           event.stopPropagation();
