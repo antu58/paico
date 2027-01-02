@@ -27,7 +27,7 @@ export function HostIssue({id,lang}:Props) {
   return unavailable ? <small className="host-issue">{unavailable}</small> : null;
 }
 
-export function HostProfile({id,lang}:Props) {
+export function HostProfile({id,lang,modelFirst=false}:Props & {modelFirst?:boolean}) {
   const state=useHostBaseline();
   const live=useHostDevices();
   const display=useDeviceDisplay();
@@ -41,17 +41,19 @@ export function HostProfile({id,lang}:Props) {
     : updated===null ? (zh?"暂无长期记忆":"No long-term memory yet")
     : updated && Number.isFinite(Date.parse(updated)) ? new Date(updated).toLocaleString(zh?"zh-CN":"en",{dateStyle:"medium",timeStyle:"short"})
     : zh?"暂不可用":"Unavailable";
+  const model=bot && node?.owned && (node.model_catalog!==undefined || node.default_chat_model!==undefined || bot.chat_model!==undefined || bot.effective_chat_model && !choices(node).length) ?
+      <HostModels node={node} bot={bot} lang={lang} pending={!live?.bots.includes(bot)}/> :
+      bot && node?.online && node.host_revision && node.capabilities.configure_chat &&
+      bot.availability!=="moving" && <HostChoice key={JSON.stringify([id,node.node_id,bot.host_epoch])}
+      bot={bot} node={node} lang={lang} pending={!live?.bots.includes(bot)}/>;
   return <div className="host-profile">
+    {modelFirst && model}
     {node && <div className="host-origin">
       <span>{zh?"所属设备":"Device"}</span>
       <span>{deviceName(node,lang)}</span>
     </div>}
     {bot && <div className="host-origin"><span>{zh?"长期记忆":"Long-term memory"}</span><span>{memory}</span></div>}
-    {bot && node?.owned && (node.model_catalog!==undefined || node.default_chat_model!==undefined || bot.chat_model!==undefined || bot.effective_chat_model && !choices(node).length) ?
-      <HostModels node={node} bot={bot} lang={lang} pending={!live?.bots.includes(bot)}/> :
-      bot && node?.online && node.host_revision && node.capabilities.configure_chat &&
-      bot.availability!=="moving" && <HostChoice key={JSON.stringify([id,node.node_id,bot.host_epoch])}
-      bot={bot} node={node} lang={lang} pending={!live?.bots.includes(bot)}/>}
+    {!modelFirst && model}
   </div>;
 }
 

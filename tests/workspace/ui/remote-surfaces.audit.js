@@ -112,6 +112,11 @@ module.exports = async (page) => {
     const [scene, method] = action.split("-");
     fixture = workspace();
     writes = [];
+    if (scene === "member" && width >= 768) {
+      fixture.skills = ["需求梳理","接口设计","代码审查","自动化测试","发布检查","技术文档整理"]
+        .map((name,i)=>({id:"skill-"+i,name,version:1}));
+      fixture.bots[0].skill_ids = fixture.skills.map(s=>s.id);
+    }
     if (scene === "proposal" || scene === "delete") {
       const session = fixture.sessions[0];
       session.messages = [{id:"a",session_id:session.id,role:"assistant",content:"",status:"sent",created_at:session.updated_at,
@@ -175,10 +180,34 @@ module.exports = async (page) => {
       assert.deepEqual(writes, ["preview","confirm","confirm"]);
     } else if (scene === "member" || scene === "connector") {
       await page.locator(".sidebar-pai-main").first().click();
-      if (await btn("展开 派派详情").isVisible()) await btn("展开 派派详情").click();
+      const expand=page.getByRole("button",{name:/^展开\s*派派详情$/});
+      if(await expand.isVisible()) await expand.click();
       const memory = page.locator(".host-origin").filter({ hasText: "长期记忆" });
       await check(memory);
       assert.equal(await memory.locator("a,button,input,textarea,[role=button]").count(), 0);
+      if (scene === "member" && width >= 768) {
+        const panel=page.locator(".bot-panel");
+        const add=btn("添加技能",panel);
+        assert.equal(await add.innerText(),"新建");
+        let previous=await add.boundingBox();
+        for(const [i,skill] of fixture.skills.entries()){
+          const remove=btn("移除技能 "+skill.name,panel);
+          await check(remove);
+          const box=await remove.boundingBox();
+          const step=box.y+box.height/2-previous.y-previous.height/2;
+          assert(i ? step===36 : step<=40);
+          assert(box.y>=previous.y+previous.height && box.width*box.height>=44*44);
+          previous=box;
+        }
+        await check(btn("添加连接器",panel));
+        await btn("修改名称",panel).click();
+        await top.locator("input").fill("取消修改");
+        await btn("取消",top).click();
+        await btn("更换头像",panel).click();
+        await top.locator("iframe").waitFor();
+        await btn("关闭",top).click();
+        assert.deepEqual(writes,[]);
+      }
       if (scene === "connector") {
         await btn("添加连接器").click();
         await check(page.locator(".connector-kind-menu"));

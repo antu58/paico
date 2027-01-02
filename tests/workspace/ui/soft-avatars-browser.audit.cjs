@@ -52,8 +52,8 @@ async function checkShutter(camera) {
 // Test the actual isolated renderer, including cancellation after a capture and
 // re-opening from the saved image. No model code should run in a list row.
 async function openAvatarMenu(page) {
-  await page.locator(".member-profile-heading button").click();
-  await page.getByRole("button",{name:/更换头像|Change avatar/}).click();
+  await page.locator(".member-profile-heading [aria-haspopup=menu]").click();
+  await page.locator(".agent-menu").getByRole("button",{name:/更换头像|Change avatar/}).click();
 }
 
 async function takePhoto(page, name, touch = false) {
@@ -257,7 +257,7 @@ async function run() {
           const secretary=page.locator(".sidebar-pai-main").first();
           const info=async()=>{
             await page.getByRole("button",{name:/展开\s*派派详情/}).click();
-            await page.getByRole("button",{name:"信息",exact:true}).click();
+            await page.locator(".member-profile-heading").waitFor();
           };
           if(kind==="tasks"){
             await page.locator(".rail").getByRole("button",{name:"任务",exact:true}).click();
@@ -290,7 +290,7 @@ async function run() {
             }
             if(mobile)assert.equal(await page.locator(".compact-chat-heading .status-dot").count(),0);
             await info();
-            assert.equal(await page.locator(".member-profile .avatar").count(),0);
+            assert.equal(await page.locator(".member-profile .avatar").count(),mobile?0:1);
             if(kind==="list")await shot("info");
             if(mobile)await takePhoto(page,"touch-"+theme,true);
             if(kind==="camera"){
@@ -356,9 +356,9 @@ async function electronFlow(){
         img.complete && img.naturalWidth === (img.parentElement.dataset.avatarMode==="photo" ? 128 : 256)));
       await checkAvatarFrames(p,'.sidebar-member-row .avatar[data-avatar-mode="preset"]',theme);
       if(full)await p.screenshot({animations:"disabled",path:join(out,"electron-"+theme+"-member-list.png")});
-      const info=p.locator(".bot-panel").getByRole("button",{name:"信息",exact:true});
+      const info=p.locator(".bot-panel .member-profile-heading");
       if(!await info.isVisible())await p.getByRole("button",{name:"展开派派详情",exact:true}).click();
-      await info.click();
+      await info.waitFor();
       await takePhoto(p,"electron-"+theme);
       await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(780,560));
       await p.waitForFunction(()=>innerWidth===780);

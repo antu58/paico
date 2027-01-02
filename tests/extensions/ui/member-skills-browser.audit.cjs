@@ -135,7 +135,7 @@ async function audit(page, scene, width, theme, lang) {
         }
         else await button(page, t("展开派派详情", "Expand Pai Details")).click();
       }
-      await button(panel, t("信息", "Info")).click();
+      await panel.locator(".member-profile-heading").waitFor();
       assert.equal(await panel.locator(".section-empty").count(), 0);
       const add = button(panel, t("添加技能", "Add skills"));
       if (scene === "info") {
@@ -155,11 +155,11 @@ async function audit(page, scene, width, theme, lang) {
         const connector = button(panel, t("添加连接器", "Add connector"));
         await connector.waitFor();
         if (theme === "light" || width < 768) for (const action of [add, connector]) {
-          assert.equal(await action.innerText(), "");
+          assert.equal(await action.innerText(), width<768?"":t("新建","New"));
           assert(await action.evaluate(el=>{
             const plus = el.querySelector("svg").getBoundingClientRect();
             const row = el.closest(".section");
-            return el.clientHeight >= 44 && el.clientWidth >= 44 && plus.width === 16
+            return el.clientHeight >= (innerWidth<768?44:34) && el.clientWidth >= 44 && plus.width === 16
               && (row.querySelector(".compact-row, .member-connector") !== null || row.offsetHeight <= 56);
           }));
         }
@@ -171,10 +171,11 @@ async function audit(page, scene, width, theme, lang) {
         await panel.getByRole("menuitem").first().waitFor();
         await shot("menu");
         await page.keyboard.press("Escape");
-        await button(panel,t("话题","Topics")).click();
+        await button(panel,t("派派更多操作","More Pai actions")).click();
+        await button(page.locator(".agent-menu"),t("管理聊天记录","Manage chat history")).click();
         await add.waitFor({state:"hidden"});
-        await panel.getByText("Session",{exact:true}).waitFor();
-        await button(panel,t("信息","Info")).click();
+        await panel.locator(".storage-topic").first().waitFor();
+        await panel.locator(".storage-back").click();
         await add.waitFor();
         assert.doesNotMatch(await panel.innerText(), /项目|Projects/);
         assert.deepEqual(writes,[]);
@@ -230,7 +231,7 @@ async function audit(page, scene, width, theme, lang) {
           await modal.locator(".toast").waitFor();
           await page.keyboard.press("Escape");
           await button(panel, t("派派更多操作", "More Pai actions")).click();
-          await button(page, t("更换头像", "Change avatar")).click();
+          await button(page.locator(".agent-menu"), t("更换头像", "Change avatar")).click();
           const camera = modal.frameLocator("iframe");
           await camera.locator("#capture").click();
           await camera.locator("#save").click();

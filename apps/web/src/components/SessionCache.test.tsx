@@ -56,6 +56,24 @@ it("keeps names but never fetches, downloads, reveals or starts a canvas for cle
   for(const action of [api.attachmentContent,client.current,client.files,reveal,onError])expect(action).not.toHaveBeenCalled();
 });
 
+it("locks direct edits and the open profile form when Pai deletion starts",async()=>{
+  const state=previewSeed(),mutate=vi.fn(),remove=vi.fn();
+  const render=(deleting_at?:string)=>act(async()=>root.render(
+    <BotPanel state={state} bot={{...state.bots[0],deleting_at}} mutate={mutate} close={vi.fn()} requestDeleteMember={remove}/>
+  ));
+  await render();
+  await act(async()=>document.querySelector<HTMLButtonElement>('.info-edit[aria-label="修改名称"]')!.click());
+  await render("2026-11-14T00:00:00Z");
+  expect(document.querySelector('[aria-label="派派更多操作"]')).toBeNull();
+  expect(document.querySelector(".member-profile-heading")?.textContent).toContain("删除中");
+  expect(document.querySelectorAll(".member-profile :is(.info-edit,.member-avatar-button):disabled")).toHaveLength(3);
+  expect(document.querySelector<HTMLButtonElement>("dialog button[type=submit]")!.disabled).toBe(true);
+  await click("取消");
+  expect(document.querySelector("dialog")).toBeNull();
+  expect(mutate).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+});
+
 it("opens the topic list from Pai info and never deletes Main",async()=>{
   const state=previewSeed(), bot=state.bots[0].bot_id;
   const main={...emptySession("main",bot,"主会话"),is_main:true,last_message_preview:"hi"};
