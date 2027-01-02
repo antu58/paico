@@ -41,7 +41,8 @@ async function verify(page, {surface, theme, lang, touch, check}) {
   if(surface!=="electron")await page.goto(url);
   await loc("[data-auth-state=signed-in]").waitFor();
   await page.waitForFunction(()=>localStorage.getItem("skiff.preview.v2"));
-  await page.evaluate(({theme,lang})=>{
+  const runningTitle=t("PaiCo 项目开发与跨平台消息同步回归验证及桌面端交付清单","PaiCo development and cross-platform message sync");
+  await page.evaluate(({theme,lang,runningTitle})=>{
     localStorage.setItem("skiff.theme",theme);
     localStorage.setItem("skiff.language",lang);
     const seed=JSON.parse(localStorage.getItem("skiff.preview.v2"));
@@ -58,7 +59,7 @@ async function verify(page, {surface, theme, lang, touch, check}) {
     seed.sessions=[
       make("pattern-current","bot-secretary","Main",{is_main:true}),
       make("pattern-main","bot-orange","Main",{is_main:true,needs_you:true,status:"running",unread_count:1}),
-      make("pattern-running","bot-orange","Running",{status:"running",unread_count:1},1),
+      make("pattern-running","bot-orange",runningTitle,{status:"running",unread_count:1},1),
       make("pattern-attention","bot-orange","Approval",{needs_you:true},2),
       make("pattern-unread","bot-orange","Unread",{has_unread:true,unread_count:1},3),
       make("pattern-read","bot-orange","Notes",{source_bot_id:"bot-secretary"},4),
@@ -67,7 +68,7 @@ async function verify(page, {surface, theme, lang, touch, check}) {
     ];
     seed.tasks=[];seed.workers=[];seed.collaborations=[];seed.schedules=[];seed.activities=[];seed.notifications=[];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(seed));
-  },{theme,lang});
+  },{theme,lang,runningTitle});
   await page.reload();await loc("[data-auth-state=signed-in]").waitFor();
   await loc(`html[data-theme="${theme}"]`).waitFor();
   await openList();
@@ -78,17 +79,21 @@ async function verify(page, {surface, theme, lang, touch, check}) {
     const slot=row.locator(".sidebar-status-slot");
     assert.equal(await slot.getAttribute("aria-label"),label);
     assert.equal(await slot.getAttribute("title"),label);
-    assert.equal(await slot.locator(".sidebar-status-mark").getAttribute("data-status"),value);
+    assert.equal(await slot.getAttribute("aria-description"),null);
+    const mark=slot.locator(".sidebar-status-mark");
+    assert.equal(await mark.getAttribute("data-status"),value);
+    if(value==="running")assert.equal(await mark.evaluate(el=>getComputedStyle(el).backgroundImage),"none");
   };
   await rows.nth(3).waitFor();
-  assert.deepEqual(await rows.evaluateAll(els=>els.map(e=>e.title)),["Running","Approval","Unread","Notes"]);
+  assert.deepEqual(await rows.evaluateAll(els=>els.map(e=>e.title)),[runningTitle,"Approval","Unread","Notes"]);
+  assert.ok(await rows.first().locator(".session-name").evaluate(el=>el.scrollWidth>el.clientWidth && getComputedStyle(el).textOverflow==="ellipsis"));
   const attention=t("需要你","Needs you");
   await status(main,"attention",attention);
   await status(rows.nth(0),"running",t("进行中","Running"));
   await status(rows.nth(1),"attention",attention);
   await status(rows.nth(2),"complete-unread",t("完成（未读）","Completed (unread)"));
   const notes=rows.last();
-  assert.equal(await notes.locator(".session-source").count(),1);
+  assert.equal(await notes.locator(".session-source").count(),0);
   assert.equal(await notes.locator(".sidebar-status-mark").count(),0);
   const geometry=await group.evaluate(el=>{
     const rect=e=>e.getBoundingClientRect();
@@ -124,8 +129,8 @@ async function verify(page, {surface, theme, lang, touch, check}) {
     await openList();await press(main.locator("strong"));await selected("main");
     assert.equal(await input.inputValue(),"");
     await openList();
-    await notes.locator(".draft-preview").waitFor();
-    assert.equal(await notes.locator(".draft-preview").textContent(),t("[草稿] ","[Draft] ")+draft);
+    assert.equal(await notes.locator(".session-name").textContent(),"Notes");
+    assert.equal(await notes.locator(".draft-preview,.sidebar-status-mark").count(),0);
     assert.doesNotMatch(await main.textContent(),/草稿|Draft/);
     await shot("draft");
     await press(notes);await selected("read");
