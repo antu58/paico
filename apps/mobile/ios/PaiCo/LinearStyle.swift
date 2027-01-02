@@ -30,10 +30,7 @@ enum LinearStyle {
     static let hover = adaptive(dark: 0x181A1D, light: 0xEEF0F3)
     static let selected = adaptive(dark: 0x1F2023, light: 0xE9EBEF)
     static let selectionBg = adaptive(dark: 0x242630, light: 0xDFE3EC)
-    static let tabTint = adaptive(dark: 0x181A1F, light: 0xFFFFFF, darkAlpha: 0.74, lightAlpha: 0.28)
-    static let tabSelected = adaptive(dark: 0x262A4A, light: 0xE5EBFF, darkAlpha: 0.74, lightAlpha: 0.63)
-    static let tabHighlight = adaptive(dark: 0xFFFFFF, light: 0xFFFFFF, darkAlpha: 0.14, lightAlpha: 0.65)
-    static let tabInk = adaptive(dark: 0xC3CCFF, light: 0x3F4CB9)
+
     static let userBubble = adaptive(dark: 0x17181C, light: 0xF2F3F6)
     static let railActiveFg = Color("AccentColor")
     static let paiHeading = adaptive(dark: 0x969DAC, light: 0x5E6575)

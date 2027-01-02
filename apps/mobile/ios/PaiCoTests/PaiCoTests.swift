@@ -1293,6 +1293,50 @@ final class ChatTimelineFollowTests: XCTestCase {
         }
     }
 
+    @MainActor func testReadingAtTopSurvivesRotation() {
+        // controls-multi: the portrait center lies in reply 2 on phone, reply 3 on pad.
+        // Only a reader at the leading edge should keep the first question at the top.
+        let unexpected: (String, UnitPoint) -> Void = { _, _ in XCTFail("Unexpected restore") }
+        for phone in [true, false] {
+            let height: CGFloat = phone ? 587 : 967
+            let top: CGFloat = phone ? 282 + 1.0 / 3 : 473.5
+            let span = height - (phone ? 79 + 2.0 / 3 : 80)
+            let reply = phone ? "reply-2" : "reply-3"
+            for offset: CGFloat in [0, 1.0 / 3, 8] {
+                let window = TabletChatWindow()
+                var reader = ChatBottomScroll()
+                window.attach(reader, session: "A")
+                reader.open("A", followLatest: true)
+                reader.resized("A", width: phone ? 402 : 542, restore: unexpected, scroll: { XCTFail() })
+                reader.beginUserScroll("A")
+                reader.update(.init(viewportHeight: height, contentHeight: 2600, bottomY: 2600 - offset,
+                                    firstRow: "question-1"), session: "A", scroll: { XCTFail() })
+                reader.observe("A", row: reply, top: top - offset, span: span, centered: true, restore: unexpected)
+                reader.endUserScroll("A", legacyMomentum: false, scroll: { XCTFail() })
+
+                var targets: [String] = []
+                let restore: (String, UnitPoint) -> Void = { row, point in
+                    targets.append(row)
+                    if offset < 1 { XCTAssertEqual(point, .top) }
+                    else { XCTAssertEqual(point.y * span, top - offset, accuracy: 0.01) }
+                }
+                if phone {
+                    window.resize()
+                    reader = ChatBottomScroll()
+                    window.attach(reader, session: "A")
+                    reader.appeared("A", restore: restore, scroll: { XCTFail() })
+                } else {
+                    window.willReflow()
+                    reader.resized("A", width: 874, restore: restore, scroll: { XCTFail() })
+                }
+                XCTAssertEqual(targets, [offset < 1 ? "question-1" : reply])
+                reader.resume("A")
+                window.willReflow()
+                XCTAssertNil(reader.position, "Following the latest must take priority over the previous top")
+            }
+        }
+    }
+
     @MainActor func testWindowRestoresAtFirstUsableWidth() {
         let window = TabletChatWindow()
         let original = ChatBottomScroll()
@@ -1834,6 +1878,26 @@ final class MobileExperienceTests: XCTestCase {
         XCTAssertNil(app.error)
         await app.setSceneActive(false)
     }
+    func testChatPanelEntry() {
+        let idle = ConversationBackgroundWork()
+        let worker = SessionWorker(id: "w", status: "queued")
+        let order = BotCollaboration(id: "o", kind: "", from_bot_id: "pai", to_bot_id: "other",
+                                     origin_session_id: "s", target_session_id: "t", title: "", status: "running")
+        XCTAssertEqual(ChatPanelTab.opening(for: idle), .sessions)
+        XCTAssertEqual(ChatPanelTab.opening(for: .init(workers: [worker])), .activity)
+        XCTAssertEqual(ChatPanelTab.opening(for: .init(collaborations: [order])), .activity)
+        XCTAssertEqual(ChatPanelTab.opening(for: idle), .sessions)
+
+        func task(_ id: String, _ session: String?, _ status: String = "done") -> WorkspaceTask {
+            WorkspaceTask(id: id, bot_id: "pai", session_id: session, title: id, status: status)
+        }
+        let active = [task("live", "s", "doing"), task("other", "t", "doing")]
+        let history = [task("done", "s"), task("live", "s"), task("old", "t"), task("loose", nil)]
+        let tasks = ChatPanelTab.tasks(in: "s", active: active, history: history)
+        XCTAssertEqual(tasks.map(\.id), ["live", "done"])
+        XCTAssertEqual(tasks.first?.status, "doing")
+    }
+
     func testBackgroundWorkBelongsToOneConversation() {
         var session = Conversation(id: "current", botID: "pai", title: "Current", status: "running")
         session.active_turn_id = "front-turn"
@@ -5510,12 +5574,12 @@ final class PaiCoTests: XCTestCase {
                 capture("Lifecycle unused draft - " + mode)
             }
             try await show(NavigationStack {
-                BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: true)
+                MemberInformation(bot: bot)
                     .navigationTitle(bot.displayName(chinese: p.chinese)).navigationBarTitleDisplayMode(.inline)
             }, style: style)
             capture("Lifecycle member information - " + mode)
             try await show(NativeSheetSnapshotHost(content: NavigationStack {
-                BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: true)
+                MemberInformation(bot: bot)
                     .navigationTitle(bot.displayName(chinese: p.chinese)).navigationBarTitleDisplayMode(.inline)
             }, sheet: MemberSkillPicker(bot: bot, skills: app.workspace.skills, mounted: app.workspace.botDetails[bot.id]?.skills ?? [])), style: style)
             capture("Lifecycle skill picker - " + mode)
@@ -6023,7 +6087,7 @@ final class PaiCoTests: XCTestCase {
                     .padding(16)
             }.background(LinearStyle.canvas)
         }
-        try await snapshot("Member conversations") { BotPanel(bot: bot, selectedSession: conversation.id, choose: { _ in }, initialInformation: false) }
+        try await snapshot("Member conversations") { ChatPanel(tab: .sessions, bot: bot.id, session: conversation, choose: { _ in }, navigate: { _ in }) }
         try await snapshot("Member information") { MemberInformation(bot: bot) }
         for language in [Language.en, .zh] {
             preferences.language = language
@@ -6042,7 +6106,7 @@ final class PaiCoTests: XCTestCase {
                 try await snapshot("Clean terminal " + suffix, style: style) { TerminalView(node: desktop) }
                 try await snapshot("Clean remote desktop " + suffix, style: style) { RemoteDesktopView(node: desktop) }
                 try await snapshot("Stage2 tasks " + suffix, style: style, embedNavigation: false) { Workbench(initialArea: .tasks) }
-                try await snapshot("Stage2 member information " + suffix, style: style) { BotPanel(bot: member, selectedSession: nil, choose: { _ in }, initialInformation: true).navigationTitle(member.name) }
+                try await snapshot("Stage2 member information " + suffix, style: style) { MemberInformation(bot: member).navigationTitle(member.name) }
                 if let task = app.workspace.tasks.first { try await snapshot("Stage2 task details " + suffix, style: style) { TaskDetail(initial: task) } }
                 try await snapshot("Audit user retry " + suffix, style: style) {
                     ScrollView {
@@ -7614,7 +7678,7 @@ final class PaiCoTests: XCTestCase {
             p.language = dark ? .en : .zh
             try await capture(WorkspaceList(area:.nodes), "nodes", dark:dark)
             try await capture(NodeDetail(node:node), "device", dark:dark)
-            try await capture(BotPanel(bot:bot, selectedSession:nil, choose:{ _ in }, initialInformation:true), "member", dark:dark)
+            try await capture(MemberInformation(bot: bot), "member", dark:dark)
         }
     }
     @MainActor func testEmptyPanelsNativeScreens() async throws {
@@ -7663,9 +7727,9 @@ final class PaiCoTests: XCTestCase {
                     try await show(Workbench(initialMemberInspector: true), style: style)
                     capture("chat with empty inspector", suffix: suffix)
                 }
-                try await show(NavigationStack { BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: false) }, style: style)
+                try await show(ChatPanel(tab: .sessions, bot: bot.id, session: nil, choose: { _ in }, navigate: { _ in }), style: style)
                 capture("member history", suffix: suffix)
-                try await show(NavigationStack { BotPanel(bot: bot, selectedSession: nil, choose: { _ in }, initialInformation: true) }, style: style)
+                try await show(NavigationStack { MemberInformation(bot: bot) }, style: style)
                 capture("member information", suffix: suffix)
                 try await show(MemberSkillPicker(bot: bot, skills: [], mounted: []), style: style)
                 capture("member skill picker", suffix: suffix)
@@ -7775,11 +7839,8 @@ final class PaiCoTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(700))
                 XCTAssertEqual(app.activeConversation, attention.id)
                 capture("Phone Chat without Tabs - \(mode)")
-                try await show(NavigationStack {
-                    BotPanel(bot: second, selectedSession: completedRead, choose: { _ in }, initialInformation: false)
-                        .navigationTitle(second.displayName(chinese: p.chinese)).navigationBarTitleDisplayMode(.inline)
-                }, style: style)
-                capture("Phone Member Inspector - \(mode)")
+                try await show(ChatPanel(tab: .sessions, bot: second.id, session: app.chatConversation(completedRead), choose: { _ in }, navigate: { _ in }), style: style)
+                capture("Phone conversation panel - \(mode)")
             }
             XCTAssertEqual(app.conversations.first { $0.id == completedUnread }.map { SessionStatusRing(conversation: $0).status }, .completedUnread)
             XCTAssertEqual(app.conversations.first { $0.id == completedRead }.map { SessionStatusRing(conversation: $0).status }, .completedRead)
@@ -11215,7 +11276,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         sent.activity_turn_id = "turn"
         chat.messages.append(sent)
         app.conversations = [chat]
-        XCTAssertEqual(app.headerMotion(for: "b"), .idle)
+        XCTAssertEqual(app.headerMotion(for: "b"), .device)
         var reply = ChatMessage(id: "answer", user: false, content: "已开始检查。")
         reply.turn_id = "turn"
         reply.position = 5
@@ -13323,7 +13384,7 @@ final class SoftAvatarTests: XCTestCase {
         app.workspace.workers = [.init(id: "job", bot_id: bot.id, task: "", status: "running", node_id: "n",
                                        engine: "", log_summary: "", session_id: id)]
         await app.receiveWorkspaceEvent(try event("end", "next", 1, status: "failed"))
-        XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
+        XCTAssertEqual(app.headerMotion(for: bot.id), .device)
         app.workspace.workers.removeAll()
         XCTAssertEqual(app.headerMotion(for: bot.id), .idle)
     }

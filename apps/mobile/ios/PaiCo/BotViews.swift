@@ -49,6 +49,7 @@ struct ChatTimelineLayout: Equatable, Sendable {
     let bottomY: CGFloat
     var rows = 0
     var updates = 0
+    var firstRow: String?
 
     var outsideViewport: Bool {
         viewportHeight > 0 && contentHeight > 0 && (bottomY <= 0 || bottomY - contentHeight >= viewportHeight)
@@ -217,7 +218,14 @@ final class ChatBottomScroll {
 
     var position: ChatReadingPosition? {
         guard readingHistory else { return nil }
-        return pendingPosition ?? restoring ?? readingAnchor.map {
+        if let saved = pendingPosition ?? restoring { return saved }
+        // A shorter viewport can put the old center several messages past the
+        // start. Only pin the first row when the transcript was flush at the top.
+        if let layout = follow.layout, let first = layout.firstRow,
+           layout.contentHeight > layout.viewportHeight, abs(layout.bottomY - layout.contentHeight) <= 1 {
+            return ChatReadingPosition(row: first, point: .top, layout: layout)
+        }
+        return readingAnchor.map {
             ChatReadingPosition(row: $0, point: readingPoint, layout: follow.layout)
         }
     }
@@ -447,12 +455,14 @@ struct BotChat: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.scenePhase) private var phase
     @Environment(\.tabletChatWindow) private var tabletWindow
-    @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.workbenchTabs) private var workbenchTabs
+    @Environment(\.workbenchSpace) private var workbenchSpace
     @Environment(\.chatObscured) private var obscured
     var bot: Bot
     var requestedSession: String?
     var startNewSession = false
     var showsConversationToolbar = true
+    var workbenchPanel: Binding<ChatPanelTab?>?
     var openTopic: ((String) -> Void)?
     var showsBackButton = false
     @State private var selected: String?
@@ -517,24 +527,11 @@ struct BotChat: View {
         return !preparing && !state.sending(selected) && !state.blocksFirstSend(selected) &&
         !drafts.contains { $0.pending || $0.attachment?.deleting == true } && composerAction == .send
     }
-    private var headerTitle: String {
-        [bot.displayName(chinese: p.chinese), current?.channelLabel(p)].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    private var navigationBackground: Visibility {
-        if #available(iOS 26.0, *) { return .automatic }
-        return showsConversationToolbar ? .hidden : .automatic
-    }
-
-    private var inlinePortrait: Bool {
-        if #available(iOS 26.0, *) { return verticalSize != .compact }
-        return false
-    }
-
-    private var portrait: some View {
-        ChatPortrait(bot: bot, paused: obscured || detailsSheet || workbenchDetails?.wrappedValue != nil || runningTask != nil || photo != nil ||
-                     camera || showPhotos || importing, size: 42)
-            .accessibilityLabel(headerTitle)
+    @State private var localPanel: ChatPanelTab?
+    private var panel: Binding<ChatPanelTab?> { workbenchPanel ?? $localPanel }
+    private var covered: Bool {
+        detailsSheet || (workbenchPanel == nil && workbenchDetails?.wrappedValue != nil) || runningTask != nil || photo != nil ||
+        document != nil || resource != nil || camera || showPhotos || importing
     }
 
     var body: some View {
@@ -611,21 +608,18 @@ struct BotChat: View {
                     }
             }
         }
-        .chatTopBar(enabled: showsConversationToolbar) {
-            VStack(spacing: 0) {
-                if !inlinePortrait {
-                    // Shorter bars need a little room below the native controls.
-                    Color.clear.frame(height: verticalSize == .compact ? 15 : 5)
-                        .overlay(alignment: .bottom) { portrait }
-                        .allowsHitTesting(false)
-                }
-                if let current {
-                    SessionTabBar(active: SessionTab(botID: bot.id, sessionID: current.id), choose: choose)
-                }
+        .preference(key: ChatCoverPresented.self, value: covered)
+        .modifier(ChatHeader(panel: panel, bot: bot, session: current, enabled: showsConversationToolbar,
+                             native: true, prepare: bottomScroll.willReflow) { EmptyView() })
+        .modifier(ChatPanelPresenter(panel: panel, bot: bot.id, session: current, choose: openTopic ?? choose) { task, activity in
+            runningTask = ChatTask(task: task, activityID: activity)
+        })
+        .onChange(of: selected) {
+            streamed = VisibleReplies(); photo = nil; resource = nil; document = nil; linkedCode = nil
+            if showsConversationToolbar, let current {
+                workbenchTabs?.wrappedValue.open(SessionTab(botID: bot.id, sessionID: current.id), temporary: current.archived)
             }
-            .frame(maxWidth: .infinity)
         }
-        .onChange(of: selected) { streamed = VisibleReplies(); photo = nil; resource = nil; document = nil; linkedCode = nil }
         .onChange(of: state.draftGeneration) { streamed = VisibleReplies(); photo = nil; resource = nil; document = nil; linkedCode = nil; runningTask = nil }
         .onChange(of: current?.history_cleared_through) { streamed = VisibleReplies() }
         .sheet(item: $runningTask) { task in
@@ -641,16 +635,10 @@ struct BotChat: View {
             }
             .skiffSheetNavigation()
         }
-        .navigationTitle(showsConversationToolbar && inlinePortrait ? headerTitle : "")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(navigationBackground, for: .navigationBar)
+        .toolbarBackground(showsConversationToolbar ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
-            if showsConversationToolbar && inlinePortrait {
-                ToolbarItem(placement: .principal) {
-                    // Align the 47 pt drawing slot with the safe top of the native 44 pt controls.
-                    portrait.frame(height: 44, alignment: .top)
-                }
-            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if showsConversationToolbar {
                     Button(p.text("派派详情", "Pai Details"), systemImage: "ellipsis") {
@@ -731,7 +719,7 @@ struct BotChat: View {
             guard resource == nil, document == nil, photo == nil else { return }
             visible = false
             if let selected {
-                let preserve = camera || showPhotos || importing || detailsSheet || workbenchDetails?.wrappedValue != nil
+                let preserve = camera || showPhotos || importing || panel.wrappedValue != nil || detailsSheet || workbenchDetails?.wrappedValue != nil
                 if !preserve {
                     streamed = VisibleReplies()
                     state.invalidateUpload(sessionID: selected)
@@ -795,6 +783,7 @@ struct BotChat: View {
     }
 
     private func choose(_ id: String?) {
+        guard currentChatStack else { return }
         if selected != id {
             questionCursor = nil
             searchHighlight = nil
@@ -810,8 +799,15 @@ struct BotChat: View {
         state.topics.attachReader(bottomScroll, in: tabletWindow, session: id, searching: state.searchMessageJump?.sessionID == id)
         if let id, visible && phase == .active { activateIfVisible(id) }
     }
+    // NavigationStack may briefly mount a retiring destination after the
+    // other layout appeared. Check the live window, not its last environment.
+    private var currentChatStack: Bool {
+        guard let workbenchSpace else { return true }
+        return (workbenchSpace.wrappedValue.layout == .phone) == showsConversationToolbar
+    }
+
     private func activateIfVisible(_ id: String) {
-        guard visible, !obscured, selected == id, phase == .active else { return }
+        guard currentChatStack, visible, !obscured, selected == id, phase == .active else { return }
         bottomScroll.readingChanged = { [weak state, activationOwner] session, earlier in
             state?.setReadingEarlier(earlier, session: session, owner: activationOwner)
         }
@@ -991,6 +987,7 @@ struct BotChat: View {
         let jump = state.searchMessageJump
         let updates = messages.reduce(0) { $0 + ($1.isSystemNotice ? 1 : 0) }
         let rows = messages.count - updates
+        let firstRowID = messages.first?.timelineKey
         let lastRowID = messages.last?.timelineKey
         let jumpRow = jump.flatMap { target -> String? in
             guard target.sessionID == session.id else { return nil }
@@ -1004,6 +1001,7 @@ struct BotChat: View {
             let isTarget = reading?.row == message.timelineKey
             if message.isSystemNotice {
                 SystemNoticePill(update: message.memory_update, chinese: p.chinese)
+                    .modifier(ChatTranscriptDefocus())
                     .id(message.id)
             } else if message.system {
                 HStack(spacing: 10) {
@@ -1016,6 +1014,7 @@ struct BotChat: View {
                         .layoutPriority(1)
                     Rectangle().fill(SkiffTheme.line).frame(height: 1)
                 }
+                .modifier(ChatTranscriptDefocus())
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("skiff-system-message")
                 .id(message.id)
@@ -1136,7 +1135,7 @@ struct BotChat: View {
                                         }).id("\(state.media.generation)-\(attachment.id)")
                                     }
                                 }
-                            }.frame(height: 96)
+                            }.frame(height: ChatThumbnailStyle.side)
                         }
                         ForEach(attachments.filter { !$0.isImage || $0.cleared == true || $0.deleting == true }) { attachment in
                             AttachmentRow(attachment: attachment, showFile: { document = attachment })
@@ -1198,8 +1197,13 @@ struct BotChat: View {
                     .padding(.horizontal, message.user ? 14 : 0)
                     .padding(.top, message.user ? 11 : 0)
                     .padding(.bottom, message.user ? 11 : 0)
-                    .background(message.user ? SkiffTheme.userBubble : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .background {
+                        if message.user {
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .fill(SkiffTheme.userBubble)
+                                .modifier(ChatTranscriptDefocus())
+                        }
+                    }
                     .overlay {
                         if searchHighlight?.messageID == message.id {
                             RoundedRectangle(cornerRadius: 15, style: .continuous)
@@ -1265,21 +1269,23 @@ struct BotChat: View {
                     // Include the floating controls in both the measured content and the scroll target.
                     Color.clear.frame(height: 48 - spacing).id("timeline-bottom")
                 }
+                .environment(\.inChatTranscript, true)
                 .environment(\.chatPhoto, $photo)
                 .environment(\.chatDocument, $document)
                 .padding(.horizontal, 16)
-                .padding(.top, 20)
                 .frame(maxWidth: 772, alignment: .leading)
                 .frame(maxWidth: .infinity)
+                .background { ChatPortraitTouchTarget().frame(width: 0, height: 0) }
                 .onGeometryChange(for: ChatTimelineLayout.self) { geometry in
                     ChatTimelineLayout(viewportHeight: geometry.bounds(of: .scrollView)?.height ?? 0,
                                        contentHeight: geometry.size.height,
-                                       bottomY: geometry.frame(in: .scrollView).maxY, rows: rows, updates: updates)
+                                       bottomY: geometry.frame(in: .scrollView).maxY, rows: rows, updates: updates,
+                                       firstRow: firstRowID)
                 } action: { layout in
                     guard isCurrent(), !detailsSheet, layout.viewportHeight > 0 else { return }
                     if layout.outsideViewport, visible, !bottomScroll.dragging, state.searchMessageJump == nil {
-                        if bottomScroll.readingHistory, let row = bottomScroll.readingAnchor {
-                            proxy.scrollTo(row, anchor: bottomScroll.readingPoint)
+                        if let position = bottomScroll.position {
+                            proxy.scrollTo(position.row, anchor: position.point)
                         } else { scroll() }
                         return
                     }
@@ -1443,11 +1449,6 @@ struct BotChat: View {
         .accessibilityIdentifier("skiff-chat-attachment-drafts")
     }
 
-    private var runningWork: ConversationBackgroundWork {
-        current?.backgroundWork(workspaceWorkers: state.workspace.workers, collaborations: state.workspace.collaborations)
-            ?? ConversationBackgroundWork()
-    }
-
     private var replying: Bool { current.flatMap { state.activeReply(in: $0) } != nil }
 
     private var candidates: [Bot] {
@@ -1537,7 +1538,7 @@ struct BotChat: View {
     private var activityOverlay: some View {
         VStack(spacing: 0) {
             if let current {
-                ChatActivityBar(session: current, work: runningWork, select: openActivity, mentioning: !candidates.isEmpty, locate: locateQuestion)
+                ChatActivityBar(session: current, mentioning: !candidates.isEmpty, locate: locateQuestion)
                     .id(current.id)
             }
             mentionPanel
@@ -1724,23 +1725,6 @@ struct BotChat: View {
         scrollRequest += 1
     }
 
-    private func openActivity(_ id: String, _ taskID: String?) {
-        guard let current else { return }
-        if let source = current.realMessages.last(where: { $0.question_card?.collaboration?.id == id }) {
-            state.searchMessageJump = .init(sessionID: current.id, messageID: source.id)
-        } else if let task = state.workspace.tasks.first(where: { task in
-            taskID.map { task.id == $0 } ?? task.activities.contains { $0.id == id }
-        }) {
-            runningTask = ChatTask(task: task)
-        } else if let message = current.realMessages.last(where: {
-            $0.task_card?.id == id ||
-            $0.workerDecision?.worker_id == id
-        }) {
-            state.searchMessageJump = .init(sessionID: current.id, messageID: message.id)
-        } else if let order = state.workspace.collaborations.first(where: { $0.id == id }) {
-            state.navigationRequest = Destination(id: order.to_bot_id, conversation: order.target_session_id)
-        }
-    }
 }
 
 private struct ChatThinkingLabel: View {
@@ -1816,54 +1800,6 @@ enum ChatThinking {
     static func dots(elapsed: TimeInterval) -> Int { Int(max(0, elapsed) / 0.45) % 3 + 1 }
 }
 
-private struct RuntimeStopStyle: ButtonStyle {
-    @State private var hovered = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        let highlighted = hovered || configuration.isPressed
-        let fill = LinearStyle.adaptive(dark: 0xFFFFFF, light: 0x0F172A,
-            darkAlpha: configuration.isPressed ? 0.18 : 0.12, lightAlpha: configuration.isPressed ? 0.14 : 0.09)
-        let size: CGFloat = 24
-        configuration.label
-            .foregroundStyle(highlighted ? SkiffTheme.ink : LinearStyle.adaptive(dark: 0x8D94A3, light: 0x6B7280))
-            .frame(width: size, height: size)
-            .background(highlighted ? fill : .clear, in: Circle())
-            .frame(width: 44, height: 44).contentShape(Rectangle())
-            .onHover { hovered = $0 }
-    }
-}
-
-enum ChatActivity: Identifiable {
-    enum Kind: String, CaseIterable { case queue, device, collaboration }
-    var kind: Kind {
-        switch self {
-        case .device: .device
-        case .collaboration: .collaboration
-        }
-    }
-    struct Device {
-        let id: String
-        let workers: [SessionWorker]
-        var activities: [String] { workers.map { $0.stop_id ?? $0.id } }
-        var start: Date? {
-            workers.filter { $0.status == "running" }.map { Conversation.parseDate($0.started_at) }
-                .filter { $0 != .distantPast }.min()
-        }
-    }
-    case device(Device), collaboration(BotCollaboration)
-    var id: String {
-        switch self {
-        case .device(let worker): "device-" + worker.id
-        case .collaboration(let order): "collaboration-" + order.id
-        }
-    }
-    static func rows(work: ConversationBackgroundWork) -> [Self] {
-        let groups = Dictionary(grouping: work.workers.filter(\.executing)) { $0.node_id ?? $0.id }
-        return groups.map { Self.device(Device(id: $0.key, workers: $0.value)) }.sorted { $0.id < $1.id }
-            + work.collaborations.map(Self.collaboration)
-    }
-}
-
 private struct ChatFloatingSurface: View {
     @Environment(\.colorScheme) private var scheme
     var tab: Color?
@@ -1884,94 +1820,11 @@ private struct ChatFloatingSurface: View {
 private struct ChatActivityBar: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var active: ChatActivity.Kind?
+    @State private var expanded = false
     let session: Conversation
-    let work: ConversationBackgroundWork
-    let select: (String, String?) -> Void
     let mentioning: Bool
     let locate: ([ChatMessage]) -> Void
     private let idle = LinearStyle.adaptive(dark: 0x1C2029, light: 0xF1F2F6)
-
-    private func deviceTitle(_ count: Int) -> String {
-        p.text("\(count) 台设备在工作", "\(count) \(count == 1 ? "device" : "devices") at work")
-    }
-
-    private func deviceSheet(_ items: [ChatActivity]) -> some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text(deviceTitle(items.count)).font(.headline)
-                Spacer()
-                Button { active = nil } label: {
-                    Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel(p.text("关闭", "Close")).accessibilityIdentifier("device-sheet-close")
-            }
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(items) { item in
-                        if case .device(let group) = item {
-                            let node = state.deviceWorkspace.nodes.first { $0.id == group.id }
-                            let name = node?.localizedDisplayName(chinese: p.chinese) ?? group.id
-                            HStack(spacing: 12) {
-                                Image(systemName: "desktopcomputer").foregroundStyle(SkiffTheme.muted)
-                                Text(name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                                    .accessibilityIdentifier("skiff-activity-" + item.id)
-                                Group {
-                                    if let date = group.start { Text(date, style: .timer).monospacedDigit() }
-                                    else if group.workers.allSatisfy({ $0.status == "queued" }) {
-                                        Text(p.text("排队中", "Queued"))
-                                    }
-                                }.font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                                stop(item, name: name)
-                            }.frame(height: 56)
-                        }
-                    }
-                }
-            }.scrollBounceBehavior(.basedOnSize)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("device-sheet")
-        .padding(.leading, 20).padding(.trailing, 10).padding(.top, 14)
-        .foregroundStyle(SkiffTheme.ink).background(SkiffTheme.canvas)
-        .presentationDetents([.height(CGFloat(82 + 56 * min(6, items.count))), .large])
-        .presentationDragIndicator(.visible)
-    }
-
-    private func stop(_ item: ChatActivity, name: String) -> some View {
-        let label = switch item {
-        case .device: p.text("停止 \(name) 执行", "Stop \(name) execution")
-        case .collaboration: p.text("停止与\(name)的协作", "Stop collaboration with \(name)")
-        }
-        let side: CGFloat = 8.5
-        return Button {
-            Task {
-                switch item {
-                case .device(let group): await state.cancelWorkers(sessionID: session.id, activities: group.activities)
-                case .collaboration(let order): await state.cancelCollaboration(order)
-                }
-            }
-        } label: {
-            RoundedRectangle(cornerRadius: 1.8).frame(width: side, height: side)
-        }
-        .buttonStyle(RuntimeStopStyle())
-        .disabled(state.stoppingSessions.contains(session.id) || state.busy)
-        .help(label).accessibilityLabel(label).accessibilityIdentifier("skiff-stop-" + item.id)
-    }
-
-    @ViewBuilder private func control(_ item: ChatActivity) -> some View {
-        if case .collaboration(let order) = item {
-            let peer = state.workspace.bots.first { $0.id == order.to_bot_id }
-            let name = peer?.displayName(chinese: p.chinese) ?? p.text("派派", "Pai")
-            HStack(spacing: 6) {
-                Button { select(order.id, nil) } label: {
-                    Text("\(Text(name).bold()) · \(order.title)").lineLimit(1)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                }
-                .accessibilityIdentifier("skiff-activity-" + item.id)
-                stop(item, name: name)
-            }
-        }
-    }
 
     private func queuedRow(_ message: ChatMessage) -> some View {
         HStack(spacing: 4) {
@@ -1998,59 +1851,39 @@ private struct ChatActivityBar: View {
         }.disabled(state.queueActions.contains(message.id))
     }
 
-    private func tab(_ kind: ChatActivity.Kind, count: Int, compact: Bool) -> some View {
-        let selected = active == kind
-        let title = switch kind {
-        case .queue: p.text("排队中", "Queued")
-        case .device: deviceTitle(count)
-        case .collaboration: p.text("协作中", "Collaborating")
-        }
-        let tint = kind == .collaboration ? SkiffTheme.accentText : SkiffTheme.ink
-        let fill = switch kind {
-        case .collaboration: LinearStyle.adaptive(dark: 0x20243D, light: 0xEBEEFE)
-        default: LinearStyle.adaptive(dark: 0x272C38, light: 0xE2E5EE)
-        }
-        return Button {
-            active = selected ? nil : kind
-        } label: {
-            HStack(spacing: compact ? 2 : 5) {
-                Text(kind == .device ? title : "\(title) · \(count)").lineLimit(1)
-                Image(systemName: kind == .device ? "chevron.right" : selected ? "chevron.up" : "chevron.down").font(.system(size: 9)).opacity(0.7)
-            }.foregroundStyle(selected ? tint : SkiffTheme.inkMuted)
-                .padding(.horizontal, compact ? 4 : 8).frame(height: 28)
-                .background { ChatFloatingSurface(tab: selected ? fill : idle) }
+    private func queueButton(count: Int) -> some View {
+        let title = p.text("排队中", "Queued")
+        let fill = LinearStyle.adaptive(dark: 0x272C38, light: 0xE2E5EE)
+        return Button { expanded.toggle() } label: {
+            HStack(spacing: 5) {
+                Text("\(title) · \(count)").lineLimit(1)
+                Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 9)).opacity(0.7)
+            }.foregroundStyle(expanded ? SkiffTheme.ink : SkiffTheme.inkMuted)
+                .padding(.horizontal, 8).frame(height: 28)
+                .background { ChatFloatingSurface(tab: expanded ? fill : idle) }
                 .frame(height: 44).contentShape(Rectangle())
-        }.accessibilityIdentifier("skiff-runtime-" + kind.rawValue)
-            .accessibilityAddTraits(selected ? .isSelected : [])
+        }.accessibilityIdentifier("skiff-runtime-queue")
+            .accessibilityAddTraits(expanded ? .isSelected : [])
     }
 
     var body: some View {
-        let rows = ChatActivity.rows(work: work)
         let queue = session.waitingQueue
-        let kinds = ChatActivity.Kind.allCases.filter { kind in
-            kind == .queue ? !queue.isEmpty : rows.contains { $0.kind == kind }
-        }
-        let compact = kinds.count == 3 && horizontalSizeClass == .compact
-        let visible = rows.filter { $0.kind == .collaboration && active == .collaboration }
-        let entries = active == .queue ? queue : []
-        let ids = visible.map(\.id) + entries.map(\.id)
         let questions = session.history.questions
         VStack(alignment: .leading, spacing: 3) {
-            if !kinds.isEmpty || !questions.isEmpty {
-                if !ids.isEmpty && !mentioning {
+            if !queue.isEmpty || !questions.isEmpty {
+                if expanded && !queue.isEmpty && !mentioning {
                     ScrollView {
                         VStack(spacing: 0) {
-                            ForEach(visible) { item in control(item).modifier(RuntimeRow(first: item.id == ids.first)) }
-                            ForEach(entries) { message in queuedRow(message).modifier(RuntimeRow(first: message.id == ids.first)) }
+                            ForEach(queue) { message in queuedRow(message).modifier(RuntimeRow(first: message.id == queue.first?.id)) }
                         }
                     }.scrollBounceBehavior(.basedOnSize)
-                        .frame(height: CGFloat(min(ids.count, 4) * 44))
+                        .frame(height: CGFloat(min(queue.count, 4) * 44))
                         .background { ChatFloatingSurface() }
                 }
-                let tabs = HStack(spacing: compact ? 4 : 6) {
+                let tabs = HStack(spacing: 6) {
                     if !questions.isEmpty {
                         Button {
-                            active = nil
+                            expanded = false
                             locate(questions)
                         } label: {
                             HStack(spacing: 5) {
@@ -2063,27 +1896,20 @@ private struct ChatActivityBar: View {
                         }.accessibilityIdentifier("skiff-reply-next")
                             .accessibilityHint(p.text("定位下一条待回复的问题", "Show next unanswered question"))
                     }
-                    ForEach(kinds, id: \.self) { kind in
-                        tab(kind, count: kind == .queue ? queue.count : rows.filter { $0.kind == kind }.count, compact: compact)
-                    }
-                }.font(.system(size: compact ? 11 : 12, weight: .medium))
+                    if !queue.isEmpty { queueButton(count: queue.count) }
+                }.font(.system(size: 12, weight: .medium))
                 ViewThatFits(in: .horizontal) {
                     tabs.fixedSize()
                     ScrollView(.horizontal, showsIndicators: false) { tabs }.scrollClipDisabled()
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .sheet(isPresented: Binding(get: { active == .device }, set: { if !$0 { active = nil } })) {
-            deviceSheet(rows.filter { $0.kind == .device })
-        }
         .onChange(of: Set(queue.map(\.id)), initial: true) { old, next in
-            if active != .device && !next.isEmpty && (old == next || !next.isSubset(of: old)) { active = .queue }
-        }
-        .onChange(of: kinds) { _, next in
-            if let current = active, !next.contains(current) { active = nil }
+            if next.isEmpty { expanded = false }
+            else if old == next || !next.isSubset(of: old) { expanded = true }
         }
         .font(.system(size: 12)).buttonStyle(.plain).foregroundStyle(SkiffTheme.inkMuted)
-        .frame(maxWidth: 740).padding(.bottom, kinds.isEmpty && questions.isEmpty ? 0 : 4)
+        .frame(maxWidth: 740).padding(.bottom, queue.isEmpty && questions.isEmpty ? 0 : 4)
     }
 }
 
@@ -3204,6 +3030,7 @@ private struct MessageTimestamp: ViewModifier {
                 .frame(width: 14, height: 14)
                 .scaleEffect(name == "copy" ? 0.72 : 0.82)
                 .foregroundStyle(hovering ? SkiffTheme.ink : SkiffTheme.weak)
+                .modifier(ChatTranscriptDefocus())
                 .frame(width: 24, height: 24)
                 .background(hovering ? SkiffTheme.adaptive(dark: 0xFFFFFF, light: 0x0F172A, darkAlpha: 0.08, lightAlpha: 0.06) : .clear,
                             in: RoundedRectangle(cornerRadius: 6))
@@ -3251,6 +3078,7 @@ private struct MessageTimestamp: ViewModifier {
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(SkiffTheme.weak)
                         .lineLimit(1)
+                        .modifier(ChatTranscriptDefocus())
                         .accessibilityValue(sending ? p.text("发送中", "Sending") : "")
                         .accessibilityIdentifier("skiff-message-time-" + message.id)
                     }
@@ -3657,6 +3485,10 @@ private struct StreamingText: View {
     }
 
     var body: some View {
+        ink.modifier(ChatTranscriptDefocus())
+    }
+
+    @ViewBuilder private var ink: some View {
         if streaming || tintCode {
             // Decorate the native text after layout, without changing selection or wrapping.
             text.backgroundPreferenceValue(Text.LayoutKey.self) { layouts in
@@ -3807,6 +3639,30 @@ struct ChatResults {
     }
 }
 
+/// A fill-cropped image can extend far past its frame. Clipping the pixels
+/// alone doesn't constrain Button's hit slop in the 6 pt gap between photos.
+struct ChatThumbnailStyle: PrimitiveButtonStyle {
+    static let side: CGFloat = 96
+    let radius: CGFloat
+
+    var outline: Path {
+        Path(roundedRect: CGRect(x: 0, y: 0, width: Self.side, height: Self.side), cornerRadius: radius)
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        let crop = outline
+        configuration.label
+            .frame(width: Self.side, height: Self.side)
+            .modifier(ChatTranscriptDefocus())
+            .clipShape(crop).contentShape(crop)
+            .onTapGesture(coordinateSpace: .local) { point in
+                if crop.contains(point) { configuration.trigger() }
+            }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { configuration.trigger() }
+    }
+}
+
 private struct InlinePicture: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
@@ -3833,7 +3689,7 @@ private struct InlinePicture: View {
             reason == "manual" ? p.text("点击重新加载", "Tap to reload") :
             reason == "NODE_OFFLINE" ? p.text("来源电脑离线，稍后再试", "Source computer offline. Try later.") :
             p.text("图片暂不可用", "Image unavailable")
-        Button {
+        let button = Button {
             if let image {
                 opened(image) { try await state.media.load(ref, read: read) }
             } else if reason == "large" { openLarge?() }
@@ -3841,7 +3697,7 @@ private struct InlinePicture: View {
         } label: {
             if let image {
                 if compact {
-                    Image(decorative: image, scale: 1).resizable().scaledToFill().frame(width: 96, height: 96).clipped()
+                    Image(decorative: image, scale: 1).resizable().scaledToFill()
                 } else if ref.source != nil {
                     LinearStyle.card.aspectRatio(ratio ?? CGFloat(image.width) / CGFloat(image.height), contentMode: .fit)
                         .frame(maxWidth: .infinity, maxHeight: 620)
@@ -3849,9 +3705,11 @@ private struct InlinePicture: View {
                             Image(decorative: image, scale: 1).resizable()
                                 .aspectRatio(contentMode: ratio == nil ? .fit : .fill)
                         }
+                        .modifier(ChatTranscriptDefocus())
                 } else {
                     Image(decorative: image, scale: 1).resizable().scaledToFit()
                         .frame(maxWidth: 480, maxHeight: 360, alignment: .leading)
+                        .modifier(ChatTranscriptDefocus())
                 }
             } else {
                 VStack(spacing: 5) {
@@ -3862,15 +3720,20 @@ private struct InlinePicture: View {
                     }
                 }
                 .multilineTextAlignment(.center).foregroundStyle(SkiffTheme.muted)
-                .frame(maxWidth: compact ? 96 : ratio == nil ? 260 : .infinity, maxHeight: .infinity)
+                .frame(maxWidth: compact ? ChatThumbnailStyle.side : ratio == nil ? 260 : .infinity, maxHeight: .infinity)
                 .aspectRatio(ratio ?? (compact ? 1 : 260 / 113), contentMode: .fit)
-                .frame(maxWidth: compact ? 96 : ratio == nil ? 260 : .infinity)
+                .frame(maxWidth: compact ? ChatThumbnailStyle.side : ratio == nil ? 260 : .infinity)
                 .background(SkiffTheme.hover)
             }
         }
-        .frame(width: compact ? 96 : nil)
-        .clipShape(RoundedRectangle(cornerRadius: radius))
-        .buttonStyle(.plain).contentShape(Rectangle())
+        Group {
+            if compact {
+                button.buttonStyle(ChatThumbnailStyle(radius: radius))
+            } else {
+                button.clipShape(RoundedRectangle(cornerRadius: radius))
+                    .buttonStyle(.plain).contentShape(Rectangle())
+            }
+        }
         .accessibilityLabel(Text(verbatim: (image == nil && (loading || !reason.isEmpty) ? prompt + " " : "") + title))
         .accessibilityIdentifier(reason == "manual" ? "storage-picture-placeholder" :
             compact ? "chat-attachment-image" : ref.source == nil ? "chat-markdown-image" : "chat-result-image")
@@ -4079,6 +3942,7 @@ private struct MarkdownBlockView: View, Equatable {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if let symbol {
                         Image(systemName: symbol).font(reply.font(16)).frame(minWidth: 18)
+                            .modifier(ChatTranscriptDefocus())
                             .foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
                     }
                     title.foregroundStyle(SkiffTheme.ink)
@@ -4087,6 +3951,7 @@ private struct MarkdownBlockView: View, Equatable {
         case .listItem(let marker, let text, let indent):
             let item = HStack(alignment: reply == nil ? .top : .firstTextBaseline, spacing: reply == nil ? 8 : 5) {
                 Text(marker).foregroundStyle(reply == nil ? SkiffTheme.muted : SkiffTheme.replyMarker)
+                    .modifier(ChatTranscriptDefocus())
                     .frame(minWidth: reply == nil ? nil : 11, alignment: .leading)
                 inline(text, list: true)
             }
@@ -4509,85 +4374,6 @@ private struct CodeBlock: View {
 
 extension EnvironmentValues {
     @Entry var inlinePaiDetails = false
-}
-
-struct BotPanel: View {
-    @Environment(\.inlinePaiDetails) private var inline
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    var bot: Bot
-    var selectedSession: String?
-    var choose: (String) -> Void
-    var requestDeletion: ((Bot) -> Void)?
-    @State private var page: PaiDetailsPage
-    init(bot: Bot, selectedSession: String?, choose: @escaping (String) -> Void, initialInformation: Bool = true,
-         requestDeletion: ((Bot) -> Void)? = nil, page: PaiDetailsPage? = nil) {
-        self.bot = bot; self.selectedSession = selectedSession; self.choose = choose; self.requestDeletion = requestDeletion
-        _page = State(initialValue: page ?? PaiDetailsPage(information: initialInformation))
-    }
-    var current: Bot { state.workspace.bots.first(where: { $0.id == bot.id }) ?? bot }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Group {
-                if inline {
-                    HStack(spacing: 20) {
-                        tab(p.text("信息", "Information"), info: true)
-                        tab(p.text("话题", "Topics"), info: false)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 16)
-                    .padding(.trailing, 54)
-                } else {
-                    Picker(p.text("派派详情", "Pai Details"), selection: $page.information) {
-                        Text(p.text("信息", "Information")).tag(true)
-                        Text(p.text("话题", "Topics")).tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(minHeight: 48)
-                    .background {
-                        // Extend only the uncovered edges of the native segments.
-                        HStack(spacing: 0) {
-                            ForEach([true, false], id: \.self) { info in
-                                Color.clear.contentShape(Rectangle()).onTapGesture { page.information = info }
-                            }
-                        }
-                        .accessibilityHidden(true)
-                    }
-                    .padding(.horizontal, 16)
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("skiff-member-details-tabs")
-
-            if page.information {
-                MemberInformation(bot: current, selectedSession: selectedSession, requestDeletion: requestDeletion, chooseConversation: { id in
-                    choose(id)
-                    page.information = false
-                }).id(bot.id)
-            } else {
-                TopicList(bot: bot.id, selection: selectedSession, choose: choose, archived: $page.archived)
-            }
-        }
-        .background(inline ? Color.clear : ProfileStyle.canvas)
-    }
-
-    private func tab(_ title: String, info: Bool) -> some View {
-        let selected = page.information == info
-        return Button { page.information = info } label: {
-            Text(title)
-                .font(.footnote.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? SkiffTheme.ink : SkiffTheme.muted)
-                .frame(minWidth: 44, minHeight: 48)
-                .contentShape(Rectangle())
-                .overlay(alignment: .bottom) {
-                    if selected { SkiffTheme.muted.frame(height: 2) }
-                }
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
 }
 
 struct MemberSkillPicker: View {

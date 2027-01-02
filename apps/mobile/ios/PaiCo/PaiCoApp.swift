@@ -803,7 +803,7 @@ enum PaiDetailsPlacement: Equatable, Sendable {
     }
 }
 
-// Never mount a second BotPanel under a dismissing sheet. A nested editor
+// Never mount a second details view under a dismissing sheet. A nested editor
 // keeps its original presenter until the user finishes the edit.
 enum PaiDetailsRoute: Equatable {
     case closed, sheet, dismissing, sidebar
@@ -897,6 +897,8 @@ struct Workbench: View {
     @State private var profilePath = NavigationPath()
     @State private var skillSelection: String?
     @State private var tabs = SessionTabs()
+    @State private var tabletPanel: ChatPanelTab?
+    @State private var showingChatPanel = false
     @State private var memberDetails: PaiDetailsTarget?
     @State private var detailsRoute = PaiDetailsRoute.closed
     @State private var editingDetails = false
@@ -955,6 +957,7 @@ struct Workbench: View {
         }
         .background(SkiffTheme.canvas.ignoresSafeArea())
         .environment(\.tabletChatWindow, tabletChat)
+        .environment(\.workbenchSpace, $space)
         .environment(\.workbenchDetails, $memberDetails)
         .task(id: area) {
             guard deviceScenePhase == .active, !state.preview else { return }
@@ -967,7 +970,9 @@ struct Workbench: View {
         .onChange(of: isTablet ? mainTab : nil, initial: true) { _, main in
             if let main, tabs.active == nil { tabs.open(main) }
         }
-        .onChange(of: validTabs(includingArchived: false)) { _, valid in
+        .onChange(of: validTabs(includingArchived: false)) { old, valid in
+            if let current = tabs.active, old.contains(current), !valid.contains(current),
+               let main = mainTab, valid.contains(main) { tabs.open(main) }
             tabs.retain(valid)
         }
         .onChange(of: state.workspace.bots.map(\.id)) { _, ids in
@@ -994,6 +999,7 @@ struct Workbench: View {
             tabletChat = TabletChatWindow()
             botPath = []
             tabs = SessionTabs()
+            tabletPanel = nil
             pendingPhoneRoute = nil
             memberDetails = nil
             state.newRecord = nil
@@ -1023,7 +1029,8 @@ struct Workbench: View {
                 .skiffSheetNavigation()
                 .presentationDetents([.large])
         }
-        .modifier(ConversationPrompts(enabled: detailsRoute != .sheet && detailsRoute != .dismissing))
+        .onPreferenceChange(ChatPanelPresented.self) { showingChatPanel = $0 }
+        .modifier(ConversationPrompts(enabled: !showingChatPanel && detailsRoute != .sheet && detailsRoute != .dismissing))
         .background { detailsPresenter }
         .onChange(of: detailsPlacement, initial: true) { _, placement in
             if placement == nil { editingDetails = false }
@@ -1031,6 +1038,7 @@ struct Workbench: View {
         }
         .onChange(of: detailsEditing) { updateDetails() }
         .onChange(of: tabs.active, initial: true) { _, entry in
+            tabletPanel = nil
             if openInitialDetails, let entry {
                 openInitialDetails = false
                 memberDetails = PaiDetailsTarget(botID: entry.botID, sessionID: entry.sessionID)
@@ -1319,7 +1327,7 @@ struct Workbench: View {
                 }
             }) {
                 if let entry = memberDetails, let bot = detailBot {
-                    PaiDetailsSheet(bot: bot, session: entry.sessionID, columns: isTablet, page: entry.page) { id in
+                    PaiDetailsSheet(bot: bot, session: entry.sessionID, columns: isTablet) { id in
                         memberDetails = nil
                         guard tabs.active != SessionTab(botID: entry.botID, sessionID: id) else { return }
                         if isTablet { openTab(entry.botID, id) }
@@ -1334,9 +1342,10 @@ struct Workbench: View {
 
     private func detailSidebar(_ bot: Bot, entry: PaiDetailsTarget) -> some View {
         let width = space.details.sidebarWidth
-        return BotPanel(bot: bot, selectedSession: entry.sessionID, choose: { id in
+        return MemberInformation(bot: bot, selectedSession: entry.sessionID, chooseConversation: { id in
             openTab(bot.id, id)
-        }, page: entry.page)
+        })
+        .padding(.top, 50)
         .environment(\.inlinePaiDetails, true)
         .id(bot.id)
         .overlay(alignment: .topTrailing) {
@@ -1371,29 +1380,21 @@ struct Workbench: View {
     }
 
     private func tabletConversation(_ activeBot: Bot?, settingUp: Bool) -> some View {
-        TabletChatWorkspace(tabs: $tabs, activeBot: activeBot)
-            .chatTopBar {
-                VStack(spacing: 0) {
-                    ZStack(alignment: .bottom) {
-                        if let activeBot, !settingUp {
-                            ChatPortrait(bot: activeBot, paused: focus != nil || memberDetails != nil)
-                        }
-                        HStack {
-                            if !sidebarOpen { sidebarToggle.chatGlassControl() }
-                            Spacer()
-                            if !settingUp, detailsRoute != .sidebar, let activeBot { detailsButton(activeBot).chatGlassControl() }
-                        }
-                        .padding(.leading, 6)
-                        .padding(.trailing, 18)
-                        .frame(height: 48)
-                    }
-                    .frame(height: 54, alignment: .bottom)
-                    .padding(.top, 2)
-                    if let active = tabs.active, !settingUp {
-                        SessionTabBar(active: active) { openTab(active.botID, $0) }
-                    }
+        let session = state.chatConversation(tabs.active?.sessionID)
+        return TabletChatWorkspace(tabs: $tabs, activeBot: activeBot, panel: $tabletPanel)
+            .modifier(ChatHeader(panel: $tabletPanel, bot: settingUp ? nil : activeBot,
+                                 session: settingUp ? nil : session,
+                                 sheetShown: memberDetails != nil && detailsRoute != .sidebar,
+                                 prepare: tabletChat.willReflow) {
+                HStack {
+                    if !sidebarOpen { sidebarToggle.chatGlassControl() }
+                    Spacer()
+                    if !settingUp, detailsRoute != .sidebar, let activeBot { detailsButton(activeBot).chatGlassControl() }
                 }
-            }
+                .padding(.leading, 6)
+                .padding(.trailing, 18)
+                .frame(height: 48)
+            })
             .background(SkiffTheme.canvas.ignoresSafeArea())
             .foregroundStyle(SkiffTheme.ink)
     }
@@ -1858,7 +1859,7 @@ private struct SettingsPresentation: PresentationSizing {
 // MARK: - iPad Chat Workspace
 
 // Present conversation actions from the currently visible navigation stack.
-private struct ConversationPrompts: ViewModifier {
+struct ConversationPrompts: ViewModifier {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
     let enabled: Bool
@@ -1899,16 +1900,9 @@ extension View {
     }
 }
 
-@Observable final class PaiDetailsPage {
-    var information: Bool
-    var archived = false
-    init(information: Bool = true) { self.information = information }
-}
-
 struct PaiDetailsTarget: Identifiable {
     let botID: String
     var sessionID: String?
-    let page = PaiDetailsPage()
     var id: String { botID }
 }
 
@@ -1970,11 +1964,10 @@ struct PaiDetailsSheet: View {
     let bot: Bot
     let session: String?
     let columns: Bool
-    var page: PaiDetailsPage? = nil
     let choose: (String) -> Void
 
     var body: some View {
-        BotPanel(bot: bot, selectedSession: session, choose: choose, page: page)
+        MemberInformation(bot: bot, selectedSession: session, chooseConversation: choose)
             .navigationTitle(p.text("派派详情", "Pai Details"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1996,6 +1989,7 @@ struct TabletChatWorkspace: View {
     @EnvironmentObject private var state: AppState
     @Binding var tabs: SessionTabs
     let activeBot: Bot?
+    var panel: Binding<ChatPanelTab?>?
 
     var body: some View {
         Group {
@@ -2010,9 +2004,9 @@ struct TabletChatWorkspace: View {
             } else if let active = tabs.active, let bot = activeBot {
                 // Keep task details inside the active conversation pane.
                 NavigationStack {
-                    BotChat(bot: bot, requestedSession: active.sessionID, showsConversationToolbar: false, openTopic: { id in
+                    BotChat(bot: bot, requestedSession: active.sessionID, showsConversationToolbar: false, workbenchPanel: panel, openTopic: { id in
                         guard tabs.active == active else { return }
-                        tabs.open(SessionTab(botID: bot.id, sessionID: id))
+                        tabs.open(SessionTab(botID: bot.id, sessionID: id), temporary: state.chatConversation(id)?.archived == true)
                     })
                 }
                 .id(active)
@@ -2030,132 +2024,11 @@ struct TabletChatWorkspace: View {
 }
 
 extension EnvironmentValues {
+    @Entry var workbenchSpace: Binding<WorkbenchSpace>?
     @Entry var workbenchTabs: Binding<SessionTabs>?
     @Entry var workbenchGap: CGFloat = 0
     @Entry var workbenchDetails: Binding<PaiDetailsTarget?>?
     @Entry var chatObscured = false
-}
-
-struct SessionTabBar: View {
-    @EnvironmentObject private var p: Preferences
-    @EnvironmentObject private var state: AppState
-    @Environment(\.workbenchTabs) private var shared
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var local = SessionTabs()
-    let active: SessionTab
-    let choose: (String) -> Void
-
-    private var tabs: Binding<SessionTabs> { shared ?? $local }
-    private var main: SessionTab? {
-        state.mainSession(active.botID).map { SessionTab(botID: active.botID, sessionID: $0.id) }
-    }
-
-    var body: some View {
-        let main = self.main
-        let topics = tabs.wrappedValue.entries.filter {
-            $0.botID == active.botID && $0 != main && ($0 == active || state.chatConversation($0.id)?.archived != true)
-        }
-        VStack(spacing: 0) {
-            if let source = state.chatConversation(active.id)?.channelLabel(p) {
-                Text(source).font(.caption).foregroundStyle(SkiffTheme.muted).lineLimit(1)
-            }
-            if let main, !topics.isEmpty {
-                HStack(spacing: 3) {
-                    tab(main, title: p.text("主会话", "Main"), fixed: true)
-                        .fixedSize(horizontal: true, vertical: false)
-                    ViewThatFits(in: .horizontal) {
-                        topicButtons(topics, width: 200)
-                            .fixedSize(horizontal: true, vertical: false)
-                        GeometryReader { pane in
-                            ScrollViewReader { proxy in
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    topicButtons(topics, width: min(200, pane.size.width))
-                                }
-                                .onChange(of: topics.contains(active) ? active : nil, initial: true) { _, id in
-                                    if let id { proxy.scrollTo(id) }
-                                }
-                                .onChange(of: pane.size.width) { proxy.scrollTo(active) }
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 44)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .onChange(of: active, initial: true) {
-            if tabs.wrappedValue.active != active {
-                tabs.wrappedValue.open(active, temporary: state.chatConversation(active.id)?.archived == true)
-            }
-            seed()
-        }
-        .onChange(of: main) { seed() }
-        .onChange(of: state.topics.recent[active.botID] != nil) { seed() }
-    }
-
-    private func seed() {
-        guard let main else { return }
-        tabs.wrappedValue.seed(main: main, recent: state.topics.recent[active.botID].map { _ in
-            state.recentTopics(active.botID).map { SessionTab(botID: active.botID, sessionID: $0.id) }
-        })
-    }
-
-    private func topicButtons(_ topics: [SessionTab], width: CGFloat) -> some View {
-        HStack(spacing: 3) {
-            ForEach(topics) { entry in
-                if let row = state.chatConversation(entry.id), row.botID == entry.botID {
-                    tab(entry, title: row.displayTitle(chinese: p.chinese), fixed: false)
-                        .frame(maxWidth: width)
-                        .id(entry)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private func tab(_ entry: SessionTab, title: String, fixed: Bool) -> some View {
-        let selected = active == entry
-        let button = Button { if !selected { choose(entry.id) } } label: {
-            Text(title)
-                .font(.footnote.weight(selected ? .semibold : .regular))
-                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .foregroundStyle(selected ? SkiffTheme.tabInk : SkiffTheme.inkMuted)
-                .lineLimit(1)
-                .padding(.horizontal, 10)
-                .frame(minWidth: 44, minHeight: 32)
-                .background {
-                    // ChatEdge already blurs the moving pixels behind every tab.
-                    let shape = RoundedRectangle(cornerRadius: 7)
-                    let tint = selected ? SkiffTheme.tabSelected : SkiffTheme.tabTint
-                    shape.fill(reduceTransparency ? (selected ? SkiffTheme.selectionBg : SkiffTheme.card) : tint)
-                        .shadow(color: .black.opacity(0.08), radius: 1, y: 1)
-                        .overlay(shape.strokeBorder(
-                            LinearGradient(colors: [SkiffTheme.tabHighlight, SkiffTheme.hairlineBorder, SkiffTheme.tabHighlight.opacity(0.35)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
-                }
-                .padding(.bottom, 4)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("skiff-tablet-tab-" + entry.id)
-        if fixed { button }
-        else {
-            button.contextMenu { actions(entry) }.accessibilityActions { actions(entry) }
-        }
-    }
-
-    @ViewBuilder private func actions(_ entry: SessionTab) -> some View {
-        SessionTitleAction(id: entry.id)
-        Button(p.text("关闭标签", "Close tab"), systemImage: "xmark") {
-            let selected = tabs.wrappedValue.active == entry
-            tabs.wrappedValue.close(entry)
-            if selected, let next = tabs.wrappedValue.active { choose(next.id) }
-        }
-        .accessibilityIdentifier("skiff-close-session-" + entry.id)
-    }
 }
 
 enum ProfileRoute: Hashable { case account, privacy }

@@ -1,4 +1,5 @@
 import SwiftUI
+import simd
 import XCTest
 @testable import PaiCo
 
@@ -443,6 +444,152 @@ import XCTest
         _ = try screenshot(window, "thousand-scrolled", checking: list)
     }
 
+    func testChatPillReadingPosition() async throws {
+        let app = try await fixture(chat: true)
+        var main = row("main")
+        main["messages"] = (1...48).map { Self.historyLine($0) }
+        main["next_before_cursor"] = ""
+        app.conversations = [try JSONDecoder().decode(Conversation.self, from: MockProtocol.json(main))]
+        app.workspace.sessions = app.conversations
+        let worker = Worker(id: "job", bot_id: bot, task: "检查", status: "running",
+                            node_id: "desk", engine: "codex", log_summary: "", session_id: "main")
+        app.workspace.workers = [worker]
+        let page = HostExample.mainTopics(user: "owner")
+        MockProtocol.respond = { _ in (200, page) }
+        let window = try historyWindow(app, dark: false)
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(1100))
+        let list = try XCTUnwrap(transcript(window))
+        for atBottom in [true, false] {
+            if !atBottom {
+                app.searchMessageJump = .init(sessionID: "main", messageID: "h20")
+                try await Task.sleep(for: .milliseconds(2100))
+                XCTAssertNil(app.searchMessageJump)
+                XCTAssertGreaterThan(list.contentOffset.y, 0)
+                XCTAssertLessThan(list.contentOffset.y + list.bounds.height, list.contentSize.height)
+            }
+            let origin = list.convert(.zero, to: window).y
+            let inset = list.adjustedContentInset.top
+            for running in [false, true, false, true] {
+                app.workspace.workers = running ? [worker] : []
+                try await Task.sleep(for: .milliseconds(350))
+                XCTAssertEqual(!app.chatWork(for: app.chatConversation("main")).isEmpty, running)
+                XCTAssertEqual(list.adjustedContentInset.top, inset, accuracy: 1)
+                if atBottom {
+                    let end = list.contentSize.height + list.adjustedContentInset.bottom
+                    XCTAssertEqual(end - list.bounds.maxY, 0, accuracy: 2)
+                } else {
+                    XCTAssertEqual(list.convert(.zero, to: window).y, origin, accuracy: 1)
+                }
+            }
+        }
+    }
+
+    func testChatHeaderFitting() {
+        let standard = ChatHeaderLayout(compact: false, top: 54)
+        XCTAssertEqual(standard.height, 54)
+        XCTAssertEqual(standard.size, 46)
+        XCTAssertEqual(standard.lift, 4)
+        XCTAssertEqual(standard.height - standard.pillOverlap + 14 - (standard.height / 2 - standard.lift), 39)
+        XCTAssertEqual(ChatHeaderLayout(compact: false, top: 46).size, 44)
+        XCTAssertEqual(ChatHeaderLayout(compact: false, top: 20).size, 42)
+        XCTAssertEqual(ChatHeaderLayout(compact: false, top: nil).size, 46)
+        let landscape = ChatHeaderLayout(compact: true, top: 0)
+        XCTAssertEqual(landscape.size, 32)
+        XCTAssertEqual(landscape.lift, 0)
+        XCTAssertEqual(landscape.pillOverlap, 0)
+        for layout in [standard, landscape, ChatHeaderLayout(compact: false, top: nil, footnote: 46)] {
+            XCTAssertGreaterThanOrEqual(layout.readingGap + layout.pillOverlap, layout.pillHeight)
+        }
+    }
+
+    func testChatThumbnailHitArea() {
+        let outline = ChatThumbnailStyle(radius: 10).outline
+        // Two adjacent 96 pt crops, the second from a wide landscape image.
+        func hits(_ x: CGFloat, _ y: CGFloat) -> [CGFloat] {
+            [350, 452].filter { outline.contains(CGPoint(x: x - $0, y: y - 344)) }
+        }
+        XCTAssertEqual(hits(398, 392), [350])
+        XCTAssertEqual(hits(445, 392), [350])
+        XCTAssertEqual(hits(449, 392), [])
+        XCTAssertEqual(hits(453, 392), [452])
+        XCTAssertEqual(hits(500, 392), [452])
+        XCTAssertEqual(hits(565, 392), [])
+        XCTAssertEqual(hits(453, 345), [])
+        XCTAssertEqual(hits(398, 343), [])
+    }
+
+    func testChatEdgeTransientGeometry() {
+        // SwiftUI measures a provisional, offscreen header before placing it.
+        for (bottom, center) in [(-296.0, -314.0), (-268, -286), (2, -16), (80, 0)] {
+            for compact in [true, false] {
+                let edge = ChatEdgeMetrics(headerBottom: bottom, pillCenter: center, compact: compact)
+                let t = edge.transition / edge.extent
+                XCTAssertTrue(t.isFinite)
+                XCTAssertGreaterThan(t * 0.92, 0.14, "The second tint stop must follow the opaque cap")
+                XCTAssertLessThan(t, 1)
+                XCTAssertLessThan(t * 0.65, t, "The inner blur mask must fade down, not up")
+                XCTAssertLessThan(edge.outerFadeStart, edge.extent)
+                XCTAssertLessThanOrEqual(edge.extent, edge.outerFadeEnd)
+                XCTAssertLessThanOrEqual(edge.outerFadeEnd, edge.extent + ChatHeaderLayout.clearance)
+            }
+        }
+    }
+
+    func testChatEdgeGeometry() {
+        // Keep one backdrop pass intact through the pill, including its sides.
+        for (bottom, center, compact): (CGFloat, CGFloat, Bool) in [(142, 124, false), (112, 94, false), (64, 46, true)] {
+            let edge = ChatEdgeMetrics(headerBottom: bottom, pillCenter: center, compact: compact)
+            XCTAssertEqual(edge.outerFadeStart, center + 6)
+            XCTAssertEqual(edge.outerFadeEnd, bottom + ChatHeaderLayout.clearance)
+            XCTAssertEqual(edge.outerFadeEnd - edge.outerFadeStart, 16)
+            XCTAssertLessThan(edge.outerFadeStart, edge.extent)
+            XCTAssertLessThanOrEqual(edge.extent, bottom)
+        }
+        let busy = ChatEdgeMetrics(headerBottom: 162, pillCenter: 120, compact: false)
+        XCTAssertEqual(busy.transition, 126, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(busy.extent, 162)
+        XCTAssertEqual(ChatEdgeMetrics(headerBottom: 139, pillCenter: nil, compact: false).extent, 136)
+        XCTAssertEqual(ChatEdgeMetrics(headerBottom: 72, pillCenter: nil, compact: true).extent, 64)
+        let split = ChatEdgeMetrics(headerBottom: 104, pillCenter: 62, compact: false)
+        XCTAssertEqual(split.transition, 68)
+        XCTAssertLessThanOrEqual(split.extent, 104)
+        let layout = ChatHeaderLayout(compact: false, top: nil)
+        let bottom = layout.height + layout.readingGap
+        let center = layout.height - layout.pillOverlap + layout.pillHeight / 2
+        for anchor in [nil, center] {
+            let edge = ChatEdgeMetrics(headerBottom: bottom, pillCenter: anchor, compact: false)
+            XCTAssertLessThanOrEqual(edge.extent, bottom)
+            if anchor != nil { XCTAssertEqual(edge.transition, center + 6) }
+            else { XCTAssertEqual(edge.outerFadeEnd, edge.extent) }
+        }
+    }
+
+    func testJellyGroove() {
+        let times: [Float] = [0.146, 0.318, 0.485, 0.649, 0.827, 0.995, 1.156, 1.325]
+        for bar in 0...1 {
+            for (i, time) in times.enumerated() {
+                let g = JellyBeat(time + Float(bar) * 1.776, amount: 1)
+                let left = (i + bar).isMultiple(of: 2)
+                XCTAssertEqual(g.hand(left).pressure, 1, accuracy: 0.001)
+                XCTAssertEqual(g.hand(!left).pressure, 0)
+                XCTAssertEqual(g.hand(!left).high, [0, 4, 7].contains(i) ? 1 : 0.75, accuracy: 0.001)
+                XCTAssertEqual(g.hand(left).fall, 1, accuracy: 0.001)
+                XCTAssertEqual(g.show, 1)
+            }
+        }
+        XCTAssertGreaterThan(JellyBeat(0.212, amount: 1).swing, 0.24)
+        XCTAssertLessThan(JellyBeat(0.549, amount: 1).swing, -0.18)
+        XCTAssertGreaterThan(JellyBeat(0.886, amount: 1).swing, 0.14)
+        XCTAssertEqual(JellyBeat(1.53, amount: 1).check, 1)
+        XCTAssertEqual(JellyBeat(1.68, amount: 1).nod, 1)
+        XCTAssertEqual(JellyBeat(0.146, amount: 0.5).hand(true).pressure, 0)
+        XCTAssertEqual(JellyThought(1.77, amount: 1).taps, 1)
+        XCTAssertEqual(JellyThought(2.01, amount: 1).taps, 0)
+        XCTAssertEqual(JellyThought(2.29, amount: 1).taps, 1)
+        XCTAssertEqual(JellyThought(2.5, amount: 1).blink, 1)
+    }
+
     func testHeaderMotion() async throws {
         let state = try await fixture()
         var ella = Bot(id: bot, name: "Ella", kind: .secretary, avatar: "mascot:ella")
@@ -480,7 +627,7 @@ import XCTest
         state.conversations.removeLast()
         XCTAssertEqual(state.headerMotion(for: bot), .idle)
         state.conversations[0].runtime_activity = RuntimeActivity(running: true, active_turn: false, running_workers: 1, active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
-        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+        XCTAssertEqual(state.headerMotion(for: bot), .device, "Waiting in Main must not consume a different topic’s running count")
         state.conversations[0].runtime_activity?.running_workers = 0
         state.conversations[0].runtime_activity?.active_collaborations = 1
         XCTAssertEqual(state.headerMotion(for: bot), .work)
@@ -502,7 +649,10 @@ import XCTest
                                to_kind: "device", status: "running", description: "", need_callback: true)
         sent.activity_turn_id = "tools"
         state.conversations[0].messages.append(sent)
-        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+        XCTAssertEqual(state.headerMotion(for: bot), .device)
+        state.conversations[0].messages[0].tool_steps = [.init(id: "live", label: "查询", label_en: "Lookup", status: .running)]
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        state.conversations[0].messages[0].tool_steps = nil
         state.conversations[0].active_turn_id = "receipt"
         XCTAssertEqual(state.headerMotion(for: bot), .ponder)
         state.conversations[0].turn_revision = 7
@@ -515,14 +665,14 @@ import XCTest
         state.conversations[0].messages.append(ask)
         XCTAssertEqual(state.headerMotion(for: bot), .ponder)
 
-        for (motion, frames) in [(HeaderMotion.idle, 87), (.ponder, 84), (.work, 48)] {
-            let decoder = try XCTUnwrap(HeaderFrames(.init(action: motion, rgb: 0, ornament: 0)))
-            XCTAssertEqual(decoder.count, frames)
-            let first = await decoder.frame(0)
-            XCTAssertNotNil(first)
-            XCTAssertEqual(first?.image.width, 208)
-            let last = await decoder.frame(frames - 1)
-            XCTAssertNotNil(last)
+        for action in [HeaderMotion.idle, .ponder, .work] {
+            var clock = JellyClock(action)
+            XCTAssertGreaterThan(clock.pose.swim, 2)
+            clock.tick(0.72)
+            XCTAssertEqual(clock.pose.swim, 0)
+            clock.update(action, still: false)
+            XCTAssertEqual(clock.pose.swim, 0)
+            XCTAssertEqual(clock.schedule, action == .idle ? .idle : .display)
         }
     }
 
@@ -555,16 +705,24 @@ import XCTest
         XCTAssertNotNil(member.animation(for: .idle))
         XCTAssertNotNil(member.animation(for: .ponder))
         XCTAssertEqual(member.animation(for: .work), .init(action: .work, rgb: 0x388DE4, ornament: 1))
+        let mesh = try JellyMesh()
         for action in [HeaderMotion.idle, .ponder, .work] {
+            var clock = JellyClock(action)
+            clock.tick(1)
             for ornament in 0...8 {
-                let frames = try XCTUnwrap(HeaderFrames(.init(action: action, rgb: 0x388DE4, ornament: ornament)))
-                let first = await frames.frame(0)
-                let last = await frames.frame(frames.count - 1)
-                XCTAssertEqual(first?.image.width, 208)
-                XCTAssertEqual(last?.image.height, action == .work ? 155 : 152)
-                if action == .idle { XCTAssertEqual(first?.delay, .milliseconds(1633)) }
+                let rig = JellyRig(clock.pose, arms: mesh.arms, ornament: ornament)
+                XCTAssertEqual(mesh.accessories[ornament].isEmpty, ornament == 0)
+                XCTAssertEqual(rig.beat.show, action == .work ? 1 : 0)
+                let still = JellyClock(action, still: true)
+                XCTAssertEqual(still.schedule, .stop)
+                XCTAssertEqual(JellyRig(still.pose, arms: mesh.arms, ornament: ornament).beat.show, 0)
             }
         }
+        member.avatar = photo.replacingOccurrences(of: ":-3300:-1600:", with: ":1250:-2100:")
+        let posed = try XCTUnwrap(member.animation(for: .device))
+        XCTAssertEqual(posed.camera, [1250,-2100])
+        XCTAssertEqual(posed.rgb, 0x388DE4)
+        XCTAssertEqual(posed.ornament, 1)
         member.avatar = photos[SoftAvatarCatalog.ellaID]
         XCTAssertNil(member.animation(for: .work))
         member.avatar = "jelly:1:388DE4:1:0:0:bad"
@@ -576,7 +734,7 @@ import XCTest
                                                        active_collaborations: 0, pending_receipts: 0, queued_messages: 0)
         XCTAssertEqual(state.headerMotion(for: bot), .idle)
         state.conversations[0].runtime_activity?.running_workers = 2
-        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+        XCTAssertEqual(state.headerMotion(for: bot), .device)
         state.conversations[0].runtime_activity?.running_workers = 1
         state.conversations[1].active_turn_id = "thinking"
         var first = waiting
@@ -603,47 +761,202 @@ import XCTest
         XCTAssertEqual(state.headerMotion(for: bot), .idle)
     }
 
-    func testPortraitLayerOrder() async throws {
-        func image(_ action: HeaderMotion, _ rgb: Int, _ id: Int, _ index: Int) async throws -> Data {
-            let frames = try XCTUnwrap(HeaderFrames(.init(action: action, rgb: rgb, ornament: id)))
-            let frame = await frames.frame(index)
-            return try XCTUnwrap(frame?.image.dataProvider?.data) as Data
+    func testJellyRig() throws {
+        let mesh = try JellyMesh()
+        XCTAssertEqual(mesh.arms.filter(\.front).count, 2)
+        XCTAssertEqual(mesh.arms.filter(\.near).count, 1)
+        XCTAssertEqual(mesh.arms.count, 4)
+        XCTAssertEqual(MemoryLayout<JellyMesh.Vertex>.stride, 48)
+        var timeline = JellyClock(.ponder)
+        timeline.tick(1.76)
+        let thought = JellyRig(timeline.pose, arms: mesh.arms, ornament: 0)
+        for (i, arm) in mesh.arms.enumerated() {
+            let tip = JellyRig.arms + i*16 + 15, rest = SIMD4(arm.bind(1), 1)
+            let shift = simd_length(rest * thought.bones[tip] - rest * thought.bones[0])
+            if arm.near { XCTAssertGreaterThan(shift, 0.65) } else { XCTAssertLessThan(shift, 0.2) }
         }
-        let black = try await image(.work, 0, 7, 2)
-        let orange = try await image(.work, 0xF3892E, 7, 2)
-        let rim = 4 * (81 * 208 + 118)
-        XCTAssertEqual(black[rim..<rim+4], orange[rim..<rim+4])
-        XCTAssertGreaterThan(black[rim+2], 200)
-        for (x, y) in [(58, 57), (40, 119), (92, 112)] {
-            let i = 4 * (y * 208 + x)
-            XCTAssertEqual(black[i], black[i+1])
-            XCTAssertEqual(black[i], black[i+2])
-            XCTAssertEqual(black[i+3], 255)
+        timeline.update(.work, still: false)
+        for i in 0...300 {
+            if i == 100 { timeline.drag([140, -80]) }
+            if i == 190 { timeline.drag(nil) }
+            if i == 225 { timeline.update(.idle, still: false) }
+            if i == 238 { timeline.update(.ponder, still: false) }
+            let rig = JellyRig(timeline.pose, arms: mesh.arms, ornament: 7)
+            let bell = rig.bones[JellyRig.bell]
+            for axis in 0..<3 { XCTAssertEqual(simd_length(bell[axis].xyz), 1, accuracy: 0.0001) }
+            for j in 0..<4 { XCTAssertEqual(rig.bones[JellyRig.arms+j*16], bell) }
+            XCTAssertEqual(timeline.pose.swim, 0)
+            if rig.beat.show == 1 {
+                for (j, arm) in mesh.arms.enumerated() where arm.front {
+                    let hand = rig.beat.hand(arm.near)
+                    guard hand.fall == 1 else { continue }
+                    let key = rig.bones[arm.near ? JellyRig.leftKey : JellyRig.rightKey]
+                    let cap = SIMD4(arm.bind(1), 1) * rig.bones[JellyRig.arms+j*16+15]
+                    let surface = SIMD4(arm.side*JellyRig.pitchX, 0, 0.036 + JellyArm.cap, 1) * key
+                    XCTAssertLessThan(simd_length(cap-surface), 0.0001)
+                }
+            }
+            timeline.tick(1/120)
         }
-        let eye = try await image(.ponder, 0, 0, 7)
-        XCTAssertGreaterThan(eye[4 * (73 * 208 + 96) + 2], 210)
-        let sail = try await image(.idle, 0, 8, 55)
-        XCTAssertGreaterThan(sail[4 * (2 * 208 + 83) + 3], 180)
+        XCTAssertLessThan(simd_length(timeline.pose.drag), 0.001)
     }
 
-    func testHeaderMotionNap() async throws {
-        let nap = try XCTUnwrap(HeaderFrames(.init(action: .idle, rgb: 0x6068DE, ornament: 0)))
-        var count = 0
-        let interrupted = Task { await nap.play { _ in count += 1 } }
-        try await Task.sleep(for: .milliseconds(350))
-        interrupted.cancel()
-        await interrupted.value
-        XCTAssertEqual(count, 1, "Stop the long first frame as soon as work arrives")
-        count = 0
-        let full = Task { await nap.play { _ in count += 1 } }
-        let timeout = Task {
-            try await Task.sleep(for: .seconds(12))
-            full.cancel()
+    func testPortraitLayerOrder() throws {
+        let mesh = try JellyMesh()
+        XCTAssertEqual(mesh.body.count, 3*(14112 + 7424 + 10560))
+        XCTAssertEqual(mesh.keyboard.lowerBound, mesh.accessories[8].upperBound)
+        XCTAssertFalse(mesh.keyboard.isEmpty)
+        for index in 1...8 {
+            let accessory = mesh.accessories[index]
+            XCTAssertTrue(mesh.indices[accessory].allSatisfy { mesh.vertices[Int($0)].normal.w == Float(JellyRig.ornament) })
+            XCTAssertTrue(mesh.vertices.contains { $0.normal.w == 0 && $0.occlusion[index-1] > 0 })
         }
-        await full.value
-        timeout.cancel()
-        XCTAssertFalse(full.isCancelled)
-        XCTAssertEqual(count, nap.count)
+        XCTAssertTrue(mesh.vertices.contains { $0.normal.w == Float(JellyRig.nearEye) && $0.color.x > 200 })
+        XCTAssertTrue(mesh.vertices.contains { $0.normal.w == Float(JellyRig.farEye) && $0.color.x > 200 })
+    }
+
+    func testDeviceHeaderPriority() async throws {
+        let state = try await fixture()
+        var job = Worker(id: "device", bot_id: bot, task: "", status: "running",
+                         node_id: "n", engine: "", log_summary: "", session_id: "old")
+        state.workspace.workers = [job]
+        let device = state.headerMotion(for: bot)
+        var clock = JellyClock(device)
+        clock.tick(1)
+        XCTAssertEqual(clock.schedule, .stop)
+        clock.tick(62.4)
+        XCTAssertEqual(clock.pose.doze, 0)
+        XCTAssertEqual(clock.schedule, .stop)
+        XCTAssertEqual(device, .device)
+        XCTAssertEqual(ChatPanelTab.opening(for: state.chatWork(for: state.conversations[0])), .activity)
+        state.conversations[1].active_turn_id = "waiting"
+        XCTAssertEqual(state.headerMotion(for: bot), .ponder)
+        state.conversations[0].runtime_activity = .init(running: true, active_turn: false, running_workers: 1,
+                                                       active_collaborations: 1, pending_receipts: 0, queued_messages: 0)
+        XCTAssertEqual(state.headerMotion(for: bot), .work)
+        state.conversations[0].runtime_activity = nil
+        state.conversations[1].active_turn_id = nil
+        state.workspace.workers[0].status = "queued"
+        XCTAssertEqual(state.headerMotion(for: bot), .device)
+        state.workspace.workers[0].status = "succeeded"
+        let idle = state.headerMotion(for: bot)
+        XCTAssertEqual(idle, .idle)
+        clock.update(idle, still: false)
+        clock.tick(59.9)
+        XCTAssertEqual(clock.schedule, .idle)
+        clock.tick(3.5)
+        XCTAssertEqual(clock.pose.doze, 1)
+        job.user_id = "other-owner"
+        state.workspace.workers = [job]
+        XCTAssertEqual(state.headerMotion(for: bot), .idle)
+    }
+
+    func testDevicePortraitRest() throws {
+        let mesh = try JellyMesh()
+        var clock = JellyClock(.work)
+        clock.tick(1)
+        clock.update(.device, still: false)
+        clock.tick(0.8)
+        XCTAssertEqual(clock.schedule, .stop)
+        XCTAssertEqual(clock.pose.work, 0)
+        XCTAssertEqual(clock.pose.blink, 0)
+        let photo = JellyRig(clock.pose, arms: mesh.arms, ornament: 1, camera: [0, 0])
+        XCTAssertEqual(photo.beat.show, 0)
+        // A front-on photo maps native X right and Z up, with all parts at rest.
+        let right = JellyCamera.axes.columns.0 * photo.bones[0]
+        let up = JellyCamera.axes.columns.2 * photo.bones[0]
+        XCTAssertLessThan(simd_length(right - [1,0,0]), 0.0001)
+        XCTAssertLessThan(simd_length(up - [0,1,0]), 0.0001)
+        for i in 1..<JellyRig.deck {
+            XCTAssertLessThan(simd_length(SIMD4<Float>(1,1,1,1) * (photo.bones[i] - photo.bones[0])), 0.0001)
+        }
+        clock.drag([80, 0])
+        clock.tick(0.1)
+        XCTAssertGreaterThan(clock.pose.drag.x, 0)
+        clock.drag(nil)
+        clock.tick(1)
+        XCTAssertEqual(clock.schedule, .stop)
+        XCTAssertEqual(clock.pose.drag, .zero)
+        clock.poke()
+        XCTAssertEqual(clock.schedule, .display)
+        clock.tick(1)
+        XCTAssertEqual(clock.schedule, .stop)
+        clock.update(.device, still: true)
+        XCTAssertEqual(clock.schedule, .stop)
+        clock.update(.device, still: false)
+        XCTAssertEqual(clock.schedule, .stop)
+        clock.update(.idle, still: false)
+        clock.tick(59.9)
+        XCTAssertEqual(clock.schedule, .idle)
+        XCTAssertEqual(clock.pose.doze, 0)
+        clock.tick(3.5)
+        guard case .sleep = clock.schedule else { return XCTFail("Only true idle can nap") }
+        clock.update(.device, still: false)
+        clock.tick(0.8)
+        XCTAssertEqual(clock.pose.doze, 0)
+        XCTAssertEqual(clock.schedule, .stop)
+    }
+
+    func testReducedMotionPhoto() throws {
+        let mesh = try JellyMesh()
+        let camera = SIMD2<Int>(2700, -2100)
+        var clock = JellyClock(.work)
+        clock.tick(1)
+        for action in [HeaderMotion.work, .ponder, .device, .idle] {
+            clock.update(action, still: true)
+            clock.tick(65)
+            XCTAssertEqual(clock.action, action)
+            XCTAssertEqual(clock.schedule, .stop)
+            XCTAssertEqual(clock.pose.photo, 1)
+            XCTAssertEqual(clock.pose.work, 0)
+            XCTAssertEqual(clock.pose.ponder, 0)
+            XCTAssertEqual(clock.pose.doze, 0)
+            let rig = JellyRig(clock.pose, arms: mesh.arms, ornament: 7, camera: camera)
+            XCTAssertEqual(rig.beat.show, 0)
+            let point = SIMD4<Float>(0.3, 0.6, 0.2, 1)
+            let original = (JellyCamera.photo(camera, amount: 1) * point).xyz
+            let error = rig.bones.prefix(JellyRig.deck).map { simd_length(point * $0 - original) }
+            XCTAssertLessThan(try XCTUnwrap(error.max()), 0.0001, action.rawValue)
+            clock.update(action, still: false)
+            XCTAssertEqual(clock.pose.swim, 0)
+            XCTAssertEqual(clock.pose.ponder, action == .ponder ? 1 : 0)
+            XCTAssertEqual(clock.pose.work, action == .work ? 1 : 0)
+            XCTAssertEqual(clock.schedule, action == .device ? .stop : action == .idle ? .idle : .display)
+        }
+    }
+
+    func testHeaderMotionNap() throws {
+        var nap = JellyClock(.idle)
+        nap.tick(1)
+        XCTAssertEqual(nap.schedule, .idle)
+        nap.tick(62.4)
+        guard case let .sleep(delay) = nap.schedule else { return XCTFail("Expected a held nap") }
+        XCTAssertEqual(delay, 1.87, accuracy: 0.001)
+        XCTAssertEqual(nap.pose.doze, 1)
+        var interrupted = nap
+        interrupted.update(.work, still: false)
+        XCTAssertEqual(interrupted.pose.doze, 1)
+        XCTAssertEqual(interrupted.schedule, .display)
+        interrupted.tick(0.52)
+        XCTAssertEqual(interrupted.pose.doze, 0)
+        XCTAssertEqual(interrupted.pose.work, 1, accuracy: 0.001)
+        nap.tick(delay + 0.2)
+        XCTAssertEqual(nap.pose.wake, 1, accuracy: 0.001)
+        nap.tick(3)
+        XCTAssertEqual(nap.schedule, .stop)
+        nap.poke()
+        XCTAssertEqual(nap.schedule, .display)
+        nap.tick(0.12)
+        XCTAssertGreaterThan(nap.pose.poke, 0)
+        nap.update(.work, still: true)
+        XCTAssertEqual(nap.schedule, .stop)
+        XCTAssertEqual(nap.action, .work)
+        XCTAssertEqual(nap.pose.work, 0)
+        XCTAssertEqual(nap.pose.photo, 1)
+        XCTAssertEqual(nap.pose.swim, 0)
+        nap.update(.work, still: false)
+        XCTAssertEqual(nap.pose.work, 1)
+        XCTAssertEqual(nap.pose.swim, 0)
     }
 
     func testClosedTopicSummary() async throws {
@@ -1108,7 +1421,7 @@ extension TopicsTests {
                 try await capture(Workbench(), name: "list")
                 try await capture(NavigationStack { BotChat(bot: member, requestedSession: "main") }, name: "main")
             }
-            try await capture(NavigationStack { BotPanel(bot: member, selectedSession: "main", choose: { _ in }, initialInformation: false) }, name: "topics")
+            try await capture(ChatPanel(tab: .sessions, bot: member.id, session: state.chatConversation("main"), choose: { _ in }, navigate: { _ in }), name: "topics")
             if pad {
                 try await capture(Workbench(initialTabs: tabs), name: "large", large: true)
             } else {
