@@ -503,7 +503,7 @@ private fun Chat(
         fun layout() = with(list.layoutInfo) {
             // A new line can consume bottom padding while chat-bottom is still visible.
             val tail = visibleItemsInfo.lastOrNull { it.index == totalItemsCount - 2 }
-            Triple(totalItemsCount, latestContent, viewportSize to tail?.size)
+            Triple(totalItemsCount, latestContent, (viewportSize to afterContentPadding) to tail?.size)
         }
         var previous = layout()
         var previousMessages = latestMessages
@@ -529,7 +529,7 @@ private fun Chat(
             }
             return@Column
         }
-        val transcript = @Composable {
+        val transcript = @Composable { overlayHeight: Dp ->
             if (messages.isEmpty() && local.isEmpty()) {
                 RiverEmpty(model, River.Call, model.t("开启新对话", "Start a conversation"), Modifier.fillMaxSize().testTag("chat-history-empty"))
             } else {
@@ -539,7 +539,7 @@ private fun Chat(
                     contentPadding = PaddingValues(
                         start = if (wide) 24.dp else 14.dp, end = if (wide) 24.dp else 14.dp,
                         top = topEdge.contentTop(LocalDensity.current, MaterialTheme.typography.labelMedium.lineHeight, wide),
-                        bottom = 52.dp
+                        bottom = maxOf(52.dp, overlayHeight + 4.dp)
                     ),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -733,9 +733,9 @@ private fun Chat(
                 list.requestScrollToItem(list.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1)
             }
         }
-        val history = @Composable {
-            if (window == null) transcript() else Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f)) { transcript() }
+        val history = @Composable { overlayHeight: Dp ->
+            if (window == null) transcript(overlayHeight) else Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) { transcript(overlayHeight) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     if (window.before.isNotEmpty()) TextButton({
                         scope.launch { model.loadHistory(conversation.id, before = window.before) }
@@ -786,7 +786,7 @@ private fun Chat(
         }
         CompositionLocalProvider(LocalMessageDay provides messageDay(model.foreground), LocalTaskLink provides { linkedCode = it }) {
             if (conversation.topicStatus == "archived") {
-                Box(Modifier.fillMaxWidth().weight(1f)) { history() }
+                Box(Modifier.fillMaxWidth().weight(1f)) { history(0.dp) }
                 ArchivedTopicFooter(model, conversation)
             } else ChatComposer(model, conversation, drafts, history, ::latest)
         }
@@ -834,20 +834,16 @@ internal fun QuoteLink(model: AppModel, quote: MessageQuote, modifier: Modifier 
     val speaker = if (quote.role == "user") model.t("我", "Me") else model.memberName(model.selection.bot)
     val text = when {
         !available -> model.t("原文不可用", "Original unavailable")
-        editing -> quote.content.orEmpty()
         else -> remember(quote.content) { markdownSummary(quote.content.orEmpty()) }
     }
     Row(modifier.then(if (editing) Modifier else Modifier.widthIn(min = 48.dp, max = 240.dp))
         .testTag("quote-${quote.message_id}")
         .clickable(enabled = available, role = Role.Button, onClickLabel = model.t("查看原文", "View original")) {
             model.locateMessage(quote.message_id)
-        }.heightIn(min = 48.dp)
-        .then(if (editing) Modifier.background(linear.panel, LinearTokens.md).padding(horizontal = 8.dp) else Modifier),
+        }.heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(painterResource(if (editing) R.drawable.ic_reply else R.drawable.ic_message_reply),
+        Icon(painterResource(R.drawable.ic_message_reply),
             speaker.takeIf { available && !editing }, tint = linear.secondary)
-        if (editing && available) Text(speaker, Modifier.widthIn(max = 96.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            color = linear.ink, style = MaterialTheme.typography.labelMedium)
         Text(text,
             maxLines = 1, overflow = TextOverflow.Ellipsis, color = linear.secondary, style = MaterialTheme.typography.bodySmall)
     }

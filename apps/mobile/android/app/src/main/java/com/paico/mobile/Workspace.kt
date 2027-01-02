@@ -1485,8 +1485,22 @@ class Repository(
         return objectAt("/bots/${enc(bot)}/chat", "POST", payload)
     }
     internal suspend fun cancelQueuedMessage(sessionId: String, messageId: String) {
-        request("/sessions/${enc(sessionId)}/queue/${enc(messageId)}", "DELETE")
+        sessionEndpoint.request("/api/v1/sessions/${enc(sessionId)}/queue/${enc(messageId)}", "DELETE")
     }
+    internal suspend fun withdrawQueuedText(session: Conversation, id: String, current: () -> Conversation?): String? {
+        val message = session.waitingQueue.firstOrNull { it.id == id && it.canManageQueue } ?: return null
+        fun original() = current()?.takeIf { it.sameHistory(session) && it.deletingAt.isEmpty() }
+        // The full-text resource is retired by DELETE. Never restore a preview.
+        val text = message.fullTextLength?.let { length ->
+            val full = messageFullText(session.id, id)
+            check(full.codePointCount(0, full.length) == length)
+            full
+        } ?: message.text
+        if (original()?.message(id)?.canManageQueue != true) return null
+        cancelQueuedMessage(session.id, id)
+        return text.takeIf { original() != null }
+    }
+
     internal suspend fun interruptQueuedMessage(sessionId: String, messageId: String, observedTurn: String? = null) =
         objectAt("/sessions/${enc(sessionId)}/queue/${enc(messageId)}/interrupt", "POST",
             observedTurn?.takeIf { it.isNotBlank() }?.let { json("turn_id" to it) })

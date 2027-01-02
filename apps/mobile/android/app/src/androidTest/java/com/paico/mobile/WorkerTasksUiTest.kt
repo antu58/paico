@@ -110,6 +110,8 @@ class WorkerTasksUiTest {
         compose.onNodeWithTag("queue-send-now-m-review-collab").assertDoesNotExist()
         compose.onNodeWithTag("queue-cancel-m-review-collab").assertDoesNotExist()
         compose.onNodeWithText(t("来自飞书", "From Feishu")).assertIsDisplayed()
+        compose.onNodeWithTag("queue-more-m-review-collab").assertDoesNotExist()
+        compose.onNodeWithTag("queue-more-m-review-forward").performClick()
         compose.onNodeWithTag("queue-send-now-m-review-forward").assertIsEnabled()
         compose.onNodeWithTag("queue-cancel-m-review-forward").assertIsEnabled()
         shot("sources-double")

@@ -7,6 +7,82 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatQueueTest {
+    @Test fun withdrawalPreservesCompositionAndForgetsStaleAccounts() {
+        val target = Selection("b", "s")
+        val drafts = mutableMapOf(target to "B", Selection("b", "other") to "Other")
+        val restores = QueueRestores { id, text -> drafts[id] = mergeQueuedText(text, drafts.getValue(id)) }
+        restores.begin(target)
+        restores.accept(target, "Alpha")
+        assertEquals("B", drafts[target])
+        drafts[target] = "Beta"
+        repeat(2) { restores.end(target) }
+        assertEquals("Alpha\nBeta", drafts[target])
+        assertEquals("Other", drafts[Selection("b", "other")])
+        restores.begin(target)
+        restores.accept(target, "Old")
+        restores.clear()
+        restores.end(target)
+        assertEquals("Alpha\nBeta", drafts[target])
+    }
+
+    @Test fun withdrawLongTextOnlyAfterConfirmedDeletion() = runBlocking {
+        val alpha = "Alpha" + "🌙长文".repeat(2000)
+        val queued = Message("user", "Alpha", "q", status = "queued", fullTextLength = alpha.codePointCount(0, alpha.length))
+        val session = Conversation("s", "b", messages = listOf(queued))
+        for (scenario in listOf("success", "refresh", "short", "read", "history", "account", "claimed", "202", "409", "503")) {
+            val gateway = Gateway("https://gateway.example.org")
+            val store = MemorySessionStore().apply {
+                value = TokenSession("fixture", "test@example.test", Long.MAX_VALUE, gateway.transport, gateway.clientId)
+            }
+            var current: Conversation? = session
+            var reads = 0
+            var deletes = 0
+            val auth = AuthClient(gateway, store, Transport { path, method, _, _ ->
+                when (path) {
+                    "/api/v1/sessions/s/messages/q/full-text" -> {
+                        assertEquals("GET", method)
+                        reads++
+                        when (scenario) {
+                            "read" -> throw ApiFailure(404)
+                            "history" -> current = session.copy(historyClearedThrough = 42)
+                            "claimed" -> current = session.copy(messages = listOf(queued.copy(status = "sending")))
+                        }
+                        HttpReply(json("content" to if (scenario == "short") "Alpha" else alpha))
+                    }
+                    "/api/v1/sessions/s/queue/q" -> {
+                        assertEquals("DELETE", method)
+                        assertEquals(1, reads)
+                        deletes++
+                        if (scenario == "account") current = null
+                        if (scenario in listOf("409", "503")) throw ApiFailure(scenario.toInt())
+                        HttpReply(json(), if (scenario == "202") 202 else 204)
+                    }
+                    else -> error("Unexpected request")
+                }
+            })
+            auth.restore()
+            val repo = Repository(auth, "")
+            var draft = "Beta"
+            val result = runCatching {
+                val text = repo.withdrawQueuedText(session, "q") { current }
+                if (text != null) {
+                    current = session.copy(messages = emptyList())
+                    draft = mergeQueuedText(text, draft)
+                }
+                if (scenario == "refresh") throw ApiFailure(503)
+            }
+            assertEquals(scenario, if (scenario in listOf("short", "read", "history", "claimed")) 0 else 1, deletes)
+            assertEquals(scenario, if (scenario in listOf("success", "refresh")) "$alpha\nBeta" else "Beta", draft)
+            assertEquals(scenario, scenario in listOf("short", "read", "202", "409", "503", "refresh"), result.isFailure)
+            if (scenario in listOf("success", "refresh")) {
+                assertNull(repo.withdrawQueuedText(current!!, "q") { current })
+                assertEquals(1, deletes)
+            }
+        }
+        assertEquals("Beta", mergeQueuedText("", "Beta"))
+        assertEquals("Alpha", mergeQueuedText("Alpha", ""))
+    }
+
     @Test fun idleReceiptKeepsBubbleUntilClaimWithoutOpeningQueue() {
         val head = Message("user", "Hello", "first", status = "queued", clientMessageId = "client")
         val chat = Conversation("s", "b", messages = listOf(head))
