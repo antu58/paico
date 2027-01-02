@@ -9,7 +9,8 @@ import { memberDisplayName } from "../api/memberNames";
 import { timestamp } from "../api/sessions";
 import type { Mutate } from "./BotView";
 import { Avatar, IconButton, Modal, Field } from "./ui";
-import { DialogActions, Popover } from "./overlays";
+import { DialogActions, Drawer, Popover } from "./overlays";
+import { MessageTaskDialog } from "./MessageTaskDialog";
 
 type Lang="zh"|"en";
 function handoffText(lang:Lang, direction:"out"|NonNullable<TaskActivity["receipt_source"]>, name:string, title?:string|null) {
@@ -136,7 +137,7 @@ function Timeline({task,state,lang,openTask,activityId}:{task:Task;state:Workspa
 }
 
 type TaskViewProps={showDetail?:(id:string)=>void;selected?:string;state:Workspace;lang:Lang;openTask:OpenTask;mutate:Mutate};
-export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,close,activityId}:TaskViewProps & {close?:()=>void;task:Task;activityId?:string}){
+export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,close,activityId,overlay}:TaskViewProps & {close?:()=>void;task:Task;activityId?:string;overlay?:"message"|"drawer"}){
   const zh=lang==="zh", status=statuses[task.status], Icon=status?.icon||Circle;
   const note=(task.status==="done"?task.completion_note:task.status==="canceled"?task.cancel_reason:undefined)?.trim();
   const anchor=useRef<HTMLButtonElement>(null),[menu,setMenu]=useState(false),[dialog,setDialog]=useState<"edit"|"cancel"|null>(null);
@@ -159,8 +160,8 @@ export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,cl
   const bot=state.bots.find(b=>b.bot_id===task.bot_id);
   const decisions=task.activities.filter(a=>reviewable(task,a));
   const more=<button className="icon-button task-more" ref={anchor} disabled={busy} aria-label={(zh?"任务操作":"Task actions")+" · "+task.title} aria-haspopup="true" aria-expanded={menu} onClick={()=>setMenu(v=>!v)}><Ellipsis size={17}/></button>;
-  return <>
-    {close?<article className="task-detail" data-status={task.status}>
+  const owner=<>{bot&&<Avatar bot={bot} size={16}/>}{name}</>;
+  const card=close?<article className="task-detail" data-status={task.status}>
       <header><code className="task-code">{task.code}</code>
         {more}<button className="icon-button" aria-label={zh?"关闭":"Close"} onClick={close}><X size={17}/></button>
       </header>
@@ -168,7 +169,9 @@ export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,cl
       <div className="task-properties">
         <button className="task-state" disabled={busy} aria-expanded={menu||dialog==="edit"} onClick={()=>active(task)?edit():setMenu(true)}><Icon className="task-mark" size={16}/>{status?.[lang]}<ChevronDown size={13}/></button>
         {task.status==="planned"&&<button className="task-start" disabled={busy} onClick={()=>void submit({type:"task.start",task_id:task.id})}><Play size={13}/>{zh?"开始执行":"Start task"}</button>}
-        {name&&<span className="task-owner">{bot&&<Avatar bot={bot} size={16}/>}{name}</span>}
+        {name&&(overlay==="message"&&task.bot_id&&task.session_id ?
+          <button type="button" className="task-owner" title={zh?"查看对话":"Open chat"} onClick={()=>openTask(task.bot_id!,task.session_id!)}>{owner}</button>
+          : <span className="task-owner">{owner}</span>)}
       </div>
       <TaskProgress {...{task,decisions,lang,openTask}}/>
       {task.description&&<p>{task.description}</p>}
@@ -190,7 +193,10 @@ export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,cl
           <time>{taskTime(task.updated_at,lang)}</time>
         </div>
       </div>
-    </li>}
+    </li>;
+  return <>
+    {close && overlay==="message" ? <MessageTaskDialog label={task.title} close={close} menu={menu}>{card}</MessageTaskDialog>
+      : close && overlay==="drawer" ? <Drawer wide side="right" label={task.title} close={close}>{card}</Drawer> : card}
     {menu&&<Popover anchor={anchor} label={zh?"任务操作":"Task actions"} close={()=>setMenu(false)} placement="below" className="agent-menu task-action-menu">
       {!close&&task.status==="planned"&&<button onClick={()=>{setMenu(false);void submit({type:"task.start",task_id:task.id})}}><Play size={13}/>{zh?"开始执行":"Start task"}</button>}
       {task.bot_id&&task.session_id&&<button onClick={()=>{setMenu(false);openTask(task.bot_id!,task.session_id!);}}>{zh?"查看对话":"Open chat"}</button>}
@@ -200,7 +206,7 @@ export function TaskCard({task,state,lang,openTask,mutate,showDetail,selected,cl
       <button className="danger" onClick={()=>{setMenu(false);dialogVersion.current=task.version;setDialog("cancel");}}><X size={15}/>{zh?"取消任务":"Cancel task"}</button>
       </>:<button disabled={busy} onClick={()=>{setMenu(false);void submit({type:"task.reopen",task_id:task.id});}}><RotateCcw size={15}/>{zh?"重新打开":"Reopen"}</button>}
     </Popover>}
-    {dialog==="edit"&&<Modal close={()=>setDialog(null)} dismissible={!busy} closeLabel={zh?"关闭":"Close"} title={zh?"编辑任务":"Edit task"}
+    {dialog==="edit"&&<Modal className={overlay==="message"?"message-task-edit":undefined} close={()=>setDialog(null)} dismissible={!busy} closeLabel={zh?"关闭":"Close"} title={zh?"编辑任务":"Edit task"}
       onSubmit={e=>{e.preventDefault();if(title.trim())void submit({type:"task.edit",task_id:task.id,patch:{title:title.trim(),description:description.trim(),summary:summary.trim(),...(editStatus!==task.status?{status:editStatus}:{})}});}}>
       <Field label={zh?"标题":"Title"}><input value={title} onChange={e=>setTitle(e.target.value)} required maxLength={120}/></Field>
       <Field label={zh?"状态":"Status"}><span className="task-status-select" data-status={editStatus}><EditIcon size={15} className="task-mark"/><select value={editStatus} onChange={e=>setEditStatus(e.target.value as Task["status"])}>

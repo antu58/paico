@@ -94,7 +94,6 @@ import { useSystemFavicon } from "./app-icon";
 
 import type { Creation } from "./components/WorkspaceDialogs";
 
-import { Drawer as TaskDrawer } from "./components/overlays";
 import type { SchedulePosition } from "./components/SchedulesPage";
 import { handoffActivity } from "./components/CollaborationCard";
 import { taskAttention, TaskCard, WorkspaceTasks, type TaskListPosition } from "./components/Tasks";
@@ -156,7 +155,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   const [callbackError, setCallbackError] = useState<unknown>(null);
   const [connectorSyncVersion, setConnectorSyncVersion] = useState(0);
   const [taskHistoryRevision, setTaskHistoryRevision] = useState(0);
-  const [taskPanel,setTaskPanel] = useState<{account:string; task:Workspace["tasks"][number]; revision:number; chat?:boolean; activityId?:string}>();
+  type ChatTaskSource = "message" | "activity";
+  const [taskPanel,setTaskPanel] = useState<{account:string; task:Workspace["tasks"][number]; revision:number; chat?:ChatTaskSource; activityId?:string}>();
   const transferToasts = useRef(new Set<string>());
   function enqueueToast(toast: NotificationToast & {error?: boolean}) {
     if (toast.kind === "transfer.completed" || toast.kind === "transfer.failed") {
@@ -1302,7 +1302,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     if(target)selectSession(target.session,target.bot);
     else {setPage("bots");setBotId("");setSessionId("");setDrawer(false);}
   };
-  async function readTask(ref:string|{code:string},signal:AbortSignal,chat=false,activityId?:string) {
+  async function readTask(ref:string|{code:string},signal:AbortSignal,chat?:ChatTaskSource,activityId?:string) {
     const epoch=authEpoch.current, account=state?.account?.user_id;
     const task=typeof ref==="string"
       ? (await api.listWorkspaceTasks(signal,ref)).tasks.find(t=>t.id===ref)
@@ -1317,10 +1317,11 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
     pendingTaskChat.current?.abort();
     const account=state?.account?.user_id;
     const task=state?.tasks.find(t=>typeof ref==="string"?t.id===ref:t.code===ref.code);
-    if(task && account) return setTaskPanel({account,task,chat:true,revision:taskHistoryRevision});
+    const chat=typeof ref==="string"?"activity":"message";
+    if(task && account) return setTaskPanel({account,task,chat,revision:taskHistoryRevision});
     const request=new AbortController();
     pendingTaskChat.current=request;
-    void readTask(ref,request.signal,true).catch(error=>{
+    void readTask(ref,request.signal,chat).catch(error=>{
       if(request.signal.aborted || error?.name==="AbortError") return;
       noticeError(typeof ref==="string" ? cleanClientError(error,lang) :
         lang==="zh"?"任务不存在或无法查看":"Task not found or unavailable");
@@ -1943,7 +1944,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
           openActivity={(task,activityId)=>{
             pendingTaskChat.current?.abort();
             const account=state.account?.user_id;
-            if (account) setTaskPanel({account,task,activityId,chat:true,revision:taskHistoryRevision});
+            if (account) setTaskPanel({account,task,activityId,chat:"activity",revision:taskHistoryRevision});
           }}
           openRunning={(id,taskId)=>{
             if(taskId) openChatTask(taskId);
@@ -2223,9 +2224,8 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
       {accountDialog}
       {settingsTab && !accountCenterOpen && <SettingsDialog {...profileProps} key={settingsTab} initialTab={settingsTab}/>}
       </Suspense>
-      {taskDetail && <TaskDrawer wide side="right" label={taskDetail.title} close={closeTaskDetail}>
-        <TaskCard task={taskDetail} activityId={taskPanel?.activityId} state={state} lang={lang} mutate={mutate} close={closeTaskDetail} openTask={openTaskChat}/>
-      </TaskDrawer>}
+      {taskDetail && <TaskCard task={taskDetail} activityId={taskPanel?.activityId} state={state} lang={lang}
+        overlay={taskPanel?.chat==="message"?"message":"drawer"} mutate={mutate} close={closeTaskDetail} openTask={openTaskChat}/>}
       {searchOpen && <Suspense><GlobalSearch key={state.account.user_id} position={searchPosition} lang={lang} bots={state.bots} sessions={state.sessions} search={api.search} close={()=>setSearchOpen(false)} navigate={navigateSearchHit}/></Suspense>}
     </div>
     </SessionTitles>

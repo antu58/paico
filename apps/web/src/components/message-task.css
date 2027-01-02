@@ -1,0 +1,93 @@
+.modal.message-task, .modal.message-task-edit {
+  --task-height: var(--task-visible-height, 100dvh);
+  top: var(--task-visible-top, 0px);
+  bottom: calc(100dvh - var(--task-height) - var(--task-visible-top, 0px));
+  max-height: calc(var(--task-height) - 2 * var(--overlay-inset));
+}
+
+/* Keep fixed popovers positioned against the viewport. */
+.modal.message-task[open] {
+  --dialog-width: 660px;
+  --overlay-inset: clamp(16px, 5vmin, 48px);
+  --task-gutter: 30px;
+  animation: none;
+  backdrop-filter: none;
+  border-radius: 16px;
+}
+.message-task .task-detail {
+  height: auto;
+  padding: 0 var(--task-gutter) 20px;
+  background: transparent;
+  overscroll-behavior: contain;
+  scroll-padding-top: 64px;
+}
+.message-task .task-detail > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--floating-bg);
+  margin-right: -10px;
+  padding: 14px 0 8px;
+  gap: 2px;
+  flex-wrap: nowrap;
+}
+.message-task header .task-code { font-size: .9rem; flex-shrink: 1; white-space: normal; line-height: 1.4; }
+.message-task header .icon-button { width: 34px; height: 34px; }
+.message-task .task-detail > h2 {
+  margin: 4px 0 8px;
+  font-size: 1.55rem;
+  line-height: 1.4;
+  text-wrap: wrap;
+}
+.message-task .task-properties { margin-bottom: 18px; gap: 2px 14px; }
+.message-task :is(.task-properties, .task-state, .task-current, .task-start) { font-size: 1rem; }
+.message-task .task-owner { min-width: 0; text-align: left; }
+.message-task button.task-owner { padding: 5px 7px; margin-inline: -7px; border-radius: 6px; }
+.message-task button.task-owner:hover { background: var(--floating-hover); }
+.message-task .task-detail > p { font-size: 1.07rem; line-height: 1.75; margin: 12px 0; }
+.message-task .task-timeline { margin-top: 24px; padding-top: 18px; border-color: var(--floating-divider); }
+.message-task .task-timeline h3 { font-size: 1rem; margin-bottom: 6px; }
+.message-task .task-timeline strong { color: var(--ink-muted); font-weight: 500; }
+.message-task .timeline-row { font-size: 1rem; line-height: 1.45; color: var(--ink-muted); }
+.message-task .timeline-end, .message-task .timeline-row time { font-size: .86rem; color: var(--muted); }
+.message-task .task-timeline li[data-tone=neutral] { --ring: var(--line-strong); }
+.message-task .task-timeline li[data-tone=error] .timeline-action { white-space: normal; }
+
+.modal.message-task-sheet[open] {
+  --task-gutter: 20px;
+  width: 100%;
+  margin: auto 0 0;
+  max-height: calc(var(--task-height) - max(24px, env(safe-area-inset-top)));
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border-radius: 18px 18px 0 0;
+}
+.message-task-grip {
+  position: relative;
+  z-index: 2;
+  flex: none;
+  align-self: center;
+  /* Leave room for Chrome's touch adjustment near the More button. */
+  width: clamp(44px, 100% - 260px, 192px);
+  height: 44px;
+  margin-bottom: -22px;
+  padding-top: 9px;
+  display: grid;
+  place-items: start center;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.message-task-grip::before {
+  content: "";
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+.message-task-sheet .task-detail > header { padding: 0; }
+.message-task-sheet .task-detail > h2 { font-size: 1.4rem; }
+.message-task-sheet .task-properties { margin-bottom: 12px; }
+.message-task-sheet .task-detail { padding-bottom: 12px; }
+@media (pointer: coarse), (max-width: 767px) {
+  .message-task-edit .modal-title .icon-button { min-width: 44px; min-height: 44px; }
+}

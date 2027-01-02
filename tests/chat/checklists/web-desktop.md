@@ -4,6 +4,9 @@
 
 [模块索引与前置](../index.md) · [测试总索引](../../index.md)
 
+- [自动] #1191 `npm --prefix apps/web test -- App.test.tsx -t 'chat task links|closed handoff task'`。合成消息的编号和带标题的任务链接打开同一类模态详情，覆盖本地任务、全文内历史任务、无权限和迟到回包。收发动态和搜索结果继续打开抽屉。
+- [实拍复核] #1191 `SKIFF_QA_CASE=chrome python3 tests/run.py tests/chat/ui/message-task.audit.cjs`，另选 `electron` 和 `mobile`。点按上述两类链接。Electron 和宽 Chrome 核对整窗居中，窄 Chrome 核对底部贴边、拖柄下拉和模拟的键盘视口，真机另核安全区和键盘。深色大字长文只滚动一处，更多和关闭始终可达。试按 Tab、Esc、遮罩、关闭，逐层退出菜单和编辑，核对原消息位置、焦点和未发草稿。另点负责人、动态回到对应会话，核对异常状态。
+
 - [自动] #1084 `Handoff.test.tsx` 与 `first-person-cards.audit.cjs --reply-failed` 区分设备原话和调度反馈，核展开、窄屏、深浅与中英文。`ChatReply.audit.cjs` 的 `markdown` 覆盖 320 大字、390、1440 与桌面端，逐项量 1092c 正文行距、段距、小标题和滚动定位。隔离 Electron 配置首次登录时先点本机引导内的「暂不」，核对对话恢复可操作，加载扩展时也一样。
 
 - [自动] #1092c `ResourceFile.test.tsx` 验证已授权消息的图片分组、图注和时间图表。只在本条消息的资源清单取图，其他链接、正文代码、撤权、重绘及切号不带来新读取权。窄屏交互封面铺满预留区域，普通截图保留原图比例。真实触屏横拖曲线跟随，竖滑聊天不改选时。交互暂不可用但仍有原件读取权限时，明确标出静态预览，保留下载和返回，脚本不执行。
