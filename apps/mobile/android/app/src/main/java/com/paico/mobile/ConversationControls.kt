@@ -20,14 +20,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-// Sidebar glyphs are deliberately separate from the shared 15dp history rings.
+// The sidebar, activity and archive rows all draw the resolved status.
 @Composable
 internal fun SidebarStatusGlyph(
-    model: AppModel, state: SessionRingState, modifier: Modifier = Modifier, unread: Boolean = false
+    model: AppModel, state: SessionRingState, modifier: Modifier = Modifier
 ) {
     val color = state.color(linear)
-    val dot = linear.success
-    val label = state.label(model.display.english(), unread)
+    val label = state.label(model.display.english())
     val angle = if (state == SessionRingState.Running) {
         val transition = rememberInfiniteTransition(label = "sidebar running")
         transition.animateFloat(0f, 360f,
@@ -36,7 +35,6 @@ internal fun SidebarStatusGlyph(
     Canvas(modifier.size(14.dp).semantics { contentDescription = label }) {
         when (state) {
             SessionRingState.Running -> {
-                if (unread) drawCircle(dot, 2.dp.toPx())
                 val stroke = 1.8.dp.toPx()
                 val diameter = 11.dp.toPx() - stroke
                 val origin = Offset((size.width - diameter) / 2, (size.height - diameter) / 2)

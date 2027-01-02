@@ -992,14 +992,12 @@ class SessionTabsUiTest {
                 }
                 mark.assertIsDisplayed()
                 if (state == SessionRingState.NeedsYou) mark.assertTextEquals("Needs you")
-                else mark.assertContentDescriptionEquals(if (i == 2) "Running, unread" else "Completed, unread")
+                else mark.assertContentDescriptionEquals(if (i == 2) "Running" else "Completed, unread")
                 val statusBounds = mark.fetchSemanticsNode().boundsInRoot
                 val titleBounds = text.fetchSemanticsNode().boundsInRoot
                 assertTrue(statusBounds.left >= titleBounds.right)
                 assertEquals(titleBounds.center.y, statusBounds.center.y, 1f)
                 assertSidebarColor(mark, state, palette)
-                // The unread dot has a 2dp radius. Exclude antialiased edge pixels at mdpi.
-                if (i == 2) assertColor(mark, palette.success, minPixels = (8 * compose.density.density * compose.density.density).toInt())
             }
             captureUxScreenshot("rings-$theme")
         }
@@ -1113,7 +1111,7 @@ class SessionTabsUiTest {
         }
         mark("t0").assertDoesNotExist()
         mark("t1").assertTextEquals("Needs you")
-        mark("t2").assertContentDescriptionEquals("Running, unread")
+        mark("t2").assertContentDescriptionEquals("Running")
         mark("t3").assertContentDescriptionEquals("Completed, unread")
         captureUxScreenshot("rings-details")
         read("t3")
@@ -1137,6 +1135,12 @@ class SessionTabsUiTest {
             }
         }
         assertTrue("Sidebar glyph must draw the expected color, found $colored pixels", colored > 6)
+        if (state == SessionRingState.Running) {
+            val center = pixels[pixels.width / 2, pixels.height / 2]
+            val green = palette.success
+            assertFalse("Running ring must have no unread dot", abs(center.red - green.red) < 0.08f &&
+                abs(center.green - green.green) < 0.08f && abs(center.blue - green.blue) < 0.08f)
+        }
     }
 
     private fun assertColor(node: SemanticsNodeInteraction, color: Color, minPixels: Int = 13) {

@@ -23,6 +23,28 @@ class SyncDeltaTest {
         assertEquals(SessionRingState.NeedsYou, sidebarRingState(busy.copy(needsYou = true), stale))
     }
 
+    @Test fun singleConversationStatus() {
+        for (topic in listOf(null, "active", "archived")) {
+            val busy = Conversation("s", "bot", isMain = topic == null, topicStatus = topic,
+                status = "running", revision = 5, unreadCount = 2)
+            val workspace = Workspace(sessions = listOf(busy))
+            fun label(row: Conversation, english: Boolean = true) =
+                sidebarRingState(row, workspace).label(english)
+            assertEquals("Needs you", label(busy.copy(needsYou = true)))
+            assertEquals("Running", label(busy))
+            assertEquals("进行中", label(busy, false))
+            val done = busy.copy(status = "idle", revision = 6)
+            assertEquals("Completed, unread", label(done))
+            val read = SessionBook(workspace.sessions).read(busy.id).sessions.single()
+            assertEquals("Running", label(read))
+            val stopped = read.copy(status = "idle", revision = 7)
+            val after = mergeWorkspace(Workspace(sessions = listOf(stopped)),
+                json("sessions" to listOf(done.wire())))
+            assertEquals(SessionRingState.CompletedRead, sidebarRingState(after.sessions.single(), after))
+            assertFalse(after.sessions.single().unread)
+        }
+    }
+
     @Test fun conversationOrder() {
         val newer = session("s").apply { addProperty("revision", 8); addProperty("title", "now") }
         val old = session("s").apply { addProperty("revision", 4); addProperty("title", "before") }
