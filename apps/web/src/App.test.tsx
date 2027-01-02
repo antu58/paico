@@ -3262,13 +3262,13 @@ describe("chat activity", () => {
     const chat=fixture.sessions.find(s=>s.session_id==="Secretary chat")!;
     chat.messages=[
       {message_id:"reply",role:"assistant",created_at:chat.updated_at,
-        content:`[即时](TaSk:${live.code.toLowerCase()}) [失效](task:T-12345) [网页](https://example.org) \n`+
+        content:`[${live.code}](TaSk:${live.code.toLowerCase()}) [失效](task:T-12345) [网页](https://example.org) \n`+
           "[假](task:T-001#x) [恶意](javascript:alert) [伪造](task://example.org) ![图](task:T-001) `[例](task:T-001)`"},
       {message_id:"long",role:"user",content:"预览",created_at:chat.updated_at,full_text_length:2020},
     ];
     localStorage.setItem("skiff.preview.v2",JSON.stringify(fixture));
     const read=vi.spyOn(api,"listWorkspaceTasks");
-    bridge.apiOverride={...api,messageFullText:async()=>"文".repeat(2001)+`[历史](task:${past.code})`};
+    bridge.apiOverride={...api,messageFullText:async()=>"文".repeat(2001)+`[${past.code} 历史任务](task:${past.code})`};
     await render();
     const links=()=>document.querySelectorAll<HTMLElement>(".markdown [role=link]");
     const close=()=>click(document.querySelector<HTMLElement>('.task-detail [aria-label="关闭"]')!);
@@ -3276,19 +3276,21 @@ describe("chat activity", () => {
     expect(Array.from(host.querySelectorAll(".markdown a"),a=>a.getAttribute("href"))).toEqual(["https://example.org"]);
     await click(links()[0]);
     expect(read).not.toHaveBeenCalled();
-    expect(document.querySelector(".task-detail h2")?.textContent).toBe(live.title);
+    expect(document.querySelector("dialog.message-task .task-detail h2")?.textContent).toBe(live.title);
+    expect(document.querySelector("dialog.message-task button.task-owner")).toBeTruthy();
     await close();
     await click(host.querySelector(".read-message")!);
     await click(document.querySelector(".message-reader [role=link]")!);
     expect(read).toHaveBeenCalledWith(expect.any(AbortSignal),undefined,past.code);
     expect(document.querySelector(".message-reader")).toBeNull();
-    expect(document.querySelector(".task-detail h2")?.textContent).toBe(past.title);
+    expect(document.querySelector("dialog.message-task .task-detail h2")?.textContent).toBe(past.title);
     await close();
     let finish!:(result:{tasks:typeof past[]})=>void;
     read.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
     await click(links()[1]);
     await click(links()[0]);
     await act(async()=>finish({tasks:[{...past,code:"T-12345"}]}));
+    expect(document.querySelectorAll("dialog.message-task")).toHaveLength(1);
     expect(document.querySelector(".task-detail h2")?.textContent).toBe(live.title);
     await close();
     for(const rows of [[],[past],null]){
@@ -3321,7 +3323,7 @@ describe("chat activity", () => {
     await click(link!);
     expect(document.querySelectorAll(".timeline-detail")).toHaveLength(1);
     expect(document.querySelector(".timeline-detail")?.textContent).toContain("file");
-    expect(document.querySelector(".task-detail h2")?.textContent).toBe(past.title);
+    expect(document.querySelector("dialog.drawer-wide .task-detail h2")?.textContent).toBe(past.title);
     await click(document.querySelector<HTMLButtonElement>('.task-detail [aria-label="关闭"]')!);
     expect(selected()).toBe(chat.session_id);
     expect(host.querySelector(".activity-content")).toBeTruthy();

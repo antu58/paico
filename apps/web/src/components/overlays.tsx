@@ -133,7 +133,7 @@ export function DialogSurface({
       }}
       onPointerDown={(event) => {
         pointer.current =
-          event.button === 0 && onBackdrop(event) ? event.pointerId : null;
+          dismissible && event.button === 0 && onBackdrop(event) ? event.pointerId : null;
       }}
       onPointerCancel={() => {
         pointer.current = null;
