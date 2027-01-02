@@ -45,7 +45,12 @@ class DisplaySettingsUiTest {
             }
 
             val appearance = compose.onNodeWithText(if (en) "Appearance and text size" else "外观与字号")
-            if (!wide) appearance.performScrollTo()
+            if (!wide) {
+                appearance.performScrollTo().assertTextEquals(model.t("外观与字号", "Appearance and text size"))
+                compose.onNodeWithText(model.t("语言", "Language")).assertTextEquals(model.t("语言", "Language"))
+                compose.onNodeWithTag("settings-updates").assertTextEquals(model.t("派派协作", "PaiCo"))
+                compose.onNodeWithTag("usage-entry").assertTextEquals(model.t("Token 用量", "Token usage"))
+            }
             appearance.assertIsDisplayed()
             compose.onNodeWithText("App Icon", useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithText("应用图标", useUnmergedTree = true).assertDoesNotExist()

@@ -21,7 +21,7 @@
 - [自动] `NotificationCenterTest.primaryRoutesAndDetailNavigation`、`SchedulesTest` 验证第三项为通知，搜索、任务列表、定时任务与聊天详情隐藏底栏，平板沿用左轨。
 - [实拍复核] `GlobalSearchUiTest#lightChinese`、`GlobalSearchUiTest#darkEnglish` 逐图检查手机对话首页右上搜索、加号顺序，搜索自动聚焦、键盘、筛选、结果跳转与返回恢复。核对底栏第三项通知的绿色待处理点、独立页面的真实列表，打开不误清，处理后消失。英文窄屏大字放不下 Notifications 时改用 Alerts，页标题和读屏仍是 Notifications；宽屏仅在左轨头像上方显示铃铛。
 - [实拍复核] `GlobalSearchUiTest#foldResizeKeepsSearchAndPosition` 逐图核对搜索跨宽窄窗口、任务返回与铰链避让。切换 613/614 dp 时同一次搜索只请求一次，筛选、列表位置与返回页面不变。
-- [实拍复核] `GlobalSearchUiTest#lightChinese`、`#darkEnglish`、`#emptyWorkspace` 检查手机「我的 → 扩展」首行任务与原列表「待你处理」状态一致，空态无提示，打开后不清除；详情返回保留筛选与滚动，列表再返回我的，宽屏不重复展示。
+- [实拍复核] `GlobalSearchUiTest#lightChinese`、`#darkEnglish`、`#emptyWorkspace` 检查手机「我的 → 扩展」首行任务仅显示图标、标题和箭头，读屏的「待你处理」状态与原列表一致，空态无提示，打开后不清除；详情返回保留筛选与滚动，列表再返回我的，宽屏不重复展示。
 - [实拍复核] `GlobalSearchUiTest#foldResizeKeepsSearchAndPosition` 在任务与通知页跨 613/614 dp 逐图检查列表、所选项和返回路径，展开后「我的」不再重复任务、技能和 MCP。
 - [自动] `TaskCodesUiTest#taskTabs`、`Stage4ScheduleUiTest#phoneAndTabletScheduleManagement` 检查任务和定时任务往返、原会话定位；`PushIntegrationTest` 和 `HostSyncTest.readCannotReturnAfterLogoutOrUseCache` 覆盖冷启动、重连及退出后旧会话不可复用。
 - [实拍复核] `HostFlowUiTest#settingsRevokeExtensionsWithoutRedirectingFiles` 检查无用量卡与收回账号扩展后任务行仍在；`HostFlowUiTest#restoredTaskDoesNotCoverHomeLink` 冷启恢复后从任务详情接收首页深链，不残留遮挡。前台重连保留任务筛选，退出并切号后无旧账号任务状态。

@@ -541,12 +541,20 @@ class HostFlowUiTest : HostFlowFixture() {
         assertEquals(hero.left, initial.left)
         assertEquals(hero.right, initial.right)
         check(initial.top > hero.bottom)
+        if (!wide) {
+            check(initial.top - hero.bottom <= 2.dp)
+            card.assertTextEquals("Token 用量")
+        }
+        fun homeSummary(value: String) {
+            val label = compose.onNodeWithText(value)
+            if (wide) label.assertIsDisplayed() else label.assertDoesNotExist()
+        }
         val below = next.getUnclippedBoundsInRoot()
         check(below.top > initial.bottom)
         assertEquals(emptyList<Int>(), reads)
         shot("usage-loading")
         compose.runOnIdle { first.complete(UsageAllowance(0, 1_000_000)) }
-        compose.onNodeWithText("累计已用 0 / 额度 1,000,000").assertIsDisplayed()
+        homeSummary("累计已用 0 / 额度 1,000,000")
         shot("usage-zero")
         repeat(3) {
             compose.runOnIdle { live.value = false }
@@ -557,9 +565,10 @@ class HostFlowUiTest : HostFlowFixture() {
         compose.runOnIdle { mounted.value = false }
         card.assertDoesNotExist()
         compose.runOnIdle { mounted.value = true }
-        compose.onNodeWithText("累计已用 0 / 额度 1,000,000").assertIsDisplayed()
+        homeSummary("累计已用 0 / 额度 1,000,000")
         assertEquals(1, summaries)
         card.performClick()
+        if (!wide) compose.onNodeWithText("累计已用 0 / 额度 1,000,000").assertIsDisplayed()
         compose.onNodeWithText("周期总量").assertIsDisplayed()
         compose.runOnIdle { live.value = false }
         compose.onNodeWithText("近 7 天").performClick()
@@ -581,11 +590,11 @@ class HostFlowUiTest : HostFlowFixture() {
         sheet.assertDoesNotExist()
         assertEquals(2, summaries)
         compose.runOnIdle { revision++; store.update(nextLogin, revision) }
-        compose.onNodeWithText("用量暂时不可用").assertIsDisplayed()
+        homeSummary("用量暂时不可用")
         assertEquals(below, next.getUnclippedBoundsInRoot())
         shot("usage-error")
         compose.runOnIdle { revision++; store.update(nextLogin, revision) }
-        compose.onNodeWithText("暂无用量记录").assertIsDisplayed()
+        homeSummary("暂无用量记录")
         assertEquals(below, next.getUnclippedBoundsInRoot())
         compose.runOnIdle { store.update(null) }
         assertEquals(without, next.getUnclippedBoundsInRoot())
@@ -598,12 +607,13 @@ class HostFlowUiTest : HostFlowFixture() {
         }
         val empty = card.getUnclippedBoundsInRoot()
         compose.runOnIdle { revision = 0; store.update(other, revision) }
-        compose.onNodeWithText("All-time used 0 / Limit 1,000,000").assertIsDisplayed()
+        homeSummary("All-time used 0 / Limit 1,000,000")
         assertEquals(empty, card.getUnclippedBoundsInRoot())
         compose.runOnIdle { revision = 3; store.update(other, revision) }
-        compose.onNodeWithText("All-time used 1234567.9M / Limit 9,000,000,000,000").assertIsDisplayed()
+        homeSummary("All-time used 1234567.9M / Limit 9,000,000,000,000")
         shot("usage-large")
         card.performClick()
+        if (!wide) compose.onNodeWithText("All-time used 1234567.9M / Limit 9,000,000,000,000").assertIsDisplayed()
         compose.onNodeWithText("Last 30 days").performClick()
         for (text in listOf("1.0M", "999.9K", "1.1K", "988.1K", "12.9K")) {
             compose.onNodeWithText(text).assertIsDisplayed()

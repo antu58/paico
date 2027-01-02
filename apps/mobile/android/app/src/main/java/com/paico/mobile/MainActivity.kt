@@ -43,6 +43,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -1091,17 +1093,21 @@ internal fun BrandIcon(modifier: Modifier) {
 
 @Composable
 private fun MeEntry(model: AppModel, title: String, page: Page) {
+    val attention = if (page == Page.Tasks && model.workspace.tasks.any(TaskFilter.NeedsYou::includes))
+        taskStatusLabel(model, TaskFilter.NeedsYou.wire) else null
+    val phone = LocalPhoneProfileHome.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(LinearTokens.md)
             .testTag("me-entry-${page.name}").clickable { model.page = page }
+            .semantics { if (phone && attention != null) stateDescription = attention }
             .padding(horizontal = 15.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         PageGlyph(page, size = 20.dp, tint = linear.secondary)
         Text(title, Modifier.weight(1f), style = LinearTokens.body, color = linear.ink)
-        if (page == Page.Tasks && model.workspace.tasks.any(TaskFilter.NeedsYou::includes)) {
-            Text(taskStatusLabel(model, TaskFilter.NeedsYou.wire), color = linear.danger, style = MaterialTheme.typography.labelMedium)
+        if (!phone && attention != null) {
+            Text(attention, color = linear.danger, style = MaterialTheme.typography.labelMedium)
         }
         LinearChevronRight(color = linear.secondary, size = 14.dp)
     }
@@ -1221,23 +1227,29 @@ fun MeScreen(model: AppModel, wide: Boolean = false) {
                     .verticalScroll(rememberScrollState()).padding(horizontal = 15.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                ProfileHero(model) { accountOpen = true }
-                model.hosts?.slot(HostSlot.Account)
-                if (model.preview) TokenUsageEntry(model) { usageOpen = true }
-                if (!LocalWide.current) {
-                    ProfileCard(model.t("扩展", "Extensions")) {
-                        MeEntry(model, pageTitle(model, Page.Tasks), Page.Tasks)
-                        ProfileDivider(icon = true)
-                        MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
-                        ProfileDivider(icon = true)
-                        MeEntry(model, pageTitle(model, Page.Mcp), Page.Mcp)
+                val phone = !wide && !LocalWide.current && LocalConfiguration.current.smallestScreenWidthDp < 600
+                CompositionLocalProvider(LocalPhoneProfileHome provides phone) {
+                    val entries: @Composable () -> Unit = {
+                        model.hosts?.slot(HostSlot.Account)
+                        if (model.preview) TokenUsageEntry(model) { usageOpen = true }
                     }
-                }
-                if (!wide) ProfileCard(model.t("偏好设置", "Preferences")) { DisplayChoices(model) { detail = it } }
-                ProfileCard(model.t("关于", "About")) {
-                    UpdatesEntry(model) { updatesOpen = true }
-                    ProfileDivider(icon = true)
-                    MeEntry(model, pageTitle(model, Page.Privacy), Page.Privacy)
+                    ProfileHero(model, open = { accountOpen = true }) { if (phone) entries() }
+                    if (!phone) entries()
+                    if (!LocalWide.current) {
+                        ProfileCard(model.t("扩展", "Extensions")) {
+                            MeEntry(model, pageTitle(model, Page.Tasks), Page.Tasks)
+                            ProfileDivider(icon = true)
+                            MeEntry(model, pageTitle(model, Page.Skills), Page.Skills)
+                            ProfileDivider(icon = true)
+                            MeEntry(model, pageTitle(model, Page.Mcp), Page.Mcp)
+                        }
+                    }
+                    if (!wide) ProfileCard(model.t("偏好设置", "Preferences")) { DisplayChoices(model) { detail = it } }
+                    ProfileCard(model.t("关于", "About")) {
+                        UpdatesEntry(model) { updatesOpen = true }
+                        ProfileDivider(icon = true)
+                        MeEntry(model, pageTitle(model, Page.Privacy), Page.Privacy)
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
             }

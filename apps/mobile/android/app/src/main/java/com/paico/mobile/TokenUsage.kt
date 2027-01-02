@@ -41,7 +41,8 @@ internal data class TokenUsage(val total_tokens: Long?, val bots: List<Group>, v
 
 @Composable
 internal fun TokenUsageEntry(model: AppModel, open: () -> Unit) {
-    ProfileCard {
+    ProfileUsageGroup {
+        val phone = LocalPhoneProfileHome.current
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("usage-entry").clickable(onClick = open)
             .padding(horizontal = 15.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -53,7 +54,8 @@ internal fun TokenUsageEntry(model: AppModel, open: () -> Unit) {
                     drawLine(ink, Offset(x, y * u), Offset(x, 17 * u), 3 * u)
                 }
             }
-            Text(model.t("Token 统计", "Token Usage"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = linear.ink)
+            Text(if (phone) model.t("Token 用量", "Token usage") else model.t("Token 统计", "Token Usage"),
+                Modifier.weight(1f), style = if (phone) LinearTokens.body else MaterialTheme.typography.titleSmall, color = linear.ink)
             LinearChevronRight(color = linear.secondary, size = 14.dp)
         }
     }

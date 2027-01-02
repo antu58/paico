@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 
+internal val LocalPhoneProfileHome = staticCompositionLocalOf { false }
+
 internal object ProfileStyle {
     val shape = RoundedCornerShape(16.dp)
     val canvas @Composable get() = if (linear.dark) Color(0xFF0D0F13) else Color(0xFFF3F4F7)
@@ -45,7 +47,7 @@ internal fun ProfileDivider(icon: Boolean = false) {
 }
 
 @Composable
-internal fun ProfileHero(model: AppModel, open: () -> Unit) {
+internal fun ProfileHero(model: AppModel, open: () -> Unit, entries: @Composable () -> Unit) {
     val account = model.workspace.account
     LaunchedEffect(account?.user_id) {
         if (account != null) {
@@ -64,13 +66,22 @@ internal fun ProfileHero(model: AppModel, open: () -> Unit) {
     val name = model.profileNickname.ifBlank { email.substringBefore('@').ifBlank { account?.subject.orEmpty() } }
     ProfileCard {
         Row(Modifier.fillMaxWidth().testTag("me-identity").clickable(onClick = open)
-            .padding(horizontal = 15.dp, vertical = 14.dp),
+            .padding(horizontal = 15.dp, vertical = if (LocalPhoneProfileHome.current) 18.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
             UserAvatar(model, 52.dp, fallbackInitial = name.firstOrNull()?.uppercase(), tagPrefix = "me-avatar", profileStyle = true)
             ProfileName(name, email, Modifier.weight(1f))
             LinearChevronRight(color = linear.secondary, size = 14.dp)
         }
+        entries()
     }
+}
+
+@Composable
+internal fun ProfileUsageGroup(content: @Composable () -> Unit) {
+    if (LocalPhoneProfileHome.current) {
+        HorizontalDivider(Modifier.padding(horizontal = 15.dp), color = ProfileStyle.separator)
+        content()
+    } else ProfileCard { content() }
 }
 
 @Composable
@@ -88,7 +99,9 @@ internal fun ProfileOption(label: String, value: String, modifier: Modifier, ico
     Row(modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 15.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { icon() }
-        FlowRow(Modifier.weight(1f).padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween,
+        if (LocalPhoneProfileHome.current) {
+            Text(label, Modifier.weight(1f).padding(vertical = 6.dp), color = linear.ink, style = LinearTokens.body)
+        } else FlowRow(Modifier.weight(1f).padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween,
             itemVerticalAlignment = Alignment.CenterVertically) {
             Text(label, Modifier.padding(end = 8.dp), color = linear.ink, style = LinearTokens.body)
             Text(value, color = linear.secondary, style = MaterialTheme.typography.bodyMedium)

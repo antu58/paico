@@ -127,7 +127,7 @@ class GlobalSearchUiTest {
             tag("nav-Me").performClick()
             val entry = compose.onNodeWithTag("me-entry-Tasks")
             val needsYou = if (english) "Needs You" else "待你处理"
-            entry.assertTouchTarget().assertTextContains(if (english) "Tasks" else "任务").assertTextContains(needsYou)
+            entry.assertTouchTarget().assertTextEquals(if (english) "Tasks" else "任务").assert(hasStateDescription(needsYou))
             assertTrue(tag("usage-entry").fetchSemanticsNode().boundsInRoot.bottom <= entry.fetchSemanticsNode().boundsInRoot.top)
             captureUxScreenshot("me-tasks-$suffix")
             entry.performClick()
@@ -146,7 +146,7 @@ class GlobalSearchUiTest {
             compose.onNodeWithTag("tasks-filter").assertTextContains(needsYou)
             compose.onNodeWithContentDescription(if (english) "Back" else "返回").performClick()
             tag("nav-Me").assertIsSelected()
-            entry.assertTextContains(needsYou)
+            entry.assert(hasStateDescription(needsYou))
             captureUxScreenshot("me-return-$suffix")
             tag("nav-Nodes").performClick()
             compose.waitForIdle()

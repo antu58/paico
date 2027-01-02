@@ -125,9 +125,10 @@ internal fun AccountUsageCard(
                 model.t("累计已用 $used", "All-time used $used") +
                     (value.limit?.let { model.t(" / 额度 ", " / Limit ") + numbers.format(it) } ?: "")
             }
-            ProfileCard {
-                Row(Modifier.fillMaxWidth().testTag("account-usage").clickable(role = Role.Button) { days = 1 }
-                    .padding(horizontal = 15.dp, vertical = 12.dp),
+            val phone = LocalPhoneProfileHome.current
+            ProfileUsageGroup {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("account-usage").clickable(role = Role.Button) { days = 1 }
+                    .padding(horizontal = 15.dp, vertical = if (phone) 6.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     val ink = linear.secondary
                     Canvas(Modifier.size(20.dp)) {
@@ -137,7 +138,9 @@ internal fun AccountUsageCard(
                             drawLine(ink, Offset(x, y * u), Offset(x, 16 * u), 2.5f * u, StrokeCap.Round)
                         }
                     }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (phone) {
+                        Text(title, Modifier.weight(1f), style = LinearTokens.body, color = linear.ink)
+                    } else Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(title, style = MaterialTheme.typography.titleSmall, color = linear.ink)
                         BoxWithConstraints {
                             // Reserve a typical summary even when the content is a short status.
@@ -151,7 +154,10 @@ internal fun AccountUsageCard(
                 }
             }
             if (selected != null && detail != null) {
-                UsageSheet(model, title, selected, detail.result, live) { days = it }
+                UsageSheet(model, title, selected, detail.result, live, summary = {
+                    if (phone) Text(caption(), Modifier.semantics { contentDescription = caption(true) },
+                        style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
+                }) { days = it }
             }
         }
     }
@@ -168,7 +174,7 @@ private fun status(model: AppModel, result: Result<*>?, live: Boolean) = when {
 @Composable
 private fun UsageSheet(
     model: AppModel, title: String, days: Int,
-    result: Result<PeriodUsage?>?, live: Boolean, select: (Int?) -> Unit
+    result: Result<PeriodUsage?>?, live: Boolean, summary: @Composable () -> Unit, select: (Int?) -> Unit
 ) {
     val t = model::t
     ModalBottomSheet(onDismissRequest = { select(null) }, containerColor = linear.floating,
@@ -176,6 +182,7 @@ private fun UsageSheet(
         LinearSheetTopBar(model, title, "account-usage-sheet") { select(null) }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            summary()
             Row(Modifier.fillMaxWidth().selectableGroup().background(linear.panel, RoundedCornerShape(12.dp)).padding(3.dp)) {
                 for (n in listOf(1, 7, 30)) {
                     Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(9.dp))
