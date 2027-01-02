@@ -828,6 +828,8 @@ struct TaskDetail: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var p: Preferences
     @Environment(\.dismiss) private var dismiss
+    @State private var locatedActivityID: String?
+    @State private var highlightedActivityID: String?
     let initial: WorkspaceTask
     var source: String? = nil
     var activityID: String?
@@ -841,15 +843,20 @@ struct TaskDetail: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                TaskCardView(task: task, source: source, activityID: activityID, close: close, fromMessage: messageHeight != nil)
+                TaskCardView(task: task, source: source, activityID: activityID,
+                             highlightedActivityID: highlightedActivityID, close: close, fromMessage: messageHeight != nil)
                     .padding(.horizontal, 20).padding(.bottom, 20).frame(maxWidth: 740)
                     .onGeometryChange(for: CGFloat.self) { messageHeight == nil ? 0 : ceil($0.size.height) } action: {
                         messageHeight?.wrappedValue = $0
                     }
             }
-            .onAppear {
-                if let activityID { proxy.scrollTo(activityID, anchor: .center) }
+            .onChange(of: activityID, initial: true) {
+                guard let activityID, locatedActivityID != activityID, task.handoffActivity(activityID) != nil else { return }
+                locatedActivityID = activityID
+                proxy.scrollTo(activityID, anchor: .center)
+                highlightedActivityID = activityID
             }
+            .modifier(LocationHighlightExpiry(target: $highlightedActivityID))
         }
         .onChange(of: task.activities) {
             if let activityID, task.handoffActivity(activityID) == nil { dismiss() }
@@ -873,7 +880,9 @@ private struct TaskTimeline: View {
     let name: String
     let source: String?
     let activityID: String?
+    let highlightedActivityID: String?
     let fromMessage: Bool
+    @State private var collapsed = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private func action(_ item: TaskActivity) -> String {
@@ -922,7 +931,7 @@ private struct TaskTimeline: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         let row = layout {
-            Text(verbatim: title).lineLimit(stacked || (item != nil && item?.id == activityID) ? nil : 1)
+            Text(verbatim: title).lineLimit(stacked || (item != nil && item?.id == activityID && !collapsed) ? nil : 1)
                 .foregroundStyle(waiting ? SkiffTheme.amber : SkiffTheme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
@@ -970,15 +979,27 @@ private struct TaskTimeline: View {
             ForEach(rows, id: \.uniqueKey) { item in
                 if item.id == activityID {
                     VStack(alignment: .leading, spacing: 0) {
-                        entry(item, last: rows.last == item)
-                        let summary = NativeMarkdown.summary(item.summary)
-                        let date = Conversation.parseDate(item.created_at ?? item.updated_at)
-                        Text(verbatim: summary.isEmpty ? date.formatted(date: .abbreviated, time: .standard) : summary)
-                            .font(.subheadline).foregroundStyle(SkiffTheme.inkMuted)
-                            .padding(.leading, 27).padding([.trailing, .bottom], 12)
-                            .accessibilityIdentifier("task-expanded-" + item.id)
+                        HStack(spacing: 0) {
+                            entry(item, last: rows.last == item)
+                            Button { collapsed.toggle() } label: {
+                                Image(systemName: collapsed ? "chevron.down" : "chevron.up")
+                                    .font(.caption).foregroundStyle(SkiffTheme.muted)
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel((collapsed ? p.text("展开动态", "Expand activity") : p.text("收起动态", "Collapse activity")) + " · " + action(item))
+                            .accessibilityIdentifier("task-toggle-" + item.id)
+                        }
+                        if !collapsed {
+                            let summary = NativeMarkdown.summary(item.summary)
+                            let date = Conversation.parseDate(item.created_at ?? item.updated_at)
+                            Text(verbatim: summary.isEmpty ? date.formatted(date: .abbreviated, time: .standard) : summary)
+                                .font(.subheadline).foregroundStyle(SkiffTheme.inkMuted)
+                                .padding(.leading, 27).padding([.trailing, .bottom], 12)
+                                .accessibilityIdentifier("task-expanded-" + item.id)
+                        }
                     }
-                    .background(SkiffTheme.muted.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    .locationHighlight(highlightedActivityID == item.id)
                     .id(item.id)
                 } else { entry(item, last: rows.last == item) }
             }
@@ -1067,6 +1088,7 @@ struct TaskCardView: View {
     private var detail: Bool { open == nil }
     var source: String? = nil
     var activityID: String?
+    var highlightedActivityID: String?
 
     var close: (() -> Void)?
     var fromMessage = false
@@ -1252,7 +1274,8 @@ struct TaskCardView: View {
                 }
                 Divider().padding(.top, 8)
                 TaskTimeline(task: task, name: memberName.isEmpty ? p.text("你", "You") : memberName,
-                             source: source, activityID: activityID, fromMessage: fromMessage)
+                             source: source, activityID: activityID, highlightedActivityID: highlightedActivityID,
+                             fromMessage: fromMessage)
             }
 
             if !errorText.isEmpty {

@@ -1,5 +1,7 @@
 # 任务与动态、跨派派协作与定时调度 · 测试清单
 
+- [实拍复核] iPhone 和 iPad 对照 `testExecutionCardActions`、`testFirstPersonCards` 截图。派发、回执都只在目标行描边约 1.5 秒，正文无灰底，消退后仍展开。收起再展开或刷新不闪，重新定位再闪，切换目标时旧计时不清新描边。减少动态效果下到时直接消失。
+
 - [自动] Android #1178 `Stage4ScheduleUiTest#scheduleActionLabels` 核对定时任务的立即执行、查看会话、删除都用 14/20 sp，逐行核对实际文字在可见边界内，末尾完整、没有省略，取消删除后任务仍在。
 - [自动] #1119 `TestReceiptForegroundDelivery`、`TestReceiptDeliveryScope`：只按前台明确点名的回执 ID 抑制普通正文，仍补发可打开的新作品版本。未点名的同代回执能看到结项状态和实际答复；批次号、小数、占位文件、配图、原文或加粗都不触发自动抑制。无答复、失败轮、其他任务和重开不借用答复。
 - [自动] #1119 `TestReceiptForegroundFence`：等宿主写锁后复核结项来源、可见性、脱敏和原件授权。编辑、删除、标敏感或原宿主暂停/离线时，不带失效答复和预览，合法补报仅送一次；任务重开不再启动原回执。
