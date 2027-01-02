@@ -14,6 +14,7 @@ struct JellyMesh {
     enum Failure: Error { case missing, compressedData, geometry }
     private(set) var arms: [JellyArm] = []
     private(set) var vertices: [Vertex] = []
+    private(set) var photoFraming = JellyPhotoFraming()
     private(set) var indices: [UInt32] = []
     private(set) var body = 0..<0
     private(set) var accessories = [Range<Int>](repeating: 0..<0, count: 9)
@@ -86,7 +87,9 @@ struct JellyMesh {
                 }
                 let rgb = kind < 3 ? SIMD4(colors[i], colors[i+count], colors[i+count*2], 255)
                                    : SIMD4(colors[0], colors[1], colors[2], 255)
-                vertices.append(Vertex(point: SIMD4(JellyCamera.project(points[i]), weight),
+                let point = JellyCamera.project(points[i])
+                if kind >= 3 { photoFraming.include(point, ornament: kind - 2) }
+                vertices.append(Vertex(point: SIMD4(point, weight),
                                        normal: SIMD4(normals[i], Float(k)), color: rgb))
             }
             indices.append(contentsOf: geo.triangles.map { UInt32(first) + $0 })

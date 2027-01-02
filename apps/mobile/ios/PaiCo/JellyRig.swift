@@ -29,7 +29,10 @@ extension SIMD4 where Scalar == Float {
 }
 
 enum JellyCamera {
+    static let span: CGFloat = 2.1
     static let standard = SIMD2<Int>(-3300, -1600)
+    static let pivot = project([0, 0, 0.5066944 / cos(-16 * Float.pi / 180)])
+    static func photoOffset(_ size: CGFloat) -> CGFloat { -size * CGFloat(pivot.y) / span }
     static let axes = view(SIMD2<Float>(standard))
 
     private static func view(_ angle: SIMD2<Float>) -> simd_float4x4 {
@@ -46,12 +49,39 @@ enum JellyCamera {
         var delta = SIMD2<Float>(camera) - SIMD2<Float>(standard)
         delta.x = delta.x.remainder(dividingBy: 36000)
         let angle = SIMD2<Float>(standard) + delta * amount
-        let pivot = project([0, 0, 0.5066944 / cos(-16 * Float.pi / 180)])
         return (view(angle) * axes.transpose).about(pivot)
     }
     static let facing = axes.transpose.columns.2.xyz
     private static let center = JellyPoint(-4.2643914, -6.5665874, -1.718033) - 8 * facing
     static func project(_ p: JellyPoint) -> JellyPoint { axes.vector(p - center) + [0, 0.084, 0.07] }
+}
+
+/// The editor widens non-E photos only when a projected extremity needs
+/// extra room. Undo that transparent margin, not the user's camera angle.
+struct JellyPhotoFraming {
+    private static let editorSpan: Float = 2.472917
+    private static let padding: Float = 0.018
+    private var edges: [Int: [JellyPoint]] = [:]
+
+    mutating func include(_ point: JellyPoint, ornament: Int) {
+        let p = point - JellyCamera.pivot
+        // Retain only vertices capable of expanding the frame at any angle.
+        if 2 * simd_length(p) + Self.padding > Self.editorSpan {
+            edges[ornament, default: []].append(p)
+        }
+    }
+
+    func scale(for motion: PortraitMotion?) -> CGFloat {
+        var span = Self.editorSpan
+        if let motion, motion.camera != JellyCamera.standard, let points = edges[motion.ornament] {
+            let rotation = JellyCamera.photo(motion.camera, amount: 1)
+            for p in points {
+                let q = rotation.vector(p)
+                span = max(span, 2 * max(abs(q.x), abs(q.y)) + Self.padding)
+            }
+        }
+        return CGFloat(span) / JellyCamera.span
+    }
 }
 
 struct JellyArm {

@@ -1458,7 +1458,7 @@ struct TaskListView: View {
     }
 }
 
-enum AvatarVariant { case transparent, circle }
+enum AvatarVariant: Equatable { case transparent, circle, chatHeader(CGFloat) }
 
 struct MemberAvatar: View {
     @EnvironmentObject private var state: AppState
@@ -1530,6 +1530,7 @@ struct BotAvatar: View {
         let scale: CGFloat = switch variant {
         case .transparent: SoftAvatarCatalog.shared.transparentScale(photo == nil ? id : avatarID)
         case .circle: 0.86
+        case .chatHeader(let scale): scale
         }
         Group {
             if let image = photo ?? SoftAvatarCatalog.shared.image(id, highResolution: size * displayScale > 256) {
@@ -1543,7 +1544,7 @@ struct BotAvatar: View {
         .frame(width: size, height: size)
         .grayscale(offline ? 1 : 0)
         .scaleEffect(scale)
-        .background(variant == .transparent ? .clear : SkiffTheme.paiAvatar, in: Circle())
+        .background(variant == .circle ? SkiffTheme.paiAvatar : .clear, in: Circle())
         .accessibilityHidden(true)
     }
 }

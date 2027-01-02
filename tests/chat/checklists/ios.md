@@ -113,6 +113,8 @@
 - [人工必核] 按[粘贴与长正文](../checklist.md#粘贴与长正文)分别验 2000 和 2001 码点、文件优先与键入长文。用系统粘贴菜单核对中文选区、撤销和焦点。只在排版受影响时按需取图，所取每张均目检。
 
 - [自动] `PaiCoTests/TopicsTests/testHeaderMotion` 核对同派派跨会话执行优先、思考与空闲、其他派派与其他账号隔离，设备和协作关联的会话归属不符不得误触发，身份匹配、分层动画解码及单轮打盹被打断。
+- [自动] `PaiCoTests/TopicsTests/testChatPortraitFraming` 在同一视窗用伞盖顶点核对挂机、打盹、思考、工作和设备停绘。减弱动态与静态图回退沿用同一取景和基线，含耳机撑宽画幅的自定义机位。饰品、触手和键盘外伸不改变主体比例。
+- [人工必核] iPhone 竖屏 50 pt、紧凑横屏与 iPad 分栏分别切换中英文、模型可用性和忙闲。顶栏不显示「模型不可用」，也不为它占位或拦截点按；详情和模型选择仍提示失效，发送失败仍可查看。空闲点头像进会话，忙时头像和胶囊均进进行中；切态和回退不移动在读行，横拖与空白处竖滑不误开。
 - [自动] `PaiCoTests/TopicsTests/testPortraitLayerOrder` 核对眼白高光、触手、镜框遮挡与帆尖。`PaiCoTests/TopicsTests/testCustomHeaderMotion` 用服务端默认耳机照验证自定义颜色、无饰品与八款饰品、三态时长、上扩及尺寸、并发任务与取消。设备派出、运行或等用户时都不触发工作，另有派派活跃轮次时仍按该轮判定。`PaiCoTests/TopicsTests/testLegacyPortraitIdentity` 核对珊瑚、芒果、旧文件名与别名直接使用同款工作态，非法照片与其他派派身份不得误用。已删除或归属不符的会话不触发工作。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testTopicNavigation`、`PaiCoTests/HostSetupTests/testThinkingAppearance` 检查顶栏头像居中，消息不重复显示双方头像和名称，保留来源、计时和下方操作。正文左缘、用户气泡右缘与输入框两端齐平，键盘出现时末行可见，输入框仅保留中性细边。
 - [实拍复核] `PaiCoTests/HostSetupTests/testPortraitActivity` 按影响抽查配色、饰品和三态的伞盖、触手与饰品上沿，核对设备派出恢复成片。实际等待一分钟检查打盹。`PaiCoTests/HostSetupTests/testPortraitSamples` 保留耗时和驻留内存记录。

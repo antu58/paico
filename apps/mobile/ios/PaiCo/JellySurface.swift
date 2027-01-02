@@ -54,7 +54,7 @@ struct ChatPortrait: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var constrained = Self.constrained
-    @State private var failed = false
+    @State private var fallback: JellyPhotoFraming?
     @State private var visible = false
     let bot: Bot
     let paused: Bool
@@ -72,17 +72,22 @@ struct ChatPortrait: View {
         let offline = state.paiPresence(bot)?.offline == true
         let hidden = !visible || phase != .active || paused || state.showsGlobalSearch || state.showsNotificationCenter ||
             state.newRecord != nil || state.titleEdit != nil
+        let motion = bot.animation(for: state.headerMotion(for: bot.id))
         Group {
-            if !failed, let motion = bot.animation(for: state.headerMotion(for: bot.id)) {
+            if fallback == nil, let motion {
                 JellyCanvas(config: .init(motion: motion, size: size, paused: hidden,
                                           still: reduced || constrained || offline, offline: offline),
-                            touches: touches, title: title, status: status, hint: hint, open: open, failure: { failed = true })
+                            touches: touches, title: title, status: status, hint: hint, open: open, failure: { fallback = $0 })
             } else {
-                // Only unsupported identities and a failed renderer take this path.
-                Button(action: open) { MemberAvatar(bot: bot, size: size).contentShape(Circle()) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(title).accessibilityValue(status).accessibilityHint(hint)
-                    .accessibilityIdentifier("skiff-chat-portrait")
+                let scale = (fallback ?? JellyPhotoFraming()).scale(for: motion)
+                Button(action: open) {
+                    MemberAvatar(bot: bot, size: size, variant: .chatHeader(scale))
+                        .offset(y: JellyCamera.photoOffset(size))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title).accessibilityValue(status).accessibilityHint(hint)
+                .accessibilityIdentifier("skiff-chat-portrait")
             }
         }
         .onAppear { visible = true }
@@ -96,7 +101,8 @@ private struct JellyCanvas: UIViewRepresentable {
     let config: JellySurface.Config
     let touches: ChatPortraitTouches
     let title, status, hint: String
-    let open, failure: () -> Void
+    let open: () -> Void
+    let failure: (JellyPhotoFraming) -> Void
     func makeUIView(context: Context) -> JellySurface { JellySurface(frame: .zero) }
     func updateUIView(_ view: JellySurface, context: Context) {
         view.accessibilityLabel = title; view.accessibilityValue = status; view.accessibilityHint = hint
@@ -113,7 +119,10 @@ private struct JellyCanvas: UIViewRepresentable {
         let paused, still, offline: Bool
     }
     private static let logger = Logger(subsystem: "app.skiff", category: "chat-portrait")
-    private static let resource = Task.detached(priority: .userInitiated) { try JellyRenderer(mesh: JellyMesh()) }
+    private static let resource = Task.detached(priority: .userInitiated) {
+        let mesh = try JellyMesh()
+        return (renderer: try? JellyRenderer(mesh: mesh), framing: mesh.photoFraming)
+    }
     private let canvas = CAMetalLayer()
     private var renderer: JellyRenderer?
     private var target = JellyRenderer.Target()
@@ -134,7 +143,7 @@ private struct JellyCanvas: UIViewRepresentable {
     var sleeping: Bool { wake != nil }
     weak var route: ChatPortraitTouches?
     var open: (() -> Void)?
-    var failure: (() -> Void)?
+    var failure: ((JellyPhotoFraming) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -193,12 +202,11 @@ private struct JellyCanvas: UIViewRepresentable {
         if renderer == nil {
             guard load == nil else { return }
             load = Task { [weak self] in
-                do {
-                    let renderer = try await Self.resource.value
-                    guard let self, !Task.isCancelled else { return }
-                    self.renderer = renderer; self.canvas.device = renderer.device
-                    self.refresh()
-                } catch { if !Task.isCancelled { self?.fail("asset/pipeline") } }
+                let renderer = try? await Self.resource.value.renderer
+                guard let self, !Task.isCancelled else { return }
+                guard let renderer else { fail("asset/pipeline"); return }
+                self.renderer = renderer; self.canvas.device = renderer.device
+                self.refresh()
             }
             return
         }
@@ -221,13 +229,16 @@ private struct JellyCanvas: UIViewRepresentable {
         suspend()
         let callback = failure
         dispose()
-        Task { @MainActor in callback?() }
+        Task { @MainActor in
+            let framing = try? await Self.resource.value.framing
+            callback?(framing ?? JellyPhotoFraming())
+        }
     }
     private func drawPose() {
         guard let config, let renderer, active else { return }
         guard let drawable = canvas.nextDrawable() else { fail("drawable"); return }
         let rig = JellyRig(clock.pose, arms: renderer.arms, ornament: config.motion.ornament, camera: config.motion.camera)
-        let scale = Float(2 * config.size / (canvas.bounds.width * 2.1))
+        let scale = Float(2 * config.size / (canvas.bounds.width * JellyCamera.span))
         guard let command = renderer.encode(rig, motion: config.motion, scale: scale, offline: config.offline,
                                             into: drawable.texture, target: &target) else { fail("encode"); return }
         command.addCompletedHandler { [weak self] buffer in
@@ -292,7 +303,7 @@ private struct JellyCanvas: UIViewRepresentable {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if isTracking { return bounds.contains(point) }
         guard active, let renderer, let config, let rendered, bounds.contains(point) else { return false }
-        let k = Float(2.1 / config.size)
+        let k = Float(JellyCamera.span / config.size)
         return renderer.contains(SIMD2(Float(point.x-bounds.midX), Float(bounds.midY-point.y))*k,
                                  rig: rendered, ornament: config.motion.ornament)
     }

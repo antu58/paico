@@ -801,6 +801,41 @@ import XCTest
         XCTAssertLessThan(simd_length(timeline.pose.drag), 0.001)
     }
 
+    func testChatPortraitFraming() throws {
+        let mesh = try JellyMesh()
+        let bell = mesh.vertices.filter { $0.normal.w == Float(JellyRig.bell) }.map { SIMD4($0.point.xyz, 1) }
+        func width(_ pose: JellyPose, camera: SIMD2<Int> = JellyCamera.standard, ornament: Int = 1) throws -> CGFloat {
+            let rig = JellyRig(pose, arms: mesh.arms, ornament: ornament, camera: camera)
+            let x = bell.map { ($0 * rig.bones[JellyRig.bell]).x }
+            return try CGFloat(XCTUnwrap(x.max()) - XCTUnwrap(x.min()))
+        }
+
+        var idle = JellyClock(.idle)
+        idle.tick(3)
+        let baseline = try width(idle.pose)
+        for (action, time) in [(HeaderMotion.idle, Float(63.4)), (.ponder, 2.44), (.work, 0.836), (.device, 1)] {
+            var clock = JellyClock(action)
+            clock.tick(time)
+            // Rigid turns change the silhouette slightly; the keyboard is not part of the bell.
+            XCTAssertEqual(try width(clock.pose), baseline, accuracy: baseline * 0.02)
+        }
+
+        // The photo editor expands its 2.472917-unit frame to fit front-facing headphones.
+        let cases: [(SIMD2<Int>, Int, CGFloat)] = [
+            (JellyCamera.standard, 1, 2.472917), ([0, 0], 1, 2.5575), ([0, 0], 8, 2.472917)
+        ]
+        for (camera, ornament, photoSpan) in cases {
+            let motion = PortraitMotion(action: .work, rgb: 0x388DE4, ornament: ornament, camera: camera)
+            let still = JellyClock(.work, still: true)
+            let projected = try width(still.pose, camera: camera, ornament: ornament)
+            for size: CGFloat in [50, 32, 46] {
+                let photoWidth = size * projected * mesh.photoFraming.scale(for: motion) / photoSpan
+                XCTAssertEqual(photoWidth, size * projected / 2.1, accuracy: 0.001)
+                XCTAssertEqual(JellyCamera.photoOffset(size), -size * 0.084 / 2.1, accuracy: 0.001)
+            }
+        }
+    }
+
     func testPortraitLayerOrder() throws {
         let mesh = try JellyMesh()
         XCTAssertEqual(mesh.body.count, 3*(14112 + 7424 + 10560))

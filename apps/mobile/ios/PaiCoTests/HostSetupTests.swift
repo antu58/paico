@@ -1024,7 +1024,7 @@ extension HostSetupTests {
         window.rootViewController?.view.addSubview(view)
         var opens = 0
         view.open = { opens += 1 }
-        view.failure = { XCTFail("The Metal surface failed") }
+        view.failure = { _ in XCTFail("The Metal surface failed") }
         func configure(_ rgb: Int, paused: Bool = false, still: Bool = false) {
             view.configure(.init(motion: .init(action: .work, rgb: rgb, ornament: 1),
                                  size: 46, paused: paused, still: still, offline: false))
