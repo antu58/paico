@@ -1863,11 +1863,13 @@ private struct ChatActivityBar: View {
                     .accessibilityIdentifier("skiff-message-source-" + message.id)
             }
             if message.quote != nil { Image(systemName: "arrowshape.turn.up.left") }
-            if let count = message.attachment_count ?? message.attachments?.count, count > 0 {
+            let count = max(message.attachment_count ?? 0, message.attachments?.count ?? 0) + (message.local_files?.count ?? 0)
+            if count > 0 {
                 Image(systemName: "paperclip")
                 Text(String(count))
             }
-            Text(message.content.isEmpty ? p.text("附件", "Attachment") : message.content)
+            let file = message.attachments?.first?.filename ?? message.local_files?.first(where: { $0.cleared != true })?.name
+            Text(message.content.isEmpty ? (file ?? p.text("附件", "Attachment")) : message.content)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             if message.allowsQueuedActions {
                 if open {

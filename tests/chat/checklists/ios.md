@@ -136,5 +136,5 @@
 
 ## 排队与撤回
 
-- [自动] WorkspaceDeltaStreamTests 的 testQueueUndoRestoresOnlyTargetAndKeepsNewDraft 和 testQueueRESTAdmissionCancellationConflictAndStop。先取 Alpha 全文，再撤回。仅 204 回填到原话题 Beta 前，保留当前附件、引用、组字和其他话题，刷新失败不丢失。503、202、409 都不回填。
-- [实拍复核] iPhone 和 iPad 的 testActivityControls、testChatQueueStopAndInterrupt。单条直显，叠层只表示队列；多条标题带数量且整行可点，收起向右，展开向下，超过三条内滚。新增待发 ID 展开，仅减少且仍有多条保持收起。逐条更多内引导或撤回，协作来信只读。@ 选人时隐藏队列，检查待答、正文末尾、轻引用和键盘。
+- [自动] 单测 `PaiCoTests/WorkspaceDeltaStreamTests/testQueueUndoRestoresOnlyTargetAndKeepsNewDraft` 和 `PaiCoTests/WorkspaceDeltaStreamTests/testQueueRESTAdmissionCancellationConflictAndStop`。先取 Alpha 全文，再撤回。仅 204 回填到原话题 Beta 前，保留当前附件、引用、组字和其他话题，刷新失败不丢失。503、202、409 都不回填。
+- [实拍复核] iPhone 和 iPad 的 `PaiCoUITests/PaiCoUITests/testActivityControls`、`PaiCoUITests/PaiCoUITests/testChatQueueStopAndInterrupt`。单条直显，叠层只表示队列；多条标题带数量且整行可点，收起向右，展开向下，超过三条内滚。新增待发 ID 展开，仅减少且仍有多条保持收起。逐条更多内引导或撤回，协作来信只读。@ 选人时隐藏队列，检查待答、正文末尾、轻引用和键盘。上传附件和本机文件都计入排队摘要，撤回不带回文件。
