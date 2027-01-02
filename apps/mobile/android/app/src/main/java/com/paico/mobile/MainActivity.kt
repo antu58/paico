@@ -391,6 +391,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
         val rail = layout.rail
         val wide = layout.wide
         val safePane = if (dual == null) singlePane else PaddingValues()
+        val chatDialogPane = dual?.let { PaddingValues(start = it.end) } ?: singlePane.takeIf { fold?.separating == true }
         var noticeReturn by rememberSaveable(model.topics) { mutableStateOf(Page.Bots) }
         LaunchedEffect(rail, current, model.railMenu) {
             if (current != Page.Notifications) noticeReturn = current
@@ -459,9 +460,7 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
                                 LocalDetailVisibility provides { detail = it }) {
                                 holder.SaveableStateProvider(current.name) {
                                     when (current) {
-                                        Page.Bots -> CompositionLocalProvider(LocalDialogPane provides (
-                                            dual?.let { PaddingValues(start = it.end) } ?: singlePane.takeIf { fold?.separating == true }
-                                        )) {
+                                        Page.Bots -> CompositionLocalProvider(LocalDialogPane provides chatDialogPane) {
                                             BotScreen(model, layout)
                                         }
                                         Page.Tasks -> AllTasksScreen(model, wide)
@@ -484,9 +483,12 @@ internal fun AppShell(model: AppModel, fold: WorkspaceFold? = workspaceFold()) {
                 }
             }
         }
-        model.taskDetail?.let { initial ->
-            Surface(Modifier.fillMaxSize().windowInsetsPadding(safe).padding(singlePane), color = linear.canvas) {
-                TaskDetail(model, initial, showHeader = true, activityId = model.detailActivityId) { model.taskDetail = null }
+        model.taskNavigation.target?.let { target ->
+            val close = { model.taskNavigation.dismiss(target) }
+            if (target.fromMessage) CompositionLocalProvider(LocalDialogPane provides chatDialogPane) {
+                MessageTaskSheet(model, target.task, close)
+            } else Surface(Modifier.fillMaxSize().windowInsetsPadding(safe).padding(singlePane), color = linear.canvas) {
+                TaskDetail(model, target.task, showHeader = true, activityId = target.activityId, close = close)
             }
         }
         if (menu != null) CompositionLocalProvider(LocalDialogPane provides singlePane.takeIf { fold?.separating == true }) {

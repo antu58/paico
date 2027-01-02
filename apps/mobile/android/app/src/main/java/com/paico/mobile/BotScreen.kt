@@ -812,7 +812,7 @@ private fun Chat(
             catch (_: Exception) { null }
             if (repo !== model.activeRepository || model.workspaceAccount?.user_id != account || linkedCode != code) return@LaunchedEffect
             linkedCode = null
-            if (task != null) model.taskDetail = task
+            if (task != null) model.taskNavigation.openMessage(task)
             else model.showOperationToast("任务不存在或无法查看", "Task not found or unavailable", error = true)
         }
         CompositionLocalProvider(LocalMessageDay provides messageDay(model.foreground), LocalTaskLink provides { linkedCode = it }) {

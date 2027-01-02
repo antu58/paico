@@ -46,6 +46,25 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+internal class TaskNavigation {
+    // Each opening owns its dismissal, even when a later screen displays the same task.
+    class Target(val task: Task, val activityId: String? = null, val fromMessage: Boolean = false)
+    var target by mutableStateOf<Target?>(null)
+        private set
+
+    fun show(task: Task?, activityId: String? = null) {
+        target = task?.let { Target(it, activityId) }
+    }
+
+    fun openMessage(task: Task) {
+        if (target == null) target = Target(task, fromMessage = true)
+    }
+
+    fun dismiss(owner: Target) {
+        if (target === owner) target = null
+    }
+}
+
 internal fun taskStatusLabel(model: AppModel, status: String): String = when (status) {
     "planned" -> model.t("待规划", "Backlog")
     "todo" -> model.t("待办", "Todo")
@@ -141,13 +160,14 @@ private fun TaskActivity.peer(model: AppModel): String {
 }
 
 @Composable
-private fun TaskTimeline(model: AppModel, task: Task, member: String, activityId: String?) {
+private fun TaskTimeline(model: AppModel, task: Task, member: String, activityId: String?, inSheet: Boolean) {
     val rows = task.activities.sortedWith(compareBy(
         { runCatching { Instant.parse(it.created_at.ifBlank { it.updated_at }) }.getOrNull() },
         { it.created_seq }, { it.reply_to_card_id != null }))
-    val line = linear.border
-    Column(Modifier.padding(horizontal = 12.dp).testTag("task-timeline")) {
-        Text(model.t("动态", "Activity"), Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.titleMedium)
+    val line = if (inSheet) linear.hairline else linear.border
+    Column(Modifier.padding(horizontal = if (inSheet) 10.dp else 12.dp).testTag("task-timeline")) {
+        Text(model.t("动态", "Activity"), Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.titleMedium,
+            color = if (inSheet) linear.muted else Color.Unspecified)
         (listOf(null) + rows).forEachIndexed { index, item ->
             val waiting = item?.reviewable(task) == true
             val issue = when (item?.channel_status) {
@@ -203,7 +223,8 @@ private fun TaskTimeline(model: AppModel, task: Task, member: String, activityId
                         Text(markdownSummary(item.summary).ifBlank { taskTime(model, item.created_at.ifBlank { item.updated_at }) },
                             Modifier.testTag("task-expanded-${item.id}"), style = MaterialTheme.typography.bodySmall, color = linear.secondary)
                     }
-                } else Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                } else Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                    maxLines = if (inSheet && issue != null) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis, color = if (waiting) linear.warning else linear.secondary)
                 if (linked && waiting) Text(model.t("去处理", "Review"), style = MaterialTheme.typography.bodySmall, color = linear.warning)
                 Text(messageTime(item?.created_at?.ifBlank { item.updated_at } ?: task.created_at).orEmpty(),
@@ -228,6 +249,7 @@ internal fun TaskCard(
     openSource: (String, String) -> Unit,
     activityId: String? = null,
     close: (() -> Unit)? = null,
+    inSheet: Boolean = false,
     open: (() -> Unit)? = null
 ) {
     val detail = open == null
@@ -270,9 +292,9 @@ internal fun TaskCard(
         dialog = "edit"
     }
 
+    val canOpen = !task.bot_id.isNullOrBlank() && !task.session_id.isNullOrBlank()
     @Composable
     fun MoreActions() {
-        val canOpen = !task.bot_id.isNullOrBlank() && !task.session_id.isNullOrBlank()
         Box {
             LinearIconAction(
                 glyph = "⋯",
@@ -338,17 +360,28 @@ internal fun TaskCard(
 
     Surface(
         modifier = Modifier.fillMaxWidth().testTag("structured-task-${task.id}"),
-        shape = LinearTokens.md,
+        shape = if (inSheet) androidx.compose.ui.graphics.RectangleShape else LinearTokens.md,
         color = surfaceColor
     ) {
         Column(Modifier.fillMaxWidth()) {
             if (detail) {
-                if (close != null) TaskDetailBar(model, "task", close, { TaskCode(task.code) }) { MoreActions() }
+                if (inSheet && close != null) {
+                    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(task.code, Modifier.weight(1f), style = LinearTokens.mono, color = linear.secondary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        MoreActions()
+                        LinearIconAction("×", model.t("关闭", "Close"), Modifier.testTag("task-detail-close"), onClick = close)
+                    }
+                    if (error.isNotBlank() && dialog == null) {
+                        Text(error, Modifier.padding(horizontal = 20.dp), color = linear.danger, style = MaterialTheme.typography.bodySmall)
+                    }
+                } else if (close != null) TaskDetailBar(model, "task", close, { TaskCode(task.code) }) { MoreActions() }
                 val scroll = if (close == null) Modifier else Modifier.verticalScroll(rememberScrollState())
                 Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().align(Alignment.CenterHorizontally)
                     .then(scroll).padding(horizontal = 10.dp, vertical = 8.dp)) {
                     Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TaskDetailTitle(task.title)
+                        if (inSheet) Text(task.title, style = MaterialTheme.typography.headlineMedium, color = linear.ink)
+                        else TaskDetailTitle(task.title)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp),
                             itemVerticalAlignment = Alignment.CenterVertically) {
                             if (task.active) StatusPicker(model, task.status, TaskFilter.activeGroups,
@@ -357,7 +390,10 @@ internal fun TaskCard(
                                 TaskStatusGlyph(task.status)
                                 Text(taskStatusLabel(model, task.status), style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val owner = if (inSheet && canOpen) Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(
+                                role = Role.Button, onClickLabel = model.t("查看对话", "Open chat")
+                            ) { openSource(task.bot_id!!, task.session_id!!) } else Modifier
+                            Row(owner, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 model.workspace.bots.find { it.id == task.bot_id }?.let { Avatar(model, it, size = 16.dp) }
                                 Text(member, style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
                             }
@@ -367,17 +403,20 @@ internal fun TaskCard(
                             }
                         }
                         TaskProgress(model, task, reviews)
-                        if (task.description.isNotBlank()) Text(task.description, style = MaterialTheme.typography.bodyMedium)
-                        if (task.done_means.isNotBlank()) Text(model.t("完成标准：", "Done when: ") + task.done_means, style = MaterialTheme.typography.bodyMedium)
+                        val body = if (inSheet) LinearTokens.body else MaterialTheme.typography.bodyMedium
+                        val ink = if (inSheet) linear.muted else Color.Unspecified
+                        if (task.description.isNotBlank()) Text(task.description, style = body, color = ink)
+                        if (task.done_means.isNotBlank()) Text(model.t("完成标准：", "Done when: ") + task.done_means, style = body, color = ink)
                         if (task.summary.isNotBlank() && task.summary != task.description)
-                            Text(task.summary, style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
+                            Text(task.summary, style = body, color = linear.secondary)
                         task.terminalNote?.let { note ->
                             val label = if (task.status == "done") model.t("完成说明：", "Completion note: ") else model.t("取消原因：", "Cancellation reason: ")
-                            Text(label + note, style = MaterialTheme.typography.bodyMedium)
+                            Text(label + note, style = body, color = ink)
                         }
-                        HorizontalDivider(color = linear.border)
+                        HorizontalDivider(Modifier.padding(top = if (inSheet) 10.dp else 0.dp),
+                            color = if (inSheet) linear.floatingDivider else linear.border)
                     }
-                    TaskTimeline(model, task, member, activityId)
+                    TaskTimeline(model, task, member, activityId, inSheet)
                 }
             } else {
                 Row {
@@ -398,7 +437,7 @@ internal fun TaskCard(
                     MoreActions()
                 }
             }
-            if (error.isNotBlank() && dialog == null) {
+            if (!inSheet && error.isNotBlank() && dialog == null) {
                 Text(
                     error,
                     color = linear.danger,
@@ -545,8 +584,35 @@ internal fun NewPlanDialog(model: AppModel, close: () -> Unit) {
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun TaskDetail(model: AppModel, initial: Task, showHeader: Boolean, activityId: String? = null, close: () -> Unit) {
+internal fun MessageTaskSheet(model: AppModel, initial: Task, close: () -> Unit) {
+    val pane = LocalDialogPane.current ?: PaddingValues()
+    // On a horizontal fold the half-height anchor can land directly on the hinge.
+    val tabletop = pane.calculateTopPadding() > 0.dp || pane.calculateBottomPadding() > 0.dp
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = tabletop)
+    val scope = rememberCoroutineScope()
+    ModalBottomSheet(
+        onDismissRequest = close,
+        sheetState = state,
+        modifier = Modifier.padding(pane).testTag("message-task-sheet"),
+        sheetMaxWidth = BottomSheetDefaults.SheetMaxWidth,
+        containerColor = linear.floating,
+        contentWindowInsets = { WindowInsets.safeDrawing }
+    ) {
+        ToastDialogHost()
+        TaskDetail(model, initial, showHeader = false, inSheet = true) {
+            scope.launch {
+                state.hide()
+                if (!state.isVisible) close()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TaskDetail(model: AppModel, initial: Task, showHeader: Boolean, activityId: String? = null,
+                        inSheet: Boolean = false, close: () -> Unit) {
     val live = model.workspace.tasks.find { it.id == initial.id && (it.version ?: 0) >= (initial.version ?: 0) }
     if (showHeader) BackHandler { close() }
     var wasLive by remember(initial) { mutableStateOf(live != null) }
@@ -555,8 +621,10 @@ internal fun TaskDetail(model: AppModel, initial: Task, showHeader: Boolean, act
             activityId != null && (live ?: initial).handoffActivity(activityId) == null) close()
         if (live != null) wasLive = true
     }
-    Column(Modifier.fillMaxSize().navigationBarsPadding().testTag("task-detail")) {
-        TaskCard(model, live ?: initial, linear.canvas, model::openSourceConversation, activityId = activityId, close = close)
+    val frame = if (inSheet) Modifier.fillMaxWidth() else Modifier.fillMaxSize().navigationBarsPadding()
+    Column(frame.testTag("task-detail")) {
+        TaskCard(model, live ?: initial, if (inSheet) linear.floating else linear.canvas,
+            model::openSourceConversation, activityId = activityId, close = close, inSheet = inSheet)
     }
 }
 

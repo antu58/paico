@@ -360,6 +360,63 @@ class ChatReplyUiTest {
         assertEquals("nine", posts.single().str("message_id"))
     }
 
+    @Test fun messageTaskSheet() {
+        val title = "整理春季访谈的观察记录和分组建议".repeat(4)
+        val links = "[T-003](task:T-003) · [T-001 访谈](task:T-001) · [失效](task:T-999)"
+        open(failures = List(18) { i ->
+            Message("assistant", if (i == 9) links else "记录 $i", "note$i", createdAt = time)
+        }) { snapshot ->
+            snapshot.rows("tasks").first { it.str("code") == "T-001" }.apply {
+                addProperty("title", title)
+                addProperty("description", "访谈笔记和待核实的要点。\n".repeat(70))
+            }
+        }
+        draft("下次再补充")
+        androidx.test.espresso.Espresso.closeSoftKeyboard()
+        tag("chat-history").performScrollToIndex(8)
+        fun link() = compose.onNodeWithText("T-001 访谈", substring = true, useUnmergedTree = true)
+        fun follow(code: String) = link().performFirstLinkClick {
+            (it.item as? androidx.compose.ui.text.LinkAnnotation.Clickable)?.tag == code
+        }
+        val y = link().assertIsDisplayed().fetchSemanticsNode().positionInRoot.y
+        fun checkReturn() {
+            waitFor { model.taskDetail == null }
+            tag("message-task-sheet").assertDoesNotExist()
+            assertEquals("s-1", model.selection.conversation)
+            assertEquals(y, link().assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 1f)
+            tag("composer-input").assertTextContains("下次再补充")
+        }
+        follow("T-003")
+        val sheet = tag("message-task-sheet").assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(sheet.size.width <= with(compose.density) { 640.dp.roundToPx() })
+        tag("task-state").assertHasClickAction()
+        shot("message-task-short-light")
+        click("task-more-task-preview-docs")
+        click("task-action-edit-task-preview-docs")
+        tag("task-edit-dialog").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        tag("task-edit-dialog").assertDoesNotExist()
+        tag("task-detail-close").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        checkReturn()
+
+        compose.runOnIdle { model.changeAppearance(Appearance.dark) }
+        follow("T-001")
+        tag("message-task-sheet").assertIsDisplayed()
+        assertTrue(layout(title).lineCount > 1)
+        val close = tag("task-detail-close").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        tag("message-task-sheet").performTouchInput { swipeUp() }
+        shot("message-task-long-dark")
+        val top = close.fetchSemanticsNode().positionInRoot.y
+        tag("task-activity-device_run-w-stage2-run").performScrollTo().assertIsDisplayed()
+        assertEquals(top, close.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 1f)
+        close.performClick()
+        checkReturn()
+        follow("T-999")
+        waitFor { model.notificationCenter.toasts.any { it.isError && it.title == "任务不存在或无法查看" } }
+        checkReturn()
+    }
+
     @Test fun markdownReplyLight() = markdownReply(false)
     @Test fun markdownReplyDark() = markdownReply(true)
 
