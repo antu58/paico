@@ -113,8 +113,8 @@ async function pageFor(browser,origin,options,token){
   return {context,page,options,errors};
 }
 async function selectOther(page,options){
-  if(options.width<768)await page.locator('select.session-select').selectOption('chat-other');
-  else await page.locator('.session-tab-select').filter({hasText:'草稿中的会话'}).click();
+  if(options.width<768)await page.locator('.mobile-list-button').click();
+  await page.locator('.sidebar-session-row').filter({hasText:'草稿中的会话'}).click();
   await page.locator('.bot-workspace[data-session-id=chat-other]').waitFor();
 }
 async function audit(browser,origin,variants){
@@ -255,7 +255,7 @@ async function auditLazyChat(browser,origin,options){
     // The fixture holds the 202 until both the SSE promotion and a regular
     // follow-up are visible. A delayed receipt cannot reselect its own tab.
     await page.locator('[data-message-id=lazy-first]').waitFor();
-    assert.equal(await page.locator('.session-tab[data-temporary=true]').count(),0);
+    assert.equal(await page.locator('.bot-workspace').getAttribute('data-session-id'),id);
     assert.equal(await page.getByTestId('composer-model-status').count(),0);
     await page.screenshot({path:join(out,options.name+'-lazy-promoted.png'),animations:'disabled'});
     await input.fill('Follow-up on real ID');await page.locator('.send-button').click();

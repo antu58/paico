@@ -153,9 +153,9 @@ async function audit(browser,origin,v) {
       await item.screenshot({path:join(out,prefix+"-card-"+status+".png"),animations:"disabled"});
     }
     await card("waiting_user").scrollIntoViewIfNeeded();await capture("conversation");
-    const bookmark=page.locator(".runtime-tabs [data-kind=collaboration]");
-    const pop=page.locator(".session-runtime > .runtime-panel");
-    const label=n=>t(`协作中 · ${n}`,`Collaborating · ${n}`);
+    const bookmark=page.locator(".chat-signal");
+    const pop=page.locator("dialog.chat-hub");
+    const label=t("进行中","In progress");
     async function openList() {if(mobile && !await page.locator(".context-sidebar:visible").count())await page.locator(".mobile-list-button:visible").click();}
     async function openChat(id) {
       await openList();
@@ -210,21 +210,24 @@ async function audit(browser,origin,v) {
     await bubble.waitFor({state:"detached"});
     await openOrigin();
 
-    assert.equal(await bookmark.innerText(),label(2));
+    assert.equal(await bookmark.innerText(),label);
     assert.equal(await page.locator(".attention-bookmark").count(),0);
     await page.locator("#message-local-decision .decision-option").first().waitFor();
     await bounds(bookmark);await bookmark.click();await bounds(pop);
-    const workerRow=page.locator(".runtime-tabs [data-kind=device]");
+    const workerRow=pop.locator("[data-kind=device]");
     assert.equal(await workerRow.count(),1);
     assert.equal(await pop.locator('[data-kind="collaboration"]').count(),2);
-    const targetLink=pop.locator('[data-kind="collaboration"] :is(.runtime-title,.running-link)').filter({hasText:state.collaborations[1].title});
+    const targetLink=pop.locator('[data-kind=collaboration] button:not(.runtime-stop)').filter({hasText:state.collaborations[1].title});
     await capture("bookmark");
     await targetLink.click();
     await page.locator("#message-card-1.search-message-highlight").waitFor();
     await card("running").locator(".activity-toggle").click();
     await card("running").locator(".collaboration-open").click();await chat("target-1").waitFor();
-    await openList();const source=page.locator(".context-sidebar:visible .session-row.selected .session-source");
-    await source.waitFor();assert.equal(await source.innerText(),t("来自 艾拉","From Ella"));await capture("source");
+    await openList();
+    const selectedTopic=page.locator(".context-sidebar:visible .sidebar-session-row.selected");
+    await selectedTopic.waitFor();
+    assert.equal(await selectedTopic.locator(".session-source").count(),0);
+    await capture("source");
     await openOrigin();
     await card("waiting_user").locator(".activity-toggle").click();
     await card("waiting_user").locator(".collaboration-open").click();await chat("target-2").waitFor();
@@ -252,15 +255,18 @@ async function audit(browser,origin,v) {
     assert.equal(await page.getByText(state.collaborations[1].result_summary,{exact:true}).count(),0);
     await completed.click();
     await page.getByText(state.sessions[0].messages.at(-1).content,{exact:true}).waitFor();
-    assert.equal(await bookmark.innerText(),label(1));
+    assert.equal(await bookmark.innerText(),label);
     await bookmark.click();
     await pop.locator('[data-kind="collaboration"] .runtime-stop').click();
-    await bookmark.waitFor({state:"detached"});
+    await page.locator(".chat-stop .danger").click();
+    await pop.locator("[data-kind=collaboration]").waitFor({state:"detached"});
     assert.equal(await card("queued").isVisible(),true);
-    await pop.waitFor({state:"detached"});
-    await workerRow.click();
-    const deviceList=page.locator("dialog.working-devices");
+    assert.equal(await workerRow.count(),1);
+    const deviceList=pop;
     await deviceList.getByRole("button",{name:t(/^停止 .+ 执行$/, /^Stop .+ execution$/)}).click();
+    await page.locator(".chat-stop .danger").click();
+    await bookmark.waitFor({state:"detached"});
+    await page.keyboard.press("Escape");
     await deviceList.waitFor({state:"detached"});await workerRow.waitFor({state:"detached"});await chat("origin").waitFor();
     assert.equal(state.workers[1].status,"queued");
     const oneWay = state.collaborations[1];

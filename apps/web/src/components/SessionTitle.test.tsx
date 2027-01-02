@@ -74,11 +74,10 @@ it("isolates archived pages from delayed active results and opens a duplicate ti
   </TopicsContext.Provider>));
   await click("Next");
   expect(page).toHaveBeenLastCalledWith("pai","active",30);
-  expect(button("Active").getAttribute("aria-pressed")).toBe("true");
+  expect(document.querySelector(".new-topic")).not.toBeNull();
   expect(document.querySelector('[role="status"]')?.textContent).toBe("Loading…");
   await click("Archived");
-  expect(button("Archived").getAttribute("aria-pressed")).toBe("true");
-  expect(button("Active").getAttribute("aria-pressed")).toBe("false");
+  expect(document.querySelector(".new-topic")).toBeNull();
   expect(page).toHaveBeenLastCalledWith("pai","archived",0);
   await act(async()=>finish({items:[active],has_more:true}));
   expect(document.querySelector(".topic-pages")).toBeNull();

@@ -95,9 +95,9 @@ async function run() {
         await checkBounds(queue);
         await checkBounds(running);
         await screenshot("cards");
-        await page.locator(".runtime-tabs [data-kind=device]").click();
-        const popover=page.locator("dialog.working-devices");
-        const rows=popover.locator(".running-worker-row");
+        await page.locator(".chat-signal").click();
+        const popover=page.locator("dialog.chat-hub");
+        const rows=popover.locator("[data-kind=device]");
         await rows.nth(1).waitFor();
         assert.equal(await rows.count(),2);
         await checkBounds(popover);
@@ -111,11 +111,13 @@ async function run() {
         assert.match(await rows.last().locator("time").innerText(),/^01:\d\d$/);
         await screenshot("devices");
         await stops.first().click();
+        await page.locator(".chat-stop .danger").click();
         await rows.nth(1).waitFor({state:"detached"});
         await rows.getByText("Linux Server",{exact:true}).waitFor();
         await screenshot("remaining");
         await stops.click();
-        await page.locator(".session-runtime").waitFor({state:"detached"});
+        await page.locator(".chat-stop .danger").click();
+        await page.locator(".chat-signal").waitFor({state:"detached"});
         assert.equal(await page.locator(".handoff-card .worker-cancel").count(),0);
         assert.equal(await page.locator(".bot-workspace").getAttribute("data-session-id"),"session-preview-decision");
         await page.keyboard.press("Escape");

@@ -114,7 +114,7 @@ async function check(platform, width, theme, lang, chrome, historyOnly) {
     const save = button(dialog,t("保存","Save")), generate = button(dialog,t("AI 生成标题","Generate with AI"));
     const stop = button(dialog,t("取消生成","Stop")), undo = button(dialog,t("撤销生成","Undo"));
     const row = title => loc('.sidebar-session-row[title="'+title+'"]');
-    const tabs = loc(".session-tab-title"), composer = loc(".composer textarea");
+    const composer = loc(".composer textarea");
     const heading = loc(".compact-chat-heading");
     const shot = async step => {
       assert(await page.evaluate(touch => [...document.querySelectorAll("dialog[open],dialog[open] button,.agent-menu,.edit-title-action")].every(el=>{
@@ -157,35 +157,41 @@ async function check(platform, width, theme, lang, chrome, historyOnly) {
     if(!mobile)await row(second).click();
     await row(first).click();
     await composer.fill(draft);
-    const details = loc(".bot-panel:visible");
+    const details=loc("dialog.chat-hub");
+    const titles=details.locator(".history-title strong");
     async function showTopics(){
-      if(!await details.count())await button(page,t(mobile?"展开 派派详情":"展开派派详情","Expand Pai Details")).click();
-      await button(details,t("话题","Topics")).click();
+      await loc(".chat-avatar-entry").click();
+      await details.getByRole("tab").first().click();
+      await details.locator(".topic-more").first().waitFor();
+    }
+    async function selectChat(title){
+      await showTopics();
+      await titles.filter({hasText:title}).click();
+      await details.waitFor({state:"detached"});
     }
     if (historyOnly) {
       await showTopics();
-      const rows = details.locator(".all-session-row");
+      const panel=details;
+      const rows = panel.locator(".all-session-row:has(.topic-more)");
       const target = rows.filter({hasText:second}), more = target.locator(".topic-more");
-      await target.locator(".session-source").waitFor();
-      await rows.locator('.session-row[aria-current="true"] .draft-preview').waitFor();
+      await target.waitFor();
+      assert.equal(await panel.locator(".history-title strong").first().innerText(),t("主会话","Main"));
+      assert.equal(await panel.locator(".history-meta,.draft-preview,.session-source,time").count(),0);
       await page.mouse.move(0,0);
-      await details.screenshot({path:join(out,name+"-history.png"),scale:"css"});
+      await panel.screenshot({path:join(out,name+"-history.png"),scale:"css"});
       const sizes = await rows.evaluateAll(items=>items.map(row=>{
         const el = sel=>row.querySelector(sel), rect = sel=>el(sel).getBoundingClientRect();
-        const title = el("strong"), r = rect("strong"), icon = rect(".topic-more svg"), time = rect("time");
+        const title = el("strong"), r = rect("strong"), icon = rect(".topic-more svg");
         return {height:row.offsetHeight, width:r.width, titleHeight:r.height, clipped:title.scrollWidth>title.clientWidth,
           ellipsis:getComputedStyle(title).textOverflow, offset:Math.abs(icon.y+icon.height/2-r.y-r.height/2),
-          below:time.top>=r.bottom, fits:r.right<=rect(".topic-more").left && time.right<=row.getBoundingClientRect().right && time.width>=el("time").scrollWidth-1};
+          fits:r.right<=rect(".topic-more").left};
       }));
-      console.log(name, await details.boundingBox(), sizes[1]);
+      console.log(name, await panel.boundingBox(), sizes[1]);
       assert.deepEqual(sizes.map(s=>s.clipped),[false,true,true,false]);
-      assert(sizes.every(s=>s.height===sizes[0].height && s.ellipsis==="ellipsis" && s.offset<=2 && s.below && s.fits));
+      assert(sizes.every(s=>s.height===sizes[0].height && s.ellipsis==="ellipsis" && s.offset<=2 && s.fits));
       assert.deepEqual(await rows.locator("strong").allTextContents(),sessions.map(s=>s.title));
       const title = target.locator("strong");
       assert.equal(await title.getAttribute("title"),second);
-      assert.equal(await target.locator("time").getAttribute("datetime"),other.last_message_at);
-      assert.equal(await rows.nth(2).locator("small").count(),0);
-      assert(await target.locator(".session-source").evaluate(el=>el.title===el.textContent && el.scrollWidth>el.clientWidth));
       await button(target,t("打开话题 ","Open topic ")+second).waitFor();
       if (mobile) {
         const box = await more.boundingBox();
@@ -215,12 +221,12 @@ async function check(platform, width, theme, lang, chrome, historyOnly) {
     const scroll = await loc(".chat-scroll").evaluate(el=>{el.scrollTop=65;return el.scrollTop;});
     assert(scroll>0);
     const checkReading=async()=>{
-      await loc(".session-tab.active").filter({hasText:first}).waitFor();
+      await loc('.bot-workspace[data-session-id="'+active.id+'"]').waitFor();
       assert.equal(await composer.inputValue(),draft);
       assert.equal(await loc(".chat-scroll").evaluate(el=>el.scrollTop),scroll);
     };
-    await tabs.first().click();
-    await tabs.filter({hasText:first}).click();
+    await selectChat(t("主会话","Main"));
+    await selectChat(first);
     await checkReading();
     if(mobile){
       await page.setViewportSize({width:820,height:820});
@@ -229,16 +235,14 @@ async function check(platform, width, theme, lang, chrome, historyOnly) {
       await page.setViewportSize({width,height:820});
       await heading.waitFor();
       await checkReading();
-      await loc(".session-tab.active .session-tab-select").click({button:"right"});
-      await loc(".agent-menu .session-tab-close").tap();
       await loc(".mobile-list-button").tap();
       await row(first).tap();
       await checkReading();
       await shot("reopened");
     }
     async function hideTopics(){
-      if(await details.locator(".panel-close").isVisible())await details.locator(".panel-close").click();
-      else await button(page,t("收起派派详情","Collapse Pai Details")).click();
+      await details.locator("header button").click();
+      await details.waitFor({state:"detached"});
     }
     assert.equal(await heading.locator(".session-more").count(),0);
     await showTopics();
@@ -290,7 +294,7 @@ async function check(platform, width, theme, lang, chrome, historyOnly) {
     assert.equal(await input.inputValue(),planned);
     assert(!(await dialog.innerText()).includes("private-diagnostic"));
     if (lang==="zh") await shot("error");
-    if (!mobile) assert.deepEqual(await tabs.allTextContents(),[t("主会话","Main"),first,second]);
+    assert.deepEqual(await titles.allTextContents(),[t("主会话","Main"),first,second]);
     await input.fill("  "+planned+"  ");
     (await request(()=>save.click(),active,planned)).send({code:"SESSION_ACCESS_DENIED",error:"private-diagnostic"},403);
     await dialog.getByText(/无权编辑|permission to edit/).waitFor();
@@ -305,22 +309,24 @@ async function check(platform, width, theme, lang, chrome, historyOnly) {
     result.send({...active,title:planned, updated_at:new Date().toISOString(),messages:[]});
     active.title=planned;
     await dialog.waitFor({state:"hidden"});
+    await titles.filter({hasText:planned}).waitFor();
     await hideTopics();
-    await tabs.filter({hasText:planned}).waitFor();
     assert.equal(await composer.inputValue(),draft);
     assert.equal(await loc(".user-message").count(),active.messages.length);
     assert.equal(await loc(".chat-scroll").evaluate(el=>el.scrollTop),scroll);
     if (mobile) await loc(".mobile-list-button").click();
     else {
-      await tabs.filter({hasText:planned}).click({button:"right"});
+      await showTopics();
+      await titles.filter({hasText:planned}).click({button:"right"});
       await button(page,edit).click();
       assert.equal(await input.inputValue(),planned);
       await page.keyboard.press("Escape");
+      await hideTopics();
     }
     const rowMenu=loc(".sidebar-session-entry").filter({has:row(second)}).locator(".session-more");
     if (mobile) {
       await row(second).waitFor();
-      assert(!await rowMenu.isVisible());
+      await rowMenu.waitFor();
       await row(planned).click();
     } else {
       await row(second).hover();
@@ -356,10 +362,9 @@ async function check(platform, width, theme, lang, chrome, historyOnly) {
     other.title=candidate;
     override.send({...other,updated_at:new Date().toISOString()});
     await dialog.waitFor({state:"hidden"});
-    assert.deepEqual(await details.locator(".history-title strong").allTextContents(),[planned,candidate]);
+    assert.deepEqual(await titles.allTextContents(),[t("主会话","Main"),planned,candidate]);
     assert.equal(await loc(".bot-workspace").getAttribute("data-session-id"),active.id);
     await hideTopics();
-    assert.deepEqual(await tabs.allTextContents(),[t("主会话","Main"),...(mobile?[candidate,planned]:[planned,candidate])]);
     if (!mobile) await row(candidate).waitFor();
     assert.equal(await composer.inputValue(),draft);
     assert.equal(await button(heading,t("新建会话","New chat")).count(),0);
@@ -367,7 +372,7 @@ async function check(platform, width, theme, lang, chrome, historyOnly) {
     await loc(".sidebar-pai-main").first().click();
     await loc('.bot-workspace[data-session-id="main"]').waitFor();
     assert.equal(await heading.locator(".session-more").count(),0);
-    await tabs.filter({hasText:planned}).click();
+    await selectChat(planned);
     await showTopics();
     await open(current,planned);
     await abort(()=>page.evaluate(async ()=>{

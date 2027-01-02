@@ -17,7 +17,6 @@ import { composerKey, composerPlatform } from "./composerKeys";
 import { useToast } from "./Toast";
 import { isWorkspaceCard } from "../api/workspaceAction";
 import { WorkspaceActionQuestion } from "./WorkspaceActionQuestion";
-import { PaiMotion } from "./PaiMotion";
 import { memberDisplayName } from "../api/memberNames";
 import {
   TaskQuestion,
@@ -67,13 +66,15 @@ import {
   Section,
   Thinking,
 } from "./ui";
-import { activeOutgoingCollaborations, chatMessages, isSystemNote, decisionRef, isActiveWorker } from "../api/sessions";
+import { activeOutgoingCollaborations, chatMessages, isSystemNote, decisionRef, deviceRequestId, isActiveWorker } from "../api/sessions";
 import { DialogSurface, Popover } from "./overlays";
 
 import { type ActivityTarget, CollaborationCard, durationLabel } from "./CollaborationCard";
 import { nodeDisplayName, nodeNameForId } from "../api/nodeNames";
 import { SystemNote } from "./MemoryUpdate";
-import { ActivityBar, type Activity } from "./ActivityBar";
+import { ChatActivity, type Activity } from "./ChatActivity";
+import { mainSession } from "../api/topicDirectory";
+import { ActivityBar } from "./ActivityBar";
 import { SessionChannel } from "./SessionChannel";
 import { TopicPanel } from "./SessionList";
 import { MessageMedia } from "./ChatAttachments";
@@ -93,7 +94,7 @@ import { MessageResource } from "./MessageResource";
 import type { ResourceCard } from "../api/messageResources";
 import type { ResourceClient } from "../api/resourceRequests";
 import { DraftLocalFiles, MessageLocalFiles } from "./ChatLocalFiles";
-import { hasDraftContent, type DraftPreviews, type DraftText, type LocalFileDraft } from "../api/chatDrafts";
+import { hasDraftContent, type DraftText, type LocalFileDraft } from "../api/chatDrafts";
 import { isQuestion, replySource, replyTarget, replyText } from "../api/chatReply";
 import { desktop, type ChatFileSelection } from "../desktop";
 import { MemberConnectors } from "./MemberConnectors";
@@ -285,11 +286,11 @@ function watchNetwork(change: () => void) {
   };
 }
 
-export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose=false,sessions,selectedSession,requestDeleteMember,draftSessionIds=[],draftPreviews,connectorApi,connectorSyncVersion=0,openConnectorSession}: {
-  phone?:boolean;bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";sessions:Session[];selectedSession?:string;requestDeleteMember:(bot:Bot)=>void;draftSessionIds?:string[];draftPreviews?:DraftPreviews;
+export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose=false,requestDeleteMember,connectorApi,connectorSyncVersion=0,openConnectorSession}: {
+  phone?:boolean;bot:Bot;state:Workspace;mutate:Mutate;close:()=>void;showClose?:boolean;lang?:"zh"|"en";requestDeleteMember:(bot:Bot)=>void;
   connectorApi?: MemberConnectorApi; connectorSyncVersion?: number; openConnectorSession?: (id: string) => Promise<boolean>;
 }) {
-  const zh=lang==="zh",[tab,setTab]=useState<"info"|"sessions">("info"),[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
+  const zh=lang==="zh",[avatarOpen,setAvatarOpen]=useState(false),[skillsOpen,setSkillsOpen]=useState(false);
   const [menuOpen,setMenuOpen]=useState(false), menuAnchor=useRef<HTMLButtonElement>(null);
   const [storage,setStorage]=useState(false);
   const initialValue=useRef("");
@@ -352,17 +353,13 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
     {!storage && phone&&<header><strong>{zh?"派派详情":"Pai Details"}</strong>
       <IconButton className="panel-close" label={zh?"返回":"Back"} onClick={close}><ChevronLeft size={21}/></IconButton>
     </header>}
-    <div className="tabs" style={storage?{display:"none"}:undefined}>
-      <button className={tab==="info"?"active":""} aria-pressed={tab==="info"} onClick={()=>setTab("info")}>{zh?"信息":"Info"}</button>
-      <button className={tab==="sessions"?"active":""} aria-pressed={tab==="sessions"} onClick={()=>setTab("sessions")}>{zh?"话题":"Topics"}</button>
-      {!desktop&&!phone&&!showClose&&<PanelToggle lang={lang} side="right" open toggle={close}/>}
-      {showClose&&!phone&&<IconButton className="panel-close" label={zh?"折叠派派详情":"Close Pai Details"} onClick={close}><X size={18} strokeWidth={1.5}/></IconButton>}
-    </div>
-    <div className="panel-scroll" style={storage?{display:"none"}:undefined}>{tab==="sessions"?<TopicPanel botId={bot.bot_id} offline={!!unavailable} draftPreviews={draftPreviews} bots={state.bots} sessions={sessions} selected={selectedSession} mutate={mutate} draftSessionIds={draftSessionIds} lang={lang}/>:<>
+    <div className="panel-scroll" style={storage?{display:"none"}:undefined}>
       <div className="member-profile">
           <div className="member-profile-heading"><strong title={memberDisplayName(bot,lang)}>{memberDisplayName(bot,lang)}</strong>
             <PaiStatus info bot={bot} lang={lang}/>
             {bot.deleting_at?<small>{zh?"删除中…":"Deleting…"}</small>:<button type="button" className="icon-button" ref={menuAnchor} disabled={state.offline} aria-label={zh?"派派更多操作":"More Pai actions"} aria-expanded={menuOpen} aria-haspopup="menu" onClick={()=>setMenuOpen(!menuOpen)}><MoreHorizontal size={18}/></button>}
+            {!desktop&&!phone&&!showClose&&<PanelToggle lang={lang} side="right" open toggle={close}/>}
+            {showClose&&!phone&&<IconButton className="panel-close" label={zh?"折叠派派详情":"Close Pai Details"} onClick={close}><X size={18} strokeWidth={1.5}/></IconButton>}
           </div>
           {bot.summary&&<p>{bot.summary}</p>}
           {menuOpen&&!bot.deleting_at&&<Popover className="agent-menu" label={zh?"派派更多操作":"More Pai actions"} anchor={menuAnchor} placement="below" close={()=>setMenuOpen(false)}>
@@ -386,7 +383,7 @@ export function BotPanel({lang="zh",phone=false,bot,state,mutate,close,showClose
         {connectors}
       </div> : <>{choice}{skills}{connectors}</>}
       {skillsOpen&&<MemberSkillsDialog bot={bot} skills={state.skills} lang={lang} close={()=>setSkillsOpen(false)} save={saveBot}/>}
-    </>}</div>
+    </div>
   </aside>;
 }
 function Composer({draft, field, session, state, lang, children}: {
@@ -446,7 +443,6 @@ export function BotView({
   session,
   composerDraft,
   localFileDraft,
-  draftPreviews,
   composerFocus,
   finishComposerFocus,
   sessions,
@@ -465,7 +461,6 @@ export function BotView({
   connectorSyncVersion,
   openConnectorSession,
   attachmentDrafts,
-  draftSessionIds,
   uploadFiles,
   removeAttachment,
   attachmentError,
@@ -482,7 +477,6 @@ export function BotView({
   panel,
   panelLayout,
   requestDeleteMember,
-  sessionTabs,
   readingPositions,
   setPanel,
   stream,
@@ -494,7 +488,6 @@ export function BotView({
   session?: Session;
   composerFocus?: {targetSessionID: string; requestSeq: number};
   finishComposerFocus?: (request: {targetSessionID: string; requestSeq: number}) => void;
-  draftPreviews?: DraftPreviews;
   composerDraft?: DraftText & {setText:(text:string)=>void;temporary?:boolean;submitting?:boolean;
     reply?:ReplyTarget;setReply?:(target?:ReplyTarget)=>void};
   localFileDraft?: LocalFileDraft;
@@ -523,13 +516,12 @@ export function BotView({
   connectorSyncVersion?: number;
   openConnectorSession?: (id: string) => Promise<boolean>;
   attachmentDrafts: AttachmentDraft[];
-  draftSessionIds: string[];
   uploadFiles: (files: File[]) => Promise<void>;
   removeAttachment: (draft: AttachmentDraft) => void;
   attachmentError: (message:string)=>void;
   openList: () => void;
   openRunning?: (id:string,taskId?:string)=>void;
-  openActivity?: ActivityTarget["open"];
+  openActivity?: (task:Workspace["tasks"][number],activityId?:string)=>void;
   taskRevision?: number;
   openPeer?: (bot:string,session:string,message:string)=>void;
   messageJump?: {sessionId: string; messageId: string};
@@ -541,7 +533,6 @@ export function BotView({
   panel: boolean;
   panelLayout: "inline" | "drawer";
   requestDeleteMember: (bot: Bot) => void;
-  sessionTabs?: React.ReactNode;
   readingPositions?: import("../api/topicDirectory").ReadingPositions;
   setPanel: (v: boolean) => void;
   streamStore?: LiveChatStore;
@@ -576,6 +567,8 @@ export function BotView({
   const imageApi=useMemo(()=>({owner:state.account?.user_id??"",api:attachmentApi}),[state.account?.user_id,attachmentApi]);
   const markdownCache = useMemo(chatMarkdownCache, [state.account?.user_id]);
   const collaborationById = new Map(state.collaborations?.map(c => [c.id, c]));
+  const bridge=window.skiffDesktop;
+  const desktop=Boolean(bridge?.isDesktop);
   const activeWorkers = state.workers.filter(w=>session && w.session_id===session.session_id && w.bot_id===bot.bot_id && isActiveWorker(w.status));
   const activeCollaborations = session ? activeOutgoingCollaborations(session.session_id, state.collaborations) : [];
   const zh = lang === "zh";
@@ -591,7 +584,10 @@ export function BotView({
   const turn = running?.ended ? undefined : running?.turn_id;
   const hasBody = running?.reply.trim();
   const working = turn && session && !awaitingDecision(session, turn);
-  const waiting = working && !hasBody;
+  // Only this turn's live handoff replaces its dots. An older job may still
+  // be running while a follow-up waits for its own first token.
+  const waiting = working && !hasBody && !(activeWorkers.length && session.messages.some(m =>
+    m.activity_turn_id === turn && activeWorkers.some(w => w.worker_id === deviceRequestId(m))));
   const paiOffline=usePaiPresence(bot)==="offline";
   const activeTurn = waiting || hasBody ? running?.turn_id : undefined;
   const liveRow = useMemo<Message | undefined>(() => {
@@ -629,7 +625,6 @@ export function BotView({
   const lastLocal = localRows.get(tail?.message_id ?? "");
   const activityTurn = running ? turn : session?.active_turn_id;
   const progress = activityTurn && tail?.activity_turn_id===activityTurn ? tail.content : undefined;
-  const hasActivity = Boolean(pending.length || activeWorkers.length || activeCollaborations.length || queued.length);
   const prepend=useRef<{id:string;before:string;height:number;top:number} | null>(null);
   const pinned=useRef(true),lastScrollSession=useRef<string|undefined>(undefined);
   const positions=useMemo(()=>readingPositions ?? new Map(),[readingPositions,state.account?.user_id]);
@@ -761,8 +756,6 @@ export function BotView({
     try {await chatOperation(action);}
     finally {chatPendingRef.current.delete(key);setChatPending(new Set(chatPendingRef.current));}
   }
-  const bridge=window.skiffDesktop;
-  const desktop=Boolean(bridge?.isDesktop);
   const activities: Activity[] = [];
   const stopLabel = zh ? "停止回复" : "Stop response";
   const devices=new Map<string,Worker[]>();
@@ -782,17 +775,23 @@ export function BotView({
     const first=group[0];
     const task=linkedTask(first.worker_id,first.task_id);
     const linked=task || session?.messages.some(m=>m.task_card?.id===first.worker_id);
-    activities.push({kind:"device",id,name:duplicate?name+" · "+id.slice(-6):name,
+    const stopIds=group.map(w=>w.stop_id||w.worker_id);
+    // A changed group must not inherit a previous stop confirmation.
+    activities.push({kind:"device",id:JSON.stringify([id,...stopIds]),
+      name:duplicate?name+" · "+id.slice(-6):name,
       status:running.length?"running":"queued", started:Number.isFinite(start)?start:undefined,
       open:group.length===1 && linked ? ()=>openRunning?.(first.worker_id,task?.id) : undefined,
-      stop:()=>cancelWorker(group.map(w=>w.stop_id||w.worker_id))});
+      stop:()=>cancelWorker(stopIds)});
   }
   for (const order of activeCollaborations) {
+    if (order.from_bot_id!==bot.bot_id) continue;
     const peer = state.bots.find(b => b.bot_id === order.to_bot_id);
     activities.push({kind:"collaboration", id:order.id, status:order.status, peer,
       name:peer ? memberDisplayName(peer, lang) : zh ? "派派" : "Pai", title:order.title,
       open:() => openRunning?.(order.id), stop:() => cancelCollaboration(order.id)});
   }
+  const main = mainSession(sessions,bot.bot_id);
+  const hasActivity = Boolean(pending.length || queued.length);
   const singleDetail = !desktop && mobile && panel;
   const returnFocus = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
@@ -945,6 +944,11 @@ export function BotView({
         </div>
       </div>
   );
+  const topics = (close:()=>void) => <TopicPanel botId={bot.bot_id} lang={lang}
+    offline={!!(bot.deleting_at || state.offline || state.loading || disconnected)}
+    sessions={sessions} bots={state.bots}
+    selected={session?.session_id} mutate={mutate} onOpened={close}
+    main={main && openPai ? {session:main,open:()=>openPai(bot)} : undefined}/>;
   const botPanel = (
     <BotPanel
       lang={lang}
@@ -955,11 +959,7 @@ export function BotView({
       close={() => setPanel(false)}
       phone={mobile && !desktop}
       showClose={panelLayout !== "inline"}
-      sessions={sessions}
-      selectedSession={session?.session_id}
       requestDeleteMember={requestDeleteMember}
-      draftSessionIds={draftSessionIds}
-      draftPreviews={draftPreviews}
       connectorApi={connectorApi}
       connectorSyncVersion={connectorSyncVersion}
       openConnectorSession={openConnectorSession}
@@ -975,9 +975,11 @@ export function BotView({
             </button>
           </div>}
           <div className="chat-heading" tabIndex={-1} title={author}>
-            <PaiMotion key={JSON.stringify([state.account?.user_id,bot.bot_id])} bot={bot} state={state}
-              sessions={sessions} streams={streamStore?.current} offline={!!state.offline || paiOffline || singleDetail}/>
-            <strong className="sr-only">{author}</strong>
+            <ChatActivity key={JSON.stringify([state.account?.user_id,bot.bot_id])}
+              author={author} lang={lang} session={session} items={activities} disabled={composerDisabled || disconnected}
+              tasks={tasks} offline={!!state.offline || disconnected} revision={taskRevision} load={attachmentApi.listWorkspaceTasks}
+              openTask={openActivity} topics={topics} scroll={scroll}
+              portrait={{bot,state,sessions,streams:streamStore?.current,offline:!!state.offline || disconnected || paiOffline}}/>
             {archived && <small>{zh?"已归档":"Archived"}</small>}
             <PaiStatus bot={bot} lang={lang}/>
           </div>
@@ -995,7 +997,6 @@ export function BotView({
             </IconButton>
           </div>}
         </header>
-        {sessionTabs}
         {session?.connector_kind && <SessionChannel session={session} lang={lang}/>}
         <HostIssue id={bot.bot_id} lang={lang}/>
         <ChatTopEdge/>
@@ -1194,7 +1195,7 @@ export function BotView({
           {(input, mentions) => <>
           {(hasActivity || mentions.panel) && <ComposerOverlay scroll={scroll}>
             {hasActivity && <ActivityBar key={session.session_id}
-              items={activities} lang={lang} phone={mobile && !desktop} disabled={composerDisabled} queue={queued.map(m=>({
+              lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
                 id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
                 action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id,
                   ...(type==="session.queue.interrupt"?{turn_id:turn||session.active_turn_id||undefined}:{})})

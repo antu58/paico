@@ -18,6 +18,7 @@ import {
   shell,
   session,
   screen,
+  systemPreferences,
   powerSaveBlocker,
   powerMonitor,
   net,
@@ -45,6 +46,7 @@ import { claimSetupHint, readDesktopSettings, patchDesktopSettings, receiveDirec
 import { randomUUID } from "node:crypto";
 import { loginLink } from "./login-link";
 import { createPageServer } from "./page-server";
+import { watchPortraitVisibility } from "./portrait-visibility";
 import { openRunner, quitRunner, stopInstance, type Runner } from "./runner-lifecycle";
 import { MediaStore } from "./media-store";
 import { SkillCacheControl } from "./skill-cache";
@@ -842,6 +844,7 @@ async function createWindow() {
   rendererThemePreference = undefined;
   rendererTitleBarTheme = undefined;
   window = new BrowserWindow({
+    show: false,
     icon: currentIcon(),
     width: Math.min(1440, workArea.width),
     height: Math.min(920, workArea.height),
@@ -870,6 +873,8 @@ async function createWindow() {
     if (new URL(url).origin !== trustedOrigin) event.preventDefault();
   });
   const created = window;
+  watchPortraitVisibility(created, trustedOrigin, powerMonitor, process.platform === "darwin" ? systemPreferences : undefined);
+  created.show();
   const stopWatching = folderPermissions.observe(created, () => {
     const page = created.webContents;
     if (window === created && !page.isDestroyed() && new URL(page.getURL() || "about:blank").origin === trustedOrigin)

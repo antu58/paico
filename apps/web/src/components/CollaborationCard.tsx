@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeftRight, Bot as BotIcon, ChevronRight, Focus, Laptop, Network } from "lucide-react";
 import { memberDisplayName } from "../api/memberNames";
-import type { Bot, Collaboration, HandoffCard, ReceiptSource, Session, SkiffApi, Task } from "../api/models";
-import { sessionDisplayTitle } from "../api/sessions";
+import type { Bot, Collaboration, HandoffCard, ReceiptSource, SkiffApi, Task } from "../api/models";
 import type { Lang } from "../preferences";
 import { Avatar } from "./ui";
 import { markdownSummary } from "./markdownSummary";
@@ -36,23 +35,6 @@ export function handoffPeer(card:HandoffCard,lang:Lang,bots:readonly Bot[],curre
   const name=bot?memberDisplayName(bot,lang):(incoming?card.from_name:card.to_name) ||
     (device ? lang==="zh"?"设备":"Device" : lang==="zh"?"派派":"Pai");
   return {...line(lang,!incoming?"out":receipt?card.receipt_source??"unknown":"in",name,card.title),bot,device};
-}
-
-export function SessionPreview({session, bots, lang, compact}: {session:Session; bots: readonly Bot[]; lang: Lang; compact?:boolean}) {
-  const last = session.messages.at(-1);
-  const card = !last?.content.trim() && last?.task_card;
-  const summary = (!compact || session.collaboration_id || session.handoff_preview) && markdownSummary(session.last_message_preview);
-  let label: string;
-  if (card) {
-    label = handoffPeer(card,lang,bots,session.bot_id).heading;
-  } else if (summary && summary !== sessionDisplayTitle(session,lang).trim()) {
-    label = summary;
-  } else {
-    const source = session.source_bot_id && bots.find(b => b.bot_id === session.source_bot_id);
-    if (!source) return null;
-    label = (lang === "zh" ? "来自 " : "From ") + memberDisplayName(source, lang);
-  }
-  return <small className="session-source" title={compact ? undefined : label}>{label}</small>;
 }
 
 export type ActivityTarget = {

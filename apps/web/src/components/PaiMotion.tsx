@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { PaiFrames } from "./paiFrames";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { paiPortrait } from "../api/avatars";
 import type { Bot, Session, Workspace } from "../api/models";
 import { persistedTurn, visibleChat, type LiveChats } from "../api/chatStreams";
+import { isActiveWorker } from "../api/sessions";
 import { Avatar } from "./ui";
+import { animate, type Camera, type Mode, type Motion } from "./jelly/motion";
+import { useMediaQuery } from "./overlays";
 
-type Clip = "nap" | "ponder" | "work";
-
-function activity(sessions: Session[], state: Workspace, bot: string, streams?: LiveChats) {
+function activity(sessions: Session[], state: Workspace, bot: string, streams?: LiveChats):Mode {
   const owner = state.account?.user_id;
   const owns = (s:Session) => s.bot_id === bot && (!s.user_id || s.user_id === owner) && !s.deleting_at;
   // A collaboration can precede hydration of its topic. A known mismatch always wins.
@@ -16,10 +16,11 @@ function activity(sessions: Session[], state: Workspace, bot: string, streams?: 
       state.collaborations?.some(c=>(c.status==="queued" || c.status==="running") &&
         ((c.to_bot_id===bot && accepts(c.target_session_id)) ||
          (c.from_bot_id===bot && c.expect_reply!==false && accepts(c.origin_session_id))))) return "work";
-  let thinking = false;
+  let thinking = false, device = false;
   for (const s of sessions) {
     if (!owns(s)) continue;
     if (s.runtime_activity?.active_collaborations) return "work";
+    if (s.runtime_activity?.running_workers) device=true;
     const live = streams && visibleChat(streams,s);
     const turn = live && !live.ended ? live.turn_id : s.active_turn_id;
     const last = streams?.get(s.session_id);
@@ -38,112 +39,110 @@ function activity(sessions: Session[], state: Workspace, bot: string, streams?: 
     if (!live && s.turn_revision!=null && !s.history_pending && !s.messages.some(m=>m.role==="user" && m.turn_id===turn)) return "work";
     thinking = true;
   }
-  return thinking ? "ponder" : undefined;
+  if (thinking) return "ponder";
+  if (device || state.workers.some(w=>w.bot_id===bot && isActiveWorker(w.status) && accepts(w.session_id))) return "still";
+  return "idle";
 }
 
-async function load(name: string, signal: AbortSignal) {
-  const url = new URL(`../../../../packages/jelly-avatar/motion/${name}.pma`,import.meta.url);
-  const response = await fetch(url,{signal});
-  if (!response.ok) throw Error("Missing portrait");
-  return response.arrayBuffer();
-}
-
-function AnimatedPortrait({bot,clip,color,ornament,finish}: {
-  bot: Bot; clip: Clip; color: string; ornament: string; finish: (value: false)=>void;
+function Portrait({bot,mode,camera,color,ornament,failed,control}:{
+  bot:Bot; mode:Mode; camera?:Camera; color:string; ornament:number; failed:()=>void; control:RefObject<Motion|null>;
 }) {
-  const target = useRef<HTMLCanvasElement>(null);
-  const [ready,setReady] = useState(false);
+  const canvas=useRef<HTMLCanvasElement>(null);
+  const [cover,setCover]=useState(false);
+  const current=useRef({mode,camera});
+  current.current={mode,camera};
+  useEffect(()=>{control.current?.mode(mode,camera);},[mode,camera,control]);
   useEffect(()=>{
-    const cancel = new AbortController();
-    const {signal} = cancel;
-    let timer: number | undefined;
-    const stop = () => {
-      if (signal.aborted) return;
-      setReady(false);
-      finish(false);
+    const target=canvas.current!;
+    const shell=window.skiffDesktop;
+    let exposed=!shell?.isDesktop,background=false,onscreen=typeof IntersectionObserver==="undefined";
+    let disposed=false,loading=false;
+    let renderer:ReturnType<typeof import("./jelly/renderer").createRenderer>|undefined;
+    let lost=false,covered=false;
+    const fail=()=>{ if(!disposed && !lost)failed(); };
+    const update=()=>control.current?.visible(!!renderer && onscreen && exposed && !background && !document.hidden && !document.documentElement.dataset.modalOpen);
+    const pause=()=>{background=true;update();};
+    const resume=()=>{background=false;update();};
+    const observer=onscreen ? undefined : new IntersectionObserver(entries=>{
+      onscreen=!!entries.at(-1)?.isIntersecting;
+      update();
+    });
+    observer?.observe(target.parentElement!);
+    const modal=new MutationObserver(update);
+    modal.observe(document.documentElement,{attributes:true,attributeFilter:["data-modal-open"]});
+    // Keep this canvas and clock. WebGL will only restore a canceled loss,
+    // and every buffer, shader and uniform must be recreated on that event.
+    const onLoss=(event:Event)=>{
+      event.preventDefault();
+      lost=covered=true;
+      renderer?.dispose();renderer=undefined;
+      update();setCover(true);
     };
-    Promise.all([load(clip,signal),ornament==="0" ? undefined : load("ornament-"+ornament,signal)]).then(([body,patch])=>{
-      const canvas = target.current;
-      if (!canvas || signal.aborted) return;
-      const frames = new PaiFrames(body,color,ornament,patch);
-      const output = canvas.getContext("2d");
-      if (!output) return stop();
-      canvas.width = frames.width;
-      canvas.height = frames.height;
-      const pixels = output.createImageData(frames.width,frames.height);
-      let index = 0, deadline = 0;
-      const draw = () => {
-        if (signal.aborted) return;
-        if (index === frames.count) {
-          if (clip==="nap") return stop();
-          index = 0;
-        }
-        try {
-          const delay = frames.frame(index++,pixels.data);
-          output.putImageData(pixels,0,0);
-          if (!deadline) {
-            setReady(true);
-            deadline = performance.now();
-          }
-          const now = performance.now();
-          deadline = Math.max(now,deadline+delay);
-          timer = window.setTimeout(draw,Math.ceil(deadline-now));
-        } catch { stop(); }
-      };
-      draw();
-    }).catch(stop);
-    return ()=>{cancel.abort();window.clearTimeout(timer);};
-  },[clip,color,ornament,finish]);
-
+    const start=()=>{
+      if(!exposed || disposed || lost || loading || renderer)return;
+      loading=true;
+      void import("./jelly/renderer").then(({createRenderer})=>{
+        loading=false;
+        if(disposed || lost || !exposed)return;
+        renderer=createRenderer(target,color,ornament);
+        if(control.current)control.current.restored();
+        else control.current=animate(current.current.mode,pose=>{
+          renderer!.draw(pose);
+          if(covered){covered=false;setCover(false);}
+        },fail,current.current.camera);
+        update();
+      }).catch(fail);
+    };
+    const onRestore=()=>{
+      if(!lost)return;
+      lost=false;
+      start();
+    };
+    target.addEventListener("webglcontextlost",onLoss);
+    target.addEventListener("webglcontextrestored",onRestore);
+    document.addEventListener("visibilitychange",update);
+    window.addEventListener("pagehide",pause);
+    window.addEventListener("pageshow",resume);
+    const off=shell?.onPortraitVisibility?.(visible=>{
+      exposed=visible;
+      start();
+      update();
+    });
+    start();
+    return ()=>{
+      disposed=true;
+      off?.();
+      observer?.disconnect();modal.disconnect();
+      document.removeEventListener("visibilitychange",update);
+      window.removeEventListener("pagehide",pause);
+      window.removeEventListener("pageshow",resume);
+      target.removeEventListener("webglcontextlost",onLoss);
+      target.removeEventListener("webglcontextrestored",onRestore);
+      control.current?.visible(false);control.current=null;
+      renderer?.dispose();
+    };
+  },[color,ornament,control]);
   return <>
-    {!ready && <Avatar bot={bot} size={54}/>}
-    <canvas ref={target} hidden={!ready} data-motion={clip} aria-hidden="true"/>
+    <canvas ref={canvas} hidden={cover} data-motion={mode==="work"||mode==="ponder"?mode:undefined} aria-hidden="true"/>
+    {cover && <Avatar bot={bot} size={54}/>}
   </>;
 }
 
-export function PaiMotion({bot, state, sessions, streams, offline}: {
+export function PaiMotion({bot, state, sessions, streams, offline, control}: {
   bot: Bot; state: Workspace; sessions: Session[]; streams?: LiveChats; offline: boolean;
+  control?:RefObject<Motion|null>;
 }) {
-  const host = useRef<HTMLSpanElement>(null);
-  const [visible,setVisible] = useState(false);
-  const [sleeping,setSleeping] = useState(false);
-  const {animate,color,ornament} = useMemo(()=>paiPortrait(bot),[bot.avatar,bot.avatar_filename,bot.kind]);
-  const eligible = animate && !offline && navigator.hardwareConcurrency > 2;
-  const busy = eligible && visible && activity(sessions,state,bot.bot_id,streams);
-  const clip = eligible && visible && (busy || (sleeping && "nap"));
-
-  useEffect(()=>{
-    if (!eligible) return;
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-    let onscreen = typeof IntersectionObserver === "undefined";
-    const update = () => setVisible(onscreen && !reduced.matches && !document.hidden && !document.documentElement.dataset.modalOpen);
-    const observer = onscreen ? undefined : new IntersectionObserver(entries=>{
-      onscreen = !!entries.at(-1)?.isIntersecting;
-      update();
-    });
-    observer?.observe(host.current!);
-    const modal = new MutationObserver(update);
-    modal.observe(document.documentElement,{attributes:true,attributeFilter:["data-modal-open"]});
-    reduced.addEventListener("change",update);
-    document.addEventListener("visibilitychange",update);
-    update();
-    return ()=>{
-      observer?.disconnect();
-      modal.disconnect();
-      reduced.removeEventListener("change",update);
-      document.removeEventListener("visibilitychange",update);
-    };
-  },[eligible]);
-
-  useEffect(()=>{
-    if (!visible || !eligible || busy) {setSleeping(false);return;}
-    if (sleeping) return;
-    const timer = setTimeout(()=>setSleeping(true),60000);
-    return ()=>clearTimeout(timer);
-  },[visible,eligible,busy,sleeping,color,ornament]);
-
-  return <span className="pai-motion" ref={host}>
-    {clip ? <AnimatedPortrait key={clip+color+ornament} bot={bot} clip={clip}
-      color={color} ornament={ornament} finish={setSleeping}/> : <Avatar bot={bot} size={54}/>}
+  const local=useRef<Motion|null>(null);
+  const [failed,setFailed]=useState("");
+  const reduced=useMediaQuery("(prefers-reduced-motion: reduce)");
+  const {animate:enabled,color,ornament,camera}=useMemo(()=>paiPortrait(bot),[bot.avatar,bot.avatar_filename,bot.kind]);
+  const look=bot.bot_id+":"+color+":"+ornament;
+  // An older desktop preload cannot distinguish a locked launch from a visible page.
+  const supported=!window.skiffDesktop?.isDesktop || !!window.skiffDesktop.onPortraitVisibility;
+  const live=enabled && supported && !offline && !reduced && failed!==look && navigator.hardwareConcurrency>2 &&
+    typeof WebGLRenderingContext!=="undefined";
+  return <span className="pai-motion">
+    {live ? <Portrait key={look} bot={bot} camera={camera} color={color} ornament={Number(ornament)} control={control??local}
+      mode={activity(sessions,state,bot.bot_id,streams)} failed={()=>setFailed(look)}/> : <Avatar bot={bot} size={54}/>}
   </span>;
 }

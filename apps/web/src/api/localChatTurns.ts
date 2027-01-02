@@ -72,7 +72,6 @@ export function useLocalChatTurns(account?:string) {
     },
     pending(id:string) { return outstanding(id).find(t => !t.failed); },
     has(id:string) { return outstanding(id).length > 0; },
-    sessionIds() { return [...turns.values()].map(t => t.session_id); },
     abort(id?:string) {
       for (const turn of turns.values()) {
         if (id !== undefined && id !== turn.session_id) continue;

@@ -232,6 +232,8 @@ async function run() {
           localStorage.setItem("skiff.theme",theme);localStorage.setItem("skiff.language","zh");
         },theme);
         const page=await c.newPage();
+        // Exercise the saved still independently from the live mesh in topics.audit.cjs.
+        await page.emulateMedia({reducedMotion:"reduce"});
         page.setDefaultTimeout(8000);
         page.on("pageerror",e=>errors.push(e.message));
         page.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
@@ -332,6 +334,7 @@ async function electronFlow(){
     app=await _electron.launch({executablePath:require("../../../apps/desktop/node_modules/electron"),args:[resolve(__dirname,"../../../apps/desktop"),"--user-data-dir="+profile.userData,"--use-mock-keychain"],env,timeout:30000});
     await assertDesktopUserData(app,profile.userData);
     const p=await app.firstWindow(), errors=[];
+    await p.emulateMedia({reducedMotion:"reduce"});
     p.on("pageerror",e=>errors.push(e.message));
     p.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
     await p.locator("[data-auth-state=signed-in]").waitFor();

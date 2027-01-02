@@ -578,6 +578,7 @@ async function audit(origin,electron) {
       {id:"1".repeat(32),role:"user",content:en?"What’s next?":"这周还有哪些事？",created_at:now},
       {id:"2".repeat(32),role:"assistant",content:en?"Review the designs on Friday.":"周五一起看设计稿。",created_at:now},
     ];
+    await page.emulateMedia({reducedMotion:"reduce"});
     await go(en);
     await visible(".pai-motion > .avatar img");
     await paiStatus.filter({hasText:/在线|Online/}).waitFor();
@@ -657,31 +658,25 @@ async function audit(origin,electron) {
     }
     if(phone)return;
     if(await page.locator("dialog[open] .bot-panel").count())await page.keyboard.press("Escape");
-    const tabs=page.locator(".session-tabs"), toggle=page.locator(".workspace-titlebar-leading > .icon-button").last();
-    const add=button(en?"New chat":"新建会话");
-    await add.click();
-    const temporary=tabs.locator("[data-temporary]");
-    await temporary.waitFor();
+    const entry=page.locator(".chat-avatar-entry"), toggle=page.locator(".workspace-titlebar-leading > .icon-button").last();
     for(const folded of [false,true]){
-      await shot(prefix+(folded?"-folded":"-tabs"));
-      const header=await tabs.evaluate(el=>{
-        const bar=el.closest("header"), region=node=>getComputedStyle(node).getPropertyValue("-webkit-app-region");
-        return {
-          inset:el.firstElementChild.getBoundingClientRect().left-el.parentElement.getBoundingClientRect().left,
-          drag:region(bar), controls:[...bar.querySelectorAll("button,.session-tab")].every(node=>region(node)==="no-drag")
-        };
+      await shot(prefix+(folded?"-folded":"-portrait"));
+      const header=await entry.evaluate(el=>{
+        const region=node=>getComputedStyle(node).getPropertyValue("-webkit-app-region");
+        return {drag:region(document.querySelector(".workspace-titlebar")??el),control:region(el)};
       });
-      assert.equal(header.inset,8);
-      if(electron)assert(header.drag==="drag" && header.controls);
+      if(electron)assert(header.drag==="drag" && header.control==="no-drag");
       await toggle.click();
       await page.locator(folded?".app-shell:not(.sidebar-folded)":".app-shell.sidebar-folded").waitFor();
     }
-    await tabs.getByText(chat.title,{exact:true}).click();
+    await entry.click();
+    await page.locator(".chat-hub [role=tab]").first().click();
+    await page.locator(".new-topic").click();
+    await visible("dialog.session-title-editor");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await page.locator(".chat-hub").waitFor({state:"detached"});
     assert.equal(await input.inputValue(),draft);
-    await temporary.waitFor({state:"detached"});
-    await add.click();
-    await temporary.locator(".session-tab-close").click();
-    await temporary.waitFor({state:"detached"});
   };
   const close=async()=>{
     try{await app.close();}finally{fs.rmSync(profile,{recursive:true,force:true});}
@@ -826,12 +821,11 @@ async function audit(origin,electron) {
         await go(en);
         await paiStatus.filter({hasText:/在线|Online/}).waitFor();
         if(start==="other")await page.locator(".sidebar-session-row").filter({hasText:"Another chat"}).click();
-        if(start==="draft")await button("New chat").click();
+        if(start==="draft")await page.locator(".chat-area textarea").last().fill("Unsent chat");
         if(start==="devices")await button("设备").click();
-        if(start==="draft")await visible(".session-tab.active[data-temporary]");
-        if(start==="other")await page.locator(".session-tab.active").filter({hasText:"Another chat"}).waitFor();
+        if(start==="other")await visible('.bot-workspace[data-session-id="'+"e".repeat(32)+'"]');
         if(start==="devices")await visible(".device-node-card");
-        if(start==="session")await page.locator(".session-tab.active").filter({hasText:"Weekly notes"}).waitFor();
+        if(start==="session")await visible('.bot-workspace[data-session-id="'+state.sessions[0].id+'"]');
         const reply=en?"Latest reply":"最新回复";
         noticeTarget={...state.sessions[start==="devices"?1:0],id,title:en?"Original chat":"原会话",
           messages:[{id:"1".repeat(32),role:"assistant",status:"sent",content:reply,created_at:new Date().toISOString()}]};
@@ -863,7 +857,6 @@ async function audit(origin,electron) {
             }
           }finally{release();}
         }
-        await page.locator(".session-tab.active:not([data-temporary])").filter({hasText:noticeTarget.title}).waitFor();
         await page.locator(`.bot-workspace[data-session-id="${id}"] .assistant-message`).getByText(reply,{exact:true}).waitFor();
         await shot((electron?"electron":"chrome")+"-notice-"+start);
       }
@@ -1592,7 +1585,7 @@ async function audit(origin,electron) {
         const input=page.locator(".chat-area textarea").last();
         await input.fill("state-795");
         await page.evaluate(()=>{
-          const mounted=[".app-shell",".chat-area",".session-tab-title",".chat-area textarea"].map(s=>document.querySelector(s));
+          const mounted=[".app-shell",".chat-area",".chat-avatar-entry",".chat-area textarea"].map(s=>document.querySelector(s));
           if(!mounted.every(Boolean))throw Error("Missing home fixture");
           const failures=window.home={detached:0,issue:0};
           window.homeWatch=new MutationObserver(records=>{
@@ -2003,6 +1996,7 @@ async function audit(origin,electron) {
     assert.equal(reads,0);
     await verifyChoice();
     await changeAvatar();
+    await page.emulateMedia({reducedMotion:"reduce"});
     const camera=page.frameLocator(".pai-avatar-modal iframe");
     await camera.locator("#hex").fill("#BF814A");
     await camera.locator('[data-style="4"]').click();

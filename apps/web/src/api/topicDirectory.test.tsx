@@ -113,28 +113,28 @@ it("verifies an accepted link again if a previously listed topic was revoked",as
 it("retains an explicit visit while its topic status is unconfirmed without repeating lookups on refresh",async()=>{
   const {show,client}=await setup({...target,topic_status:undefined});
   await show("created");
-  expect(result.tabIds).toEqual(["created"]);
+  expect(result.actions.find("created")?.session_id).toBe("created");
   expect(client.list).toHaveBeenCalledTimes(3); // recent, active, archived
   await act(async()=>{result.invalidate(id);await vi.advanceTimersByTimeAsync(100)});
   expect(client.list).toHaveBeenCalledTimes(4);
   await show("main");
-  expect(result.tabIds).toEqual(["created"]);
+  expect(result.actions.find("created")?.session_id).toBe("created");
 });
 
-it.each(["account","revoked"])("clears tabs and reading positions after %s changes",async mode=>{
+it.each(["account","revoked"])("clears the cached directory and reading positions after %s changes",async mode=>{
   const {show,seed}=await setup();
   await show("created");
   result.positions.set("created",{top:135});
-  expect(result.tabIds).toEqual(["created"]);
+  result.rows.set("created",target);
+  expect(result.actions.find("created")?.session_id).toBe("created");
   if(mode==="account")epoch.current++;
   else seed.bots=seed.bots.filter(b=>b.bot_id!==id);
   await show("main");
-  expect(result.tabs.size).toBe(mode==="account"?1:0);
-  expect(result.tabIds).toEqual([]);
+  expect(result.rows.has("created")).toBe(false);
   expect(result.positions.size).toBe(0);
 });
 
-it("keeps a direct topic closed when the first recent page arrives late",async()=>{
+it("does not steal selection or discard reading position when the first recent page arrives late",async()=>{
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT",true);
   root=createRoot(document.createElement("div"));
   const state={...previewSeed(),sessions:[target,main]};
@@ -149,11 +149,13 @@ it("keeps a direct topic closed when the first recent page arrives late",async()
     return null;
   }
   await act(async()=>root.render(<Test selected="created"/>));
-  expect(result.tabIds).toEqual(["created"]);
-  await act(async()=>{result.closeTab("created");root.render(<Test selected="main"/>)});
-  expect(navigate).toHaveBeenCalledWith("main",id);
+  expect(result.actions.find("created")?.session_id).toBe("created");
+  result.positions.set("created",{top:103});
+  await act(async()=>root.render(<Test selected="main"/>));
   await act(async()=>finish());
-  expect(result.tabIds).toEqual([]);
+  expect(result.recent.get(id)).toEqual(["created"]);
+  expect(navigate).not.toHaveBeenCalled();
+  expect(result.positions.get("created")?.top).toBe(103);
   expect(list).toHaveBeenCalledTimes(1);
 });
 
@@ -175,11 +177,13 @@ it.each(["archive","delete"])("falls back to Main after remote %s without treati
   expect(result.recent.get(id)).toEqual([]);
 });
 
-it.each(["archive","delete","reconnect"])("reconciles background tabs after %s despite stale workspace rows",async mode=>{
+it.each(["archive","delete","reconnect"])("reconciles background reading positions after %s despite stale workspace rows",async mode=>{
   const {client,show,navigate}=await setup();
   const kept={...target,session_id:"kept"};
   const first=Array.from({length:4},(_,i)=>({...target,session_id:"other"+i}));
   result.rows.set(kept.session_id,kept);
+  result.positions.set("kept",{top:70});
+  result.positions.set("created",{top:80});
   await show("kept");
   await show("created");
   await show("main");
@@ -192,11 +196,15 @@ it.each(["archive","delete","reconnect"])("reconciles background tabs after %s d
     else {result.invalidate(id,"kept");result.invalidate(id,"created");}
     await vi.advanceTimersByTimeAsync(100);
   });
-  expect(result.tabIds).toEqual(["kept"]);
+  expect(result.actions.find("kept")?.topic_status).toBe("active");
+  expect(result.positions.get("kept")?.top).toBe(70);
+  expect(result.actions.find("created")?.topic_status).toBe(mode==="delete"?undefined:"archived");
+  expect(result.positions.has("created")).toBe(mode!=="delete");
   expect(navigate).not.toHaveBeenCalled();
   vi.mocked(client.change).mockResolvedValue(target);
   await act(async()=>{await result.actions.change(target,"active")});
-  expect(result.tabIds).toEqual(["kept"]);
+  expect(result.actions.find("created")?.topic_status).toBe("active");
+  expect(navigate).not.toHaveBeenCalled();
 });
 
 it("keeps a failed change open and retires only successful deletes before a late page",async()=>{
@@ -204,12 +212,12 @@ it("keeps a failed change open and retires only successful deletes before a late
   await show("created");
   vi.mocked(client.change).mockRejectedValueOnce(Error("busy"));
   await act(async()=>{await expect(result.actions.change(target,"archived")).rejects.toThrow("busy")});
-  expect(result.tabIds).toEqual(["created"]);
+  expect(result.actions.find("created")?.session_id).toBe("created");
   let finish!:(page:Awaited<ReturnType<TopicClient["list"]>>)=>void;
   vi.mocked(client.list).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}));
   const late=result.actions.page(id,"active",0);
   act(()=>result.deleted("created"));
-  expect(result.tabIds).toEqual([]);
+  expect(result.actions.find("created")).toBeUndefined();
   expect(navigate).toHaveBeenCalledWith("main",id);
   finish({main_session:main,items:[target],has_more:false});
   await expect(late).rejects.toThrow("Stale topic");

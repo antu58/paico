@@ -66,6 +66,7 @@ export interface DesktopBridge {
   clearAuthSession?():Promise<void>;
   onAuthSession?(listener:(value:AuthSession|null)=>void):()=>void;
   healthConsent?(enabled:boolean):Promise<boolean>;
+  onPortraitVisibility?(listener:(visible:boolean)=>void):()=>void;
   onWindowHidden?(listener:()=>void):()=>void;
   viewIdle?():Promise<number>;
   onViewChange?(listener:(awake:boolean)=>void):()=>void;

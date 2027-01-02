@@ -321,6 +321,40 @@ export function TaskPane<F extends string>({view,lang,back,timed=false,switchVie
   </>;
 }
 
+export function ChatTasks({tasks,session,revision,load,openTask,offline,lang}: {
+  tasks:Task[]; session?:Workspace["sessions"][number]; revision?:number; load?:SkiffApi["listWorkspaceTasks"];
+  openTask?:(task:Task)=>void; offline:boolean; lang:Lang;
+}) {
+  const zh=lang==="zh";
+  const [history,setHistory]=useState<Task[]>();
+  const [failed,setFailed]=useState(false);
+  const id=session?.session_id, bot=session?.bot_id;
+  useEffect(()=>{
+    setHistory(undefined);
+    setFailed(false);
+    if(!load || offline || !id)return;
+    return recoverRead(load, result=>setHistory(result.tasks.filter(t=>t.session_id===id && !active(t))),()=>setFailed(true));
+  },[load,offline,id,revision]);
+  const openIds=new Set(tasks.map(task=>task.id));
+  const rows=[...tasks,...(history??[]).filter(t=>!openIds.has(t.id))]
+    .filter(t=>id && t.session_id===id && (!t.bot_id || t.bot_id===bot));
+  return <>
+    {rows.map(task=>{
+      const status=statuses[task.status], Icon=status.icon;
+      return <button key={task.id} className="chat-hub-row" data-status={task.status} disabled={offline || !openTask}
+        onClick={()=>openTask?.(task)}>
+        <Icon className="task-mark" size={18} aria-hidden/>
+        <span><strong title={task.title}>{task.title}</strong>
+          <small><code className="task-code">{task.code}</code> · {status[lang]}</small></span>
+        <time>{taskTime(task.updated_at,lang)}</time>
+      </button>;
+    })}
+    {offline || failed ? <p role="status" className="sessions-empty muted">{zh?"无法加载历史任务":"Task history unavailable"}</p>
+      : load && id && !history ? <p role="status" className="sessions-empty muted">{zh?"加载中…":"Loading…"}</p>
+      : !rows.length && <p className="sessions-empty muted">{zh?"当前会话还没有任务":"No tasks in this chat yet"}</p>}
+  </>;
+}
+
 export function WorkspaceTasks({listWorkspaceTasks, historyRevision, schedules, position, back, offlineNotice, ...props}:TaskViewProps & {
   back?:()=>void; offlineNotice?:ReactNode; position:React.RefObject<TaskListPosition | null>; schedules:()=>void; listWorkspaceTasks:SkiffApi["listWorkspaceTasks"]; historyRevision:number;
 }){

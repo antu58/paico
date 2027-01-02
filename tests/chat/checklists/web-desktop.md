@@ -1,6 +1,6 @@
 # 会话对话、排队打断、引用待答、附件与画布 · Web / Electron
 
-按[共通清单](../checklist.md)定点选测。聊天顶部有横排话题标签时才回放旧标签用例。旧入口不作为定稿判据。按需取图，所取每张都目检。渐隐和模糊仅人工滚动体验，触控、读屏、滚动位置和帧耗时独立核验。
+按[共通清单](../checklist.md)定点选测。Chrome 宽窄与 Electron 共用聊天顶部，分别验证实际点击和窗口拖动边界。按需取图，所取每张都目检。渐隐和模糊仅人工滚动体验，触控、读屏、滚动位置和帧耗时独立核验。
 
 [模块索引与前置](../index.md) · [测试总索引](../../index.md)
 
@@ -15,11 +15,14 @@
 - [实拍复核] 按影响选用 `SKIFF_QA_CASE=chrome-1210-light-zh python3 tests/run.py tests/chat/ui/topics.audit.cjs` 或 `chrome-393-dark-zh`，在同一会话放入超长本人消息、方案 C 回复、内部工具事件、单行设备收发、待拆任务和截图。展开全文并返回、展开收发行、确认拆题，核对三态头像、附件与唯一回执。另用隔离身份核对邀请码墙和已授权的管理入口。任何串号、越界、页面异常或控制台错误均失败。
 - [自动] #1029 `BotView.test.tsx -t 'user message lines'` 校验共用 Markdown 缓存时本人消息保留空行和缩进，派派的段落与流式标记独立。
 - [实拍复核] #1029 [长消息入口](../index.md) 的 `reader` 按影响选择 Chrome 或 Electron，按需用 `chrome dark 320 en reader` 核大字。改变气泡可用宽度后重新判断，检查行数边界与热区。选取阅读文字，核隔离剪贴板与成功提示。Esc、关闭和遮罩均恢复入口焦点与阅读位置，嵌套表格先关最上层。
-- [自动] #1032 `npm --prefix apps/web test -- App.test.tsx memoryUpdate.test.ts PaiMotion.test.tsx -t 'tool steps'`。只接收当前会话已提交的短标签，拒绝畸形步骤，不带原参数。工具步骤只影响头像动效，不进入聊天区。旧缓存按所属轮次排序，不重放运行动画。实时出字时不重绘千组历史步骤。当前轮执行中停止思考动画，头像干活，设备接手后恢复静态。
+- [自动] #1032 `npm --prefix apps/web test -- App.test.tsx memoryUpdate.test.ts PaiMotion.test.tsx -t 'tool steps'`。只接收当前会话已提交的短标签，拒绝畸形步骤，不带原参数。工具步骤只影响头像动效，不进入聊天区。旧缓存按所属轮次排序，不重放运行动画。实时出字时不重绘千组历史步骤。当前轮执行中停止思考动画，头像干活，仅剩设备执行时回原照姿势，收稳即停绘，不打盹。
 - [实拍复核] #1032 `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh tool-steps`，另选 `chrome dark 1280 zh`、`electron light 880 zh` 和 `electron dark 1152 en`，末项均为 `tool-steps`。通过回环 SSE 逐步核对三次执行期间不插入步骤或状态卡、设备收发单行和最终正文，检查深浅色、窄屏热区、头像与输入框边界。用 `chrome dark 320 zh tool-steps` 叠加千条历史，核对换行跟随和浏览旧消息时不抢滚动。
 - [自动] #1020 `npm --prefix apps/web test -- BotView.test.tsx components.test.tsx -t 'reply Markdown|folds only long tables|reuses chat Markdown'`。同文复用缓存时只有派派回复显示语言栏、警告和数字列对齐。追加列表、代码时复用前文，块内空行与跨段引用保持完整。代码复制不带光标或按钮，展开与全屏仍保留全部行。
 - [实拍复核] #1020 以 `VITE_MODE=remote VITE_API_BASE=/` 构建 Web 和桌面，按[长回复入口](../index.md)选择 `markdown`。本机逐片推送后上滑，核对阅读位置、流式转历史、隔离剪贴板和复制反馈。另选 `chrome dark 320 zh markdown` 检查浏览器最小字号 18px 下的代码横滚、复制热区与长路径。深浅原图分别检查标题、列表、代码、引用和全屏表格，等弹窗淡入结束后再截取表头。
-- [自动] `PaiMotion.test.tsx` 与 `tests/chat/ui/topics.audit.cjs` 核对本派派跨话题的首字、公开工具步骤、后台轮次和协作。派出设备即回到静态成片，各配色与饰品均支持三态，空闲满一分钟后打盹，头顶饰品不裁边。重连不串轮，切话题不重播，遮挡、离线和减少动态时停止。另用 `ChatReply.audit.cjs` 的 thinking、steps、device 回放真实流事件，检查首字、公开步骤、设备派发与回执。
+- [自动] `npm --prefix apps/web test -- PaiMotion jelly`。本派跨话题按工作、思考、挂机排序，公开工具、后台轮次和协作优先，首字后不再思考。仅设备运行时同一模型回原照角度并停绘，仍可旋转和打开活动；撤回另一话题的工作或思考后也无打盹闹钟。真正空闲满一分钟才打盹。按实际模型核验四腕前后及固定根部、八款饰品、1.776 秒八连敲与换侧起手、第一五八拍抬腕及键程、主体刚性；换装和图形失败不破坏聊天。首屏直接绘制网格，只创建一个渲染器。切话题和增量不重播。假钟核对约 20 fps 挂机、60 秒后打盹、熟睡与静止停调度、遮挡和后台暂停、恢复不追帧。
+- [自动] `SKIFF_QA_CASE=chrome-1264-light-zh python3 tests/run.py tests/chat/ui/topics.audit.cjs`，另选 `chrome-390-dark-zh`、`electron-1080-dark-zh` 及对应英文用例。25 条消息，另一话题持续协作，工作台快照反复移除、恢复当前会话唯一设备。回顶、刚离顶、中段、贴底逐帧核对同条正文和输入框的视口坐标，原本贴底保持贴底；空闲无胶囊占位。回顶日期避开胶囊完整热区和焦点框。回顶和从侧面滑离 6 px，聚焦前后实点日期上沿、中心、下沿，核对原始触点、事件坐标和目标，均不打开活动。头像和胶囊触屏热区至少 44×44，边缘内 1 px 可点，外侧近处不吸附；侧边附件可打开、滚动。误触和拖动后仍能点按、键盘和无指针激活。手动上翻后追加流式正文不抢回滚动。
+- [实拍复核] `SKIFF_QA_CASE=chrome-392-dark-zh python3 tests/run.py tests/chat/ui/topics.audit.cjs`，另选 `chrome-1278-light-zh`、`electron-780-light-zh` 和 `electron-1278-dark-zh`。其中 `tests/chat/ui/chat-portrait.cjs` 记录真实绘制。忙时渐隐下缘在胶囊中心下约 6 px，正文起读位置独立保留。竖滑优先，轻拖旋转松开回正且不打开，轻戳只打开一次，留白透传，键盘可开关，短窗和触屏可操作。记录实际 WebGL 绘制次数，检查离线、减弱动态、无 WebGL 退回原照且入口仍可用。`chrome-1291-light-zh`、`electron-1291-light-zh` 用编辑器保存 +37° 耳机照片，拖转回正、两次真实丢失与恢复；核对原画布、最新状态、骨骼机位、遮挡停绘与恢复后的实际绘制。抽查饰品上缘、首行和胶囊边界；慢滚文字和图表、托腮轻点、敲键时四下摇头、后腕和饰品延迟跟随、抬眼点头由人现场体验。
+- [自动] `npm --prefix apps/desktop run build && node --test apps/desktop/test/portrait-visibility.test.cjs`、`npm --prefix apps/web test -- PaiMotion`。冷启、重载和换装挂载先同步真实窗口状态，卸载释放监听。覆盖锁屏、休眠、完全遮挡、隐藏、最小化、关到托盘和恢复。可见但未获焦仍绘制，重复事件不增调度，隐藏时更新的状态恢复即生效。另用隔离 Electron 无调试连接，先关闭引导、确认无弹窗且工作或思考中，交叉核对原生窗口与 WebGL 实际绘制。屏幕已锁时只验停绘，不唤醒或伪造焦点，不把未曝光、弹窗或无画布样本算作恢复通过。
 
 - [实拍复核] `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh steps`、`node apps/web/src/components/ChatReply.audit.cjs electron dark 1152 en steps` 逐图检查第一、第二步各有独立正文，无思考三点、内部参数或遮挡。终答到达后检查没有重复气泡。
 - [自动] `apps/web/src/api/chatStreams.test.ts` 主人轮出现工具摘要后停止等待动画，仍可打断，正式终答单独显示。
@@ -30,9 +33,9 @@
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'workspace title bar|localizes notifications'` 核对主会话固定、已打开话题可切换、建派与详情入口，以及全局通知的本地化，不提供自由新建会话。
 - [自动] `npm --prefix apps/web test -- SessionTitle.test.tsx` 验证首尾空白、换行、组合表情按 Unicode 码点计 1–60、未变与超长禁保存、输入法选词不提交、取消与迟到回执、结构化错误和身份隔离。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'updates visible search titles'` 验证增量更新时搜索结果中的消息与会话标题一起刷新，不沿用旧标题的高亮位置。
-- [自动] #1061 `App.test.tsx` 历史话题行上下留白 8px、左右对称 10px，状态环到标题间距 10px。
-- [实拍复核] #1061 构建 Web 和桌面端后执行 `SKIFF_QA_CASE=chrome-1360-light-zh-history python3 tests/run.py tests/chat/ui/session-title.audit.cjs`，另选 `electron-1360-light-zh-history`、`electron-1040-dark-en-history` 和 `chrome-360-dark-en-history`。活动 → 会话及独立已归档页中长中文和无空格英文标题只占一行，按可用宽度省略，悬停及读屏保留全名。右上更多对齐标题，菜单开关不进话题。话题不显示日期、草稿或摘要，不占次行。核对选中、焦点和触屏进入目标。
-- [自动] `tests/chat/ui/session-title.audit.cjs` 在隔离回环服务核验行菜单（详情列表和标签右键仅回放旧版），聊天顶栏不重复放菜单，主会话不可改。生成只发空对象，停止、手改、关闭中断生成 HTTP，重生成可撤销，只有显式保存提交标题。核对冲突保留草稿、标题同步更新、顺序与聊天内容不变。手机上滑到旧消息，切换话题、改变宽度、关面板后从列表重开，阅读位置和草稿均保留。模拟键盘压缩可视区后，编辑框和操作区仍可见。
+- [自动] #1061 `App.test.tsx` 核对历史话题单行、选中与状态环、菜单分立。
+- [实拍复核] #1061 构建 Web 和桌面端后执行 `SKIFF_QA_CASE=chrome-1360-light-zh-history python3 tests/run.py tests/chat/ui/session-title.audit.cjs`，另选 `electron-1360-light-zh-history`、`electron-1040-dark-en-history` 和 `chrome-360-dark-en-history`。活动 → 会话及归档列表中长中文和无空格英文标题只占一行，按可用宽度省略，悬停及读屏保留全名。右上更多对齐标题，菜单开关不进话题。话题不显示日期、草稿或摘要，不占次行。核对选中、焦点和触屏进入目标。
+- [自动] `tests/chat/ui/session-title.audit.cjs` 在隔离回环服务核验行菜单（含右键与键盘），聊天顶栏不重复放菜单，主会话不可改。生成只发空对象，停止、手改、关闭中断生成 HTTP，重生成可撤销，只有显式保存提交标题。核对冲突保留草稿、标题同步更新、顺序与聊天内容不变。手机上滑到旧消息，切换话题、改变宽度、关面板后从列表重开，阅读位置和草稿均保留。模拟键盘压缩可视区后，编辑框和操作区仍可见。
 - [实拍复核] `tests/chat/ui/session-title.audit.cjs` 逐张复核 Chrome 宽窄屏与 Electron 中英文、深浅色的选中态、生成环、错误和冲突，确保输入区只有一层边界，冲突不叠加过期回执的通用报错，菜单不越界、主操作可见、窄屏触区不重叠。
 - [人工必核] 用两端同账号同时编辑并撤权，核对最新标题可见、明确覆盖前不提交、无权或已删除会话不能写入，切账号后旧建议不出现。用触屏大字和中文输入法确认键盘弹出时可编辑和保存。
 
@@ -65,15 +68,15 @@
 - [实拍复核] `node apps/web/test/canvas-preview.cjs --check`：逐张核对 samples 双作品、narrow 窄屏深色重试、chart 全屏无裁切；离线模拟回执不算真实发送。
 - [人工必核] Web 与 Electron 各在隔离栈点按钮、拖整数滑杆，核对 PUT 保存，退出全屏后随下条消息自动携带 `canvas_states`，ACK 后不重送。
 
-- [自动] 仅旧版横排标签回放。`npm --prefix apps/web test -- src/api/topicDirectory.test.tsx` 核对直达历史话题后立即切回主会话仍能找回原标签，首屏迟到不重开已关项，重连不反复翻页，切号或撤权清理打开项与阅读位置。
+- [自动] `topicDirectory.test.tsx` 直达后马上换会话，迟到的首页不抢当前选择。重连只复核受影响的会话，失败不视为删除，切号或撤权清除阅读位置。
 - [自动] `apps/web/src/api/topicDirectory.test.tsx` 验证远端归档、删除回退主会话，网络故障不误判删除。
-- [自动] 仅旧版横排标签回放。`tests/chat/ui/topics.audit.cjs` 覆盖 0、1、4、5+ 个话题，1291 × 872 下 Electron 按整窗居中，主会话距会话区左侧 10px，少量与溢出起点一致。浏览器按会话区居中且少量标签居中。首次从主会话可切至最近四个，同名按 ID 区分。切回主会话、重连和侧栏补位不打乱标签。关闭后台项不切页，关闭当前项回到最近访问的仍打开项或主会话，关闭全部后不自动重开，重开保留草稿。关闭不归档、不标记后台已读、不写会话。
-- [自动] 仅旧版横排标签回放。`tests/chat/ui/topics.audit.cjs` 横滚到首枚话题仅剩右端 26px 时，主会话旁不单独露出 ×，点标题残片按标题选中，不会误关。320px 英文底栏相邻标题不重叠、不越界。
+- [自动] `App.test.tsx`、`tests/chat/ui/topics.audit.cjs` 核对无横排标签和重复入口，0、1、4、5+ 个话题，同名按 ID 选中，关面板不写会话，不改变最近四个排序。切回主会话或打开详情不丢文字、引用或附件。右键、Shift+F10 或更多按钮可管理，主会话无管理菜单。
+- [自动] `npm --prefix apps/web test -- App.test.tsx SessionTitle.test.tsx`。活动居中标题、右上关闭，键盘可切换会话、进行中、任务。仅会话列表右下有「＋ 新建」，主会话首行，其后话题单行。忙时水母和无数字箭头的绿点胶囊均默认进行中；空闲无胶囊，水母默认会话。仅显示当前会话协作和去重设备，确认后才停止所选工作。任务含已完成，点进详情，其他会话任务不出现。
 - [实拍复核] `PAICO_PHONE_ONLY=1 python3 tests/run.py tests/chat/ui/topics.audit.cjs` 按需抽查手机聊天页。右上横向三点无内圈，读屏保留详情名称，点按直接进派派详情，返回仍选中原话题。按[共通用例](../checklist.md#主会话与话题)从空闲头像开会话，忙时头像和胶囊都开进行中。主会话置顶，长标题单行，触屏管理可长按或用读屏操作，热区至少 44 px。检查轻引用定位与取消，关面板再开保留草稿。
-- [实拍复核] `tests/chat/ui/topics.audit.cjs` 按影响抽查 Chrome 或 Electron，叠加窄窗或长英文。派派名与灰色 # 后标题左齐，单行选中，柔红需要你、芒果橙运行环、绿色未读点各归其行。大屏铃铛在左轨头像上方，Electron 头像按整窗居中，Web 按会话区居中。手机保留返回和身份。会话末尾进入独立已归档页，返回保持位置。长标题单行省略，右键、键盘或长按可管理，关闭面板不归档、不标记后台已读、不写会话。拆分、拒绝、跳转和归档禁发时按钮与摘要完整，无重复正文。
+- [实拍复核] `tests/chat/ui/topics.audit.cjs` 按影响抽查 Chrome 或 Electron，叠加窄窗或长英文。派派名与灰色 # 后标题左齐，单行选中，柔红需要你、芒果橙运行环、绿色未读点各归其行。大屏铃铛在左轨头像上方，Electron 头像按整窗居中，Web 按会话区居中。手机保留返回和身份。会话末尾切换归档列表，返回保持位置。长标题单行省略，右键、键盘或长按可管理，关闭面板不归档、不标记后台已读、不写会话。拆分、拒绝、跳转和归档禁发时按钮与摘要完整，无重复正文。
 - [自动] `tests/chat/ui/topics.audit.cjs` 手机对话列表右上依次为搜索和建派。搜索自动聚焦，筛选、结果跳转与返回保留上下文。底栏仅有对话、设备、通知、我的，通知页可独立进入，未读绿色点不因进页消失，进入聊天隐藏底栏。
 - [自动] `tests/chat/ui/topics.audit.cjs` 手机通知页转宽屏后点左轨铃铛，焦点回到当前通知页，不叠加第二份通知。转回窄屏仍选中通知，未读点和原条目保留，可跳转并返回。
-- [自动] `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx workspacePrivacy.test.ts App.test.tsx` 验证离线恢复按派派补唯一主会话并保留旧记录，编辑草稿不改变最近四条的顺序，重开原话题恢复草稿。检查归属、异常投影、码点、切号、切页、重连和过期回执，已失效的跳转卡不得进入话题。仅在用草稿替换话题标题的旧版中，回放输入「字」后话题行显示「[草稿] 字」的断言。
+- [自动] `npm --prefix apps/web test -- topics.test.ts topicDirectory.test.tsx workspacePrivacy.test.ts App.test.tsx` 验证离线恢复按派派补唯一主会话并保留旧记录，编辑草稿不改变最近四条的顺序，重开原话题恢复草稿。检查归属、异常投影、码点、切号、切页、重连和过期回执，已失效的跳转卡不得进入话题。输入「字」后话题行仍为单行标题。
 - [人工必核] 在最近话题输入「字」后切走。按[主会话与话题](../../../DESIGN.md#主会话与话题)验收，话题行保留单行标题、状态与管理操作，不展示草稿，最近四个位置不变。重开原话题恢复「字」，切换账号不串稿。
 
 ## 聊天输入框粘贴文件
@@ -113,11 +116,11 @@
 
 ## 居中派派与会话
 
-- [自动] `npm --prefix apps/web test -- App.test.tsx -t 'keeps open topics|centers the Pai'` 验证单主会话不占行，保留头像身份、上下文菜单和键盘入口，文本与消息操作不依赖常驻头像和署名。
+- [自动] `npm --prefix apps/web test -- App.test.tsx -t 'keeps drafts across avatar|centers the Pai'` 验证单主会话不占行，保留头像身份、上下文菜单和键盘入口，文本与消息操作不依赖常驻头像和署名。
 - [实拍复核] `tests/chat/ui/topics.audit.cjs` 对比不同宽度和深浅色，核对顶部头像与进行中胶囊对齐、双侧消息外沿与输入框齐平、聚焦仅加深中性细边，详情返回和键盘收放不挡正文。
 
 - [实拍复核] `tests/chat/ui/chat-viewport-browser.audit.cjs` 对照同尺寸浅深色和聚焦状态，输入框只有中性细边，聚焦只加深边色，两态均无投影，位置、按键及键盘避让不变。连续测 1、4、5 行、自动折行和删除回缩，第五行起在框内滚动，保留内容及可见光标。
-- [实拍复核] `tests/chat/ui/topics.audit.cjs` 读取服务端默认艾拉照片，比较静止、另一话题执行、恢复静止三帧，核对同一 3D 形象。
+- [实拍复核] `tests/chat/ui/topics.audit.cjs` 读取服务端默认艾拉照片，比较挂机、另一话题执行、恢复挂机共用同一 3D 形象。
 
 - [自动] `npm --prefix apps/web test -- chatStreams.test.ts workspaceSync.test.ts remote.test.ts BotView.test.tsx -t 'conversation order'` 覆盖乱序重连、未见过的旧轮、后到的发送与已读回执、后台任务与前台等待并行。用原消息标识直接打开上下文，前后翻页并回到最新。旧窗口不能清掉新消息未读，也不允许把未加载区间伪装成连续对话。
 - [实拍复核] `node apps/web/src/components/ChatReply.audit.cjs chrome light 390 zh order`、`node apps/web/src/components/ChatReply.audit.cjs electron dark 1152 en order` 用本地合成接口插入从未见过的旧轮、首字计时和跨页引用。原文高亮尚未结束时收到终答再点回到最新，不可又跳回旧页。已读仅提交实际显示的版本。

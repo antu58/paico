@@ -10,6 +10,21 @@ import tailwindcss from "@tailwindcss/vite";
 const avatarRoot = fileURLToPath(new URL("../../packages/soft-avatars/", import.meta.url));
 const jellyAvatarRoot = fileURLToPath(new URL("../../packages/jelly-avatar/", import.meta.url));
 const flatAvatarRoot = fileURLToPath(new URL("../../packages/flat-avatars/", import.meta.url));
+// Only the editor owns the packed Blender geometry. Share it with the chat
+// shader without executing the editor or shipping a second maintained asset.
+const jellyMesh:Plugin={
+  name:"paico-jelly-mesh",
+  enforce:"pre",
+  resolveId(id) { if(id==="virtual:jelly-mesh") return "\0"+id; },
+  load(id) {
+    if(id!=="\0virtual:jelly-mesh") return;
+    const editor=resolve(jellyAvatarRoot,"editor.html");
+    this.addWatchFile(editor);
+    const data=readFileSync(editor,"utf8").match(/atob\('([A-Za-z0-9+/=]+)'\)/)?.[1];
+    if(!data?.startsWith("H4sI")) throw Error("Missing packed jelly mesh");
+    return "export default "+JSON.stringify(data);
+  },
+};
 function avatarAssets(prefixName: string, root: string, metadata: string[], directories: string[]): Plugin {
   const names = [...metadata, ...directories.flatMap(dir =>
     readdirSync(resolve(root, dir)).filter(name => /\.(png|svg)$/.test(name)).map(name => dir + "/" + name))];
@@ -65,7 +80,7 @@ export default defineConfig(({ mode }) => {
       target: "es2022",
     },
     optimizeDeps: { esbuildOptions: { target: "es2022" } },
-    plugins: [react(), tailwindcss(), avatarAssets("flat-avatars", flatAvatarRoot, ["manifest.json"], ["png-256", "png-512"]),
+    plugins: [react(), tailwindcss(), jellyMesh, avatarAssets("flat-avatars", flatAvatarRoot, ["manifest.json"], ["png-256", "png-512"]),
       avatarAssets("jelly-avatar", jellyAvatarRoot, ["editor.html", "first-pai.png"], []),
       avatarAssets("soft-avatars", avatarRoot, ["manifest.json", "legacy-mapping.json"], ["avatars", "avatars-512"])],
     server: { host: "127.0.0.1", proxy, fs: {allow: [searchForWorkspaceRoot(process.cwd()), avatarRoot, flatAvatarRoot, jellyAvatarRoot]} },

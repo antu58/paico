@@ -152,8 +152,8 @@ async function audit(page, platform, theme) {
   assert.equal((await time.boundingBox()).x,x);
   await page.keyboard.press("Enter");
   await page.locator("#message-review-run").waitFor();
-  await page.locator(".runtime-tabs [data-kind=device]").click();
-  const linked=page.locator("dialog.working-devices .runtime-title").filter({hasText:"研发 Mac"});
+  await page.locator(".chat-signal").click();
+  const linked=page.locator(".chat-hub [data-kind=device] strong").filter({hasText:"研发 Mac"});
   await linked.waitFor();
   await linked.click();
   await timeline.waitFor();

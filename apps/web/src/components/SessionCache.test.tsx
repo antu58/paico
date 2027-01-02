@@ -63,7 +63,7 @@ it("opens the topic list from Pai info and never deletes Main",async()=>{
   const sessionHistory={get:vi.fn(async()=>"one"),clear:vi.fn().mockRejectedValueOnce({code:"TOPIC_BUSY"}).mockResolvedValue({pending:true,history_cleared_through:3})};
   const api={sessionHistory,generateChatSessionTitle:vi.fn(),updateChatSession:vi.fn()},cleared=vi.fn(),mutate=vi.fn(),deletePai=vi.fn();
   await act(async()=>root.render(<SessionTitles api={api} state={{...state,sessions:[topic,main]}} lang="zh" temporary={()=>false} saved={vi.fn()} cleared={cleared} deletePai={deletePai} deleteTopic={mutate}>
-    <BotPanel state={state} bot={state.bots[0]} sessions={[topic,main]} selectedSession={topic.session_id}
+    <BotPanel state={state} bot={state.bots[0]}
       mutate={mutate} close={vi.fn()} requestDeleteMember={vi.fn()}/>
     <AllSessions sessions={[topic]} select={vi.fn()} mutate={mutate}/>
   </SessionTitles>));

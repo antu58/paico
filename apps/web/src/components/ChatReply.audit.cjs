@@ -925,7 +925,8 @@ async function verify(page,shot) {
   if (action==="device") {
     const dots=loc(".stream-thinking"),bubble=loc("[data-live-stream=true]"),stop=loc(".stop-response");
     const device=workspace.nodes.at(-1),name=device.is_cloud_pc?t(extension.zh,extension.en):"MacBook Pro";
-    const work=loc(".composer-overlay [data-kind=device]");
+    const work=loc(".chat-signal");
+    const label=t("进行中","In progress");
     await dots.waitFor();
     await stop.waitFor();
     await header("ponder");
@@ -936,12 +937,19 @@ async function verify(page,shot) {
         created_seq:workers.length,title:mine.content,from_kind:"pai",to_kind:"device",to_name:name,status:"running",description:mine.content,need_callback:true}}));
     }
     emit("message.created");
-    await work.filter({hasText:t("1 台设备在工作","1 device at work")}).waitFor();
+    await work.filter({hasText:label}).waitFor();
     assert.equal(await loc(".handoff-card").count(),2);
     assert.equal(await bubble.count(),0);
     await stop.waitFor();
     await header();
     await shot("parallel");
+    await work.click();
+    const panel=loc("dialog.chat-hub[open]");
+    await panel.locator("[data-kind=device]").waitFor();
+    assert.equal(await panel.locator("[data-kind=device]").count(),1);
+    await page.keyboard.press("Escape");
+    await panel.waitFor({state:"detached"});
+    assert.equal(await bubble.count(),0);
     function finish(index) {
       workers[index].status=index?"succeeded":"canceled";
       messages[index+1].task_card.status=index?"done":"canceled";
@@ -957,13 +965,13 @@ async function verify(page,shot) {
     await msg("two").locator(".activity-toggle").click();
     assert.equal(await loc(".handoff-card").count(),2);
     assert.equal(await bubble.count(),0);
-    await work.filter({hasText:t("1 台设备在工作","1 device at work")}).waitFor();
+    await work.filter({hasText:label}).waitFor();
     finish(0);
     await msg("one").locator(".activity-toggle").click();
     await msg("one").locator(".activity-stop").waitFor({state:"detached"});
     await msg("one").locator(".activity-toggle").click();
     assert.equal(await msg("one").locator(".activity-toggle").getAttribute("aria-label"),title);
-    await work.filter({hasText:"1"}).waitFor();
+    await work.filter({hasText:label}).waitFor();
     assert.equal(await bubble.count(),0);
     await shot("remaining");
     emit("chat.stream.start",{seq:0});
@@ -1083,7 +1091,11 @@ async function verify(page,shot) {
   }
   await input.fill(draft);
   if (action==="session" || action==="account") {
-    const switchChat=title=>loc(".session-tab-select").filter({hasText:title}).click();
+    const switchChat=async title=>{
+      await loc(".chat-avatar-entry").click();
+      await loc(".chat-hub [role=tab]").first().click();
+      await loc(".chat-hub .session-row").filter({hasText:title}).click();
+    };
     await select(pai);
     if (action==="session") {
       await switchChat("Notes");

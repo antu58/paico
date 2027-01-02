@@ -10,8 +10,9 @@ module.exports = function transfer({main,message,bot,workers,split,now}) {
   function content(res,path){
     const screenshot=path==="/api/v1/attachments/screen/content";
     assert(screenshot || path==="/api/v1/attachments/notes/content");
-    res.writeHead(200,{"Content-Type":screenshot?"image/png":"text/plain","Cache-Control":"no-store"});
-    res.end(screenshot?image:log);
+    const bytes=screenshot?image:log;
+    res.writeHead(200,{"Content-Type":screenshot?"image/png":"text/plain","Content-Length":bytes.length,"Cache-Control":"no-store"});
+    res.end(bytes);
   }
   function attach(topic){
     main.runtime_activity=count(0);
@@ -20,7 +21,7 @@ module.exports = function transfer({main,message,bot,workers,split,now}) {
     topic.messages[0].attachments=attachments;
     topic.messages.push(message("dispatch",{session_id:topic.id,content:"",task_card:card}));
   }
-  async function verify({page,create,emit,shot,writes,selected,mainTab,topics,desktop,out}){
+  async function verify({page,create,emit,shot,writes,selected,selectChat,topics,desktop,out}){
     const loc=s=>page.locator(s);
     await create.waitFor();
     image=await loc(".topic-context").screenshot();
@@ -37,20 +38,17 @@ module.exports = function transfer({main,message,bot,workers,split,now}) {
         {id:"two",label:"读取技能",label_en:"Reading a skill",status:"succeeded"}]}),
       message("source-run",{content:"",task_card:card}),main.messages.at(-1)];
     update(main,"photo");
-    const running=loc(".session-runtime").filter({hasText:"1 台设备在工作"});
+    const running=loc(".chat-signal");
     await running.waitFor();
+    await loc("#message-photo .attachment-image").scrollIntoViewIfNeeded();
     await loc("#message-photo img").evaluate(img=>img.decode());
-    const reader=loc(".message-reader"), toggle=loc(".tool-steps button");
+    const reader=loc(".message-reader");
     await loc("#message-photo .read-message").click();
     await reader.getByText("按区域核价",{exact:false}).first().waitFor();
     await page.keyboard.press("Escape");
     await reader.waitFor({state:"detached"});
     assert.equal(await loc("#message-plan .reply-markdown h3").innerText(),"预算复核");
-    assert.equal(await toggle.innerText(),"共 2 项操作");
-    assert.equal(await loc(".tool-steps li").count(),0);
-    await toggle.click();
-    assert.deepEqual(await loc(".tool-steps li").allTextContents(),["搜索记忆","读取技能"]);
-    await toggle.click();
+    assert.equal(await loc(".tool-steps").count(),0);
     await create.scrollIntoViewIfNeeded();
     await shot("pending");
     await create.click();
@@ -61,6 +59,7 @@ module.exports = function transfer({main,message,bot,workers,split,now}) {
     assert.equal(await loc(".topic-split").count(),0);
     const checkFiles=async id=>{
       const row=loc("#message-"+id);
+      await row.locator(".attachment-image").scrollIntoViewIfNeeded();
       const size=await row.locator(".attachment-image img").evaluate(async img=>{await img.decode();return img.naturalWidth;});
       assert(size>50);
       await shot(id);
@@ -72,7 +71,8 @@ module.exports = function transfer({main,message,bot,workers,split,now}) {
       await row.locator(".attachment-file").click();
       const viewer=loc("dialog.preview-surface:modal");
       await viewer.locator("pre").filter({hasText:"room-a 1400"}).waitFor();
-      const downloadFile=viewer.getByRole("button",{name:"下载",exact:true});
+      await viewer.getByRole("button",{name:"更多",exact:true}).click();
+      const downloadFile=page.getByRole("button",{name:"下载",exact:true});
       if(desktop) {
         const dest=require("node:path").join(out,id+".txt");
         await desktop.evaluate(({BrowserWindow},dest)=>{
@@ -109,7 +109,7 @@ module.exports = function transfer({main,message,bot,workers,split,now}) {
     update(topic,"relay");
     await loc("#message-relay").getByText("补充现场截图和记录。",{exact:true}).waitFor();
     await checkFiles("relay");
-    await mainTab.locator(".session-tab-select").click();
+    await selectChat(0);
     await selected(main.id);
     await loc(".topic-created").waitFor();
     Object.assign(split,{status:"pending"});delete split.session_id;
@@ -117,7 +117,7 @@ module.exports = function transfer({main,message,bot,workers,split,now}) {
     update(main,split.proposal_id);
     await (await stale).finished();
     await loc(".topic-created").waitFor();
-    assert.equal(await loc(".topic-split,#message-receipt,.session-runtime").count(),0);
+    assert.equal(await loc(".topic-split,#message-receipt,.chat-signal").count(),0);
     assert.equal(writes.length,1);
     await shot("main");
     console.log("PASS one decision, transfer, preview + download twice, single receipt and settled Main");

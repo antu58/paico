@@ -61,6 +61,18 @@ contextBridge.exposeInMainWorld("skiffDesktop", {
   accountAuthToken:(rejectedToken?:string):Promise<AccountToken|null>=>ipcRenderer.invoke("skiff:auth-account-token",rejectedToken),
   clearAuthSession:()=>ipcRenderer.invoke("skiff:auth-clear"),
   onAuthSession:(listener:(value:PublicSession|null)=>void)=>{const receive=(_event:Electron.IpcRendererEvent,value:PublicSession|null)=>listener(value);ipcRenderer.on("skiff:auth-session-changed",receive);return()=>ipcRenderer.removeListener("skiff:auth-session-changed",receive);},
+  onPortraitVisibility: (listener: (visible: boolean) => void) => {
+    const channel = "skiff:portrait-visibility";
+    let previous: boolean | undefined;
+    const receive = (_event: Electron.IpcRendererEvent, visible: boolean) => {
+      if (previous === visible) return;
+      previous = visible;
+      listener(visible);
+    };
+    ipcRenderer.on(channel, receive);
+    ipcRenderer.send(channel);
+    return () => { ipcRenderer.removeListener(channel, receive); };
+  },
   onWindowHidden:(listener:()=>void)=>{const receive=()=>listener();ipcRenderer.on("skiff:window-hidden",receive);return()=>ipcRenderer.removeListener("skiff:window-hidden",receive);},
   serverSettings:()=>ipcRenderer.invoke("skiff:server-settings"),
   onFolderPermissionsChanged: (listener: () => void) => {
