@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -26,7 +27,11 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal enum class AvatarVariant { Transparent, Circle }
+internal sealed interface AvatarVariant {
+    data object Transparent : AvatarVariant
+    data object Circle : AvatarVariant
+    data class Header(val look: PaiAppearance?) : AvatarVariant
+}
 
 private val grayscale = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
 
@@ -60,17 +65,28 @@ internal fun Avatar(
         (local ?: catalogue.firstPai(context.assets))?.asImageBitmap()
     }
     val bitmap = if (local != null) fallback else remote ?: fallback
-    val circle = variant != AvatarVariant.Transparent
+    val circle = variant == AvatarVariant.Circle
     Box(
         modifier.size(size).then(if (circle) Modifier.background(linear.paiAvatar, CircleShape) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
-            val scale = when (variant) {
-                AvatarVariant.Transparent -> catalogue.transparentScale(if (photo != null) avatarId else id)
-                AvatarVariant.Circle -> 0.86f
+            val framing = when (variant) {
+                AvatarVariant.Transparent -> Modifier.scale(catalogue.transparentScale(if (photo != null) avatarId else id))
+                AvatarVariant.Circle -> Modifier.scale(.86f)
+                is AvatarVariant.Header -> {
+                    // Presets (including the fallback for an unreadable photo) are E-camera captures.
+                    val frame = remember(variant, photo) { chatPhotoFrame(variant.look.takeIf { photo != null }) }
+                    val px = with(LocalDensity.current) { size.toPx() }
+                    Modifier.graphicsLayer {
+                        scaleX = px * frame.scale / this.size.minDimension.coerceAtLeast(1f)
+                        scaleY = scaleX
+                        translationX = px * frame.x
+                        translationY = px * frame.y
+                    }
+                }
             }
-            Image(bitmap, null, Modifier.fillMaxSize().scale(scale), contentScale = ContentScale.Fit,
+            Image(bitmap, null, Modifier.fillMaxSize().then(framing), contentScale = ContentScale.Fit,
                 colorFilter = if (offline) grayscale else null)
         } else {
             val name = member?.let(model::memberName) ?: model.t("派派", "Pai")

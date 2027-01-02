@@ -1396,6 +1396,7 @@ class HostFlowUiTest : HostFlowFixture() {
 
 今天想先从哪件事开始？""", id = "welcome"), Message("user", "整理本周会议记录", id = "owner"))
         var offline = false
+        var modelUnavailable = false
         val other = "a".repeat(32)
         val now = java.time.Instant.now()
         val rows = listOf(
@@ -1420,6 +1421,10 @@ class HostFlowUiTest : HostFlowFixture() {
                             addProperty("availability", "host_offline")
                             add("effective_chat", com.google.gson.JsonNull.INSTANCE)
                         }
+                    } else if (modelUnavailable) rows("bots").single().apply {
+                        addProperty("online", false)
+                        addProperty("availability", "model_unavailable")
+                        add("effective_chat", com.google.gson.JsonNull.INSTANCE)
                     }
                 }
                 "/api/v1/bots/$pai/memory" -> error("Unexpected memory read")
@@ -1446,6 +1451,25 @@ class HostFlowUiTest : HostFlowFixture() {
         compose.onNode(hasText("艾拉") and hasAnyAncestor(hasTestTag("page-top-bar")), useUnmergedTree = true)
             .assertDoesNotExist()
         shot("welcome")
+        fun checkModelUnavailable() {
+            val english = model.display.english()
+            val pane = compose.onNodeWithTag("chat-pane")
+            val before = pane.getUnclippedBoundsInRoot()
+            fun change(value: Boolean) {
+                compose.runOnIdle { modelUnavailable = value; model.refreshHosts() }
+                val status = if (value) PaiAvailability.model_unavailable else PaiAvailability.ready
+                compose.waitUntil(10_000) { model.hosts!!.sync.current?.bots?.get(pai)?.availability == status }
+            }
+            change(true)
+            compose.onNodeWithTag("pai-header").assertHasClickAction()
+                .assert(hasStateDescription(if (english) "Unavailable" else "暂不可用"))
+            compose.onNodeWithText(if (english) "unavailable" else "不可用", substring = true,
+                ignoreCase = true, useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithTag("chat-activity").assertDoesNotExist()
+            assertEquals(before, pane.getUnclippedBoundsInRoot())
+            change(false)
+        }
+        checkModelUnavailable()
         fun setOffline(value: Boolean) {
             offline = value
             nodeEvent(model, "node.updated")
@@ -1521,6 +1545,7 @@ class HostFlowUiTest : HostFlowFixture() {
         compose.waitUntil(5_000) { model.selection.conversation == session }
         compose.onAllNodes(hasStateDescription("Online"), useUnmergedTree = true).onFirst().assertIsDisplayed()
         shot("welcome-dark")
+        checkModelUnavailable()
         val longName = "Ella · Product design and engineering research team"
         compose.runOnIdle { snapshot.rows("bots").single().addProperty("name", longName); model.refreshHosts() }
         compose.waitUntil(5_000) { model.workspace.bots.singleOrNull()?.name == longName }

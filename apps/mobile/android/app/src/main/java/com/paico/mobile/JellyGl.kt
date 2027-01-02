@@ -88,7 +88,8 @@ internal class JellyGl : AutoCloseable {
 
     fun size(width: Int, height: Int, diameter: Float) {
         glViewport(0,0,width,height)
-        glUniform2f(glGetUniformLocation(program, "scale"), 2*diameter/(2.1f*width), 2*diameter/(2.1f*height))
+        glUniform2f(glGetUniformLocation(program, "scale"),
+            2 * diameter / (CHAT_PORTRAIT_SPAN * width), 2 * diameter / (CHAT_PORTRAIT_SPAN * height))
     }
 
     fun render(scene: JellyScene, f: JellyTimeline) {
