@@ -930,11 +930,10 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             }
         }
     }
-    private var taskTarget by mutableStateOf<Pair<Task, String?>?>(null)
+    internal val taskNavigation = TaskNavigation()
     internal var taskDetail: Task?
-        get() = taskTarget?.first
-        set(value) { taskTarget = value?.let { it to null } }
-    internal val detailActivityId get() = taskTarget?.second
+        get() = taskNavigation.target?.task
+        set(value) { taskNavigation.show(value) }
     private var activePage by mutableStateOf(Page.Bots)
     var page: Page
         get() = activePage
@@ -2794,7 +2793,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
 
     internal fun openChatActivity(task: Task, id: String) {
-        if (task.handoffActivity(id) != null) taskTarget = task to id
+        if (task.handoffActivity(id) != null) taskNavigation.show(task, id)
     }
 
     internal suspend fun loadTasks(status: String, id: String? = null, code: String? = null): List<Task> {

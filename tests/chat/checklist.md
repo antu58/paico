@@ -2,6 +2,8 @@
 
 定稿按[根规范](../../DESIGN.md)验收。共通和分端清单中的旧版用例仅在能看到对应入口或布局时回放，按各项特征分别选测。脚本名称仅指用例或数据来源，不能证明新入口已实装。按[界面定点选测](../shared/environment.md#界面定点选测)只看直接影响处，抽样叠加极端态，按需取图且每张都由执行者目检，不设张数、不跑矩阵。功能、误触、性能和可访问性照常断言。
 
+- [自动] #1191 Android `TaskCodesTest#messageTaskNavigation` 核对消息链接去重、旧关闭回调和普通详情隔离。`ChatReplyUiTest#messageTaskSheet` 从聊天正文分别点编号和带标题的链接，检查短内容、长文滚动、固定关闭、编辑返回、草稿与消息位置，失效链接只提示。
+- [实拍复核] #1191 Android `ChatReplyUiTest#messageTaskSheet` 手机、平板和折叠屏只从聊天任务链接打开原生底部面板。核对深浅色、窄屏大字、键盘和导航栏避让，拖动展开后再滚动正文，下拉和系统返回可关闭。点动态回原消息，更多菜单和编辑弹层单独返回。任务列表和搜索仍按原入口打开。
 - [实拍复核] #1128 `tests/chat/ui/reply.audit.cjs` 选择 `task-links`，在 Chrome 和 Electron 分别点击有效、失效链接，核对聊天任务详情和顶部提示，无外跳。
 - [自动] #1128 `App.test.tsx`、`PaiCoTests/testTaskMarkdownLink`、`TaskCodesTest#markdownLink`、`TestModelTaskStatusesAndActionBoundary`：双方正文、历史与 2,001 字全文的 `[任务](TaSk:t-021)` 只按本账号永久编号打开，命中缓存免查，未命中精确查含已结项任务。缺失、删除或无权统一提示，切号丢弃迟到结果；代码、图片、伪协议与伪造外跳不触发。仅成功任务工具回包带写法，首调不带。
 

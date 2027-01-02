@@ -5,6 +5,45 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TaskCodesTest {
+    @Test fun messageTaskNavigation() {
+        val navigation = TaskNavigation()
+        val task = Task("one", title = "整理访谈", code = "T-031")
+        navigation.openMessage(task)
+        val sheet = requireNotNull(navigation.target)
+        assertTrue(sheet.fromMessage)
+        navigation.openMessage(task)
+        assertSame(sheet, navigation.target)
+        navigation.dismiss(sheet)
+        assertNull(navigation.target)
+
+        navigation.show(task)
+        val ordinary = requireNotNull(navigation.target)
+        assertFalse(ordinary.fromMessage)
+        navigation.openMessage(task.copy(id = "late"))
+        navigation.dismiss(sheet)
+        assertSame(ordinary, navigation.target)
+        navigation.show(task, activityId = "activity")
+        assertEquals("activity", navigation.target?.activityId)
+        assertFalse(requireNotNull(navigation.target).fromMessage)
+        navigation.show(null)
+        navigation.openMessage(task)
+        navigation.dismiss(sheet)
+        assertTrue(requireNotNull(navigation.target).fromMessage)
+    }
+
+    @Test fun messageTaskLabelsResolveTheSameHistoryItem() = runBlocking {
+        val repo = Repository(PreviewEndpoint(true), "preview")
+        val source = "[T-005](task:T-005) · [T-005 访谈](task:t-005) · [网页](https://example.org)"
+        val block = messageBlocks(source).single()
+        val codes = generateSequence(block.firstChild) { it.next }.filterIsInstance<org.commonmark.node.Link>()
+            .mapNotNull { markdownTaskCode(it.destination) }.toList()
+        assertEquals(listOf("T-005", "T-005"), codes)
+        assertTrue(repo.tasks("active").tasks.none { it.code in codes })
+        val history = repo.tasks("all", taskCode = codes.first()).tasks.single()
+        assertEquals("task-preview-history", history.id)
+        assertTrue(repo.tasks("all", taskCode = "T-999").tasks.isEmpty())
+    }
+
     @Test fun markdownLink() {
         assertEquals("T-0021", markdownTaskCode("TaSk:t-0021"))
         assertNull(safeMarkdownUrl("task:T-021"))
