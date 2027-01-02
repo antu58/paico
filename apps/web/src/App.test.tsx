@@ -3119,7 +3119,7 @@ describe("device activity and directed messages", () => {
     localStorage.setItem("skiff.preview.v2",JSON.stringify(fixture));
     await render();
     expect(host.querySelectorAll(".window-controls button")).toHaveLength(windows?3:0);
-    expect(host.querySelectorAll(".queue-actions button")).toHaveLength(2);
+    expect(host.querySelectorAll(".queue-more")).toHaveLength(1);
     expect(host.querySelector(".composer-overlay [data-kind=device]")).toBeNull();
     const panel=()=>document.querySelector("dialog.chat-hub");
     for(const entry of [".chat-avatar-entry",".chat-signal"]){
@@ -3188,12 +3188,12 @@ describe("device activity and directed messages", () => {
     expect(message("release-collaboration").querySelector("button")).toBeNull();
     for (const [id, label] of [["release-forward","来自飞书"],["wechat","来自企业微信"],["webhook","来自 Webhook"],["session","来自其他会话"]]) {
       expect(message(id).querySelector(".message-source")?.textContent).toBe(label);
-      expect(message(id).querySelectorAll(".queue-actions button")).toHaveLength(2);
+      expect(message(id).querySelectorAll(".queue-more")).toHaveLength(1);
     }
     expect(message("ordinary").querySelector(".message-source")).toBeNull();
-    expect(message("ordinary").querySelectorAll(".queue-actions button")).toHaveLength(2);
+    expect(message("ordinary").querySelectorAll(".queue-more")).toHaveLength(1);
     expect(host.querySelector(".attention-bookmark")).toBeNull();
-    expect(host.querySelector(".runtime-tabs [data-kind=queue]")).not.toBeNull();
+    expect(host.querySelector("[data-kind=queue]")).not.toBeNull();
     expect(host.querySelector(".composer-overlay + form.composer")).not.toBeNull();
   });
 
@@ -4761,6 +4761,59 @@ it("allows independent foreground turns in different conversations and keeps eac
   expect(host.querySelector(".chat-scroll")?.textContent).not.toContain("reply for Dev previous");
 });
 
+it.each(["refresh failed","claimed","read failed","composition","switch topic"])("queued withdrawal with long text: %s",async scenario=>{
+  const state=await api.load();
+  const session=state.sessions[0], alpha="Alpha"+"长文🌙".repeat(2000);
+  session.messages=[
+    {message_id:"original",role:"assistant",content:"Original",reply_kind:"message",created_at:session.updated_at},
+    {message_id:"long",role:"user",status:"queued",content:"Alpha",full_text_length:Array.from(alpha).length,created_at:session.updated_at}
+  ];
+  let finish!:()=>void;
+  const read=vi.fn(async()=>{if(scenario==="read failed")throw Error("read");return alpha;});
+  const mutate=vi.fn<SkiffApi["mutate"]>(async(action,confirmed)=>{
+    expect(action.type).toBe("session.queue.cancel");
+    expect(read).toHaveBeenCalledOnce();
+    if(scenario==="claimed")throw new RemoteRequestError("claimed",409);
+    await new Promise<void>(resolve=>{finish=resolve;});
+    confirmed?.();
+    if(scenario==="refresh failed")throw Error("sync");
+    session.messages=session.messages.filter(m=>m.message_id!=="long");
+    return structuredClone(state);
+  });
+  const send=vi.fn<SkiffApi["send"]>();
+  bridge.apiOverride={...api,load:async()=>structuredClone(state),sync:async()=>structuredClone(state),messageFullText:read,mutate,send};
+  await render();
+  const field=()=>host.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+  const press=(selector:string)=>click(host.querySelector<HTMLButtonElement>(selector)!);
+  await press("#message-original .message-reply");
+  await press(".queue-more");
+  await press(".queue-withdraw");
+  await typeText(field(),"Beta");
+  if(scenario==="claimed"||scenario==="read failed"){
+    expect(field().value).toBe("Beta");
+    expect(mutate).toHaveBeenCalledTimes(scenario==="claimed"?1:0);
+    expect(host.querySelector(".queued-turn")).toBeTruthy();
+    return;
+  }
+  if(scenario==="switch topic"){await click(member("开发派派"));await typeText(field(),"Other");}
+  if(scenario==="composition")await act(async()=>{field().dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));});
+  await act(async()=>finish());
+  if(scenario==="switch topic"){
+    expect(field().value).toBe("Other");
+    await click(member(state.bots.find(b=>b.bot_id===session.bot_id)!.name));
+  }
+  if(scenario==="composition"){
+    expect(field().value).toBe("Beta");
+    await act(async()=>{field().dispatchEvent(new CompositionEvent("compositionend",{bubbles:true}));});
+  }
+  expect(field().value).toBe(alpha+"\nBeta");
+  expect(host.querySelector(".queued-turn")).toBeNull();
+  expect(host.querySelector(".composer-quote")?.textContent).toBe("Original");
+  await press(".quote-cancel");
+  expect(field().value).toBe(alpha+"\nBeta");
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("keeps compose and attachments interactive during a reply, queues real rows, cancels, interrupts, and stops without losing background tasks",async()=>{
   const initial=JSON.parse(localStorage.getItem("skiff.preview.v2")!) as Workspace;
   const session_id="Dev recent";
@@ -4774,18 +4827,25 @@ it("keeps compose and attachments interactive during a reply, queues real rows, 
   const stored=()=>storedSessions().find(s=>s.session_id===session_id)!;
   const queued=(text:string)=>[...host.querySelectorAll<HTMLElement>('.queued-turn')].find(el=>el.textContent?.includes(text))!;
   const rowAction=(text:string,label:string)=>[...queued(text).querySelectorAll("button")].find(b=>b.textContent===label || b.ariaLabel===label)!;
+  const performRow=async(text:string,label:string)=>{
+    await click(queued(text).querySelector<HTMLButtonElement>(".queue-more")!);
+    await click(rowAction(text,label));
+  };
   await textSend("First reply");await advance(300);
   const first=stored().active_turn_id!;
   expect(first).toBeTruthy();expect(button("停止生成")).toBeNull();expect(button("添加附件").disabled).toBe(false);
   await typeText(input(),"Cancel this");expect(button("发送消息").disabled).toBe(false);expect(button("打断并发送")).toBeNull();
   await click(host.querySelector<HTMLButtonElement>(".composer-queue")!);expect(input().value).toBe("");
-  const queueTab=()=>host.querySelector<HTMLButtonElement>('.runtime-tabs [data-kind="queue"]');
-  expect(queueTab()?.getAttribute("aria-expanded")).toBe("true");
-  await click(queueTab()!);
+  const queueTab=()=>host.querySelector<HTMLButtonElement>('[data-kind="queue"]');
+  expect(queueTab()).toBeNull();
+  expect(queued("Cancel this").querySelectorAll("button")).toHaveLength(1);
   await typeText(input(),"Send now");
-  expect(host.querySelector(".runtime-panel")).toBeNull();
   await click(host.querySelector<HTMLButtonElement>(".composer-queue")!);
   expect(queueTab()?.getAttribute("aria-expanded")).toBe("true");
+  await click(queueTab()!);
+  expect(queueTab()?.textContent).toContain("2");
+  expect(host.querySelector(".queued-turn")).toBeNull();
+  await click(queueTab()!);
   expect(host.querySelector(".runtime-panel .runtime-stop")).toBeNull();
   const realId=stored().messages.find(m=>m.content==="Send now")!.message_id;
   expect(queued("Send now").dataset.messageId).toBe(realId);
@@ -4796,15 +4856,16 @@ it("keeps compose and attachments interactive during a reply, queues real rows, 
     expect(action.type).toBe("session.queue.cancel");
     throw new RemoteRequestError("Attachment cleanup failed",503);
   }).mockImplementation(perform);
-  await click(rowAction("Cancel this","取消排队"));expect(queued("Cancel this")).toBeTruthy();
+  await performRow("Cancel this","撤回");expect(queued("Cancel this")).toBeTruthy();
   expect(document.body.textContent).toContain("附件暂时无法清理，请重试取消");
-  await click(rowAction("Cancel this","取消排队"));expect(queued("Cancel this")).toBeUndefined();
+  await performRow("Cancel this","撤回");expect(queued("Cancel this")).toBeUndefined();
+  expect(input().value).toBe("Cancel this");await typeText(input(),"");
   vi.mocked(api.mutate).mockRejectedValueOnce(new RemoteRequestError("fixture",409,undefined,"TURN_CHANGED"));
-  await click(rowAction("Send now","引导"));
+  await performRow("Send now","引导");
   expect(api.mutate).toHaveBeenLastCalledWith(expect.objectContaining({type:"session.queue.interrupt",turn_id:first}));
   expect(document.body.textContent).toContain("轮次已变化");
   expect(queued("Send now")).toBeTruthy();
-  await click(rowAction("Send now","引导"));await advance(250);
+  await performRow("Send now","引导");await advance(250);
   expect(stored().active_turn_id).not.toBe(first);
   expect(stored().messages.find(m=>m.message_id===realId)).toMatchObject({status:"sending"});
   expect(host.querySelector(".stopped-turn")?.textContent).toBe("已停止");
@@ -4815,7 +4876,8 @@ it("keeps compose and attachments interactive during a reply, queues real rows, 
   expect(stored().active_turn_id).toBe(second);
   expect(queued("Another queued message").closest(".runtime-panel")).toBeTruthy();
   expect(queued("Another queued message").querySelector("time")).toBeNull();
-  await click(rowAction("Another queued message","取消排队"));
+  await performRow("Another queued message","撤回");
+  expect(input().value).toBe("Another queued message");await typeText(input(),"");
   expect(queueTab()).toBeNull();
   expect(host.querySelector(".runtime-panel")).toBeNull();
   expect(host.querySelector(".user-message .queued-turn")).toBeNull();

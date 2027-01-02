@@ -775,7 +775,7 @@ export function BotView({
   const archived=session?.topic_status==="archived";
   const readOnly=topicReadOnly(session);
   const disabled=Boolean(sending || generating || readOnly);
-  const composing=useRef(false);
+  useLayoutEffect(()=>()=>composerDraft?.composition?.(false),[session?.session_id,state.account?.user_id]);
   const composerDisabled=Boolean(readOnly||state.offline||composerDraft?.submitting);
   const disconnected=useSyncExternalStore(watchNetwork,()=>navigator.onLine===false,()=>false);
   const [chatPending,setChatPending]=useState<ReadonlySet<string>>(new Set());
@@ -869,7 +869,7 @@ export function BotView({
     const by=q.role==="user"?(zh?"我":"Me"):memberDisplayName(bot,lang);
     return <button type="button" className="quote-link" aria-label={(zh?"查看原文，":"View original, ")+by+" "+q.content}
       onClick={()=>jumpToMessage?.(q.message_id)}>
-      <Reply size={14} aria-hidden/><strong>{by}</strong><span>{q.content}</span>
+      <Reply size={14} aria-hidden/><span>{q.content}</span>
     </button>;
   }
   async function runSelection(action:()=>Promise<void>) {
@@ -1229,7 +1229,7 @@ export function BotView({
           {(hasActivity || mentions.panel) && <ComposerOverlay scroll={scroll}>
             {hasActivity && <ActivityBar key={session.session_id}
               lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
-                id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), pending:chatPending.has(m.message_id),
+                id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), quoted:!!m.quote, attachments:m.attachment_count ?? m.attachments?.length, pending:chatPending.has(m.message_id),
                 action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id,
                   ...(type==="session.queue.interrupt"?{turn_id:turn||session.active_turn_id||undefined}:{})})
               }))}>
@@ -1274,8 +1274,8 @@ export function BotView({
                 mentions.track(e.currentTarget);
               }}
               rows={2}
-              onCompositionStart={()=>{composing.current=true;mentions.props.onCompositionStart();composerTyping(true);}}
-              onCompositionEnd={()=>{composing.current=false;mentions.props.onCompositionEnd();}}
+              onCompositionStart={()=>{composerDraft?.composition?.(true);mentions.props.onCompositionStart();composerTyping(true);}}
+              onCompositionEnd={()=>{composerDraft?.composition?.(false);mentions.props.onCompositionEnd();}}
               onPaste={e=>{
                 // A file selection can also advertise text and a preview image.
                 const files=Array.from(e.clipboardData.files??[]);
@@ -1312,10 +1312,12 @@ export function BotView({
               {!sameHost&&<input ref={fileInput} type="file" multiple hidden aria-label={lang==="zh"?"选择附件":"Choose attachments"} onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void addFiles(files);}}/>}
               <button type="button" className="icon-button composer-attach" aria-label={lang==="zh"?"添加附件":"Add attachment"} title={lang==="zh"?"添加图片或文件":"Add image or file"} disabled={composerDisabled||selecting||Boolean(sameHost&&!bridge?.pickChatFiles)||localFiles.length>=maxLocalFiles&&attachmentDrafts.length>=maxMessageAttachments} onClick={pickFiles}><Plus size={20}/></button>
               <div className="composer-actions">
-                {turn && !answering && hasDraft && <button type="button" className="composer-queue"
+                {turn && !answering && canSend && <button type="button" className="composer-queue" aria-label={zh?"排队":"Queue"}
                   title={mobile?undefined:zh?`Tab / ${queueKey} 排队，${breakKey} 换行`:`Tab / ${queueKey} to queue, ${breakKey} for a new line`}
                   disabled={!canSend} onClick={()=>void submit("enqueue")}>
-                  {zh?"排队":"Queue"}{!mobile && " "+queueKey}
+                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M5 5h16M5 19h16M16 12h5M3 12h8M7.5 8.5 11 12l-3.5 3.5"/>
+                  </svg>
                 </button>}
                 {turn && !hasDraft && !replying ? <button type="button" className="send-button stop-response" title={stopLabel}
                   aria-label={stopLabel} disabled={composerDisabled || chatPending.has(turn)}

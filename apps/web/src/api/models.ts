@@ -537,7 +537,7 @@ export interface SkiffApi extends MemberConnectorApi, DeviceToolsApi {
   resetCredits(nodeId:string,agentId:string,signal?:AbortSignal):Promise<ResetCredits>;
   consumeResetCredit(nodeId:string,agentId:string,creditId:string|null,idempotencyKey:string):Promise<ResetCreditResult>;
   subscribe?(userId: string, signal: AbortSignal, onChange: (event?: import("./notifications").WorkspaceEvent) => void, onDisconnect?: () => void, onReady?: () => void): Promise<void>;
-  mutate(action: Action): Promise<Workspace>;
+  mutate(action: Action, onQueueDeleted?: () => void): Promise<Workspace>;
   cancelWorkers(session: string, activities: string[]): Promise<number>;
   cancelCollaboration(id: string): Promise<void>;
   retryNotification?(id: string): Promise<{status: "accepted"; notification_id: string}>;

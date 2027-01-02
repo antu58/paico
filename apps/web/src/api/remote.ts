@@ -899,7 +899,7 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
     if(!node?.online || !node.capabilities[capability] || accountGeneration!==authGeneration())
       throw Error(copy("设备状态已变化，请刷新","Device changed. Refresh and try again."));
   }
-  async function mutate(a: Action): Promise<Workspace> {
+  async function mutate(a: Action, onQueueDeleted?: () => void): Promise<Workspace> {
     let created_id: string | undefined, has_active_workers: boolean | undefined;
     if ("node_id" in a && a.type.startsWith("node.") && a.type!=="node.rename" && a.node_id) requirePhysical(a.node_id);
     if ("node_id" in a && a.node_id && (a.type.startsWith("node.agent.") || a.type==="node.default-worker"))
@@ -1050,7 +1050,10 @@ export function createRemoteApi(base: string, injectedCanvas?:SkiffApi["canvas"]
       case "session.queue.cancel":
       case "session.queue.interrupt": {
         const queuePath="/sessions/"+encodeURIComponent(a.session_id)+"/queue/"+encodeURIComponent(a.message_id);
-        if(a.type==="session.queue.cancel")await write(queuePath,"DELETE");
+        if(a.type==="session.queue.cancel"){
+          await request(path(queuePath),"DELETE",undefined,undefined,204);
+          onQueueDeleted?.();
+        }
         else await write(queuePath+"/interrupt","POST",a.turn_id?{turn_id:a.turn_id}:undefined);
         break;
       }
