@@ -72,6 +72,8 @@
         B11850000000000000000052 = { isa = PBXBuildFile; fileRef = B11850000000000000000051; };
         B11850000000000000000061 = { isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = JellyPortrait.metal; sourceTree = "<group>"; };
         B11850000000000000000062 = { isa = PBXBuildFile; fileRef = B11850000000000000000061; };
+        B11850000000000000000081 = { isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = ChatDefocus.metal; sourceTree = "<group>"; };
+        B11850000000000000000082 = { isa = PBXBuildFile; fileRef = B11850000000000000000081; };
         B11850000000000000000071 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellySurface.swift; sourceTree = "<group>"; };
         B11850000000000000000072 = { isa = PBXBuildFile; fileRef = B11850000000000000000071; };
         E11A00000000000000000001 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyAvatarEditor.swift; sourceTree = "<group>"; };
@@ -341,6 +343,7 @@
                 B11850000000000000000041,
                 B11850000000000000000051,
                 B11850000000000000000061,
+                B11850000000000000000081,
                 B11850000000000000000071,
                 E11A00000000000000000001,
                 E11A00000000000000000003,
@@ -656,6 +659,7 @@
                 B11850000000000000000042,
                 B11850000000000000000052,
                 B11850000000000000000062,
+                B11850000000000000000082,
                 B11850000000000000000072,
                 E11A00000000000000000002,
                 "BB0000000000000000000002",

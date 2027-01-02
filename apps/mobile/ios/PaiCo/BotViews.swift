@@ -1001,6 +1001,7 @@ struct BotChat: View {
             let isTarget = reading?.row == message.timelineKey
             if message.isSystemNotice {
                 SystemNoticePill(update: message.memory_update, chinese: p.chinese)
+                    .modifier(ChatTranscriptDefocus())
                     .id(message.id)
             } else if message.system {
                 HStack(spacing: 10) {
@@ -1013,6 +1014,7 @@ struct BotChat: View {
                         .layoutPriority(1)
                     Rectangle().fill(SkiffTheme.line).frame(height: 1)
                 }
+                .modifier(ChatTranscriptDefocus())
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("skiff-system-message")
                 .id(message.id)
@@ -1195,8 +1197,13 @@ struct BotChat: View {
                     .padding(.horizontal, message.user ? 14 : 0)
                     .padding(.top, message.user ? 11 : 0)
                     .padding(.bottom, message.user ? 11 : 0)
-                    .background(message.user ? SkiffTheme.userBubble : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .background {
+                        if message.user {
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .fill(SkiffTheme.userBubble)
+                                .modifier(ChatTranscriptDefocus())
+                        }
+                    }
                     .overlay {
                         if searchHighlight?.messageID == message.id {
                             RoundedRectangle(cornerRadius: 15, style: .continuous)
@@ -1262,6 +1269,7 @@ struct BotChat: View {
                     // Include the floating controls in both the measured content and the scroll target.
                     Color.clear.frame(height: 48 - spacing).id("timeline-bottom")
                 }
+                .environment(\.inChatTranscript, true)
                 .environment(\.chatPhoto, $photo)
                 .environment(\.chatDocument, $document)
                 .padding(.horizontal, 16)
@@ -3022,6 +3030,7 @@ private struct MessageTimestamp: ViewModifier {
                 .frame(width: 14, height: 14)
                 .scaleEffect(name == "copy" ? 0.72 : 0.82)
                 .foregroundStyle(hovering ? SkiffTheme.ink : SkiffTheme.weak)
+                .modifier(ChatTranscriptDefocus())
                 .frame(width: 24, height: 24)
                 .background(hovering ? SkiffTheme.adaptive(dark: 0xFFFFFF, light: 0x0F172A, darkAlpha: 0.08, lightAlpha: 0.06) : .clear,
                             in: RoundedRectangle(cornerRadius: 6))
@@ -3069,6 +3078,7 @@ private struct MessageTimestamp: ViewModifier {
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(SkiffTheme.weak)
                         .lineLimit(1)
+                        .modifier(ChatTranscriptDefocus())
                         .accessibilityValue(sending ? p.text("发送中", "Sending") : "")
                         .accessibilityIdentifier("skiff-message-time-" + message.id)
                     }
@@ -3475,6 +3485,10 @@ private struct StreamingText: View {
     }
 
     var body: some View {
+        ink.modifier(ChatTranscriptDefocus())
+    }
+
+    @ViewBuilder private var ink: some View {
         if streaming || tintCode {
             // Decorate the native text after layout, without changing selection or wrapping.
             text.backgroundPreferenceValue(Text.LayoutKey.self) { layouts in
@@ -3639,6 +3653,7 @@ struct ChatThumbnailStyle: PrimitiveButtonStyle {
         let crop = outline
         configuration.label
             .frame(width: Self.side, height: Self.side)
+            .modifier(ChatTranscriptDefocus())
             .clipShape(crop).contentShape(crop)
             .onTapGesture(coordinateSpace: .local) { point in
                 if crop.contains(point) { configuration.trigger() }
@@ -3690,9 +3705,11 @@ private struct InlinePicture: View {
                             Image(decorative: image, scale: 1).resizable()
                                 .aspectRatio(contentMode: ratio == nil ? .fit : .fill)
                         }
+                        .modifier(ChatTranscriptDefocus())
                 } else {
                     Image(decorative: image, scale: 1).resizable().scaledToFit()
                         .frame(maxWidth: 480, maxHeight: 360, alignment: .leading)
+                        .modifier(ChatTranscriptDefocus())
                 }
             } else {
                 VStack(spacing: 5) {
@@ -3925,6 +3942,7 @@ private struct MarkdownBlockView: View, Equatable {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if let symbol {
                         Image(systemName: symbol).font(reply.font(16)).frame(minWidth: 18)
+                            .modifier(ChatTranscriptDefocus())
                             .foregroundStyle(SkiffTheme.muted).accessibilityHidden(true)
                     }
                     title.foregroundStyle(SkiffTheme.ink)
@@ -3933,6 +3951,7 @@ private struct MarkdownBlockView: View, Equatable {
         case .listItem(let marker, let text, let indent):
             let item = HStack(alignment: reply == nil ? .top : .firstTextBaseline, spacing: reply == nil ? 8 : 5) {
                 Text(marker).foregroundStyle(reply == nil ? SkiffTheme.muted : SkiffTheme.replyMarker)
+                    .modifier(ChatTranscriptDefocus())
                     .frame(minWidth: reply == nil ? nil : 11, alignment: .leading)
                 inline(text, list: true)
             }

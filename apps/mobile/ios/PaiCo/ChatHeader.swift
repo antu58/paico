@@ -46,6 +46,11 @@ struct ChatHeader<Controls: View>: ViewModifier {
     private var layout: ChatHeaderLayout {
         ChatHeaderLayout(compact: verticalSize == .compact, top: native ? top : nil, footnote: footnote)
     }
+    private var phonePortrait: Bool {
+        native && UIDevice.current.userInterfaceIdiom == .phone && verticalSize == .regular
+    }
+    private var portraitSize: CGFloat { layout.size + (phonePortrait ? 4 : 0) }
+    private var centerDrop: CGFloat { phonePortrait ? 4 : 0 }
     private var paused: Bool { obscured || covered || sheetShown || panel != nil }
 
     func body(content: Content) -> some View {
@@ -59,7 +64,7 @@ struct ChatHeader<Controls: View>: ViewModifier {
             content
                 .environment(\.chatPortraitTouches, touches)
                 .onPreferenceChange(ChatCoverPresented.self) { covered = $0 }
-                .chatTopBar {
+                .chatTopBar(extraDepth: centerDrop + (portraitSize - layout.size) / 2) {
                     VStack(spacing: 0) {
                         // Reuse the first row's top margin. Inserting a button in the
                         // stack changes the scroll inset even far from the first row.
@@ -104,10 +109,12 @@ struct ChatHeader<Controls: View>: ViewModifier {
     private func portrait(_ bot: Bot, tab: ChatPanelTab, open: @escaping () -> Void) -> some View {
         let title = [bot.displayName(chinese: p.chinese), session?.channelLabel(p)].compactMap { $0 }.joined(separator: " · ")
         let hint = tab == .activity ? p.text("查看进行中的活动", "View activity") : p.text("切换会话", "Switch conversation")
-        return ChatPortrait(bot: bot, paused: paused, size: layout.size, touches: touches,
+        let scale = portraitSize / layout.size
+        return ChatPortrait(bot: bot, paused: paused, size: portraitSize, touches: touches,
                             title: title, hint: hint, open: open)
             .id(bot.id).id(state.workspace.account?.user_id).id(state.draftGeneration)
-            .frame(width: 76, height: min(44, layout.height))
-            .offset(y: -layout.lift)
+            .frame(width: 76 * scale, height: min(44 * scale, layout.height))
+            // The phone already cancels 4 pt of lift; only the new drop moves the edge.
+            .offset(y: -layout.lift + (phonePortrait ? 4 : 0) + centerDrop)
     }
 }
