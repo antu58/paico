@@ -495,9 +495,10 @@ private fun QueuePanel(model: AppModel, chat: Conversation, queue: List<Message>
                         }
                         if (message.quote != null) Icon(painterResource(R.drawable.ic_message_reply), null,
                             Modifier.size(16.dp), tint = linear.secondary)
-                        val files = maxOf(message.attachment_count, message.attachments.size)
+                        val files = maxOf(message.attachment_count, message.attachments.size) + message.localFiles.size
                         val prefix = if (files > 0) model.t("附件 $files · ", "Files $files · ") else ""
-                        Text(prefix + message.text.ifBlank { message.attachments.firstOrNull()?.filename ?: model.t("附件", "Attachment") },
+                        val file = message.attachments.firstOrNull()?.filename ?: message.localFiles.firstOrNull { it.cleared != true }?.name
+                        Text(prefix + message.text.ifBlank { file ?: model.t("附件", "Attachment") },
                             Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = linear.secondary)
                         if (message.canManageQueue) {
