@@ -1,4 +1,5 @@
 import { usePaiPresence } from "./PaiPresence";
+import { portraitPhotoWidth } from "./jelly/matrix";
 import { useCopyText } from "./useCopyText";
 import { createContext, Children, isValidElement, memo, type ComponentProps, type ReactNode, useContext, useMemo, useEffect, useRef, useState } from "react";
 import { AlignLeft, ChartSpline, ChevronDown, Copy, ImageIcon, Maximize2, PanelsTopLeft } from "lucide-react";
@@ -27,10 +28,10 @@ export function Avatar({
 }: {
   bot: Pick<Bot, "avatar" | "color" | "avatar_file_id" | "avatar_filename"> & Partial<Pick<Bot,"name"|"kind"|"bot_id"|"host_node_id">>;
   size?: 16 | 18 | 19 | 20 | 24 | 28 | 30 | 32 | 34 | 36 | 46 | 54 | 62;
-  variant?: "transparent" | "circle";
+  variant?: "transparent" | "circle" | "portrait";
 }) {
   const offline = usePaiPresence(bot) === "offline";
-  const {id, photo, thumbnail} = useMemo(() => paiPortrait(bot), [bot.avatar, bot.kind, bot.avatar_filename]);
+  const {id, photo, thumbnail, camera, ornament} = useMemo(() => paiPortrait(bot), [bot.avatar, bot.kind, bot.avatar_filename]);
   const large = size >= 46 && navigator.onLine !== false;
   const source = photo ?? avatarImage(id, large);
   const [failed, setFailed] = useState<{source: string; stage: number}>();
@@ -48,9 +49,11 @@ export function Avatar({
   }, [stage, id, source, bot.avatar_file_id, bot.avatar_filename]);
   const remoteUrl = stage === 2 && remote?.source === source && remote.filename === bot.avatar_filename ? remote.url : undefined;
   const src = stage === 0 ? source : stage === 1 ? avatarImage(id, !large) : remoteUrl || thumbnail;
+  const scale = variant === "transparent" ? transparentScale(photo && !stage ? bot.avatar! : id)
+    : variant === "portrait" ? portraitPhotoWidth(Number(ornament), stage ? undefined : camera) / size : undefined;
   return <span className={"avatar avatar-size-" + size} data-avatar-id={photo && !stage ? "jelly" : id} data-avatar-mode={photo && !stage ? "photo" : "preset"} data-variant={variant}>
     <img src={src} alt="" draggable={false} data-offline={offline || undefined}
-      style={variant === "transparent" ? {scale: transparentScale(photo && !stage ? bot.avatar! : id)} : undefined}
+      style={{scale}}
       onError={() => {
         if (stage < 2 || remoteUrl) setFailed({source, stage: stage + 1});
       }}/>

@@ -265,7 +265,7 @@ async function check(platform, width, theme, lang, chrome, count=31, portrait, p
     if(stress==="anchor"){
       if(mobile)await heading.tap();
       await dismissSetup();
-      await require("./chat-portrait.cjs").verifyAnchor({page,mobile,main,topics,workers,reconnect,emit,bot,now,name,shot});
+      await require("./chat-portrait.cjs").verifyAnchor({page,mobile,main,topics,workers,reconnect,emit,pai:bots[0],now,name,shot});
       assert.deepEqual(unexpected,[]);
       return console.log("PASS",name);
     }

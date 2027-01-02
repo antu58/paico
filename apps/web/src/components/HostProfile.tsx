@@ -21,7 +21,7 @@ export function HostIssue({id,lang}:Props) {
   if(!bot)return null;
   const unavailable={
     ready:"",host_offline:"",agent_unavailable:zh?"智能体不可用":"Agent unavailable",
-    model_unavailable:zh?"模型不可用":"Model unavailable",moving:zh?"迁移中":"Moving",
+    model_unavailable:"",moving:zh?"迁移中":"Moving",
     storage_unavailable:zh?"存储不可用":"Storage unavailable",host_initializing:zh?"准备中":"Preparing",
   }[bot.availability];
   return unavailable ? <small className="host-issue">{unavailable}</small> : null;

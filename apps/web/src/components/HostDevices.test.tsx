@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { PaiStatus } from "./PaiPresence";
 import { act, useEffect } from "react";
-import { HostProfile } from "./HostProfile";
+import { HostIssue, HostProfile } from "./HostProfile";
 import { HostExtension } from "./HostExtensions";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -119,6 +119,27 @@ it("keeps the origin and account read mounted without retaining live access",()=
   expect(document.querySelector(".host-origin,output")).toBeNull();
   expect(badge()).toBeNull();
 });
+it.each(["zh","en"] as const)("keeps a missing model in details and the picker, not the chat header (%s)",async lang=>{
+  const sample=http.complete.body;
+  const bot={...sample.bots[0],online:false,chat_model:{engine:"codex",provider:"one",model:"retired"},effective_chat:null};
+  const update=(availability:string)=>publish({...sample,nodes:[{...desk,model_catalog:[]}],bots:[{...bot,availability}]});
+  update("model_unavailable");
+  act(()=>root.render(<>
+    <HostIssue id={bot.id} lang={lang}/>
+    <PaiStatus bot={{bot_id:bot.id,host_node_id:desk.node_id}} lang={lang}/>
+    <HostProfile id={bot.id} lang={lang}/>
+  </>));
+  expect(document.querySelector(".host-issue")).toBeNull();
+  expect(document.querySelector(".sr-only")?.textContent).toBe(lang==="zh"?"暂不可用":"Unavailable");
+  const unavailable=lang==="zh"?"不可用":"Unavailable";
+  expect(button("retired")?.textContent).toContain(unavailable);
+  await click("retired");
+  expect(document.querySelector("dialog [role=status]")?.textContent).toContain(unavailable);
+  expect(document.querySelector<HTMLButtonElement>("dialog .primary")?.disabled).toBe(true);
+  update("agent_unavailable");
+  expect(document.querySelector(".host-issue")?.textContent).toBe(lang==="zh"?"智能体不可用":"Agent unavailable");
+});
+
 it("keeps legacy chat settings editable when only effective model metadata arrives",async()=>{
   const bot={...http.complete.body.bots[0],effective_chat_model:{provider:"Studio",model:"Helper",inherited:true,inherited_from:"device"}};
   publish({...http.complete.body,bots:[bot]});

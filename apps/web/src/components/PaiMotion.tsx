@@ -124,7 +124,7 @@ function Portrait({bot,mode,camera,color,ornament,failed,control}:{
   },[color,ornament,control]);
   return <>
     <canvas ref={canvas} hidden={cover} data-motion={mode==="work"||mode==="ponder"?mode:undefined} aria-hidden="true"/>
-    {cover && <Avatar bot={bot} size={54}/>}
+    {cover && <Avatar bot={bot} size={54} variant="portrait"/>}
   </>;
 }
 
@@ -143,6 +143,6 @@ export function PaiMotion({bot, state, sessions, streams, offline, control}: {
     typeof WebGLRenderingContext!=="undefined";
   return <span className="pai-motion">
     {live ? <Portrait key={look} bot={bot} camera={camera} color={color} ornament={Number(ornament)} control={control??local}
-      mode={activity(sessions,state,bot.bot_id,streams)} failed={()=>setFailed(look)}/> : <Avatar bot={bot} size={54}/>}
+      mode={activity(sessions,state,bot.bot_id,streams)} failed={()=>setFailed(look)}/> : <Avatar bot={bot} size={54} variant="portrait"/>}
   </span>;
 }

@@ -207,7 +207,8 @@ async function checkTop(page,mobile,view,pill,shot){
   await trace.dispose();
 }
 
-exports.verifyAnchor=async function({page,mobile,main,topics,workers,reconnect,emit,bot,now,name,shot}){
+exports.verifyAnchor=async function({page,mobile,main,topics,workers,reconnect,emit,pai,now,name,shot}){
+  const bot=pai.id;
   const view=page.locator('.chat-scroll'),pill=page.locator('.chat-signal');
   const worker={id:'visit',bot_id:bot,session_id:main.id,task:'Review',engine:'codex',node_id:'mac',updated_at:now,status:'running'};
   topics[0].runtime_activity={running:true,active_turn:false,running_workers:0,active_collaborations:1,pending_receipts:0,queued_messages:0};
@@ -273,6 +274,18 @@ exports.verifyAnchor=async function({page,mobile,main,topics,workers,reconnect,e
   assert.equal((await ninth.boundingBox()).y,before);
   await busy(false);
   assert.equal((await ninth.boundingBox()).y,before);
+  // A missing model must not reserve a row or intercept the transcript below the portrait.
+  for(const online of [false,true]){
+    Object.assign(pai,{online,availability:online?'ready':'model_unavailable'});
+    await reconnect();
+    await page.locator('.chat-heading .sr-only').filter({hasText:online?/^(在线|Online)$/:/^(暂不可用|Unavailable)$/}).waitFor({state:'attached'});
+    assert.equal(await page.locator('.chat-area > .host-issue').count(),0);
+    assert(await view.evaluate(el=>{
+      const r=document.querySelector('.chat-avatar-entry').getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x+r.width/2,r.bottom+8));
+    }));
+    assert.equal((await ninth.boundingBox()).y,before);
+  }
 };
 
 exports.verify=async function({page,browser,mobile,app,main,topics,workers,reconnect,shot,tap,bot,now,name,selectChat}){
@@ -385,8 +398,17 @@ exports.verify=async function({page,browser,mobile,app,main,topics,workers,recon
   console.log(name,'WebGL frames/ms',{idle,thinking,working,hidden,resumed,layout});
   workers.length=0;delete topics[0].runtime_activity;delete topics[1].runtime_activity;
   await reconnect();await signal.waitFor({state:'hidden'});
+  const stage=await canvas.boundingBox();
+  const checkPhoto=async()=>{
+    const image=avatar.locator('img');
+    await image.waitFor();
+    const photo=await image.boundingBox(),unit=stage.width/4.2;
+    // This fixture's E photo has a narrower camera span and no live mesh offset.
+    assert(Math.abs(photo.width-2.4729169819062413*unit)<.1);
+    assert(Math.abs(photo.y+photo.height/2-(stage.y+stage.height/2-.084*unit))<.1);
+  };
   await page.emulateMedia({reducedMotion:'reduce'});await canvas.waitFor({state:'detached'});
-  await avatar.locator('img').waitFor();
+  await checkPhoto();
   assert.equal((await measure(page,200))[0],0);
   await tap(avatar);await choose(0).waitFor();await hub.locator('.topic-more').first().waitFor();await shot('chats');
   await page.keyboard.press('Escape');
@@ -394,7 +416,7 @@ exports.verify=async function({page,browser,mobile,app,main,topics,workers,recon
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.waitForFunction(n=>window.portraitFrames>n,beforeLoss);
   await canvas.evaluate(c=>c.getContext('webgl').getExtension('WEBGL_lose_context').loseContext());
-  await avatar.locator('img').waitFor();
+  await checkPhoto();
   await tap(avatar);await choose(0).waitFor();
   await page.keyboard.press('Escape');
 };
