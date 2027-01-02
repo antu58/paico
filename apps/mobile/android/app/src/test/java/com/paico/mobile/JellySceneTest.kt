@@ -1,6 +1,7 @@
 package com.paico.mobile
 
 import java.io.File
+import kotlin.math.abs
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -24,6 +25,68 @@ class JellySceneTest {
                 assertTrue(mesh.indices.all { (it.toInt() and 65535) < mesh.vertices.size / JellyMesh.stride })
             }
         }
+    }
+
+    private fun JellyMesh.points() = (vertices.indices step JellyMesh.stride).map {
+        Point3(vertices[it], vertices[it + 1], vertices[it + 2])
+    }
+
+    @Test fun photoAndLiveBellShareTheIdleFraming() {
+        val catalog = SoftAvatarCatalog.preview()
+        val headphones = checkNotNull(catalog.appearance(Bot("p", "Pai", avatar = "mascot:panda")))
+        val looks = listOf(headphones, headphones.copy(ornament = 0), headphones.copy(yaw = 0, tilt = 0),
+            headphones.copy(yaw = 1630, tilt = -3410), headphones.copy(yaw = -9100, tilt = 8370),
+            headphones.copy(yaw = -9600, tilt = -6700), headphones.copy(ornament = 8, yaw = 6200, tilt = 2300))
+        for (look in looks) {
+            val scene = JellyScene(packed, look)
+            val parked = JellyTimeline(PaiMotion.Device)
+            repeat(20) { parked.step(.05f) }
+            scene.animate(parked)
+            // The editor expands non-E captures only when an actual vertex would leave the photo.
+            val atE = look.yaw == -3300 && look.tilt == -1600
+            val target = if (atE) Point3(-.07606628f, -.11713231f, .4870659f) else Point3(0f, 0f, .5271139f)
+            val camera = JellyTransform.camera(look.yaw, look.tilt)
+            val radius = scene.meshes.filter { it.kind != KEYBOARD }.maxOf { mesh ->
+                mesh.points().maxOf { point ->
+                    val p = camera.rotate(point - target)
+                    maxOf(abs(p.x), abs(p.y))
+                }
+            }
+            val span = if (atE) 2.472917f else maxOf(2.472917f, 2 * radius + .018f)
+            val frame = chatPhotoFrame(look)
+            if (atE) assertEquals(frame, chatPhotoFrame(null))
+            val error = scene.meshes.single { it.kind == 0 }.points().maxOf { point ->
+                val photo = camera.rotate(point - target) * (46f * frame.scale / span)
+                val live = scene.body * point * (46f / CHAT_PORTRAIT_SPAN)
+                maxOf(abs(photo.x + 46f * frame.x - live.x), abs(photo.y - 46f * frame.y - live.y))
+            }
+            assertEquals(look.toString(), 0f, error, .03f)
+        }
+    }
+
+    @Test fun bellStaysAtIdleScaleThroughMotion() {
+        val scene = JellyScene(packed, PaiAppearance(0x388DE4, 1))
+        val bell = scene.meshes.single { it.kind == 0 }.points()
+        val clock = JellyTimeline(null)
+        fun width(): Float {
+            scene.animate(clock)
+            return bell.maxOf { (scene.body * it).x } - bell.minOf { (scene.body * it).x }
+        }
+        repeat(20) { clock.step(.05f) }
+        val idle = width()
+        assertEquals(43.34f, idle * 46f / CHAT_PORTRAIT_SPAN, .05f)
+        repeat(1250) { clock.step(.05f) }
+        assertTrue(clock.sleeping)
+        // Allow foreshortening as the rigid bell nods and turns.
+        assertEquals(idle, width(), idle * .02f)
+        for (mode in listOf(PaiMotion.Ponder, PaiMotion.Work, PaiMotion.Device)) {
+            clock.pose(mode)
+            repeat(80) {
+                clock.step(.05f)
+                assertEquals(idle, width(), idle * .02f)
+            }
+        }
+        assertNull(clock.delayMillis)
     }
 
     @Test fun bindsDoNotSlideOrScaleWhenChangingPoseOrDragging() {

@@ -34,7 +34,8 @@ internal class JellyTransform(private val x: Point3, private val y: Point3, val 
 
         val artist = camera(-3300, -1600)
         // EYE - 8 * forward, with the chat rig's anchor offset.
-        val bind = pose(y = .084f, z = .07f) * artist * pose(.07606628f,.11713231f,-.4870659f)
+        val anchor = pose(y = .084f, z = .07f)
+        val bind = anchor * artist * pose(.07606628f,.11713231f,-.4870659f)
     }
 }
 

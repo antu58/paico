@@ -171,6 +171,6 @@ internal fun PaiHeaderAvatar(
                     if (handle.texture === it) handle.texture = null
                 }) { it.update(motion, active, px) }
             }
-        } else Avatar(model, member, diameter, drawing.testTag("pai-still"))
+        } else Avatar(model, member, diameter, drawing.testTag("pai-still"), AvatarVariant.Header(appearance))
     }
 }

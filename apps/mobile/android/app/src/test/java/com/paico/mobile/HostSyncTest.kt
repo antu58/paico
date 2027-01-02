@@ -139,6 +139,10 @@ class HostSyncTest {
         }
         unknown(snapshot(online = false))
         assertFalse(sync.isOffline(member))
+        apply(snapshot(availability = "model_unavailable"))
+        assertFalse(sync.isOffline(member))
+        assertFalse(sync.current!!.bots.getValue(bot).online)
+        assertTrue(sync.current!!.canChat(bot)) // The grant is independent of host acceptance.
         apply(snapshot(disabled = true))
         assertFalse(sync.isOffline(member))
         apply(snapshot(online = false))
