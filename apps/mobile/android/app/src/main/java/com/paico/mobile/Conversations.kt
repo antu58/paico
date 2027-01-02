@@ -2,35 +2,6 @@ package com.paico.mobile
 
 import androidx.compose.ui.graphics.Color
 
-/** The recent page seeds a Pai once. Main is pinned, represented by null in visit history. */
-internal data class TopicTabs(
-    val open: List<String> = emptyList(),
-    val history: List<String?> = emptyList(),
-    private val closedBeforeLoad: Set<String>? = emptySet()
-) {
-    fun seed(recent: List<String>): TopicTabs {
-        val closed = closedBeforeLoad ?: return this
-        return copy(open = (recent.take(4).filterNot { it in closed } + open).distinct(), closedBeforeLoad = null)
-    }
-
-    fun visit(id: String?, recent: List<String>?): TopicTabs {
-        val tabs = if (recent == null) this else seed(recent)
-        return tabs.copy(open = if (id == null || id in tabs.open) tabs.open else tabs.open + id,
-            history = history.filterNot { it == id } + id)
-    }
-
-    fun close(id: String) = if (id !in open) this else copy(
-        open = open - id, history = history - id, closedBeforeLoad = closedBeforeLoad?.plus(id)
-    )
-
-    fun retain(ids: Set<String>) = copy(open = open.filter { it in ids }, history = history.filter { it == null || it in ids })
-}
-
-internal data class SessionTabs(val entries: List<Selection> = emptyList(), val active: Selection? = null) {
-    fun includingPending(pending: Selection?) =
-        if (pending != null && pending !in entries) copy(entries = entries + pending) else this
-}
-
 internal data class SessionShelf(
     val hidden: Set<String> = emptySet(),
     val reopened: Set<String> = emptySet()
@@ -55,11 +26,6 @@ internal data class SessionShelf(
         return rows + candidates.filter { (it.id == current.conversation || it.id in reopened) && it !in rows }
             .sortedWith(conversationOrder)
     }
-}
-
-internal fun List<Conversation>.asTabs(selection: Selection): SessionTabs {
-    val entries = map { Selection(it.botId, it.id) }
-    return SessionTabs(entries, selection.takeIf { it in entries })
 }
 
 /** Unused conversations are scoped to this ViewModel, never a session projection. */
@@ -99,10 +65,6 @@ internal data class NewSessionDrafts(val entries: Map<SessionDraftKey, NewSessio
     fun retain(accountScope: String, bots: Set<String>) =
         copy(entries = entries.filterKeys { it.accountScope == accountScope && it.botId in bots })
 }
-
-internal fun SessionTabs.withActiveDraft(draft: Conversation?, selection: Selection): SessionTabs =
-    if (draft?.id == selection.conversation && draft.botId == selection.bot && selection !in entries)
-        SessionTabs(entries + selection, selection) else this
 
 /** Ring priority is independent of list ordering and selection. */
 internal enum class SessionRingState(val sweep: Float, private val zh: String, private val en: String) {

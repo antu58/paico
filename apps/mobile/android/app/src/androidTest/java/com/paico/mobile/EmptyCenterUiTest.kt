@@ -70,34 +70,23 @@ class EmptyCenterUiTest {
             compose.runOnIdle {
                 model.changeLanguage(language); model.changeAppearance(theme)
                 model.openChat("secretary")
-                model.closeSessionTab(model.selection)
+
             }
             compose.waitForIdle()
-            if (wide) tag("session-tab-bar").assertExists() else tag("session-tab-bar").assertDoesNotExist()
-            val guide = tag("chat-empty-guide-content")
-            centered("chat-empty-guide", guide)
+            tag("pai-header").assertHasClickAction()
+            tag("chat-activity").assertDoesNotExist()
             val pane = bounds(tag("chat-pane"))
-            val guideArea = bounds(tag("chat-empty-guide"))
-            assertEquals(pane.bottom, guideArea.bottom, 2f)
-            assertEquals(pane.left, guideArea.left, 2f)
-            assertEquals(pane.right, guideArea.right, 2f)
-            val headerBottom = if (wide) pane.top else bounds(tag("page-top-bar")).bottom
-            assertEquals("Guide fills available height below the header", headerBottom, guideArea.top, 4f)
-            val title = text(t("和 艾拉 开始对话", "Start a conversation with Ella"))
-            val description = text(t("告诉派派你想完成什么，开始协作。", "Tell your Pai your goal and start collaborating."))
-            val axis = bounds(guide).center.x
-            listOf(title, tag("chat-guide-avatar"), description, tag("guide-new-chat")).forEach {
-                assertEquals("Chat guide common axis", axis, bounds(it).center.x, 2f)
-            }
-            shot("chat-guide")
-            compose.openChatHistory(t("详情", "Details"))
-            centered("member-history-empty", text(t("暂无会话", "No conversations")))
-            if (wide) centered("chat-empty-guide", guide)
+            assertEquals(pane.center.x, bounds(tag("pai-header")).center.x, 2f)
+            shot("chat-empty")
+            compose.openChatHistory()
+            compose.onNodeWithTag("chat-panel-Sessions").assertIsSelected()
+            compose.onNodeWithTag("topic-add").assertTouchTarget()
             shot("member-history")
-            compose.onNodeWithText(t("信息", "Info")).performClick()
+            compose.closeChatPanel()
+            compose.openChatMemberDetails(t("详情", "Details"))
             tag("add-connector").performScrollTo().assertIsDisplayed()
             shot("member-info")
-            compose.onNodeWithText(t("会话记录", "Chat history")).performClick()
+
             compose.closeChatMemberDetails(t("收起", "Close"))
 
             route(Page.Skills)
@@ -116,8 +105,11 @@ class EmptyCenterUiTest {
             centered("node-list-empty", tag("node-empty-content"))
             shot("nodes")
         }
-        compose.runOnIdle { model.openChat("secretary"); model.closeSessionTab(model.selection) }
-        compose.onNodeWithTag("guide-new-chat").performClick()
+        compose.runOnIdle { model.openChat("secretary") }
+        compose.openChatHistory()
+        compose.onNodeWithTag("topic-add").performClick()
+        compose.onNodeWithTag("topic-title").performTextReplacement("First chat")
+        compose.onNodeWithTag("topic-confirm").performClick()
         compose.waitUntil(10_000) { !model.busy && model.selection.conversation.isNotBlank() }
         // The composer requests focus here. Measure after the IME animation, not across two frames.
         compose.onNodeWithTag("composer-input").assertIsFocused()

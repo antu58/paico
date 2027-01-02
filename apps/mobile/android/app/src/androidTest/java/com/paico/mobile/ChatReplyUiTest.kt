@@ -5,6 +5,7 @@ import android.os.Debug
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.MotionEvent
+import androidx.activity.compose.setContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -473,8 +474,199 @@ class ChatReplyUiTest {
         shot("markdown-$theme-expanded")
         collapse.performClick()
         last.assertDoesNotExist()
-        history.performScrollToIndex(rows.size)
+        history.performScrollToKey("chat-bottom")
         shot("markdown-$theme-bottom")
+    }
+
+    private inner class ActivityChat {
+        val messages = List(38) { i ->
+            val title = if (i == 0) "第 0 条校验基线，首行经过进行中位置" else "第 $i 项评审记录。"
+            Message("assistant", "$title\n\n确认后把检查结果补进下周的计划。", "item$i", createdAt = time)
+        }
+        val worker = Worker("visit", "bot-1", "整理计划", "running", "demo-mac", "codex", session_id = "s-1")
+        var device = false
+        var turn: String? = null
+        init {
+            open { snapshot ->
+                val main = Conversation("s-1", "bot-1", isMain = true, beforeCursor = "", messages = messages,
+                    activeTurnId = turn, runtimeActivity = RuntimeActivity(device || turn != null, turn != null,
+                        if (device) 1 else 0, 0, 0, 0))
+                snapshot.add("sessions", gson.toJsonTree(listOf(main.wire())))
+                snapshot.add("workers", gson.toJsonTree(listOfNotNull(worker.takeIf { device })))
+            }
+        }
+        val history = tag("chat-history")
+        val pill = tag("chat-activity")
+        fun bounds(name: String) = tag(name).assertIsDisplayed().fetchSemanticsNode().boundsInWindow
+        fun toggle() {
+            val composer = bounds("chat-composer")
+            val previous = reads
+            compose.runOnIdle { device = !device; model.refresh() }
+            waitFor { reads > previous && !model.busy }
+            if (device) pill.assertIsDisplayed() else pill.assertDoesNotExist()
+            assertEquals(composer, bounds("chat-composer"))
+        }
+        fun delta(seq: Int) = compose.runOnIdle {
+            turn = "follow"
+            model.receiveLiveStream(WorkspaceEvent(seq.toString(), "chat.stream.delta", "s-1",
+                json("session_id" to "s-1", "bot_id" to "bot-1", "turn_id" to turn, "seq" to seq,
+                    "delta" to "核对第 $seq 项。\n\n".repeat(4))))
+        }
+
+        fun useRequestedHinge() {
+            if (InstrumentationRegistry.getArguments().getString("viewport") == "fold") {
+                compose.runOnIdle {
+                    compose.activity.setContent {
+                        LinearTheme(false) { AppShell(model, WorkspaceFold(true, 420.dp, 440.dp)) }
+                    }
+                }
+                waitFor { model.viewedConversation == "s-1" }
+                val origin = bounds("workspace-rail").left
+                assertTrue(bounds("member-list").right <= origin + 420 * compose.density.density + 1)
+                assertTrue(bounds("chat-pane").left >= origin + 440 * compose.density.density - 1)
+            }
+        }
+
+        val pillHeight get() = with(compose.density) { (PillBody.roundToPx() + 2 * PillMargin.roundToPx()).toFloat() }
+    }
+
+    @Test fun activityReleaseAtTop() = with(ActivityChat()) {
+        useRequestedHinge()
+        history.performScrollToIndex(0)
+        val rows = listOf("message-item0", "message-item1", "message-body-item0", "message-time-item0")
+        fun top(name: String): Float {
+            val row = tag(name)
+            val node = if (name == "message-time-item0") row.onChildren().filterToOne(hasText(":", substring = true)) else row
+            return node.assertIsDisplayed().fetchSemanticsNode().positionInWindow.y
+        }
+        val origin = rows.associateWith { top(it) }
+        val input = bounds("chat-composer")
+        fun checkReading(phase: String, offset: Float) {
+            val scroll = history.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            assertEquals(phase, offset, scroll, 0f)
+            val hitBottom = if (device && offset <= 1f) bounds("chat-activity").bottom else null
+            for ((name, y) in origin) {
+                val actual = top(name)
+                assertEquals("$phase $name device=$device", y - offset, actual, 0f)
+                if (hitBottom != null) assertTrue("$phase $name behind activity", actual >= hitBottom)
+            }
+            assertEquals(input, bounds("chat-composer"))
+        }
+
+        val slop = android.view.ViewConfiguration.get(compose.activity).scaledTouchSlop
+        repeat(2) {
+            history.performTouchInput {
+                down(center)
+                moveBy(Offset(0f, -slop - pillHeight))
+            }
+            checkReading("dragging", pillHeight)
+            // Switch only once without lifting the finger. The last pixel
+            // reaches scroll zero before the gesture has finished.
+            toggle()
+            checkReading("switched", pillHeight)
+            history.performTouchInput { moveBy(Offset(0f, pillHeight - 1f)) }
+            checkReading("held one pixel away", 1f)
+            history.performTouchInput { moveBy(Offset(0f, 1f)) }
+            checkReading("held at top", 0f)
+            history.performTouchInput { advanceEventTime(200); up() }
+            checkReading("released at top", 0f)
+        }
+        repeat(2) {
+            history.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 1f) }
+            checkReading("one pixel away", 1f)
+            toggle()
+            checkReading("one pixel after switch", 1f)
+            history.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -1f) }
+            checkReading("one pixel back", 0f)
+        }
+    }
+
+    @Test fun activityNearTop() = with(ActivityChat()) {
+        useRequestedHinge()
+        // A clipped rectangle follows the mask, not the message. Compare the
+        // actual layout positions of both rows, even when the first is partly hidden.
+        fun positions() = List(2) { i ->
+            tag("message-item$i").assertIsDisplayed().fetchSemanticsNode().positionInWindow.y
+        }
+        fun checkPosition(expected: List<Float>) {
+            val actual = positions()
+            for (i in actual.indices) assertEquals("item$i device=$device", expected[i], actual[i], 1f)
+        }
+        fun cycle() {
+            val before = positions()
+            repeat(2) { toggle(); checkPosition(before) }
+        }
+        history.performScrollToIndex(0)
+        val start = positions()
+        toggle()
+        assertEquals(start, positions())
+        assertTrue(start[0] >= bounds("chat-activity").bottom)
+        // Previously the placeholder also owned the inter-item gap, but
+        // not the wide pane's additional outer padding.
+        val gap = with(compose.density) { 16.dp.roundToPx().toFloat() }
+        repeat(2) {
+            val boundary = if (device) pillHeight + gap else gap
+            for (distance in listOf(1f, pillHeight - 1, pillHeight, pillHeight + 2, boundary - 1, boundary, boundary + 1)) {
+                history.performScrollToIndex(0)
+                checkPosition(start)
+                history.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, distance) }
+                checkPosition(start.map { it - distance })
+                cycle()
+            }
+            history.performScrollToIndex(0)
+            val drag = pillHeight + android.view.ViewConfiguration.get(compose.activity).scaledTouchSlop
+            history.performTouchInput {
+                down(Offset(width * .75f, height * .69f))
+                moveBy(Offset(0f, -drag))
+            }
+            val held = positions()
+            assertTrue(held[1] < start[1])
+            cycle()
+            val step = with(compose.density) { 8.dp.roundToPx().toFloat() }
+            history.performTouchInput { moveBy(Offset(0f, -step)) }
+            checkPosition(held.map { it - step })
+            history.performTouchInput { advanceEventTime(200); up() }
+            history.performScrollToIndex(0)
+            toggle()
+        }
+        checkPosition(start)
+    }
+
+    @Test fun activityKeepsReadingPosition() = with(ActivityChat()) {
+        fun y() = bounds("message-item15").top
+        history.performScrollToKey("item13")
+        val reading = y()
+        toggle()
+        assertEquals(reading, y(), 1f)
+        toggle()
+        assertEquals(reading, y(), 1f)
+        history.performTouchInput { down(center); moveBy(Offset(0f, -42.dp.toPx())) }
+        val dragging = y()
+        assertTrue(dragging < reading)
+        toggle()
+        assertEquals(dragging, y(), 1f)
+        history.performTouchInput { moveBy(Offset(0f, -26.dp.toPx())); advanceEventTime(200); up() }
+        val moved = y()
+        assertTrue(moved < dragging)
+        delta(1)
+        assertEquals(moved, y(), 1f)
+        toggle()
+        delta(2)
+        assertEquals(moved, y(), 1f)
+        history.performScrollToIndex(0)
+        val first = bounds("message-item0")
+        toggle()
+        assertTrue(bounds("message-item0").top >= bounds("chat-activity").bottom)
+        toggle()
+        assertEquals(first, bounds("message-item0"))
+        history.performScrollToKey("chat-bottom")
+        val tail = bounds("message-stream-follow").bottom
+        toggle()
+        assertEquals(tail, bounds("message-stream-follow").bottom, 1f)
+        delta(3)
+        assertEquals(tail, bounds("message-stream-follow").bottom, 1f)
+        toggle()
+        assertEquals(tail, bounds("message-stream-follow").bottom, 1f)
     }
 
     @Test fun thousandMessageHistory() {
@@ -525,7 +717,7 @@ class ChatReplyUiTest {
         assertEquals(1000, chat().messages.size)
         assertEquals("", chat().earlierCursor)
         val loaded = Debug.getPss()
-        history.performScrollToIndex(504)
+        history.performScrollToKey("h505")
         tag("message-h506").assertIsDisplayed()
         val node = history.fetchSemanticsNode()
         val position = node.config[SemanticsProperties.VerticalScrollAxisRange]
@@ -565,13 +757,13 @@ class ChatReplyUiTest {
         }
         compose.waitForIdle()
         assertTrue(position.value() > before)
-        history.performScrollToIndex(504)
+        history.performScrollToKey("h505")
         val anchor = tag("message-h506").assertIsDisplayed().fetchSemanticsNode()
         val y = anchor.positionInRoot.y
         sample("reading") { delta(it + 2) }
         assertEquals(y, tag("message-h506").assertIsDisplayed().fetchSemanticsNode().positionInRoot.y, 1f)
         shot("thousand-reading")
-        history.performScrollToIndex(1001)
+        history.performScrollToKey("chat-bottom")
         sample("stream") { delta(it + 182) }
         tag("message-stream-history").assertIsDisplayed()
         assertTrue(model.streamRow("s-1")?.text?.endsWith("进度361 ") == true)
@@ -639,7 +831,7 @@ class ChatReplyUiTest {
         tag("message-reply").assertExists()
         assertEquals(before, title.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y)
         shot("markdown-stream-settled")
-        tag("chat-history").performScrollToIndex(rows.size)
+        tag("chat-history").performScrollToKey("chat-bottom")
         compose.onNodeWithText("补齐离线样本后", substring = true).assertIsDisplayed()
         shot("markdown-stream-tail")
     }
@@ -788,7 +980,7 @@ class ChatReplyUiTest {
         val positions = listOf(text(intro), text(progress), tag("activity-toggle-mac"), text("T-1032"))
             .map { it.assertIsDisplayed().fetchSemanticsNode().positionInRoot.y }
         assertTrue(positions.zipWithNext().all { (a, b) -> a < b })
-        tag("runtime-device").assertIsDisplayed()
+        tag("chat-activity").assertIsDisplayed()
         tag("stop-review").assertDoesNotExist()
         tag("pai-motion-Work").assertDoesNotExist()
         shot("tool-steps-$theme-device")
@@ -822,7 +1014,13 @@ class ChatReplyUiTest {
             }
             if (dots) tag("chat-thinking").assertIsDisplayed() else tag("chat-thinking").assertDoesNotExist()
             if (turn == null) tag("composer-send").assertExists() else tag("stop-$turn").assertIsDisplayed()
-            if (count > 0) compose.onNodeWithText(if (dark) "1 device at work" else "1 台设备在工作", useUnmergedTree = true).assertIsDisplayed()
+            if (count > 0) {
+                tag("chat-activity").assertIsDisplayed().performClick()
+                tag("chat-panel-Running").assertIsSelected()
+                compose.onNodeWithText(if (dark) "1 device at work" else "1 台设备在工作", useUnmergedTree = true).assertIsDisplayed()
+                tag("stop-device-demo-mac").assertIsDisplayed()
+                compose.closeChatPanel()
+            } else tag("chat-activity").assertDoesNotExist()
             if (text != null) compose.onNodeWithText(text, substring = true, useUnmergedTree = true).assertIsDisplayed()
             shot("device-$name")
         }

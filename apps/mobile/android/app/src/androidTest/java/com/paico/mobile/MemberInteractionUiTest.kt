@@ -72,7 +72,7 @@ class MemberInteractionUiTest {
             compose.onNodeWithTag("member-fold-count-$id", useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("member-tree-$id", useUnmergedTree = true).assertDoesNotExist()
         }
-        val wide = compose.onAllNodesWithTag("session-tab-bar").fetchSemanticsNodes().isNotEmpty()
+        val wide = compose.onAllNodesWithTag("rail-Bots").fetchSemanticsNodes().isNotEmpty()
         fun backToList() {
             compose.runOnIdle { compose.activity.window.insetsController?.hide(android.view.WindowInsets.Type.ime()) }
             if (!wide) compose.onNodeWithContentDescription("Back to list").performClick()
@@ -102,10 +102,11 @@ class MemberInteractionUiTest {
         ready { model.selection == Selection("bot-1", "s-3") }
         compose.onNodeWithTag("composer-input").assertIsNotFocused()
         compose.openChatHistory()
-        compose.onNodeWithText("Topics").assertIsSelected()
+        compose.onNodeWithTag("chat-panel-Sessions").assertIsSelected()
         compose.onNodeWithTag("topic-add").assertIsDisplayed()
         assertEquals(Selection("bot-1", "s-3"), model.selection)
-        compose.onNodeWithText("Info").performClick()
+        compose.closeChatPanel()
+        compose.openChatMemberDetails()
         compose.onNodeWithTag("add-member-skills").performScrollTo().assertIsDisplayed()
         captureUxScreenshot("details-light")
         compose.runOnIdle { model.changeAppearance(Appearance.dark) }
@@ -136,8 +137,7 @@ class MemberInteractionUiTest {
         backToList()
         member("bot-1").performClick()
         ready { model.selection.conversation == "preview-main-bot-1" }
-        compose.onNodeWithTag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-${topic.conversation}"))
-        compose.onNodeWithTag("session-tab-${topic.conversation}").performClick()
+        compose.chooseChat(topic.conversation)
         ready { model.selection == topic }
         compose.onNodeWithTag("composer-input").assertTextContains("draft marker")
         backToList()

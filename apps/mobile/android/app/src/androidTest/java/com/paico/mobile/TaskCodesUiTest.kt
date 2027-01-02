@@ -74,10 +74,10 @@ class TaskCodesUiTest {
             fun await(id: String) = compose.waitUntil(10_000) {
                 compose.onAllNodesWithTag(id, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
-            await("runtime-device")
+            await("chat-activity")
             tag("attention-bookmark").assertDoesNotExist()
             shot("chat", theme)
-            tag("runtime-device").performClick()
+            tag("chat-activity").performClick()
             await("device-demo-mac")
             shot("running", theme)
             androidx.test.espresso.Espresso.pressBack()

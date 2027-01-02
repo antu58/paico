@@ -34,6 +34,15 @@ class ChatActivityUiTest {
                 }
                 compose.waitUntil(8_000) { model.viewedConversation == id && !model.busy }
                 compose.onNodeWithTag("runtime-reply").assertDoesNotExist()
+                val header = compose.onNodeWithTag("pai-header").assertTouchTarget()
+                val activity = compose.onNodeWithTag("chat-activity")
+                if (scene != "multi") activity.assertDoesNotExist()
+                if (scene == "idle") {
+                    header.performClick()
+                    compose.onNodeWithTag("chat-panel-Sessions").assertIsSelected()
+                    compose.activitySession(id).assertIsSelected()
+                    compose.closeChatPanel()
+                }
                 if (scene in listOf("reply", "stream", "multi", "queue")) {
                     compose.onNodeWithTag("stop-$id").assertIsDisplayed()
                     compose.onNodeWithTag("composer-send").assertDoesNotExist()
@@ -57,24 +66,38 @@ class ChatActivityUiTest {
                     compose.onNodeWithTag("queued-next-multi").assertIsDisplayed()
                     compose.onNodeWithTag("message-next-multi").assertDoesNotExist()
                     val history = compose.onNodeWithTag("chat-history")
-                    history.performScrollToIndex(12)
                     fun bounds(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
-                    val viewport = bounds("chat-history")
-                    val anchor = bounds("message-ask-5")
+                    history.performScrollToIndex(0)
+                    assertTrue(bounds("message-ask-11").top >= bounds("chat-activity").bottom)
+                    history.performScrollToIndex(12)
                     captureUxScreenshot("${theme.name}-thinking")
                     compose.onNodeWithTag("runtime-queue").performClick()
+                    val viewport = bounds("chat-history")
+                    val anchor = bounds("message-ask-5")
+
                     compose.onNodeWithTag("queued-next-multi").assertDoesNotExist()
-                    assertEquals(viewport, bounds("chat-history"))
-                    assertEquals(anchor, bounds("message-ask-5"))
-                    captureUxScreenshot("${theme.name}-tabs")
-                    compose.onNodeWithTag("runtime-device").performClick()
-                    assertEquals(viewport, bounds("chat-history"))
-                    assertEquals(anchor, bounds("message-ask-5"))
+                    val pill = activity.assertTouchTarget().assertTextEquals("进行中").fetchSemanticsNode().boundsInRoot
+                    assertEquals(viewport.center.x, pill.center.x, 1f)
+                    assertTrue(pill.top >= bounds("pai-header").bottom - 1f)
+                    header.performClick()
+                    compose.onNodeWithTag("chat-panel-Running").assertIsSelected()
                     compose.onNodeWithTag("stop-device-demo-mac").assertIsDisplayed()
-                    captureUxScreenshot("${theme.name}-device")
-                    androidx.test.espresso.Espresso.pressBack()
-                    compose.onNodeWithTag("runtime-collaboration").performScrollTo().performClick()
-                    compose.onNodeWithTag("stop-order-controls-multi").assertIsDisplayed()
+                    compose.onNodeWithTag("stop-activity-order-controls-multi").assertIsDisplayed()
+                    captureUxScreenshot("${theme.name}-running")
+                    compose.onNodeWithTag("chat-panel-Tasks").performClick().assertIsSelected()
+                    compose.onNodeWithTag("structured-task-controls-current").assertIsDisplayed()
+                    compose.waitUntil(6_000) { compose.onAllNodesWithTag("structured-task-controls-complete").fetchSemanticsNodes().isNotEmpty() }
+                    compose.onNodeWithTag("structured-task-controls-other").assertDoesNotExist()
+                    compose.closeChatPanel()
+                    assertEquals(viewport, bounds("chat-history"))
+                    assertEquals(anchor, bounds("message-ask-5"))
+                    activity.performClick()
+                    compose.onNodeWithTag("chat-panel-Running").assertIsSelected()
+                    compose.onNodeWithTag("running-collaboration-order-controls-multi").performClick()
+                    compose.onNodeWithTag("running-message-order-controls-multi").assertIsDisplayed()
+                    compose.onNodeWithTag("stop-activity-order-controls-multi").performClick()
+                    compose.onNodeWithTag("cancel-activity-stop").performClick()
+                    assertTrue(model.workspace.collaborations.any { it.id == "order-controls-multi" && it.active })
                 }
                 if (decision) {
                     compose.onNodeWithTag("worker-decision-submit").assertIsNotEnabled()
@@ -106,25 +129,25 @@ class ChatActivityUiTest {
                     compose.runOnIdle { compose.activity.currentFocus?.clearFocus() }
                 }
                 if (scene == "queue" && compose.onAllNodesWithTag("tablet-member-details").fetchSemanticsNodes().isNotEmpty()) {
-                    val tabRing = compose.onNode(hasTestTag("session-ring-$id") and
-                        hasAnyAncestor(hasTestTag("session-tab-$id")), useUnmergedTree = true)
-                    compose.onNodeWithTag("sidebar-status-slot-$id", useUnmergedTree = true).assertIsDisplayed()
-                    tabRing.assertDoesNotExist()
+                    compose.onNodeWithTag("chat-activity").assertDoesNotExist()
                     compose.onNodeWithTag("tablet-member-details").performClick()
                     compose.onNodeWithTag("member-list").assertIsDisplayed()
                     compose.assertWideMemberDetails()
                     compose.closeChatMemberDetails(if (model.display.english()) "Close" else "收起")
                     compose.waitForIdle()
-                    tabRing.assertDoesNotExist()
+                    compose.onNodeWithTag("chat-activity").assertDoesNotExist()
                 }
                 if (scene == "multi") {
                     if (theme == Appearance.dark) {
-                        compose.onNodeWithTag("stop-order-controls-multi").performClick()
+                        compose.onNodeWithTag("stop-activity-order-controls-multi").performClick()
+                        compose.onNodeWithTag("confirm-activity-stop").performClick()
                         compose.waitUntil(6_000) { model.workspace.collaborations.none { it.id == "order-controls-multi" && it.active } }
-                        compose.onNodeWithTag("runtime-device").performClick()
                         compose.onNodeWithTag("stop-device-demo-mac").performClick()
-                        compose.waitUntil(6_000) { compose.onAllNodesWithTag("runtime-device").fetchSemanticsNodes().isEmpty() }
+                        compose.onNodeWithTag("confirm-activity-stop").performClick()
+                        compose.waitUntil(6_000) { compose.onAllNodesWithTag("chat-activity").fetchSemanticsNodes().isEmpty() }
+                        compose.onNodeWithTag("chat-panel-Running").assertIsSelected()
                     }
+                    compose.closeChatPanel()
                 }
                 if (decision) {
                     if (theme == Appearance.light) compose.onNodeWithTag("worker-decision-option-summary").performClick()
@@ -139,6 +162,7 @@ class ChatActivityUiTest {
                         captureUxScreenshot("light-done")
                     }
                 }
+
             }
         }
     }
@@ -165,8 +189,10 @@ class ChatActivityUiTest {
             captureUxScreenshot("timeline-active-$theme")
             compose.onNodeWithTag("stop-follow-up").performClick()
             compose.waitUntil(6_000) { compose.onAllNodesWithTag("stop-follow-up").fetchSemanticsNodes().isEmpty() }
-            compose.onNodeWithTag("runtime-device").performClick()
+            compose.onNodeWithTag("chat-activity").performClick()
             compose.onNodeWithTag("stop-device-demo-mac").performClick()
+            compose.onNodeWithTag("confirm-activity-stop").performClick()
+            compose.closeChatPanel()
             compose.waitUntil(8_000) {
                 val chat = model.book.sessions.single { it.id == "preview-timeline" }
                 chat.runtimeActivity?.running == false && chat.messages.mapNotNull { it.task_card?.status } == listOf("succeeded", "canceled")

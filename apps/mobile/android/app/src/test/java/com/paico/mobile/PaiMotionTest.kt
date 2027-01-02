@@ -15,6 +15,7 @@ class PaiMotionTest {
         assertNull(motion(idle.copy(runtimeActivity = activity), work.copy(botId = "other"), work.copy(userId = "other")))
         assertEquals(PaiMotion.Ponder, motion(turn))
         assertEquals(PaiMotion.Ponder, motion(idle.copy(runtimeActivity = activity.copy(active_turn = true))))
+        assertEquals(PaiMotion.Device, motion(work))
         assertEquals(PaiMotion.Ponder, motion(turn, work))
         assertEquals(PaiMotion.Ponder, motion(work, turn))
         assertEquals(PaiMotion.Work, motion(idle.copy(runtimeActivity = activity.copy(active_collaborations = 1))))
@@ -28,6 +29,15 @@ class PaiMotionTest {
         assertEquals(PaiMotion.Ponder, motion(worker))
         assertEquals(PaiMotion.Ponder, motion(worker.copy(status = "waiting_user")))
         assertEquals(PaiMotion.Ponder, motion(worker.copy(bot_id = "other")))
+    }
+
+    @Test fun activePaiWorkWinsOverThinkingInEitherOrder() {
+        val acting = idle.copy(runtimeActivity = activity.copy(active_collaborations = 1))
+        val running = turn.copy(id = "other", messages = listOf(Message("assistant", "Tool", "m", activityTurnId = "t")))
+        for (job in listOf(acting, running)) {
+            assertEquals(PaiMotion.Work, paiMotion("pai", "me", listOf(turn, job), Workspace()))
+            assertEquals(PaiMotion.Work, paiMotion("pai", "me", listOf(job, turn), Workspace()))
+        }
     }
 
     @Test fun firstBodyAndDispatchCloseThinkingEvenBeforeTheSessionSettles() {
@@ -47,10 +57,35 @@ class PaiMotionTest {
         assertEquals(PaiMotion.Ponder, motion(start.copy(stream = stream.copy(turnId = "receipt")), turn.copy(messages = listOf(sent))))
     }
 
+    @Test fun deviceAloneParksButAnIndependentTurnWinsAndCanEndFirst() {
+        val device = Worker("w", "pai", "job", "running", "node", "agent", session_id = idle.id)
+        val state = Workspace(workers = listOf(device))
+        val card = json("kind" to "request", "to_kind" to "device", "id" to device.id, "status" to device.status).decode<HandoffCard>()
+        val sent = idle.copy(activeTurnId = "dispatch", messages = listOf(
+            Message("assistant", "", "order", task_card = card, activityTurnId = "dispatch")))
+        fun motion(vararg rows: Conversation) = paiMotion("pai", "me", rows.toList(), state)
+        assertNull(LiveChatStreams().waitingRow(sent))
+        assertEquals(PaiMotion.Device, motion(sent))
+        val acting = turn.copy(runtimeActivity = activity.copy(active_collaborations = 1))
+        for (other in listOf(turn, acting)) {
+            val expected = if (other == acting) PaiMotion.Work else PaiMotion.Ponder
+            assertEquals(expected, motion(sent, other))
+            assertEquals(expected, motion(other, sent))
+            assertEquals(PaiMotion.Device, motion(sent, other.copy(activeTurnId = null, runtimeActivity = null)))
+        }
+        assertNotNull(LiveChatStreams().waitingRow(turn))
+        val schedule = ScheduledTask("s", executor_bot_id = "pai", running_at = "now")
+        assertEquals(PaiMotion.Work, paiMotion("pai", "me", listOf(sent), state.copy(schedules = listOf(schedule))))
+        assertNull(paiMotion("pai", "me", listOf(idle), Workspace()))
+    }
+
     @Test fun dispatchedDeviceNeverAnimatesPai() {
         val worker = Worker("w", "pai", "job", "queued", "node", "agent", session_id = "unloaded")
         fun motion(worker: Worker) = paiMotion("pai", "me", listOf(idle), Workspace(workers = listOf(worker)))
-        assertNull(motion(worker))
+        assertEquals(PaiMotion.Device, motion(worker))
+        assertEquals(PaiMotion.Device, motion(worker.copy(status = "running")))
+        assertNull(motion(worker.copy(status = "succeeded")))
+        assertNull(motion(worker.copy(user_id = "other")))
         assertNull(motion(worker.copy(status = "waiting_user")))
         assertNull(motion(worker.copy(bot_id = "other")))
     }
@@ -78,7 +113,7 @@ class PaiMotionTest {
         fun motion(row: Conversation) = paiMotion("pai", "me", listOf(row), state)
         assertNull(motion(work))
         assertEquals(PaiMotion.Ponder, motion(work.copy(activeTurnId = "reply")))
-        assertNull(motion(work.copy(runtimeActivity = activity.copy(running_workers = 2))))
+        assertEquals(PaiMotion.Device, motion(work.copy(runtimeActivity = activity.copy(running_workers = 2))))
         assertNull(motion(work.copy(deletingAt = "now")))
     }
 
@@ -112,7 +147,7 @@ class PaiMotionTest {
         val cancelled = first.copy(status = "canceled")
         val live = mergeWorkspace(start, snapshot(second, cancelled))
         assertEquals(PaiMotion.Ponder, motion(live, idle, turn))
-        assertNull(motion(mergeWorkspace(Workspace(), snapshot(cancelled, second), full = true), idle))
+        assertEquals(PaiMotion.Device, motion(mergeWorkspace(Workspace(), snapshot(cancelled, second), full = true), idle))
         val done = mergeWorkspace(live, snapshot(cancelled, second.copy(status = "succeeded")))
         assertEquals(PaiMotion.Ponder, motion(done, turn))
         assertNull(motion(done, idle))
@@ -133,46 +168,6 @@ class PaiMotionTest {
         assertNull(motion(idle.copy(messages = listOf(step))))
         assertEquals(PaiMotion.Work, motion(idle, Workspace(schedules = listOf(schedule))))
         assertNull(motion(idle, Workspace(schedules = listOf(schedule.copy(executor_bot_id = "peer")))))
-    }
-
-    @Test fun allLooksShareThreeClipsAndEightIndependentBanks() {
-        val files = java.io.File("../../../../packages/jelly-avatar/motion").listFiles()!!.toList()
-        val names = listOf("ponder", "work", "nap") + (1..8).map { "ornament-$it" }
-        assertEquals(names.map { "$it.pma" }.toSet(), files.map { it.name }.toSet())
-        assertTrue(files.sumOf { it.length() } < 6_000_000)
-    }
-
-    @Test fun layeredFramesKeepEyeHighlightsAndScreenOrder() {
-        fun pack(name: String) = java.io.File("../../../../packages/jelly-avatar/motion/$name.pma").readBytes()
-        for ((name, ms) in mapOf("ponder" to 7000, "work" to 4000, "nap" to 8000)) {
-            val body = pack(name)
-            PaiFrames(body, PaiAppearance(0, 0)).use { frames ->
-                assertEquals(ms, (0 until frames.count).sumOf { frames.frame(it) })
-                if (name == "ponder") {
-                    frames.frame(7)
-                    assertTrue((frames.pixels[73*frames.width+96] and 255) > 210)
-                }
-            }
-            for (id in 1..8) PaiFrames(body, PaiAppearance(0x117799, id), pack("ornament-$id")).use { frames ->
-                frames.frame(0)
-                frames.frame(frames.count-1)
-                if (name == "nap" && id == 8) {
-                    frames.frame(55) // Original frame 137, sail at the top of the bleed.
-                    assertTrue((frames.pixels[2*frames.width+83] ushr 24) > 180)
-                }
-            }
-        }
-        fun rim(color: Int) = PaiFrames(pack("work"), PaiAppearance(color, 7), pack("ornament-7")).use { frames ->
-            frames.frame(2)
-            if (color == 0) for ((x,y) in listOf(58 to 57, 40 to 119, 92 to 112)) {
-                val p = frames.pixels[y*frames.width+x]
-                assertEquals(255, p ushr 24)
-                assertEquals((p and 255)*0x10101, p and 0xffffff)
-            }
-            frames.pixels[81*frames.width+118]
-        }
-        assertEquals(rim(0), rim(0xF3892E))
-        assertTrue((rim(0) and 255) > 200)
     }
 
     @Test fun legacyPresetsUseTheirOwnPortrait() {

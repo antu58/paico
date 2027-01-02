@@ -16,7 +16,10 @@ import okhttp3.Request
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assume.assumeTrue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -255,6 +258,84 @@ class MessageResourceUiTest {
         shot("zoom-closed")
     }
 
+    @Test fun activityEdgesAndAttachment() {
+        val fixture = PreviewEndpoint(dark)
+        val path = "/api/v1/attachments/chart/content"
+        val image = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
+        image.eraseColor(android.graphics.Color.WHITE)
+        val canvas = android.graphics.Canvas(image)
+        val pen = android.graphics.Paint().apply { color = 0xffaaaaaa.toInt() }
+        for (x in 0..320 step 16) canvas.drawLine(x.toFloat(), 0f, x.toFloat(), 180f, pen)
+        for (y in 0..180 step 16) canvas.drawLine(0f, y.toFloat(), 320f, y.toFloat(), pen)
+        pen.color = 0xff243480.toInt()
+        pen.strokeWidth = 3f
+        for (x in 0..320 step 64) {
+            canvas.drawLine(x.toFloat(), 145f, x + 32f, 14f, pen)
+            canvas.drawLine(x + 32f, 14f, x + 64f, 145f, pen)
+        }
+        val png = java.io.ByteArrayOutputStream().also { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }.toByteArray()
+        image.recycle()
+        val chart = Attachment("chart", "chart.png", "image/png", png.size.toLong(), "image", path)
+        val note = Attachment("note", "复核清单 Notes.txt", "text/plain", 20, "file", "/api/v1/attachments/note/content")
+        val rows = List(38) { i -> Message("assistant", "第 $i 项校验基线。\n\n逐项核对图片、文件和记录。", "item$i",
+            attachments = if (i == 12) listOf(chart, note) else emptyList()).wire() }
+        start(object : Endpoint by fixture {
+            override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
+                if (path.substringBefore('?') == "/api/v1/sessions/s-1/messages") return json("items" to rows)
+                return fixture.request(path, method, body).also { result ->
+                    if (path.substringBefore('?') == "/api/v1/workspace") {
+                        val main = Conversation("s-1", "bot-1", isMain = true, beforeCursor = "").wire()
+                        main.add("messages", gson.toJsonTree(rows))
+                        result.asJsonObject.add("sessions", gson.toJsonTree(listOf(main)))
+                        result.asJsonObject.add("workers", gson.toJsonTree(listOf(
+                            Worker("work", "bot-1", "复核", "running", "demo-mac", "codex", session_id = "s-1"))))
+                    }
+                }
+            }
+            override suspend fun attachmentContent(path: String) = png.also { check(path == chart.content_url) }
+        }, dark)
+        val history = tag("chat-history")
+        val pill = tag("chat-activity")
+        val avatar = tag("pai-header")
+        fun bounds(name: String) = tag(name).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val hit = bounds("chat-activity")
+        val minimum = with(compose.density) { 48.dp.roundToPx() }
+        assertTrue(hit.height >= minimum && hit.width >= minimum)
+        assertTrue(bounds("pai-header").bottom <= hit.top)
+        avatar.assertTouchTarget()
+        for (y in listOf(1f, hit.height - 2f)) {
+            pill.performTouchInput { click(Offset(center.x, y)) }
+            tag("chat-panel-Running").assertIsSelected()
+            compose.closeChatPanel()
+        }
+        history.performScrollToIndex(0)
+        assertTrue(bounds("message-item0").top >= hit.bottom)
+        history.performScrollToKey("item11")
+        waitFor("attachment-picture")
+        val side = with(compose.density) { 30.dp.toPx() }
+        val target = hit.top + side
+        val scroll = bounds("attachment-picture").top - hit.top
+        history.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, scroll) }
+        val picture = bounds("attachment-picture")
+        val point = Offset(picture.center.x, target)
+        assertTrue(point.x < hit.left && picture.contains(point))
+        val pane = bounds("chat-history")
+        history.performTouchInput { click(point - pane.topLeft) }
+        waitFor("resource-zoom")
+        androidx.test.espresso.Espresso.pressBack()
+        tag("chat-panel").assertDoesNotExist()
+        val before = bounds("message-item13").top
+        history.performTouchInput {
+            down(point - pane.topLeft)
+            moveBy(Offset(0f, side * 2))
+            advanceEventTime(200)
+            up()
+        }
+        assertTrue(bounds("message-item13").top > before)
+        tag("resource-zoom").assertDoesNotExist()
+        tag("chat-panel").assertDoesNotExist()
+    }
+
     @Test fun markdownImage() {
         val png = java.io.ByteArrayOutputStream().also { out ->
             Bitmap.createBitmap(160, 80, Bitmap.Config.ARGB_8888).apply {
@@ -327,7 +408,7 @@ class MessageResourceUiTest {
         val bounds = node.boundsInWindow
         assertTrue(node.positionInRoot.y >= tag("chat-pane").fetchSemanticsNode().boundsInRoot.top - 1)
         assertEquals(node.size.height.toFloat(), bounds.height, 1f)
-        assertFalse(tag("session-tab-s-1").fetchSemanticsNode().boundsInWindow.contains(bounds.center))
+        assertFalse(tag("page-top-bar").fetchSemanticsNode().boundsInWindow.contains(bounds.center))
         link.performTouchInput { click() }
         waitFor("file-markdown")
         compose.onNodeWithText("Report").assertIsDisplayed()

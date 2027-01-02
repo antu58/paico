@@ -101,7 +101,7 @@ class AuditClosureUiTest {
 
         chat(model, "secretary", "")
         compose.openChatMemberDetails()
-        compose.onNodeWithText("Info").performClick()
+        compose.onNodeWithTag("member-details").assertIsDisplayed()
         compose.onNodeWithText("sample-bootstrap").assertDoesNotExist()
         compose.onNodeWithText("Remove").assertDoesNotExist()
 
@@ -111,7 +111,7 @@ class AuditClosureUiTest {
         ready(model) { model.workspace.skills.any { it.name == "Audit test skill" } }
         val skillId = model.workspace.skills.single { it.name == "Audit test skill" }.id
         compose.openChatMemberDetails()
-        compose.onNodeWithText("Info").performClick()
+        compose.onNodeWithTag("member-details").assertIsDisplayed()
         compose.onNodeWithTag("add-member-skills").performScrollTo().performClick()
         compose.onNodeWithTag("mount-skill-$skillId").performClick()
         compose.onNodeWithText("Save").performClick()
@@ -129,28 +129,29 @@ class AuditClosureUiTest {
     private fun checkHistoryDelete(language: Language) {
         val model = init(language = language)
         val zh = language == Language.zh
-        chat(model, "bot-1", "s-4")
-        compose.openChatHistory(if (zh) "详情" else "Details")
-        val actions = compose.onNodeWithTag("session-actions-s-4")
+        chat(model, "bot-1", "s-2")
+        compose.openChatHistory()
+        compose.activitySession("s-2")
+        val actions = compose.onNodeWithTag("session-actions-s-2")
         fun delete() {
             actions.performClick()
-            compose.onNodeWithTag("session-delete-s-4").performClick()
+            compose.onNodeWithText(if (zh) "删除话题" else "Delete topic").performClick()
         }
         for (theme in listOf(Appearance.light, Appearance.dark)) {
             compose.runOnIdle { model.changeAppearance(theme) }
             actions.performScrollTo().assertIsDisplayed()
             capture("${language.name}-${theme.name}", "history")
             delete()
-            compose.onNodeWithText(if (zh) "删除会话？" else "Delete conversation?").assertIsDisplayed()
-            compose.onNodeWithText(if (zh) "「归档设计」" else "“Archived design” will be permanently deleted", substring = true).assertIsDisplayed()
-            compose.onNodeWithText(if (zh) "无法恢复" else "can’t be recovered", substring = true).assertIsDisplayed()
+            compose.onNodeWithText(if (zh) "删除话题？" else "Delete topic?").assertIsDisplayed()
+            compose.onNodeWithText(if (zh) "「需求确认」" else "“Requirements review”", substring = true).assertIsDisplayed()
+            compose.onNodeWithText(if (zh) "无法恢复" else "permanently deletes", substring = true).assertIsDisplayed()
             capture("${language.name}-${theme.name}", "confirm")
             compose.onNodeWithText(if (zh) "取消" else "Cancel").performClick()
-            assertTrue(model.book.sessions.any { it.id == "s-4" })
+            assertTrue(model.book.sessions.any { it.id == "s-2" })
         }
         delete()
-        compose.onNodeWithText(if (zh) "删除" else "Delete").performClick()
-        ready(model) { model.book.sessions.none { it.id == "s-4" } }
+        compose.onNodeWithTag("session-cleanup-confirm").performClick()
+        ready(model) { model.book.sessions.none { it.id == "s-2" } }
     }
 
     @Test fun auditScreenshotsInBothThemes() {

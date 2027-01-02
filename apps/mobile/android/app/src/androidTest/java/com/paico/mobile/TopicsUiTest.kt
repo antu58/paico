@@ -83,12 +83,16 @@ class TopicsUiTest {
         fun await(id: String) = compose.waitUntil(10_000) { exists(id) }
         fun shot(id: String) {
             compose.waitForIdle()
-            android.os.SystemClock.sleep(350)
+
             captureUxScreenshot("navigation-$id")
         }
         fun bounds(id: String) = tag(id).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        fun ids() = model.sessionTabs.entries.map { it.conversation }
-        fun openTab(id: String) = tag("session-tabs-scroll").performScrollToNode(hasTestTag("session-tab-$id"))
+        fun ids() = model.activitySessions(model.selection.bot).map { it.id }
+        fun selected(id: String) {
+            compose.waitUntil(5000) { model.selection.conversation == id }
+            tag("pai-header").assertTouchTarget().assertHasClickAction()
+            tag("chat-panel").assertDoesNotExist()
+        }
         await("conversation-row-t4")
         val wide = exists("rail-Bots")
         tag("conversation-row-t5").assertDoesNotExist()
@@ -101,52 +105,58 @@ class TopicsUiTest {
         }
         shot("list")
         tag("member-row-bot-1").performClick()
-        await("session-tab-m1")
+        selected("m1")
         tag("primary-bottom-nav").assertDoesNotExist()
         assertEquals(listOf("m1", "t1", "t2", "t3", "t4"), ids())
-        val x = bounds("session-tab-m1").left
-        tag("session-tab-m1").assertIsSelected()
-        tag("session-tab-close-m1").assertDoesNotExist()
+        val x = bounds("pai-header").center.x
+        assertEquals(bounds("chat-pane").center.x, x, 1f)
+        tag("chat-activity").assertDoesNotExist()
+        tag("pai-header").performTouchInput { swipeLeft() }
+        tag("chat-panel").assertDoesNotExist()
+        tag("pai-header").performTouchInput { swipeUp() }
+        tag("chat-panel").assertDoesNotExist()
         tag("session-title-menu").assertDoesNotExist()
         shot("main")
         compose.runOnIdle { model.updateComposerText(model.selection, "主行草稿") }
-        tag("session-tab-t1").performClick()
+        tag("pai-header").performClick()
+        tag("chat-panel-Sessions").assertIsSelected()
+        compose.activitySession("m1").assertIsSelected().assertTextEquals("主会话")
+        assertEquals("主行草稿", model.composerText(model.selection))
+        tag("session-actions-m1").assertDoesNotExist()
+        compose.activitySession("t1").performClick()
+        selected("t1")
         if (wide) tag("member-row-bot-1").assert(hasText("草稿").not())
         tag("chat-history").performScrollToIndex(8)
         tag("message-msg-9").assertIsDisplayed()
         if (!wide) {
-            assertTrue(bounds("chat-history").top - bounds("session-tab-m1").bottom >= 4 * compose.density.density)
+            assertEquals(x, bounds("pai-header").center.x, 1f)
             shot("list-scroll")
             tag("phone-member-details").assertContentDescriptionEquals("详情").assertTouchTarget().performClick()
             await("member-details")
             shot("details")
             compose.closeChatMemberDetails("收起")
-            await("session-tab-t1")
-            tag("session-tab-t1").assertIsSelected()
+            selected("t1")
             tag("message-msg-9").assertIsDisplayed()
             shot("returned")
         }
         compose.runOnIdle { model.updateComposerText(model.selection, "草稿内容") }
-        tag("session-tab-m1").performClick()
+        compose.chooseChat("m1")
         tag("composer-input").assertTextContains("主行草稿")
         if (wide) tag("conversation-row-t1").assertTextContains("草稿")
-        if (!wide) {
-            val offset = bounds("session-tab-t1").width
-            tag("session-tabs-scroll").performSemanticsAction(SemanticsActions.ScrollBy) { it(offset, 0f) }
-            tag("session-tab-close-t1").assertDoesNotExist()
-        }
-        tag("session-tabs-scroll").performTouchInput { swipeLeft() }
-        assertEquals(listOf("m1", "t1", "t2", "t3", "t4"), ids())
-        assertEquals(x, bounds("session-tab-m1").left, 1f)
-        openTab("t4")
-        tag("session-tab-t4").performClick()
-        tag("session-tab-t4").assertIsSelected()
-        tag("session-tab-close-t4").assertDoesNotExist()
-        val width = bounds("session-tab-t4").width / compose.density.density
-        println("selected width $width dp, main x ${x / compose.density.density} dp")
-        assertTrue(width <= 201f)
-        tag("session-tab-t4").assertTouchTarget()
-        assertEquals(x, bounds("session-tab-m1").left, 1f)
+        compose.openChatHistory()
+        compose.activitySession("t1").assertTextEquals("日程")
+        assertEquals("草稿内容", model.composerText(Selection("bot-1", "t1")))
+        compose.activitySession("t4").assertIsNotSelected().performClick()
+        selected("t4")
+        assertEquals(x, bounds("pai-header").center.x, 1f)
+        compose.openChatHistory()
+        tag("activity-session-t4").assertIsDisplayed().assertIsSelected()
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNode(hasText("跨团队沟通与项目进度汇报及后续安排 4") and
+            hasAnyAncestor(hasTestTag("activity-session-t4")), useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(1, layouts.single().lineCount)
+        compose.closeChatPanel()
         shot("scrolled")
         if (wide) {
             val row = tag("conversation-row-t4").assertIsSelected().fetchSemanticsNode().boundsInRoot
@@ -155,40 +165,29 @@ class TopicsUiTest {
                 assertEquals(LinearLight.workspaceSelection, pixels[x, row.center.y.toInt()])
             }
         }
-        openTab("t1")
-        tag("session-tab-t1").performClick()
+        compose.chooseChat("t1")
         tag("composer-input").assertTextContains("草稿内容")
         tag("message-msg-9").assertIsDisplayed()
         val before = writes.toList()
-        tag("session-tabs-scroll").performScrollToIndex(1)
-        tag("session-tab-t2").performTouchInput { longClick() }
-        tag("session-tab-close-t2").assertTouchTarget().performClick()
+        compose.openChatHistory()
+        compose.activitySession("t1").assertIsSelected()
+        compose.activitySession("t2").assertIsNotSelected()
+        tag("session-actions-t2").performClick()
+        tag("topic-archive-t2").assertIsDisplayed()
+        pressSystemBack()
+        compose.closeChatPanel()
         assertEquals("t1", model.selection.conversation)
         assertEquals(before, writes)
-        tag("session-tabs-scroll").performScrollToIndex(0)
-        tag("session-tab-t1").performTouchInput { longClick() }
-        tag("session-tab-close-t1").assertTouchTarget().performClick()
-        assertEquals("t4", model.selection.conversation)
-        tag("session-tab-m1").performClick()
-        for (id in listOf("t3", "t4")) {
-            tag("session-tabs-scroll").performScrollToIndex(0)
-            tag("session-tab-$id").performTouchInput { longClick() }
-            tag("session-tab-close-$id").assertTouchTarget().performClick()
-        }
+
         compose.runOnIdle { model.topics.receive(null); model.selectBot("bot-1") }
         compose.waitUntil(5_000) { model.topics.list("bot-1")?.revision == model.topics.revision("bot-1") }
-        assertEquals(listOf("m1"), ids())
-        tag("session-tab-m1").assertDoesNotExist()
-        shot("closed")
-        compose.openChatHistory("详情")
-        await("topic-more")
+        assertEquals(listOf("m1","t1","t2","t3","t4"), ids())
+        compose.openChatHistory()
+        tag("activity-sessions").performScrollToNode(hasTestTag("topic-more"))
         tag("topic-more").performScrollTo().performClick()
         compose.waitUntil(10_000) { model.topics.list("bot-1")?.ids?.lastOrNull() == "t5" }
-        val fifth = compose.onNode(hasTestTag("conversation-row-t5") and hasAnyAncestor(hasTestTag("member-details")))
-        fifth.performScrollTo().performClick()
-        if (exists("member-details")) compose.closeChatMemberDetails("收起")
-        await("session-tab-t5")
-        tag("session-tab-t5").assertIsSelected()
+        compose.activitySession("t5").performClick()
+        selected("t5")
         assertEquals(rows.take(4).map { it.id }, model.memberShortcuts("bot-1").map { it.id })
         compose.runOnIdle { dark = true; model.changeLanguage(Language.en) }
         shot("dark")
@@ -198,7 +197,7 @@ class TopicsUiTest {
                 outer = true
             }
             await("page-top-bar")
-            tag("session-tab-t5").assertIsSelected()
+            selected("t5")
             tag("composer-input").assertTextContains("Outer")
             shot("outer")
             compose.runOnIdle { model.notificationOpen = true }
@@ -214,7 +213,7 @@ class TopicsUiTest {
             tag("primary-bottom-nav").assertDoesNotExist()
             shot("inner-notification")
             compose.runOnIdle { model.notificationOpen = false }
-            tag("session-tab-t5").assertIsSelected()
+            selected("t5")
             tag("composer-input").assertTextContains("Outer")
             shot("inner")
             compose.runOnIdle { fold = null }
@@ -230,15 +229,18 @@ class TopicsUiTest {
         }
         tag("conversation-row-t1").performClick()
         tag("composer-input").assertTextContains("草稿内容")
-        assertEquals(listOf("m1", "t5", "t1"), ids())
+        assertEquals(listOf("m1", "t1", "t2", "t3", "t4", "t5"), ids())
         compose.runOnIdle { model.openChat("bot-2") }
-        await("session-tab-single")
+        compose.waitUntil(5_000) { model.topics.list("bot-2") != null }
         assertEquals(listOf("m2", "single"), ids())
         compose.runOnIdle { model.openChat("bot-3") }
         await("composer-input")
         assertEquals(listOf("m3"), ids())
-        tag("session-tabs-scroll").assertDoesNotExist()
-        tag("session-tab-m3").assertDoesNotExist()
+        compose.openChatHistory()
+        compose.activitySession("m3").assertIsSelected()
+        tag("activity-session-single").assertDoesNotExist()
+        tag("topic-add").assertTouchTarget()
+        compose.closeChatPanel()
         shot("empty")
         compose.runOnIdle { model.logout() }
         compose.waitUntil(10_000) { !model.signedIn && !model.busy }
@@ -307,7 +309,7 @@ class TopicsUiTest {
         compose.runOnIdle { model.openChat("bot-1", "main") }
         val accept = compose.onNodeWithTag("topic-accept")
         accept.assertIsDisplayed()
-        compose.onNodeWithTag("runtime-device").assertIsDisplayed()
+        compose.onNodeWithTag("chat-activity").assertIsDisplayed()
         screenshot = java.io.ByteArrayOutputStream().use {
             compose.onNodeWithTag("chat-history").captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
             it.toByteArray()
@@ -320,7 +322,7 @@ class TopicsUiTest {
         compose.waitUntil(10_000) { !model.busy && model.book.sessions.first { it.id == "main" }.runtimeActivity?.running_workers == 0 }
         assertEquals(1, model.book.sessions.first { it.id == "new" }.runtimeActivity?.running_workers)
         assertEquals("new", model.workspace.workers.single().session_id)
-        compose.onNodeWithTag("runtime-device").assertIsDisplayed()
+        compose.onNodeWithTag("chat-activity").assertIsDisplayed()
         runBlocking(Dispatchers.Main) {
             assertNull(model.attachmentBytes("unrelated", file))
             assertArrayEquals(data, model.attachmentRange("main", file, 0L until file.size_bytes))
@@ -487,30 +489,34 @@ class TopicsUiTest {
         shot("accepted")
         tag("topic-jump").performClick()
         await("topic-source")
-        compose.openChatHistory("详情")
+        compose.openChatHistory()
         await("session-actions-new")
         compose.onNodeWithText("compatibility").assertDoesNotExist()
-        compose.onNode(hasText(summary) and hasAnyAncestor(hasTestTag("member-details"))).assertIsDisplayed()
+        compose.onNode(hasText(summary) and hasAnyAncestor(hasTestTag("chat-panel"))).assertDoesNotExist()
+        compose.activitySession("new").assertIsSelected().assertTextContains("续约计划")
         shot("details")
+        tag("activity-sessions").performScrollToNode(hasTestTag("topic-more"))
         tag("topic-more").performClick()
         compose.waitUntil(10_000) { model.topics.list("bot-1")?.ids?.lastOrNull() == "t5" }
+        compose.activitySession("new")
         tag("session-actions-new").performClick()
         tag("topic-archive-new").performClick()
         compose.waitUntil(10_000) { model.book.sessions.first { it.id == "new" }.topicStatus == "archived" }
-        val history = compose.onNode(hasText("已归档") and hasAnyAncestor(hasTestTag("member-details")))
+        tag("activity-sessions").performScrollToNode(hasTestTag("activity-archive"))
+        val history = tag("activity-archive")
         history.assertIsNotSelected().assertHeightIsAtLeast(48.dp).performClick()
         history.assertIsSelected()
         tag("topic-add").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         compose.waitUntil(10_000) { model.topics.list("bot-1", archived = true)?.ids == listOf("new") }
         compose.runOnIdle { assertEquals("main-bot-1", model.selection.conversation) }
-        tag("conversation-row-new").assertIsDisplayed().performClick()
-        if (exists("member-details")) compose.closeChatMemberDetails("收起")
+        compose.activitySession("new").performClick()
+        tag("chat-panel").assertDoesNotExist()
         await("topic-reactivate")
         tag("composer-input").assertDoesNotExist()
         shot("archived")
         tag("topic-reactivate").performClick()
         await("composer-input")
-        compose.openChatHistory("详情")
+        compose.openChatHistory()
         tag("topic-add").performClick()
         tag("topic-title").performTextReplacement("  手动话题  ")
         tag("topic-confirm").performClick()

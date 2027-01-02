@@ -39,34 +39,32 @@ class SessionShelfPersistenceUiTest {
         val firstStore = ViewModelStore()
         val nextStore = ViewModelStore()
         lateinit var model: AppModel
-        val tab = Selection("bot-1", "s-3")
+        val target = Selection("bot-1", "s-3")
         try {
             compose.runOnUiThread { model = ViewModelProvider(firstStore, factory)[AppModel::class.java] }
             compose.waitUntil(10_000) { model.signedIn && !model.busy }
             compose.runOnUiThread {
-                model.selectSession(tab.bot, tab.conversation)
-                model.closeSessionTab(tab)
+                model.selectSession(target.bot, target.conversation)
+                model.updateComposerText(target, "not saved")
+                model.selectSession("bot-1", "s-1")
+                model.selectSession(target.bot, target.conversation)
             }
-            assertTrue(tab.conversation in model.sessionShelf.hidden)
-            assertFalse(model.memberListCandidates().any { it.id == tab.conversation })
-            compose.runOnUiThread { model.openNewConversation(tab.bot) }
-            val draft = model.selection
-            compose.runOnUiThread { model.updateComposerText(draft, "not saved") }
-            assertEquals("not saved", model.composerText(draft))
-            assertFalse(model.exportRealComposerText().contains(draft.conversation))
-            assertFalse(model.exportRealComposerText().contains("not saved"))
+            assertTrue(model.activitySessions(target.bot).any { it.id == target.conversation })
+            assertTrue(model.memberListCandidates().any { it.id == target.conversation })
+            assertEquals("not saved", model.composerText(target))
+            assertTrue(model.exportRealComposerText().contains("not saved"))
             compose.runOnUiThread {
                 firstStore.clear()
                 model = ViewModelProvider(nextStore, factory)[AppModel::class.java]
             }
             compose.waitUntil(10_000) { model.signedIn && !model.busy }
-            assertFalse(tab.conversation in model.sessionShelf.hidden)
-            assertNull(model.sessionDraft(draft))
-            assertFalse(model.book.sessions.any { it.id == draft.conversation })
-            assertTrue(model.book.sessions.any { it.id == tab.conversation })
-            assertTrue(model.memberListCandidates().any { it.id == tab.conversation })
-            compose.runOnUiThread { model.selectSession(tab.bot, tab.conversation) }
-            assertTrue(model.sessionTabs.entries.contains(tab))
+            assertFalse(target.conversation in model.sessionShelf.hidden)
+            assertEquals("", model.composerText(target))
+            assertNull(model.sessionDraft(target))
+            assertTrue(model.book.sessions.any { it.id == target.conversation })
+            assertTrue(model.memberListCandidates().any { it.id == target.conversation })
+            compose.runOnUiThread { model.selectSession(target.bot, target.conversation) }
+            assertTrue(model.activitySessions(target.bot).any { it.id == target.conversation })
         } finally {
             compose.runOnUiThread { firstStore.clear(); nextStore.clear() }
         }

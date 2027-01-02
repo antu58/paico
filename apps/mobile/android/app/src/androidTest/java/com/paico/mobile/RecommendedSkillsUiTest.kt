@@ -188,7 +188,7 @@ class RecommendedSkillsUiTest {
         compose.runOnIdle { model.page = Page.Bots; model.openChat("secretary", "") }
         ready { model.selection.bot == "secretary" }
         compose.openChatMemberDetails()
-        compose.onNodeWithText("Info").performClick()
+        compose.onNodeWithTag("member-details").assertIsDisplayed()
         legacy.forEach { compose.onNodeWithText(it).assertDoesNotExist() }
         tag("add-member-skills").performScrollTo().performClick()
         legacy.forEach { tag("mount-skill-system-$it").assertDoesNotExist() }

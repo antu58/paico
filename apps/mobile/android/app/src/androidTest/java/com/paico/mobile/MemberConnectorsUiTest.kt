@@ -47,7 +47,7 @@ class MemberConnectorsUiTest {
         if (args.getString("viewport") == "tablet") compose.assertWideMemberDetails()
         else tag("primary-bottom-nav").assertDoesNotExist()
         if (info) {
-            compose.onNodeWithText(t("信息", "Info")).performClick()
+            tag("member-details").assertIsDisplayed()
             show("add-connector")
             ready()
         }
@@ -170,19 +170,21 @@ class MemberConnectorsUiTest {
         ready { model.selection.conversation == "s-4" }
     }
 
-    @Test fun closeChannelConversationAndReadHistory() {
+    @Test fun closedChannelHistoryIsReadableAndNotATopic() {
         begin(info = false)
-        compose.onNodeWithText(t("会话记录", "Chat history")).performClick()
-        show("session-actions-s-1").performClick()
+        compose.closeChatMemberDetails(t("收起", "Close"))
+        compose.openChatHistory()
+        compose.activitySession("s-1").assertIsSelected()
+        tag("session-actions-s-1").assertDoesNotExist()
         shot("history")
-        tag("close-session-s-1").performClick()
-        ready { model.book.sessions.single { it.id == "s-1" }.closedAt.isNotBlank() }
-        val historyRow = compose.onNode(hasTestTag("conversation-row-s-1") and hasAnyAncestor(hasTestTag("member-details")))
-        historyRow.performScrollTo().performClick()
-        ready { model.selection.conversation == "s-1" }
-        assertTrue(model.book.sessions.single { it.id == "s-1" }.messages.isNotEmpty())
-        tag("member-details").assertDoesNotExist()
-        compose.onAllNodesWithText(t("飞书 · 已关闭", "Feishu · Closed"), useUnmergedTree = true).onFirst().assertExists()
+        compose.closeChatPanel()
+        compose.runOnIdle { model.openChat("bot-1", "s-4") }
+        ready { model.selection.conversation == "s-4" }
+        compose.openChatHistory()
+        compose.activitySession("s-4").assertIsSelected().performClick()
+        assertTrue(model.book.sessions.single { it.id == "s-4" }.messages.isNotEmpty())
+        tag("chat-panel").assertDoesNotExist()
+        tag("composer-input").assertDoesNotExist()
         shot("closed-header")
     }
 }

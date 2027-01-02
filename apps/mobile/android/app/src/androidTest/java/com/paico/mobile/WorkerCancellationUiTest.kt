@@ -49,8 +49,9 @@ class WorkerCancellationUiTest {
             compose.waitUntil(10_000) { model.viewedConversation == "s-3" && !model.busy }
             val history = compose.runOnIdle { model.viewModelScope.launch { model.loadHistory("s-3") } }
             compose.waitUntil(10_000) { historyStarted.isCompleted }
-            compose.onNodeWithTag("runtime-device").performClick()
+            compose.onNodeWithTag("chat-activity").performClick()
             compose.onNodeWithTag("stop-device-demo-linux").assertIsDisplayed().assertIsEnabled().performClick()
+            compose.onNodeWithTag("confirm-activity-stop").performClick()
             compose.waitUntil(10_000) { cancelReceived.isCompleted }
             assertTrue(history.isActive)
             releaseHistory.complete(Unit)
@@ -121,28 +122,31 @@ class WorkerCancellationUiTest {
         compose.onNodeWithText(if (english) "Copied" else "已复制").assertIsDisplayed()
         assertEquals(session().messages.single { it.id == id }.text, clipboard.text)
         shot("copied")
-        compose.onNodeWithTag("runtime-device").performClick()
+        compose.onNodeWithTag("chat-activity").performClick()
         queued.assertIsDisplayed().assertIsEnabled().assert(hasContentDescription(label, substring = true))
         running.assertIsDisplayed().assertIsEnabled().assert(hasContentDescription(label, substring = true))
         shot("devices")
         queued.performClick()
+        compose.onNodeWithTag("confirm-activity-stop").performClick()
         compose.waitUntil(10_000) { model.workspace.workers.single { it.id == "w-queued" }.status == "canceled" }
         queued.assertDoesNotExist()
         running.assertIsDisplayed().assertIsEnabled()
         assertEquals("running", session().status)
-        compose.onNodeWithTag("runtime-device").assertTextContains(if (english) "1 device at work" else "1 台设备在工作")
+        compose.onNodeWithText(if (english) "1 device at work" else "1 台设备在工作").assertIsDisplayed()
         shot("remaining")
         running.performClick()
+        compose.onNodeWithTag("confirm-activity-stop").performClick()
         compose.waitUntil(10_000) { session().status == "idle" && model.workspace.workers.filter { it.session_id == "s-3" }.all { it.status == "canceled" } }
         running.assertDoesNotExist()
-        compose.onNodeWithTag("device-sheet").assertDoesNotExist()
+        compose.onNodeWithTag("chat-activity").assertDoesNotExist()
+        compose.closeChatPanel()
         assertEquals(2, session().messages.count { it.task_card?.status == "canceled" })
         shot("settled")
 
         compose.runOnIdle { model.openChat("bot-3", "s-audit-worker") }
         compose.waitUntil(10_000) { model.viewedConversation == "s-audit-worker" && !model.busy }
         compose.onAllNodesWithContentDescription(label).assertCountEquals(0)
-        compose.onNodeWithTag("runtime-device").assertDoesNotExist()
+        compose.onNodeWithTag("chat-activity").assertDoesNotExist()
         compose.onNodeWithText(if (english) "Shared documents reviewed." else "已检查全部共享资料。", substring = true).assertDoesNotExist()
         compose.onNodeWithTag("activity-toggle-w-preview").performClick()
         compose.onNodeWithText(if (english) "Shared documents reviewed." else "已检查全部共享资料。").assertIsDisplayed()

@@ -26,26 +26,23 @@ class TopicsTest {
         assertFalse(archived.archivedSince(topic.copy(id = "other")))
     }
 
-    @Test fun tabsOnlySeedOnceAndCloseInVisitOrder() {
-        val recent = (1..5).map { "t$it" }
-        val tabs = TopicTabs().visit(null, recent)
-        assertEquals(recent.take(4), tabs.open)
-        assertEquals(emptyList<String>(), TopicTabs().visit(null, emptyList()).open)
-        assertEquals(listOf("a"), TopicTabs().visit(null, listOf("a")).open)
-        val deep = TopicTabs().visit("t5", null).seed(recent)
-        assertEquals(recent, deep.open)
-        val switched = tabs.visit("t2", recent).visit("t5", recent).visit("t1", recent)
-        val closed = switched.close("t3")
-        assertEquals("t1", closed.history.last())
-        assertEquals("t5", closed.close("t1").history.last())
-        val main = closed.visit(null, recent.reversed())
-        assertEquals(listOf("t1", "t2", "t4", "t5"), main.open)
-        assertEquals(main, main.close("m"))
-        val empty = main.open.fold(main) { state, id -> state.close(id) }
-        assertEquals(empty, empty.visit(null, recent))
-        assertEquals(listOf("t2"), empty.visit("t2", recent).open)
-        assertEquals(listOf("t2"), main.retain(setOf("m", "t2")).open)
-        assertEquals(emptyList<String>(), TopicTabs().visit("t2", null).close("t2").seed(listOf("t2")).open)
+    @Test fun activityPinsMainWithoutChangingTheRecentPageOrLeakingAnotherSelection() {
+        val rows = (1..5).map { topic.copy(id = "t$it") }
+        val page = rows.take(4)
+        fun list(current: Conversation? = null, pending: Conversation? = null) =
+            activityRows("b", "u", main, page, current, pending)
+        assertEquals(listOf(main) + page, list())
+        assertEquals(listOf(main) + page, list(page.last()))
+        assertEquals(listOf(main) + rows, list(rows.last()))
+        assertEquals(page, rows.take(4))
+        for (wrong in listOf(topic.copy(userId="other"),topic.copy(botId="peer"),
+            topic.copy(deletingAt="now"),topic.copy(topicStatus="archived"))) {
+            assertEquals(list(), list(wrong))
+        }
+        val draft = NewSessionDraft(SessionDraftKey("account", "b")).render()
+        assertEquals(list() + draft, list(draft, draft))
+        assertEquals(list(), list(main, draft.copy(botId="other")))
+        assertEquals(listOf(main), activityRows("b","u",main, emptyList(), main, null))
     }
 
     @Test fun emptyCollaborationTitle() {

@@ -54,11 +54,11 @@ class Stage2WorkspaceUiTest {
             chat.messages.first().card_status == "confirmed" && !chat.needsYou
         }
         compose.openChatHistory()
-        compose.onNodeWithTag("member-details").assertIsDisplayed()
-        compose.onNodeWithText("Chat history").assertIsSelected()
-        compose.onNode(hasText("Mobile planning") and hasAnyAncestor(hasTestTag("member-details"))).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Archived design").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Info").performClick()
+        compose.onNodeWithTag("chat-panel-Sessions").assertIsSelected()
+        compose.activitySession("s-1").assertIsSelected().assertTextContains("Mobile planning")
+        compose.onNodeWithTag("session-actions-s-1").assertDoesNotExist()
+        compose.closeChatPanel()
+        compose.openChatMemberDetails()
         compose.onNodeWithTag("member-profile-summary").assertTextEquals("Plans work and reviews delivery").assertIsDisplayed()
         compose.onNodeWithTag("add-member-skills").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("MEMORY.md").assertDoesNotExist()

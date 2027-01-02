@@ -66,7 +66,7 @@ class WebStyleRedesignScreenshotUiTest {
             compose.runOnIdle { model.openChat("bot-1", "s-1") }
             ready { model.selection.conversation == "s-1" }
             if (wide) {
-                compose.onNodeWithTag("session-tab-bar").assertIsDisplayed()
+                compose.onNodeWithTag("pai-header").assertTouchTarget()
                 compose.onNodeWithTag("rail-Skills").assertIsDisplayed()
                 compose.onNodeWithTag("rail-Tasks").assertIsDisplayed()
             } else {
@@ -75,10 +75,11 @@ class WebStyleRedesignScreenshotUiTest {
             shot(theme, "03-chat-window")
 
             // 3. Member details & connectors
-            compose.openChatHistory("详情")
-            compose.onNodeWithTag("member-details").assertIsDisplayed()
+            compose.openChatHistory()
+            compose.activitySession("s-1").assertIsSelected()
             shot(theme, "04-member-sessions")
-            compose.onNodeWithText("信息").performClick()
+            compose.closeChatPanel()
+            compose.openChatMemberDetails("详情")
             compose.onNodeWithTag("member-profile").assertIsDisplayed()
             shot(theme, "05-member-info-connectors")
             compose.closeChatMemberDetails("收起")

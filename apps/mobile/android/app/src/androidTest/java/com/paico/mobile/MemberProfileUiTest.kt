@@ -80,7 +80,7 @@ class MemberProfileUiTest {
         compose.runOnIdle { model.openChat(bot, session) }
         ready(model) { model.selection.bot == bot }
         compose.openChatMemberDetails(if (english) "Details" else "详情")
-        compose.onNodeWithText(if (english) "Info" else "信息").performClick()
+        compose.onNodeWithTag("member-details").assertIsDisplayed()
     }
     private fun hideKeyboard() = compose.runOnIdle {
         WindowCompat.getInsetsController(compose.activity.window, compose.activity.window.decorView)
@@ -163,7 +163,7 @@ class MemberProfileUiTest {
         compose.closeChatMemberDetails("Close")
         shot("jelly-applied-chat")
         compose.openChatMemberDetails("Details")
-        compose.onNodeWithText("Info").performClick()
+        compose.onNodeWithTag("member-details").assertIsDisplayed()
         open()
         assertEquals("true", compose.editorScript("state.acc===8 && state.color==='#9659C9'"))
         compose.editorScript("send('error')")
@@ -435,7 +435,7 @@ class MemberProfileUiTest {
         // Reopen the panel to drop the editing focus/keyboard before the visual audit.
         compose.closeChatMemberDetails()
         compose.openChatMemberDetails()
-        compose.onNodeWithText("Info").performClick()
+        compose.onNodeWithTag("member-details").assertIsDisplayed()
         name.performScrollTo().assertIsDisplayed()
         shot("member-info-dark")
         compose.runOnIdle { model.changeAppearance(Appearance.light) }
@@ -564,7 +564,7 @@ class MemberProfileUiTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("confirm-delete-member").fetchSemanticsNodes().isEmpty() }
         captureUxScreenshot("delete-member-completed-light")
         assertTrue(model.book.sessions.none { it.botId == "bot-2" })
-        assertTrue(model.sessionTabs.entries.none { it.bot == "bot-2" })
+        assertTrue(model.activitySessions("bot-2").isEmpty())
         compose.onNodeWithTag("member-details").assertDoesNotExist()
     }
 }

@@ -810,6 +810,12 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
                 lastMessageAt = Instant.now().toString(),
                 runtimeActivity = RuntimeActivity(true, turn != null, if (scene == "device" || scene == "multi") 1 else 0, if (collab) 1 else 0, 0, 0))
         }
+        tasks += Task("controls-current", bot_id = "secretary", session_id = "controls-multi",
+            title = t("准备本周发布", "Prepare this week's release"), status = "doing", code = "T-401")
+        tasks += Task("controls-complete", bot_id = "secretary", session_id = "controls-multi",
+            title = t("核对安装说明", "Check installation notes"), status = "done", code = "T-402")
+        tasks += Task("controls-other", bot_id = "secretary", session_id = "controls-idle",
+            title = t("其他清单", "Other checklist"), status = "done", code = "T-403")
         conversations = conversations.copy(sessions = sessions + conversations.sessions.filter { it.id == "s-worker-decision" })
     }
 

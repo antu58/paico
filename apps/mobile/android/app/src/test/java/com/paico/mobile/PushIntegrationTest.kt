@@ -26,9 +26,10 @@ class PushIntegrationTest {
         val shelf = SessionShelf().hide(original).reopen(original)
         val selection = Selection(target.bot, target.session).reconcile(workspace, SessionBook(shelf.listCandidates(workspace.sessions)))
         val draft = NewSessionDraft(SessionDraftKey("account", "pai"))
-        val tabs = shelf.visible(workspace.sessions, target.bot, current = selection).asTabs(selection).includingPending(draft.selection)
-        assertEquals(Selection("pai", "original"), tabs.active)
-        assertEquals("Latest reply", workspace.sessions.single { it.id == tabs.active?.conversation }.messages.last().text)
+        val panel = activityRows(target.bot, null, null, shelf.visible(workspace.sessions, target.bot, current = selection), original, draft.render())
+        assertEquals(Selection("pai", "original"), selection)
+        assertEquals(listOf("original", draft.draftSessionId), panel.map { it.id })
+        assertEquals("Latest reply", panel.single { it.id == selection.conversation }.messages.last().text)
     }
 
     @Test fun busyAndReconnectKeepLatestExactTargetWithoutRedirectingHome() {

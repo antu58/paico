@@ -359,7 +359,7 @@ class NodeScreenUiTest {
             captureUxScreenshot("stage3-${theme.name}-nodes")
             compose.runOnIdle { model.openChat("bot-1","s-1") }
             compose.openChatMemberDetails(if (en) "Details" else "详情")
-            compose.onNodeWithText(if (en) "Info" else "信息").performClick()
+            compose.onNodeWithTag("member-details").assertIsDisplayed()
             compose.onNodeWithText(if (en) "Agent: " else "智能体: ", substring = true).assertDoesNotExist()
             captureUxScreenshot("stage3-${theme.name}-member")
             compose.closeChatMemberDetails(if (en) "Close" else "收起")

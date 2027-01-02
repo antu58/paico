@@ -162,7 +162,8 @@ class SessionCacheUiTest {
         compose.onNodeWithText("暂无聊天记录").assertIsDisplayed()
         shot("cleared")
         repeat(2) { pressBack(); compose.waitForIdle() }
-        compose.onNodeWithText("话题").performClick()
+        compose.closeChatMemberDetails("收起")
+        compose.openChatHistory()
         await("session-actions-plan")
         tag("session-actions-main").assertDoesNotExist()
         tag("session-actions-plan").performClick()

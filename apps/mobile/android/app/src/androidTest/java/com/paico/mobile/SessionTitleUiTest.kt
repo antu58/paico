@@ -88,15 +88,16 @@ class SessionTitleUiTest {
         }
         compose.runOnIdle { model.openChat("bot-1", "s-1") }
         compose.waitUntil(10_000) { model.viewedConversation == "s-1" && !model.busy }
-        if (english && compose.onAllNodesWithTag("session-tab-bar").fetchSemanticsNodes().isEmpty()) {
+        if (english) {
             shot("header")
-            compose.onNodeWithTag("session-tab-s-1").assertIsSelected()
+            compose.onNodeWithTag("pai-header").assertHasClickAction()
             compose.onNodeWithTag("pai-header").assertContentDescriptionEquals("Coordinator")
         }
         compose.onNodeWithTag("composer-input").performTextReplacement("draft")
         val messages = compose.runOnIdle { session().messages }
         tag("menu").assertDoesNotExist()
-        compose.openChatHistory(if (english) "Details" else "详情")
+        compose.openChatHistory()
+        compose.activitySession("s-1").assertIsSelected()
         compose.onNodeWithTag("session-actions-s-1").performScrollTo().performClick()
         tag("edit-s-1").performClick()
         val input = tag("input")
@@ -132,7 +133,7 @@ class SessionTitleUiTest {
         tag("edit-s-2").performClick()
         input.assertTextContains(if (english) "Requirements review" else "需求确认")
         tag("cancel").performClick()
-        compose.closeChatMemberDetails(if (english) "Close" else "收起")
+        compose.closeChatPanel()
         compose.onNodeWithTag("composer-input").assertTextContains("draft")
         compose.runOnIdle {
             assertEquals("s-1", model.selection.conversation)
