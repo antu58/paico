@@ -179,6 +179,7 @@ final class AppState: ObservableObject {
     @Published var sendingConversationIDs = Set<String>()
     var sendingConversationCounts: [String: Int] = [:]
     @Published var queueActions = Set<String>()
+    var composingDrafts: [String: [String]] = [:]
     @Published var stoppingTurns = Set<String>()
     @Published var stoppingSessions = Set<String>()
 

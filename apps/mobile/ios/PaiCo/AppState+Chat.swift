@@ -486,11 +486,32 @@ extension AppState {
     }
 
     func cancelQueuedMessage(sessionID: String, messageID: String) async {
-        guard conversations.first(where: { $0.id == sessionID })?.messages.contains(where: { $0.id == messageID && $0.allowsQueuedActions }) == true,
+        guard let row = chatConversation(sessionID),
+              let message = row.messages.first(where: { $0.id == messageID && $0.allowsQueuedActions }),
               queueActions.insert(messageID).inserted else { return }
-        defer { queueActions.remove(messageID) }
+        let owner = draftGeneration, source = endpoint, account = workspace.account
+        func stillOwned() -> Bool {
+            owner == draftGeneration && endpoint === source && account?.user_id == workspace.account?.user_id &&
+                account?.subject == workspace.account?.subject && !deletingBotIDs.contains(row.botID)
+        }
+        defer { if owner == draftGeneration { queueActions.remove(messageID) } }
         await perform(chatSession: sessionID, concurrentChat: true) {
-            try await endpoint.cancelQueued(self, sessionID: sessionID, messageID: messageID)
+            var text = message.content
+            // Cancellation retires the full text and uploaded files on the server.
+            if let length = message.full_text_length {
+                guard let full = await messageFullText(bot: row.botID, session: sessionID, message: messageID),
+                      stillOwned(),
+                      let current = chatConversation(sessionID), current.sameHistory(as: row),
+                      current.messages.contains(where: { $0.id == messageID && $0.allowsQueuedActions }) else { return }
+                guard full.unicodeScalars.count == length else { throw SkiffError.invalidResponse }
+                text = full
+            }
+            try await source.cancelQueued(self, sessionID: sessionID, messageID: messageID) {
+                guard stillOwned(), let i = conversations.firstIndex(where: { $0.sameHistory(as: row) }),
+                      conversations[i].deleting_at == nil else { return }
+                conversations[i].messages.removeAll { $0.id == messageID }
+                restoreQueuedText(text, sessionID: sessionID)
+            }
         }
     }
 

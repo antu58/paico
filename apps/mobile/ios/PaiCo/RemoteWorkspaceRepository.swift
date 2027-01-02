@@ -561,13 +561,19 @@ final class RemoteWorkspaceRepository: WorkspaceRepository {
         return try await state.repository.write(state.path("bots", bot.id) + "/chat", "POST", fields)
     }
 
-    func cancelQueued(_ state: AppState, sessionID: String, messageID: String) async throws {
+    func cancelQueued(_ state: AppState, sessionID: String, messageID: String, onCancelled: @MainActor () -> Void) async throws {
+        let path = state.sessionPath(sessionID, suffix: "/queue/" + HTTPClient.segment(messageID))
+        let owner = state.draftGeneration
         do {
-            try await state.repository.change(state.sessionPath(sessionID, suffix: "/queue/" + HTTPClient.segment(messageID)), "DELETE")
-            if let i = state.conversations.firstIndex(where: { $0.id == sessionID }) { state.conversations[i].messages.removeAll { $0.id == messageID } }
+            _ = try await state.auth.sessionRequest(path, method: "DELETE", fields: nil, expected: 204) {
+                state.endpoint === self && state.draftGeneration == owner
+            }
+            // Commit the undo before refreshing. A failed reload cannot undo a DELETE.
+            onCancelled()
         } catch SkiffError.http(409, _) {
-            // Already claimed: refresh, without reporting a failure.
+            // Already claimed: refresh without returning its text to the draft.
         } catch SkiffError.http(503, _) { throw SkiffError.http(503, "QUEUE_CANCEL_RETRY") }
+        guard state.endpoint === self, state.draftGeneration == owner else { return }
         try await state.reload(sessionIDs: [sessionID])
     }
 

@@ -151,6 +151,7 @@ extension AppState {
         flushDrafts()
         draftFocusRequest = nil
         draftGeneration = UUID()
+        composingDrafts.removeAll()
         topics = TopicIndex()
         attachmentShellByBot.removeAll()
         lastEditedHistory.removeAll()
@@ -340,6 +341,24 @@ extension AppState {
         outgoingChatTransfers = [:]
         for transfer in pendingTransfers { transfer.cancel() }
     }
+    func composing(_ active: Bool, sessionID: String) {
+        if active {
+            if composingDrafts[sessionID] == nil { composingDrafts[sessionID] = [] }
+        } else if let pending = composingDrafts.removeValue(forKey: sessionID) {
+            for text in pending { restoreQueuedText(text, sessionID: sessionID) }
+        }
+    }
+
+    func restoreQueuedText(_ text: String, sessionID: String) {
+        guard !text.isEmpty else { return }
+        if composingDrafts[sessionID] != nil {
+            composingDrafts[sessionID]?.append(text)
+            return
+        }
+        let draft = draftText(for: sessionID)
+        setDraftText(draft.isEmpty ? text : text + "\n" + draft, sessionID: sessionID)
+    }
+
     func setDraftText(_ value: String, sessionID: String) {
         submittedDrafts[sessionID] = nil
         let present = hasDraftText(value)
