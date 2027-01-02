@@ -4836,9 +4836,6 @@ button.structured-task-link:hover { background:var(--hover); }
   border-right-color: transparent;
   animation: session-ring-spin 1050ms linear infinite;
 }
-.sidebar-status-slot[aria-description] .sidebar-status-mark {
-  background: radial-gradient(circle, var(--status-complete) 2px, transparent 2.5px);
-}
 .chat-sidebar .sidebar-status-mark[data-status="attention"] {
   color: var(--status-attention);
   padding: 2px 7px;

@@ -1621,6 +1621,37 @@ describe("workspace title bar", () => {
     await closeDetails();
     expect(document.querySelector(".bot-panel")).toBeNull();
   });
+  it("shows only the highest sidebar status for both main and topic rows", async () => {
+    await render();
+    const update = async (patch: Partial<Session>, status: string | null, label: string | null) => {
+      const fixture: Workspace = JSON.parse(localStorage.getItem("skiff.preview.v2")!);
+      for (const s of fixture.sessions) {
+        if (s.session_id === "Dev main" || s.session_id === "Dev recent") Object.assign(s, patch);
+      }
+      localStorage.setItem("skiff.preview.v2", JSON.stringify(fixture));
+      await act(async () => {
+        window.dispatchEvent(new StorageEvent("storage", {key:"skiff.preview.v2"}));
+        await vi.advanceTimersByTimeAsync(150);
+      });
+      for (const row of [member("开发派派"), findSession("开发派派","Dev recent")]) {
+        const slot = row.querySelector(".sidebar-status-slot")!;
+        expect(slot.children).toHaveLength(status ? 1 : 0);
+        expect(slot.firstElementChild?.getAttribute("data-status") ?? null).toBe(status);
+        expect(slot.getAttribute("aria-label")).toBe(label);
+        expect(slot.getAttribute("title")).toBe(label);
+        expect(slot.hasAttribute("aria-description")).toBe(false);
+      }
+    };
+    await update({needs_you:true, status:"running", unread_count:2}, "attention", "需要你");
+    await update({needs_you:false}, "running", "进行中");
+    await update({status:"idle"}, "complete-unread", "完成（未读）");
+    await update({needs_you:true}, "attention", "需要你");
+    await update({unread_count:0}, "attention", "需要你");
+    await update({status:"running"}, "attention", "需要你");
+    await update({needs_you:false, unread_count:1}, "running", "进行中");
+    await update({unread_count:0}, "running", "进行中");
+    await update({status:"idle"}, null, null);
+  });
   it("keeps independent sidebar marks and avatar panel status rings", async () => {
     vi.spyOn(document,"hasFocus").mockReturnValue(true);
     bridge.desktop = {isDesktop:true, hostname:"Mock desktop", runnerStatus:async()=>({running:false,configured:false})} as DesktopBridge;
