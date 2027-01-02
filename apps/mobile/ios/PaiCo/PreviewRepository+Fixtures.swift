@@ -832,6 +832,13 @@ extension PreviewRepository {
                 var queued = ChatMessage(id: "next", user: true, content: "再加上下一周的安排。")
                 queued.status = "queued"
                 chat.messages.append(queued)
+                if scene == "multi" {
+                    for i in 2...4 {
+                        queued.id = "queued-\(i)"
+                        queued.content = "补充第\(i)项说明"
+                        chat.messages.append(queued)
+                    }
+                }
             }
             if scene == "device" || scene == "multi" {
                 let worker = SessionWorker(id: "work-" + id, status: "running", summary: "正在生成任务结果")

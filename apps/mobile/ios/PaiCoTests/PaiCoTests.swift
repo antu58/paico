@@ -10856,6 +10856,49 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         XCTAssertNil(app.liveChatStreams.entries["s"]?.thinking)
     }
 
+    @MainActor func testQueueUndoRestoresOnlyTargetAndKeepsNewDraft() async throws {
+        let storage = SkiffStorage(mode: .isolatedFresh)
+        let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
+        await app.startPreview(includeChatQueue: true)
+        let id = "preview-active-workers"
+        let chat = try XCTUnwrap(app.chatConversation(id))
+        let bot = try XCTUnwrap(app.workspace.bots.first { $0.id == chat.botID })
+        let other = try XCTUnwrap(app.conversations.first { $0.id != id }?.id)
+        func enqueue(_ text: String) async throws -> ChatMessage {
+            app.setDraftText(text, sessionID: id)
+            let send = try XCTUnwrap(app.beginSend(bot: bot, conversation: id, message: text, dispatch: false, agent: nil, explicitQueue: true))
+            let accepted = await app.deliver(send)
+            XCTAssertTrue(accepted)
+            let message = try XCTUnwrap(app.chatConversation(id)?.waitingQueue.last)
+            XCTAssertEqual(message.client_message_id, send.id)
+            XCTAssertNotEqual(message.id, send.message.id)
+            return message
+        }
+
+        let first = try await enqueue("First")
+        await app.uploadAttachments([.init(bytes: Data("one".utf8), filename: "one.txt", mime: "text/plain")], botID: bot.id, sessionID: id)
+        let target = try await enqueue("Alpha")
+        XCTAssertEqual(target.attachments?.first?.filename, "one.txt")
+        await app.uploadAttachments([.init(bytes: Data("two".utf8), filename: "two.txt", mime: "text/plain")], botID: bot.id, sessionID: id)
+        app.setDraftText("Beta", sessionID: id)
+        app.activeConversation = other
+        app.setDraftText("Other", sessionID: other)
+        app.composing(true, sessionID: id)
+        for _ in 0..<2 { await app.cancelQueuedMessage(sessionID: id, messageID: target.id) }
+        XCTAssertEqual(app.draftText(for: id), "Beta")
+        app.composing(false, sessionID: id)
+        XCTAssertEqual(app.chatConversation(id)?.waitingQueue.map(\.id), [first.id])
+        XCTAssertEqual(app.draftText(for: id), "Alpha\nBeta")
+        XCTAssertEqual(app.drafts(for: id).compactMap { $0.attachment?.filename }, ["two.txt"])
+        await app.cancelQueuedMessage(sessionID: id, messageID: first.id)
+        XCTAssertEqual(app.draftText(for: id), "First\nAlpha\nBeta")
+        XCTAssertEqual(app.draftText(for: other), "Other")
+        XCTAssertEqual(app.activeConversation, other)
+        XCTAssertEqual(app.chatConversation(id)?.active_turn_id, chat.active_turn_id)
+        XCTAssertEqual(app.chatConversation(id)?.waitingQueue.count, 0)
+        XCTAssertTrue(app.localSends.isEmpty)
+    }
+
     @MainActor func testPreviewChatQueueStopAndInterruptPreserveBackgroundTasks() async throws {
         let storage = SkiffStorage(mode: .isolatedFresh)
         let app = AppState(preferences: Preferences(defaults: storage.defaults), store: MemoryStore(), storage: storage)
@@ -10924,6 +10967,9 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
         var allRequests = 0
         let lock = NSLock()
         var deletes = 0
+        var reads = 0
+        let alpha = "Alpha" + String(repeating: "🌙长文", count: 2000)
+        var refreshFailure = false
         func raw<T: Encodable>(_ value: T) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) }
         func accept(_ message: ChatMessage, queued: Bool) throws -> Data {
             var summary = server; summary.messages = []
@@ -10949,6 +10995,7 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
                     return (200, HostExample.workspace(["cursor": "fixture", "bots": try raw([bot]), "tasks": [], "skills": [], "workers": [], "connectors": [], "sessions": try raw([server]),
                         "nodes": [["node_id": localID, "name": "Device", "online": true, "engines": []]]]))
                 case AppFixture.workspace + "/delta":
+                    if refreshFailure { return (503, Data()) }
                     return (200, MockProtocol.json(["host_schema_version": 1, "cursor": "fixture", "session_ids": ["s"], "sessions": try raw([server])]))
                 case "/api/v1/bots/\(HostExample.bot)/chat":
                     let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: body(request)) as? [String: Any])
@@ -10970,12 +11017,20 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
                         message.status = "sent"; server.messages.append(message)
                         return (409, MockProtocol.json(["error": "session was reset or deleted", "session_id": "s"]))
                     }
-                    message.status = "queued"; server.messages.append(message)
+                    if text == "cancel" { message.full_text_length = alpha.unicodeScalars.count; message.content = "Alpha" }
+                    message.status = "queued"; message.awaiting_claim = false
+                    server.messages.append(message)
                     return (202, try accept(message, queued: true))
+                case "/api/v1/sessions/s/messages/cancel/full-text":
+                    reads += 1
+                    return (200, MockProtocol.json(["content": alpha]))
                 case "/api/v1/sessions/s/queue/cancel":
+                    XCTAssertEqual(reads, deletes + 1)
                     XCTAssertEqual(request.httpMethod, "DELETE")
                     deletes += 1
                     if deletes == 1 { return (503, MockProtocol.json(["error": "cleanup failed"])) }
+                    if deletes == 2 { return (202, Data()) }
+                    refreshFailure = true
                     server.messages.removeAll { $0.id == "cancel" }
                     return (204, Data())
                 case "/api/v1/sessions/s/queue/claimed":
@@ -11044,13 +11099,43 @@ final class WorkspaceDeltaStreamTests: XCTestCase {
             XCTAssertNil(app.unsentMessages["s"])
             XCTAssertEqual(try session().messages.filter { $0.id == text }.count, 1)
         }
+        app.setDraftText("Before", sessionID: "s")
         await app.cancelQueuedMessage(sessionID: "s", messageID: "cancel")
+        XCTAssertEqual(app.draftText(for: "s"), "Before")
         XCTAssertEqual(app.error as? SkiffError, .http(503, "QUEUE_CANCEL_RETRY"))
         XCTAssertTrue(try session().messages.contains { $0.id == "cancel" && $0.status == "queued" })
         await app.cancelQueuedMessage(sessionID: "s", messageID: "cancel")
-        XCTAssertNil(app.error)
+        XCTAssertEqual(app.error as? SkiffError, .invalidResponse)
+        XCTAssertEqual(app.draftText(for: "s"), "Before")
+        XCTAssertTrue(try session().waitingQueue.contains { $0.id == "cancel" })
+        let deleting = expectation(description: "DELETE in flight")
+        var resume: (() -> Void)?
+        defer { MockProtocol.hold = nil }
+        MockProtocol.hold = { path, deliver in
+            guard path == "/api/v1/sessions/s/queue/cancel" else { return false }
+            lock.withLock { resume = deliver }
+            deleting.fulfill()
+            return true
+        }
+        app.activeConversation = "s"
+        let undo = Task { await app.cancelQueuedMessage(sessionID: "s", messageID: "cancel") }
+        await fulfillment(of: [deleting], timeout: 5)
+        MockProtocol.hold = nil
+        app.setDraftText("Beta", sessionID: "s")
+        app.activeConversation = nil
+        await app.cancelQueuedMessage(sessionID: "s", messageID: "cancel")
+        XCTAssertEqual(app.draftText(for: "s"), "Beta")
+        let deliver = try XCTUnwrap(lock.withLock { resume })
+        deliver()
+        await undo.value
+        XCTAssertEqual(deletes, 3)
+        XCTAssertNil(app.activeConversation)
+        XCTAssertEqual(app.draftText(for: "s"), alpha + "\nBeta")
+        XCTAssertNotNil(app.error)
+        lock.withLock { refreshFailure = false }
         XCTAssertFalse(try session().messages.contains { $0.id == "cancel" })
         await app.cancelQueuedMessage(sessionID: "s", messageID: "claimed")
+        XCTAssertEqual(app.draftText(for: "s"), alpha + "\nBeta")
         XCTAssertNil(app.error)
         XCTAssertEqual(try session().messages.first { $0.id == "claimed" }?.status, "sending")
         XCTAssertEqual(try session().active_turn_id, "claimed-turn")

@@ -324,6 +324,7 @@ final class ChatBottomScroll {
     }
 
     var readingHistory: Bool { !follow.follows }
+    var viewportHeight: CGFloat { follow.layout?.viewportHeight ?? 0 }
     var dragging: Bool { follow.dragging }
 
     func resized(_ id: String, width: CGFloat, restore: (String, UnitPoint) -> Void,
@@ -503,6 +504,7 @@ struct BotChat: View {
     @State private var bottomScroll = ChatBottomScroll()
     @State private var scrollRequest = 0
     @State private var timelineOrigin = 0
+    @State private var activityHeight: CGFloat = 0
     @State private var composerFocused = false
     @State private var mention: ComposerMention?
     @State private var highlighted = 0
@@ -915,18 +917,11 @@ struct BotChat: View {
                 locateMessage(quote.message_id, in: session)
             } label: {
                 HStack(spacing: 6) {
-                    if editing {
-                        Image(systemName: "arrowshape.turn.up.left")
-                        if quote.available { Text(author).fontWeight(.medium).foregroundStyle(SkiffTheme.inkMuted) }
-                    } else {
-                        MessageTimestamp.replyIcon
-                            .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-                            .frame(width: 14, height: 14)
-                            .accessibilityLabel(jump ? author : "")
-                    }
-                    if editing && quote.available {
-                        Text(quote.content ?? "")
-                    } else if jump, let content = quote.content {
+                    MessageTimestamp.replyIcon
+                        .stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+                        .frame(width: 14, height: 14)
+                        .accessibilityLabel(jump ? author : "")
+                    if jump, let content = quote.content {
                         QuoteSummary(content: content).equatable()
                     } else {
                         Text(p.text("引用已失效", "Quote unavailable"))
@@ -949,7 +944,6 @@ struct BotChat: View {
         }
         .font(.caption).foregroundStyle(SkiffTheme.muted).buttonStyle(.plain)
         .padding(.leading, editing ? 10 : 0)
-        .background(editing ? SkiffTheme.card : .clear, in: RoundedRectangle(cornerRadius: 11))
     }
 
     private func page(_ id: String, before: String = "", after: String = "") {
@@ -1267,7 +1261,7 @@ struct BotChat: View {
                     }
                     ForEach(tail, id: \.timelineKey) { row($0, proxy: proxy) }
                     // Include the floating controls in both the measured content and the scroll target.
-                    Color.clear.frame(height: 48 - spacing).id("timeline-bottom")
+                    Color.clear.frame(height: max(48, activityHeight) - spacing).id("timeline-bottom")
                 }
                 .environment(\.inChatTranscript, true)
                 .environment(\.chatPhoto, $photo)
@@ -1350,7 +1344,9 @@ struct BotChat: View {
                 openingJump = nil
                 withAnimation(animation) {
                     searchHighlight = jump
-                    proxy.scrollTo(jumpRow, anchor: .center)
+                    let height = bottomScroll.viewportHeight
+                    let inset = height > 0 ? min(0.4, activityHeight / height / 2) : 0
+                    proxy.scrollTo(jumpRow, anchor: UnitPoint(x: 0.5, y: 0.5 - inset))
                 }
                 state.searchMessageJump = nil
             }
@@ -1517,7 +1513,11 @@ struct BotChat: View {
 
     private var composerField: some View {
         let prompt = answering ? p.text("输入回答", "Your answer") : p.text("发消息", "Message")
-        return TabletComposer(text: draft, focused: $composerFocused, prompt: prompt, canQueue: replying && canSend,
+        let id = selected, generation = state.draftGeneration
+        return TabletComposer(text: draft, focused: $composerFocused, prompt: prompt, canQueue: replying && canSend && !answering,
+                              onComposition: { active in
+            if let id, state.draftGeneration == generation { state.composing(active, sessionID: id) }
+        },
                               reference: composerRef, onMention: { token in
             if token != mention {
                 highlighted = 0
@@ -1530,7 +1530,8 @@ struct BotChat: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.top, 9)
+        .id(id)
+        .padding(.top, id.flatMap { state.replyDrafts[$0] } == nil ? 9 : 0)
         .padding(.bottom, 5)
         .onChange(of: selected) { _, _ in mention = nil }
     }
@@ -1543,7 +1544,8 @@ struct BotChat: View {
             }
             mentionPanel
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { activityHeight = $0 }
     }
 
     private var composer: some View {
@@ -1597,10 +1599,10 @@ struct BotChat: View {
                 .accessibilityLabel(p.text("添加附件", "Add attachments"))
                 .accessibilityIdentifier("skiff-composer-attachments")
                 Spacer(minLength: 0)
-                if replying && !answering && composerAction == .send {
+                if replying && !answering && enabled {
                     Button { submit(queue: true) } label: {
-                        Text(p.text("排队", "Queue")).font(.system(size: 12)).foregroundStyle(SkiffTheme.muted)
-                            .frame(width: 54, height: 44).contentShape(Rectangle())
+                        QueueInsertIcon()
+                            .accessibilityLabel(p.text("加入排队", "Add to queue"))
                     }
                     .buttonStyle(.plain).disabled(!enabled)
                     .accessibilityIdentifier("skiff-queue-message")
@@ -1640,11 +1642,11 @@ struct BotChat: View {
         }
         .padding(4)
         .background {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(SkiffTheme.composerBg)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(composerFocused ? SkiffTheme.lineStrong : SkiffTheme.hairlineBorder, lineWidth: SkiffTheme.hairline)
                 .allowsHitTesting(false)
         }
@@ -1817,99 +1819,136 @@ private struct ChatFloatingSurface: View {
     }
 }
 
+private struct QueueInsertIcon: View {
+    var body: some View {
+        Path { path in
+            for y: CGFloat in [4, 16] {
+                path.move(to: CGPoint(x: 4, y: y))
+                path.addLine(to: CGPoint(x: 17, y: y))
+            }
+            path.move(to: CGPoint(x: 13, y: 10))
+            path.addLine(to: CGPoint(x: 17, y: 10))
+            path.move(to: CGPoint(x: 2, y: 10))
+            path.addLine(to: CGPoint(x: 9, y: 10))
+            path.addLines([CGPoint(x: 6, y: 7), CGPoint(x: 9, y: 10), CGPoint(x: 6, y: 13)])
+        }
+        .stroke(style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
+        .frame(width: 20, height: 20)
+        .foregroundStyle(SkiffTheme.inkMuted)
+        .frame(width: 33, height: 33).background(SkiffTheme.composerControlBg, in: Circle())
+        .frame(width: 44, height: 44).contentShape(Rectangle())
+    }
+}
+
 private struct ChatActivityBar: View {
     @EnvironmentObject private var p: Preferences
     @EnvironmentObject private var state: AppState
-    @State private var expanded = false
+    @State private var expanded = true
+    @State private var options: String?
     let session: Conversation
     let mentioning: Bool
     let locate: ([ChatMessage]) -> Void
     private let idle = LinearStyle.adaptive(dark: 0x1C2029, light: 0xF1F2F6)
 
-    private func queuedRow(_ message: ChatMessage) -> some View {
-        HStack(spacing: 4) {
-            Text("↳")
+    private func queuedRow(_ message: ChatMessage, index: Int?) -> some View {
+        let open = options == message.id
+        return HStack(spacing: 4) {
+            if let index {
+                Text(String(index)).font(.caption.monospacedDigit()).frame(width: 16)
+            } else {
+                Image(systemName: "rectangle.stack").accessibilityLabel(p.text("排队中", "Queued"))
+            }
             if let source = message.source?.label(p) {
                 Text(source).foregroundStyle(SkiffTheme.muted).lineLimit(1)
                     .accessibilityIdentifier("skiff-message-source-" + message.id)
             }
+            if message.quote != nil { Image(systemName: "arrowshape.turn.up.left") }
+            if let count = message.attachment_count ?? message.attachments?.count, count > 0 {
+                Image(systemName: "paperclip")
+                Text(String(count))
+            }
             Text(message.content.isEmpty ? p.text("附件", "Attachment") : message.content)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
             if message.allowsQueuedActions {
-                Button {
-                    let turn = state.activeReply(in: session) ?? session.active_turn_id
-                    Task { await state.interruptQueuedMessage(sessionID: session.id, messageID: message.id, observedTurn: turn) }
-                } label: {
-                    Text(p.text("引导", "Steer")).foregroundStyle(SkiffTheme.accentText)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityIdentifier("skiff-queue-interrupt-" + message.id)
-                Button { Task { await state.cancelQueuedMessage(sessionID: session.id, messageID: message.id) } } label: {
-                    Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel(p.text("取消排队", "Cancel queued message"))
-                    .accessibilityIdentifier("skiff-queue-cancel-" + message.id)
+                if open {
+                    Button {
+                        options = nil
+                        let turn = state.activeReply(in: session) ?? session.active_turn_id
+                        Task { await state.interruptQueuedMessage(sessionID: session.id, messageID: message.id, observedTurn: turn) }
+                    } label: {
+                        Text(p.text("引导", "Steer")).foregroundStyle(SkiffTheme.accentText)
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }.accessibilityIdentifier("skiff-queue-interrupt-" + message.id)
+                    Button {
+                        options = nil
+                        Task { await state.cancelQueuedMessage(sessionID: session.id, messageID: message.id) }
+                    } label: {
+                        Text(p.text("撤回", "Withdraw")).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }.accessibilityIdentifier("skiff-queue-cancel-" + message.id)
+                }
+                Button { options = open ? nil : message.id } label: {
+                    Image(systemName: open ? "xmark" : "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(open ? p.text("收起操作", "Hide actions") : p.text("引导或撤回", "Steer or withdraw"))
+                .accessibilityIdentifier("skiff-queue-more-" + message.id)
             }
         }.disabled(state.queueActions.contains(message.id))
     }
 
-    private func queueButton(count: Int) -> some View {
-        let title = p.text("排队中", "Queued")
-        let fill = LinearStyle.adaptive(dark: 0x272C38, light: 0xE2E5EE)
-        return Button { expanded.toggle() } label: {
-            HStack(spacing: 5) {
-                Text("\(title) · \(count)").lineLimit(1)
-                Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 9)).opacity(0.7)
-            }.foregroundStyle(expanded ? SkiffTheme.ink : SkiffTheme.inkMuted)
-                .padding(.horizontal, 8).frame(height: 28)
-                .background { ChatFloatingSurface(tab: expanded ? fill : idle) }
-                .frame(height: 44).contentShape(Rectangle())
-        }.accessibilityIdentifier("skiff-runtime-queue")
-            .accessibilityAddTraits(expanded ? .isSelected : [])
+    private func queuePanel(_ queue: [ChatMessage]) -> some View {
+        let many = queue.count > 1
+        return VStack(spacing: 0) {
+            if many {
+                Button { options = nil; expanded.toggle() } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "rectangle.stack")
+                        Text(p.text("排队中 · \(queue.count) 条", "Queued · \(queue.count)"))
+                        Spacer(minLength: 0)
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right").frame(width: 44)
+                    }.padding(.leading, 12).frame(height: 44).contentShape(Rectangle())
+                }
+                .accessibilityHint(expanded ? p.text("收起", "Collapse") : p.text("展开", "Expand"))
+                .accessibilityIdentifier("skiff-runtime-queue")
+            }
+            if !many || expanded {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(queue.enumerated()), id: \.element.id) { index, message in
+                            queuedRow(message, index: many ? index + 1 : nil).modifier(RuntimeRow(first: index == 0))
+                        }
+                    }
+                }.scrollBounceBehavior(.basedOnSize)
+                    .frame(height: CGFloat(min(queue.count, 3) * 44))
+            }
+        }
+        .font(.system(size: 13))
+        .background { ChatFloatingSurface() }
     }
 
     var body: some View {
         let queue = session.waitingQueue
         let questions = session.history.questions
         VStack(alignment: .leading, spacing: 3) {
-            if !queue.isEmpty || !questions.isEmpty {
-                if expanded && !queue.isEmpty && !mentioning {
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            ForEach(queue) { message in queuedRow(message).modifier(RuntimeRow(first: message.id == queue.first?.id)) }
-                        }
-                    }.scrollBounceBehavior(.basedOnSize)
-                        .frame(height: CGFloat(min(queue.count, 4) * 44))
-                        .background { ChatFloatingSurface() }
-                }
-                let tabs = HStack(spacing: 6) {
-                    if !questions.isEmpty {
-                        Button {
-                            expanded = false
-                            locate(questions)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Circle().fill(SkiffTheme.statusAttention).frame(width: 6, height: 6)
-                                Text(p.text("需要你", "Needs you") + " · " + String(questions.count))
-                                Image(systemName: questions.count > 1 ? "chevron.up.chevron.down" : "chevron.up").font(.system(size: 9))
-                            }.padding(.horizontal, 9).frame(height: 28)
-                                .background(idle, in: RoundedRectangle(cornerRadius: 7))
-                                .frame(height: 44).contentShape(Rectangle())
-                        }.accessibilityIdentifier("skiff-reply-next")
-                            .accessibilityHint(p.text("定位下一条待回复的问题", "Show next unanswered question"))
-                    }
-                    if !queue.isEmpty { queueButton(count: queue.count) }
-                }.font(.system(size: 12, weight: .medium))
-                ViewThatFits(in: .horizontal) {
-                    tabs.fixedSize()
-                    ScrollView(.horizontal, showsIndicators: false) { tabs }.scrollClipDisabled()
-                }.frame(maxWidth: .infinity, alignment: .leading)
+            if !questions.isEmpty {
+                Button { locate(questions) } label: {
+                    HStack(spacing: 5) {
+                        Circle().fill(SkiffTheme.statusAttention).frame(width: 6, height: 6)
+                        Text(p.text("需要你", "Needs you") + " · " + String(questions.count))
+                        Image(systemName: questions.count > 1 ? "chevron.up.chevron.down" : "chevron.up").font(.system(size: 9))
+                    }.padding(.horizontal, 9).frame(height: 28)
+                        .background(idle, in: RoundedRectangle(cornerRadius: 7))
+                        .frame(height: 44).contentShape(Rectangle())
+                }.accessibilityIdentifier("skiff-reply-next")
+                    .accessibilityHint(p.text("定位下一条待回复的问题", "Show next unanswered question"))
             }
+            if !queue.isEmpty && !mentioning { queuePanel(queue) }
         }
-        .onChange(of: Set(queue.map(\.id)), initial: true) { old, next in
-            if next.isEmpty { expanded = false }
-            else if old == next || !next.isSubset(of: old) { expanded = true }
+        .onChange(of: Set(queue.map(\.id))) { old, next in
+            if next.count <= 1 || !next.isSubset(of: old) { expanded = true }
+            options = nil
         }
-        .font(.system(size: 12)).buttonStyle(.plain).foregroundStyle(SkiffTheme.inkMuted)
-        .frame(maxWidth: 740).padding(.bottom, queue.isEmpty && questions.isEmpty ? 0 : 4)
+        .font(.system(size: 12, weight: .medium)).buttonStyle(.plain).foregroundStyle(SkiffTheme.inkMuted)
+        .frame(maxWidth: 740, alignment: .leading)
     }
 }
 
@@ -5000,6 +5039,7 @@ struct TabletComposer: UIViewRepresentable {
     @Binding var focused: Bool
     let prompt: String
     let canQueue: Bool
+    let onComposition: (Bool) -> Void
     let reference: Reference
     let onMention: (ComposerMention?) -> Void
     let onMentionKey: ((String) -> Void)?
@@ -5021,6 +5061,7 @@ struct TabletComposer: UIViewRepresentable {
 
         var onSubmit: ((Bool) -> Void)?
         var onTextChange: ((String) -> Void)?
+        var onComposition: ((Bool) -> Void)?
         var onFocusChange: ((Bool) -> Void)?
         var canQueue = false
         var onMention: ((ComposerMention?) -> Void)?
@@ -5083,6 +5124,7 @@ struct TabletComposer: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             onTextChange?(textView.text)
+            onComposition?(textView.markedTextRange != nil)
             onMention?(currentMention)
             invalidateIntrinsicContentSize()
         }
@@ -5095,7 +5137,7 @@ struct TabletComposer: UIViewRepresentable {
             onFocusChange?(true)
             onMention?(currentMention)
         }
-        func textViewDidEndEditing(_ textView: UITextView) { onFocusChange?(false); onMention?(nil) }
+        func textViewDidEndEditing(_ textView: UITextView) { onComposition?(false); onFocusChange?(false); onMention?(nil) }
     }
 
     func makeUIView(context: Context) -> Editor {
@@ -5120,6 +5162,7 @@ struct TabletComposer: UIViewRepresentable {
         editor.onMention = onMention
         editor.onSubmit = submit
         editor.onTextChange = { text = $0 }
+        editor.onComposition = onComposition
         editor.onFocusChange = { if focused != $0 { focused = $0 } }
         editor.textColor = UIColor(SkiffTheme.ink)
         editor.tintColor = editor.textColor

@@ -1788,14 +1788,20 @@ final class PaiCoUITests: XCTestCase {
                         screenshot("controls-" + theme + "-idle")
                     }
                 } else if scene == "queue" {
-                    let queue = app.buttons["skiff-queue-interrupt-next"]
+                    let queue = app.buttons["skiff-queue-more-next"]
                     XCTAssertTrue(queue.waitForExistence(timeout: 5))
+                    XCTAssertFalse(app.buttons["skiff-runtime-queue"].exists)
+                    let input = app.textViews["skiff-chat-composer"].firstMatch
+                    input.tap()
+                    input.typeText("Beta")
+                    queue.tap()
                     screenshot("controls-" + theme + "-queue")
                     app.buttons["skiff-queue-cancel-next"].tap()
-                    XCTAssertTrue(app.buttons["skiff-runtime-queue"].waitForNonExistence(timeout: 5))
+                    XCTAssertTrue(queue.waitForNonExistence(timeout: 5))
+                    XCTAssertEqual(input.value as? String, "再加上下一周的安排。\nBeta")
                 } else if scene == "multi" {
                     let queueTab = app.buttons["skiff-runtime-queue"]
-                    let queue = app.buttons["skiff-queue-interrupt-next"]
+                    let queue = app.buttons["skiff-queue-more-next"]
                     XCTAssertTrue(queue.waitForExistence(timeout: 5))
                     XCTAssertFalse(app.buttons["skiff-queue-message"].exists)
                     let history = app.scrollViews["skiff-chat-message-list"].firstMatch
@@ -3059,6 +3065,8 @@ final class PaiCoUITests: XCTestCase {
                 XCTAssertEqual(forward.label, zh ? "来自飞书" : "From Feishu")
                 XCTAssertFalse(app.buttons["skiff-queue-cancel-feedback-collaboration"].exists)
                 XCTAssertFalse(app.buttons["skiff-queue-interrupt-feedback-collaboration"].exists)
+                XCTAssertFalse(app.buttons["skiff-queue-more-feedback-collaboration"].exists)
+                app.buttons["skiff-queue-more-feedback-forward"].tap()
                 XCTAssertTrue(app.buttons["skiff-queue-cancel-feedback-forward"].isEnabled)
                 XCTAssertTrue(app.buttons["skiff-queue-interrupt-feedback-forward"].isEnabled)
                 let attention = app.buttons["skiff-attention-bookmark"]
@@ -3131,23 +3139,29 @@ final class PaiCoUITests: XCTestCase {
                 }
                 XCTFail("Composer button did not settle: \(button.identifier)")
             }
+            let more = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-queue-more-"))
             let cancel = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-queue-cancel-"))
             type("Queue one")
             tapWhenStable(stop)
-            XCTAssertTrue(cancel.firstMatch.waitForExistence(timeout: 5))
+            XCTAssertTrue(more.firstMatch.waitForExistence(timeout: 5))
             type("Queue two", focus: false)
             tapWhenStable(stop)
-            XCTAssertTrue(cancel.element(boundBy: 1).waitForExistence(timeout: 5))
+            XCTAssertTrue(more.element(boundBy: 1).waitForExistence(timeout: 5))
+            more.firstMatch.tap()
             let sendNow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "skiff-queue-interrupt-"))
             let canceled = cancel.firstMatch
             XCTAssertTrue(canceled.waitForExistence(timeout: 5))
-            XCTAssertEqual(cancel.count, 2)
+            XCTAssertEqual(cancel.count, 1)
             XCTAssertGreaterThanOrEqual(canceled.frame.height, 44)
             XCTAssertGreaterThanOrEqual(sendNow.firstMatch.frame.height, 44)
             if !canceled.isHittable { app.swipeUp() }
             screenshot("Chat queue waiting " + suffix)
             canceled.tap()
-            XCTAssertEqual(cancel.count, 1)
+            XCTAssertTrue(canceled.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(composer.value as? String, "Queue one")
+            composer.tap()
+            composer.clearAndEnterText("")
+            more.firstMatch.tap()
             let promote = sendNow.firstMatch
             XCTAssertTrue(promote.isEnabled)
             if !promote.isHittable { app.swipeUp() }

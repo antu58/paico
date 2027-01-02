@@ -735,6 +735,8 @@ final class PreviewRepository: WorkspaceRepository {
         state.conversations[index].chat_thinking = nil
         state.conversations[index].last_message_at = Conversation.now()
         if state.conversations[index].title.isEmpty { state.conversations[index].title = String((message.isEmpty ? localFiles.first?.name ?? attachments.first?.filename ?? "" : message).prefix(24)) }
+        // Admission assigns a message ID distinct from the local outbox and client key.
+        if previous.foregroundBusy && !interrupt { userMessage.id = UUID().uuidString }
         userMessage.status = "queued"
         userMessage.awaiting_claim = false
         state.conversations[index].messages.append(userMessage)
@@ -756,11 +758,11 @@ final class PreviewRepository: WorkspaceRepository {
         return nil
     }
 
-    func cancelQueued(_ state: AppState, sessionID: String, messageID: String) async throws {
+    func cancelQueued(_ state: AppState, sessionID: String, messageID: String, onCancelled: @MainActor () -> Void) async throws {
         if let i = state.conversations.firstIndex(where: { $0.id == sessionID }),
-           let message = state.conversations[i].messages.first(where: { $0.id == messageID && $0.status == "queued" }) {
+           let message = state.conversations[i].messages.first(where: { $0.id == messageID && $0.allowsQueuedActions }) {
             for attachment in message.attachments ?? [] { previewAttachmentBytes.removeValue(forKey: attachment.id) }
-            state.conversations[i].messages.removeAll { $0.id == messageID }
+            onCancelled()
             previewDispatches.removeValue(forKey: messageID)
             refreshRuntime(state, sessionID)
         }
