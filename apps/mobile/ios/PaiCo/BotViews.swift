@@ -625,15 +625,13 @@ struct BotChat: View {
         .sheet(item: $runningTask) { task in
             // The chat already lives inside the selected tab's navigation stack.
             // Keep this detail independent of changes to that tab's selection.
-            NavigationStack {
-                TaskDetail(initial: task.task, source: selected, activityID: task.activityID)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            SkiffSheetButton(.close) { runningTask = nil }
-                        }
+            TaskDetail(initial: task.task, source: selected, activityID: task.activityID)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        SkiffSheetButton(.close) { runningTask = nil }
                     }
-            }
-            .skiffSheetNavigation()
+                }
+                .skiffSheetNavigation()
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -4669,7 +4667,7 @@ struct MemberInformation: View {
                     Text(p.text("删除中…", "Deleting…"))
                         .font(.system(size: 12))
                         .foregroundStyle(SkiffTheme.muted)
-                } else if requestDeletion == nil {
+                } else if inline {
                     memberMenu.frame(minWidth: 44, minHeight: 44)
                 }
             }
@@ -4769,7 +4767,7 @@ struct MemberInformation: View {
         .accessibilityIdentifier("skiff-member-info-scroll")
         .navigationDestination(isPresented: $storage) { StorageTopics(botID: bot.id) }
         .toolbar {
-            if requestDeletion != nil && bot.deleting_at == nil {
+            if !inline && bot.deleting_at == nil {
                 ToolbarItem(placement: .topBarTrailing) { memberMenu }
             }
         }

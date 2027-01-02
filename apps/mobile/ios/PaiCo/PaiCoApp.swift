@@ -1240,8 +1240,9 @@ struct Workbench: View {
                 case .bots:
                     NavigationStack { tabletBotsArea.toolbar(.hidden, for: .navigationBar) }
                 case .tasks:
-                    NavigationStack { TaskListView(list: $tasks, sidebarWidth: sidebarWidth).id(state.workspace.account?.user_id) }
-                    .id(area)
+                    TaskListView(list: $tasks, sidebarWidth: sidebarWidth)
+                        .id(state.workspace.account?.user_id)
+                        .id(area)
                 case .nodes:
                     tabletNodesArea
                 case .skills:
@@ -1249,10 +1250,7 @@ struct Workbench: View {
                 case .mcp:
                     MCPServersView(sidebarWidth: sidebarWidth).id(state.workspace.account?.user_id)
                 case .schedules:
-                    NavigationStack {
-                        SchedulesView(sidebarWidth: sidebarWidth)
-                    }
-                    .id(area)
+                    SchedulesView(sidebarWidth: sidebarWidth).id(area)
                 case .notifications:
                     NavigationStack { NotificationList() }
                 case .me:
@@ -1971,7 +1969,7 @@ struct PaiDetailsSheet: View {
             .navigationTitle(p.text("派派详情", "Pai Details"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarLeading) {
                     SkiffSheetButton(.close) { dismiss() }
                         .accessibilityIdentifier("skiff-close-pai-details")
                 }

@@ -241,7 +241,7 @@ struct ScheduleDetail: View {
 
     private var deleteButton: some View {
         Button(role: .destructive) { deleting = true } label: {
-            Image(systemName: "trash").frame(width: 44, height: 44).contentShape(Rectangle())
+            Image(systemName: "trash")
         }
         .disabled(state.busy)
         .accessibilityLabel(p.text("删除", "Delete"))
@@ -251,14 +251,6 @@ struct ScheduleDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if let close {
-                    HStack(spacing: 0) {
-                        Text(Area.schedules.label(p)).font(.subheadline).foregroundStyle(SkiffTheme.muted)
-                        Spacer()
-                        deleteButton
-                        TabletBarButton(symbol: "xmark", label: p.text("关闭", "Close"), action: close)
-                    }
-                }
                 Text(task.content).taskDetailTitle()
                     .accessibilityIdentifier("skiff-schedule-content-" + task.id)
                 HStack(spacing: 8) {
@@ -312,7 +304,10 @@ struct ScheduleDetail: View {
         .navigationTitle(Area.schedules.label(p))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if close == nil { ToolbarItem(placement: .topBarTrailing) { deleteButton } }
+            if let close {
+                ToolbarItem(placement: .topBarLeading) { SkiffSheetButton(.close, action: close) }
+            }
+            ToolbarItem(placement: .topBarTrailing) { deleteButton }
         }
         .alert(p.text("删除定时任务？", "Delete scheduled task?"), isPresented: $deleting) {
             Button(p.text("删除", "Delete"), role: .destructive) { Task { await state.deleteSchedule(task.id) } }
