@@ -141,4 +141,4 @@
 ## 入队与撤回
 
 - [自动] `npm --prefix apps/web test -- App.test.tsx remote.test.ts -t 'queued withdrawal|queues real rows|authoritative 202 queue receipt'`。长文 Alpha 全文成功后才删，204 后刷新失败仍只在原草稿 Beta 前恢复一次，引用和组字保留。409、清理失败、全文失败不回填，不自动发送。
-- [实拍复核] `tests/chat/ui/chat-queue-browser.audit.cjs` 默认流程和 `withdraw` 场景在隔离浏览器核对单条直显、四条可滚动、折叠数量、逐条更多、轻引用、待答、附件与入队同尺寸及快捷键。
+- [实拍复核] `tests/chat/ui/chat-queue-browser.audit.cjs` 默认流程和 `withdraw` 场景在隔离浏览器核对单条直显、四条可滚动、折叠数量、逐条更多、轻引用、待答、附件与入队同尺寸及快捷键。默认流程同时核对上传附件与本机文件计数。
