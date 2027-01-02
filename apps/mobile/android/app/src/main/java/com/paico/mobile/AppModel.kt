@@ -570,6 +570,9 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     internal fun locateMessage(id: String) {
         searchMessageTarget = SearchMessageTarget(selection.conversation, id, ++searchTargetSequence)
     }
+    internal val queueRestores = QueueRestores { target, text ->
+        updateComposerText(target, mergeQueuedText(text, composerText(target)))
+    }
     private val textRevisions = mutableMapOf<String, Long>()
     internal fun composerText(target: Selection) = sessionDraft(target)?.text ?: realTextDrafts[target.conversation].orEmpty()
     // Preserve the existing Android saved-state behavior for *real* conversations
@@ -816,6 +819,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
 
     private fun forgetHistory(id: String) {
         historyRequests.remove(id)
+        queueRestores.forget(id)
         resourceJobs.filterKeys { it.first == id }.values.forEach { it.cancel() }
         liveChatStreams = liveChatStreams.retire(id)
         forgetSends(id)
@@ -1552,7 +1556,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
         recommendedDetailLoading = null; recommendedInstalling = null
         workspace = Workspace(); book = SessionBook(); selection = Selection()
         newSessionDrafts = NewSessionDrafts(); attachmentShellByBot.clear(); attachmentPickerTarget = null
-        realTextDrafts = emptyMap(); replyDrafts.clear(); textRevisions.clear(); lastEditedHistory.clear()
+        realTextDrafts = emptyMap(); replyDrafts.clear(); queueRestores.clear(); textRevisions.clear(); lastEditedHistory.clear()
         cancelingWorkers = emptySet()
         sessionShelf = SessionShelf()
         pendingConversationView = false; viewedConversation = ""; avatarSource = null; chatNavigation = 0; composerFocusRequest = null; taskDetail = null; globalSearchOpen = false; focusSearch = false; searchMessageTarget = null
@@ -1861,7 +1865,7 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             attachmentDrafts = emptyMap()
             attachmentPickerTarget = null
             newSessionDrafts = NewSessionDrafts()
-            realTextDrafts = emptyMap(); replyDrafts.clear()
+            realTextDrafts = emptyMap(); replyDrafts.clear(); queueRestores.clear()
             clearCanvases()
             textRevisions.clear(); outbox = LocalChatTurns()
             lastEditedHistory.clear()
@@ -3520,8 +3524,20 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
             mergeStop(repo, observed, Conversation.from(summary), all = false)
         }
     }
-    fun cancelQueuedMessage(sessionId: String, messageId: String) =
-        chatControl(sessionId, messageId) { repo -> repo.cancelQueuedMessage(sessionId, messageId) }
+    fun cancelQueuedMessage(sessionId: String, messageId: String) {
+        val session = book.sessions.firstOrNull { it.id == sessionId } ?: return
+        val owner = draftAccountScope
+        chatControl(sessionId, messageId) { repo ->
+            val text = repo.withdrawQueuedText(session, messageId) {
+                if (repository === repo && draftAccountScope == owner) book.sessions.find { it.id == sessionId } else null
+            } ?: return@chatControl
+            // A failed refresh must not lose an acknowledged withdrawal.
+            book = book.copy(sessions = book.sessions.map { row ->
+                if (row.id == sessionId) row.copy(messages = row.messages.filterNot { it.id == messageId }) else row
+            })
+            queueRestores.accept(Selection(session.botId, sessionId), text)
+        }
+    }
     fun interruptQueuedMessage(chat: Conversation, messageId: String) {
         val observedTurn = liveChatStreams.foregroundTurn(chat) ?: chat.activeTurnId
         chatControl(chat.id, messageId) { repo -> repo.interruptQueuedMessage(chat.id, messageId, observedTurn) }

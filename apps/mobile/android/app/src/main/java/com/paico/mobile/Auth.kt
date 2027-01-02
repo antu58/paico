@@ -921,6 +921,7 @@ class AuthClient(val gateway: Gateway, private val store: SessionStore, transpor
             if (path.endsWith("/topic-split") || path.endsWith("/topic")) check(reply.status == 200)
             if (path.endsWith("/title/generate") || path.endsWith("/state") && body?.has("title") == true) check(reply.status == 200)
             if (path.endsWith("/chat") && body?.has("canvas_states") == true) check(reply.status == 202)
+            if (method == "DELETE" && path.startsWith("/api/v1/sessions/") && "/queue/" in path) check(reply.status == 204)
             reply.value
         }
     }

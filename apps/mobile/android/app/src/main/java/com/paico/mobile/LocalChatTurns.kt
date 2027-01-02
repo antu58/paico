@@ -3,6 +3,24 @@ package com.paico.mobile
 import com.google.gson.JsonObject
 import java.time.Instant
 
+internal fun mergeQueuedText(text: String, draft: String) = when {
+    text.isEmpty() -> draft
+    draft.isEmpty() -> text
+    else -> "$text\n$draft"
+}
+
+// Keep external edits away from a live IME composition until it commits.
+internal class QueueRestores(private val restore: (Selection, String) -> Unit) {
+    private val composing = mutableMapOf<Selection, MutableList<String>>()
+    fun begin(target: Selection) { composing.getOrPut(target) { mutableListOf() } }
+    fun end(target: Selection) { composing.remove(target)?.forEach { restore(target, it) } }
+    fun accept(target: Selection, text: String) {
+        if (text.isNotEmpty()) composing[target]?.add(text) ?: restore(target, text)
+    }
+    fun forget(id: String) { composing.keys.removeAll { it.conversation == id } }
+    fun clear() = composing.clear()
+}
+
 // Pin the original version, but never keep a copy of text that might be revoked.
 internal data class ReplyTarget(val id: String, val question: Boolean, val item: Boolean, val version: Long?) {
     val valid get() = id.isNotBlank() && if (item) question && version != null && version > 0 else version == null

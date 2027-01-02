@@ -59,6 +59,7 @@ class ChatActivityUiTest {
                 if (scene == "stream") compose.onNodeWithText("接下来会逐项核对发布清单。").assertIsDisplayed()
                 if (scene == "queue") {
                     compose.onNodeWithTag("queued-next-queue").assertIsDisplayed()
+                    compose.onNodeWithTag("runtime-queue").assertDoesNotExist()
                 }
                 if (scene == "queue" || scene == "multi") compose.onNodeWithTag("session-runtime").assertIsDisplayed()
                 else if (!decision) compose.onNodeWithTag("session-runtime").assertDoesNotExist()
@@ -71,7 +72,7 @@ class ChatActivityUiTest {
                     assertTrue(bounds("message-ask-11").top >= bounds("chat-activity").bottom)
                     history.performScrollToIndex(12)
                     captureUxScreenshot("${theme.name}-thinking")
-                    compose.onNodeWithTag("runtime-queue").performClick()
+                    compose.onNodeWithTag("runtime-queue").assertTextContains("4", substring = true).performClick()
                     val viewport = bounds("chat-history")
                     val anchor = bounds("message-ask-5")
 

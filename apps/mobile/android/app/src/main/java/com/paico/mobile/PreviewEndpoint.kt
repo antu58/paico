@@ -794,6 +794,7 @@ class PreviewEndpoint(private val english: Boolean, private val storageBaseline:
             }
             if (scene == "idle") rows += Message("assistant", "清单已经核对完毕。", "answer")
             if (scene == "queue" || scene == "multi") rows += Message("user", "再加上下一周的安排。", "next-$scene", status = "queued")
+            if (scene == "multi") for (i in 2..4) rows += Message("user", "补充第${i}项说明", "queued-$i", status = "queued")
             if (scene == "device" || scene == "multi") {
                 val worker = SessionWorker("work-$id", "running", "正在生成任务结果")
                 seed("workers", Worker(worker.id, "secretary", "整理发布资料", "running", "demo-mac", "codex", worker.summary, session_id = id))

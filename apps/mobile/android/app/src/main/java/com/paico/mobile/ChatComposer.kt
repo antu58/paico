@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -41,6 +40,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -156,7 +159,7 @@ internal fun composerKey(key: Int, shift: Boolean, ctrl: Boolean, alt: Boolean, 
 @Composable
 internal fun ColumnScope.ChatComposer(
     model: AppModel, conversation: Conversation, drafts: List<AttachmentDraft>,
-    history: @Composable () -> Unit, onSubmit: () -> Unit
+    history: @Composable (Dp) -> Unit, onSubmit: () -> Unit
 ) {
     val target = Selection(conversation.botId, conversation.id)
     val input = model.composerText(target)
@@ -186,7 +189,11 @@ internal fun ColumnScope.ChatComposer(
     val composerBorder by animateColorAsState(
         if (editorFocused) linear.strongBorder else linear.border.copy(alpha = .65f), tween(150), label = "composer border"
     )
-    val value = remember(target) { TextFieldState(input) }
+    val value = remember(model.draftAccountScope, target) { TextFieldState(input) }
+    if (value.composition != null) DisposableEffect(target, value) {
+        model.queueRestores.begin(target)
+        onDispose { model.queueRestores.end(target) }
+    }
     LaunchedEffect(target, input) {
         if (input == model.composerText(target) && value.text.toString() != input) {
             value.edit { replace(0, length, input); selection = TextRange(input.length) }
@@ -228,12 +235,15 @@ internal fun ColumnScope.ChatComposer(
 
     val gutter = if (LocalWide.current) 24.dp else 14.dp
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-        history()
+        val density = LocalDensity.current
+        var overlayHeight by remember(target) { mutableStateOf(0.dp) }
+        history(overlayHeight)
         Box(Modifier.fillMaxWidth().height(28.dp)
             .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, linear.canvas))))
         val mentionRows = ((maxHeight - 8.dp) / 48.dp).toInt().coerceIn(1, 5)
         Column(
-            Modifier.padding(horizontal = gutter).widthIn(max = 756.dp).fillMaxWidth(),
+            Modifier.padding(horizontal = gutter).widthIn(max = 756.dp).fillMaxWidth()
+                .onSizeChanged { overlayHeight = with(density) { it.height.toDp() } },
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (draft == null) ActivityBar(model, conversation, candidates.isNotEmpty())
@@ -254,7 +264,7 @@ internal fun ColumnScope.ChatComposer(
         ) {
             Surface(
                 Modifier.fillMaxWidth().testTag("composer-frame"),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = linear.composerBg,
                 border = BorderStroke(1.dp, composerBorder),
                 tonalElevation = 0.dp
@@ -313,7 +323,7 @@ internal fun ColumnScope.ChatComposer(
                             textStyle = inputStyle.copy(color = linear.ink),
                             cursorBrush = SolidColor(linear.ink),
                             decorator = { field ->
-                                Box(Modifier.fillMaxWidth().padding(start = 11.dp, end = 11.dp, top = 9.dp), contentAlignment = Alignment.CenterStart) {
+                                Box(Modifier.fillMaxWidth().padding(start = 11.dp, end = 11.dp, top = if (reply == null) 9.dp else 0.dp), contentAlignment = Alignment.CenterStart) {
                                     if (input.isBlank()) {
                                         Text(
                                             if (reply != null) model.t("输入回复", "Reply") else model.t("发消息", "Message"),
@@ -333,9 +343,13 @@ internal fun ColumnScope.ChatComposer(
                     ) {
                         AttachmentPicker(model, enabled = !submitting && !preparing && !model.busy)
                         Spacer(Modifier.weight(1f))
-                        if (replying && action == ComposerAction.Send) TextButton(onClick = { send(null, queue = true) }, enabled = canSend,
-                            modifier = Modifier.testTag("composer-queue"), contentPadding = PaddingValues(4.dp)) {
-                            Text(model.t("排队", "Queue"), color = linear.secondary, style = MaterialTheme.typography.labelMedium)
+                        if (replying && canSend) {
+                            IconButton(onClick = { send(null, queue = true) }, modifier = Modifier.size(48.dp).testTag("composer-queue")) {
+                                Box(Modifier.size(33.dp).background(linear.composerControlBg, CircleShape), contentAlignment = Alignment.Center) {
+                                    Icon(painterResource(R.drawable.ic_queue_insert), model.t("加入排队", "Add to queue"),
+                                        Modifier.size(20.dp), tint = linear.secondary)
+                                }
+                            }
                         }
                         if (!sending && turn != null && action == ComposerAction.Stop) {
                             val label = model.t("停止回复", "Stop response")
@@ -395,15 +409,14 @@ internal fun ColumnScope.ChatComposer(
 }
 
 @Composable
-private fun Modifier.activitySurface(tab: Color? = null): Modifier {
+private fun Modifier.activitySurface(): Modifier {
     val dark = linear.dark
     val ink = if (dark) Color.Black else Color(0xFF0F172A)
-    val shape = RoundedCornerShape(if (tab == null) 10.dp else 7.dp)
-    val shadows = if (tab != null) this
-    else dropShadow(shape, Shadow(20.dp, ink.copy(alpha = if (dark) .26f else .06f), (-6).dp, DpOffset(0.dp, 10.dp)))
+    val shape = RoundedCornerShape(10.dp)
+    val shadows = dropShadow(shape, Shadow(20.dp, ink.copy(alpha = if (dark) .26f else .06f), (-6).dp, DpOffset(0.dp, 10.dp)))
         .dropShadow(shape, Shadow(12.dp, ink.copy(alpha = if (dark) .36f else .11f), (-3).dp, DpOffset(0.dp, 5.dp)))
         .dropShadow(shape, Shadow(3.dp, ink.copy(alpha = if (dark) .26f else .05f), offset = DpOffset(0.dp, 1.dp)))
-    return shadows.background(tab ?: if (dark) Color(0xFF1E2028) else Color.White, shape)
+    return shadows.background(if (dark) Color(0xFF1E2028) else Color.White, shape)
         .border(.5.dp, if (dark) Color.White.copy(alpha = .08f) else ink.copy(alpha = .06f), shape)
 }
 
@@ -413,80 +426,97 @@ private fun ActivityBar(model: AppModel, chat: Conversation, mentioning: Boolean
     val queue = remember(chat.messages, reserved) { chat.waitingQueue.filterNot { it.clientMessageId in reserved } }
     val questions = remember(chat.messages) { chat.messages.filter { it.pendingAnswer } }
     if (queue.isEmpty() && questions.isEmpty()) return
-    val ids = queue.mapTo(mutableSetOf()) { it.id }
-    var previous by remember(chat.id) { mutableStateOf(ids) }
-    var expanded by remember(chat.id) { mutableStateOf(queue.isNotEmpty()) }
-    LaunchedEffect(ids) {
-        if (!previous.containsAll(ids)) expanded = true
-        previous = ids
-    }
-    val queued = if (expanded) queue else emptyList()
     val dark = linear.dark
     Column(Modifier.fillMaxWidth().testTag("session-runtime"), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        if (!mentioning && queued.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 192.dp).activitySurface().clip(RoundedCornerShape(10.dp))
-                .verticalScroll(rememberScrollState()).padding(start = 12.dp)) {
-                val line = if (dark) Color.White.copy(alpha = .075f) else Color(0xFF0F172A).copy(alpha = .07f)
-                queued.forEachIndexed { index, message ->
-                    if (index > 0) HorizontalDivider(Modifier.padding(end = 12.dp), thickness = .5.dp, color = line)
-                    val enabled = message.id !in model.chatControlsInFlight
-                    Row(Modifier.heightIn(min = 48.dp).testTag("queued-${message.id}"), verticalAlignment = Alignment.CenterVertically) {
-                        Text("↳  ", color = linear.secondary)
-                        message.source?.label(model.display.english())?.let {
-                            Text(it, Modifier.widthIn(max = 94.dp).padding(end = 4.dp), color = linear.secondary,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-                        }
-                        Text(message.text.ifBlank { model.t("附件", "Attachment") }, Modifier.weight(1f), maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = linear.secondary)
-                        if (message.canManageQueue) {
-                            TextButton(onClick = { model.interruptQueuedMessage(chat, message.id) }, enabled = enabled,
-                                modifier = Modifier.testTag("queue-send-now-${message.id}"), contentPadding = PaddingValues(4.dp)) {
-                                Text(model.t("引导", "Steer"), color = linear.link)
-                            }
-                            val cancel = model.t("取消排队", "Cancel queued message")
-                            IconButton(onClick = { model.cancelQueuedMessage(chat.id, message.id) }, enabled = enabled,
-                                modifier = Modifier.testTag("queue-cancel-${message.id}").semantics { contentDescription = cancel }) {
-                                Text("×", color = linear.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-        }
         val idle = if (dark) Color(0xFF1C2029) else Color(0xFFF1F2F6)
         val labelStyle = MaterialTheme.typography.labelMedium
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            if (questions.isNotEmpty()) {
-                var previousQuestion by remember(model.workspace.account?.subject, chat.id) { mutableStateOf<String?>(null) }
-                val count = questions.size
-                val label = model.t("需要你", "Needs you")
-                Row(Modifier.testTag("pending-replies")
-                    .clickable(role = Role.Button, onClickLabel = model.t("定位待回复问题", "Find unanswered question")) {
-                        val next = questions[(questions.indexOfFirst { it.id == previousQuestion } + 1) % count]
-                        previousQuestion = next.id
-                        if (!model.hasDraftContent(model.selection)) model.setReply(chat.id, next, focus = false)
-                        model.locateMessage(next.id)
-                    }.padding(vertical = 10.dp).background(idle, RoundedCornerShape(7.dp))
-                    .heightIn(min = 28.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(Modifier.size(6.dp).background(linear.unreadDot, CircleShape))
-                    Text("$label · $count", color = linear.secondary, style = labelStyle)
-                }
+        if (questions.isNotEmpty()) {
+            var previousQuestion by remember(model.workspace.account?.subject, chat.id) { mutableStateOf<String?>(null) }
+            val count = questions.size
+            val label = model.t("需要你", "Needs you")
+            Row(Modifier.testTag("pending-replies")
+                .clickable(role = Role.Button, onClickLabel = model.t("定位待回复问题", "Find unanswered question")) {
+                    val next = questions[(questions.indexOfFirst { it.id == previousQuestion } + 1) % count]
+                    previousQuestion = next.id
+                    if (!model.hasDraftContent(model.selection)) model.setReply(chat.id, next, focus = false)
+                    model.locateMessage(next.id)
+                }.padding(vertical = 10.dp).background(idle, RoundedCornerShape(7.dp))
+                .heightIn(min = 28.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.size(6.dp).background(linear.unreadDot, CircleShape))
+                Text("$label · $count", color = linear.secondary, style = labelStyle)
             }
-            if (queue.isNotEmpty()) {
-                val selected = expanded
-                val color = if (selected) linear.ink else linear.secondary
-                val fill = if (!selected) idle else if (dark) Color(0xFF272C38) else Color(0xFFE2E5EE)
-                Row(Modifier.testTag("runtime-queue").semantics { this.selected = selected }
-                    .clickable(role = Role.Button) { expanded = !expanded }
-                    .padding(vertical = 10.dp).activitySurface(fill).heightIn(min = 28.dp).padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(model.t("排队中", "Queued") + " · " + queue.size, color = color, style = labelStyle)
-                    Canvas(Modifier.size(10.dp)) {
-                        val y = size.height * if (selected) .65f else .35f
-                        val mid = Offset(center.x, size.height - y)
-                        for (x in listOf(.18f, .82f)) drawLine(color.copy(alpha = .7f), Offset(size.width * x, y), mid, 1.3.dp.toPx(), StrokeCap.Round)
+        }
+        if (queue.isNotEmpty() && !mentioning) QueuePanel(model, chat, queue)
+    }
+}
+
+@Composable
+private fun QueuePanel(model: AppModel, chat: Conversation, queue: List<Message>) {
+    val ids = queue.mapTo(mutableSetOf()) { it.id }
+    var previous by remember(chat.id) { mutableStateOf(ids) }
+    var expanded by remember(chat.id) { mutableStateOf(true) }
+    var open by remember(chat.id, ids) { mutableStateOf<String?>(null) }
+    LaunchedEffect(ids) {
+        if (ids.size <= 1 || !previous.containsAll(ids)) expanded = true
+        previous = ids
+    }
+    val many = queue.size > 1
+    val label = model.t("排队中", "Queued")
+    Column(Modifier.fillMaxWidth().activitySurface().clip(RoundedCornerShape(10.dp))) {
+        if (many) {
+            Row(Modifier.fillMaxWidth().height(48.dp).testTag("runtime-queue").semantics { selected = expanded }
+                .clickable(role = Role.Button, onClickLabel = if (expanded) model.t("收起", "Collapse") else model.t("展开", "Expand")) {
+                    open = null
+                    expanded = !expanded
+                }.padding(start = 12.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_queue_stack), null, Modifier.size(18.dp), tint = linear.secondary)
+                Text("$label · ${queue.size}", Modifier.weight(1f).padding(start = 6.dp), color = linear.secondary,
+                    style = MaterialTheme.typography.labelMedium)
+                if (expanded) LinearChevronDown(size = 16.dp) else LinearChevronRight(size = 16.dp)
+            }
+        }
+        if (!many || expanded) {
+            val line = if (linear.dark) Color.White.copy(alpha = .075f) else Color(0xFF0F172A).copy(alpha = .07f)
+            Column(Modifier.fillMaxWidth().heightIn(max = 144.dp).verticalScroll(rememberScrollState()).padding(start = 12.dp)) {
+                queue.forEachIndexed { index, message ->
+                    val enabled = message.id !in model.chatControlsInFlight
+                    val active = open == message.id
+                    Row(Modifier.fillMaxWidth().height(48.dp).testTag("queued-${message.id}").drawBehind {
+                        if (index > 0) drawLine(line, Offset.Zero, Offset(size.width - 12.dp.toPx(), 0f), .5.dp.toPx())
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        if (many) Text((index + 1).toString(), Modifier.width(18.dp), color = linear.secondary,
+                            style = MaterialTheme.typography.labelSmall)
+                        else Icon(painterResource(R.drawable.ic_queue_stack), label, Modifier.size(18.dp), tint = linear.secondary)
+                        Spacer(Modifier.width(6.dp))
+                        message.source?.label(model.display.english())?.let {
+                            Text(it, Modifier.widthIn(max = 88.dp).padding(end = 4.dp), color = linear.secondary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                        }
+                        if (message.quote != null) Icon(painterResource(R.drawable.ic_message_reply), null,
+                            Modifier.size(16.dp), tint = linear.secondary)
+                        val files = maxOf(message.attachment_count, message.attachments.size)
+                        val prefix = if (files > 0) model.t("附件 $files · ", "Files $files · ") else ""
+                        Text(prefix + message.text.ifBlank { message.attachments.firstOrNull()?.filename ?: model.t("附件", "Attachment") },
+                            Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall, color = linear.secondary)
+                        if (message.canManageQueue) {
+                            if (active) {
+                                TextButton(onClick = { open = null; model.interruptQueuedMessage(chat, message.id) }, enabled = enabled,
+                                    modifier = Modifier.testTag("queue-send-now-${message.id}"), contentPadding = PaddingValues(4.dp)) {
+                                    Text(model.t("引导", "Steer"), color = linear.link)
+                                }
+                                TextButton(onClick = { open = null; model.cancelQueuedMessage(chat.id, message.id) }, enabled = enabled,
+                                    modifier = Modifier.testTag("queue-cancel-${message.id}"), contentPadding = PaddingValues(4.dp)) {
+                                    Text(model.t("撤回", "Withdraw"), color = linear.secondary)
+                                }
+                            }
+                            val more = if (active) model.t("收起操作", "Hide actions") else model.t("引导或撤回", "Steer or withdraw")
+                            IconButton(onClick = { open = if (active) null else message.id }, enabled = enabled,
+                                modifier = Modifier.size(48.dp).testTag("queue-more-${message.id}").semantics { contentDescription = more }) {
+                                Text(if (active) "×" else "•••", color = linear.secondary)
+                            }
+                        }
                     }
                 }
             }

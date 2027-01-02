@@ -73,6 +73,8 @@ class ChatQueueUiTest {
         shot("generating")
         compose.onNodeWithTag("composer-queue").performClick()
         compose.waitUntil(10_000) { session().messages.any { it.text == canceled && it.status == "queued" } }
+        compose.onNodeWithTag("runtime-queue").assertDoesNotExist()
+        compose.onNodeWithTag("queue-more-${messageId(canceled)}").assertIsDisplayed()
         // Simulate another device adding two drafts while generation continues.
         // Remove one through the real composer, send the other with the queue item.
         compose.runOnIdle {
@@ -94,14 +96,20 @@ class ChatQueueUiTest {
         assertEquals("brief.txt", session().messages.single { it.id == jumpId }.attachments.single().filename)
         assertTrue(model.drafts("s-3").isEmpty())
         compose.onNodeWithTag("message-$jumpId").assertDoesNotExist()
+        compose.onNodeWithTag("queue-more-$jumpId").performClick()
         compose.onNodeWithTag("queue-send-now-$jumpId").assertIsDisplayed().assertTextEquals(t("引导", "Steer"))
-        compose.onNodeWithTag("queue-cancel-$jumpId").assertIsDisplayed().assertContentDescriptionEquals(t("取消排队", "Cancel queued message"))
+        compose.onNodeWithTag("queue-cancel-$jumpId").assertIsDisplayed().assertTextEquals(t("撤回", "Withdraw"))
         shot("queued")
 
         compose.onNodeWithTag("message-$canceledId").assertDoesNotExist()
+        input.performTextInput("Beta")
+        compose.onNodeWithTag("queue-more-$canceledId").performClick()
         compose.onNodeWithTag("queue-cancel-$canceledId").assertIsEnabled().performClick()
         compose.waitUntil(10_000) { session().messages.none { it.id == canceledId } }
         compose.onNodeWithTag("message-$jumpId").assertDoesNotExist()
+        input.assertTextContains("$canceled\nBeta")
+        input.performTextClearance()
+        compose.onNodeWithTag("queue-more-$jumpId").performClick()
         compose.onNodeWithTag("queue-send-now-$jumpId").performClick()
         compose.waitUntil(10_000) {
             session().activeTurnId != null && session().activeTurnId != firstTurn &&
