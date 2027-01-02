@@ -19,7 +19,7 @@ async function run() {
       const t = (zh, en) => lang === "zh" ? zh : en;
       const key = `${theme}-${lang}`;
       const context = await browser.newContext({
-        viewport: { width: 320, height: 640 }, colorScheme: theme,
+        viewport: { width: 320, height: 640 }, colorScheme: theme, hasTouch: true,
         locale: lang === "zh" ? "zh-CN" : "en-US", reducedMotion: "reduce",
       });
       try {
@@ -61,7 +61,15 @@ async function run() {
           row.firstElementChild.matches("svg") && row.lastElementChild.matches("svg"))));
         await page.screenshot({path:join(out,key+"-320.png"),animations:"disabled"});
         await large?.evaluate(style=>style.remove());
-        await appearance.click();
+        // Chrome may retarget a touch to a thin divider on the adjacent button.
+        const language = home.locator('[data-detail="language"]');
+        await language.scrollIntoViewIfNeeded();
+        const bounds = await language.boundingBox();
+        await language.tap({position: {x: 80, y: bounds.height - 4}});
+        await settings.locator(".language-page").waitFor();
+        await page.keyboard.press("Escape");
+        await settings.waitFor({state:"hidden"});
+        await appearance.tap({position: {x: 80, y: 4}});
         await settings.locator(".appearance-page").waitFor();
         await page.keyboard.press("Escape");
         await settings.waitFor({state:"hidden"});

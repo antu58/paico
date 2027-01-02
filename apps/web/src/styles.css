@@ -5120,6 +5120,7 @@ button.timeline-row:is(:hover,:focus-visible) .timeline-action { color:var(--acc
   background: var(--profile-separator);
 }
 .profile-item + .profile-item::before { left: 47px; }
+[data-phone-home] .profile-item::before { pointer-events: none; }
 [data-phone-home] .profile-identity + .profile-item::before { right: 15px; }
 [data-phone-home] .profile-page-heading { justify-content: center; }
 [data-phone-home] .profile-detail-label strong { font-weight: 400; }

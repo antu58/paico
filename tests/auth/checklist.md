@@ -3,7 +3,7 @@
 [模块索引与各端清单](index.md) · [测试总索引](../index.md)
 
 - [自动] #1057 `App.test.tsx` 核对设置与移动网页「我的」都从「派派协作」打开关于页，Web 只报网页版本，桌面端展示安装版本和构建号，关闭后仍能查看隐私政策。
-- [实拍复核] `tests/auth/ui/settings-polish-browser.audit.cjs`、`PaiCoUITests/testDisplaySettingsWithoutAppIconPicker`、`DisplaySettingsUiTest#settingsKeepAppearanceButNotAnIconPicker` 核对手机我的和宽屏设置只列语言、外观与字号两项偏好。主页无预览，语言搜索 en、中文及无结果，选择后勾选唯一，跟随系统可恢复。手机「我的」保留头像、昵称和联系方式，已装配且获授权的用量与账号同卡独立可点，撤权无占位。扩展、偏好设置、关于各行只显示图标、标题和箭头，累计用量、语言、外观、字号和版本进详情查看。320 dp 手机和 320 CSS px 网页放大英文时可换行、不横向溢出，行高至少 48。外观切换和四档字号共用双向会话，返回不丢设置、桌面不叠弹窗。宽屏保留偏好摘要和关于行的实际版本，详情保留彩标。
+- [实拍复核] `tests/auth/ui/settings-polish-browser.audit.cjs`、`PaiCoUITests/testDisplaySettingsWithoutAppIconPicker`、`DisplaySettingsUiTest#settingsKeepAppearanceButNotAnIconPicker` 核对手机我的和宽屏设置只列语言、外观与字号两项偏好。主页无预览，语言搜索 en、中文及无结果，选择后勾选唯一，跟随系统可恢复。手机「我的」保留头像、昵称和联系方式，已装配且获授权的用量与账号同卡独立可点，撤权无占位。触屏网页点击分隔线上下各 4 px，只打开对应行的详情。扩展、偏好设置、关于各行只显示图标、标题和箭头，累计用量、语言、外观、字号和版本进详情查看。320 dp 手机和 320 CSS px 网页放大英文时可换行、不横向溢出，行高至少 48。外观切换和四档字号共用双向会话，返回不丢设置、桌面不叠弹窗。宽屏保留偏好摘要和关于行的实际版本，详情保留彩标。
 - [实拍复核] #1057 `apps/web/src/components/Updates.audit.cjs`、`PaiCoUITests/testUpdateSettingsNavigation`、`TransferSettingsUiTest`：四端在偏好设置的「外观与字号」逐档切换消息字号，立即核对样例、双方正文与全文；重启保留，标准档可恢复。深浅色和窄屏下「关于 → 派派协作」品牌、版本构建号、检查与结果可读；登录前强更不依赖进入设置。
 - [人工必核] 在支持手机号登录的端切换邮箱和手机号，验证区号选择、号码输入分别命中，读屏能区分，英文倒计时不溢出。再从账号中心手机号行分别检查未绑定、未验证与已验证。已验证仅显示单行值与箭头，读屏报告已验证。按账号已有权限展开绑定或更换，区号与号码分开。窄屏放大字体、键盘弹起后核对焦点、验证码倒计时、失败保留输入、取消与保存回读。
 
