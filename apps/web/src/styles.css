@@ -3905,6 +3905,44 @@ body:has(.chat-avatar-entry) .toast-stack { top:calc(anchor(--chat-controls bott
   .chat-hub-row { gap:6px; padding-inline:6px; }
 }
 
+/* Desktop activity keeps the three categories centered independently of the title. */
+.dialog-surface.compact-hub[open] {
+  display:grid; grid-template:58px minmax(0,1fr) / minmax(0,1fr);
+  height:fit-content; max-height:calc(100dvh - 30px);
+}
+.compact-hub > header, .compact-hub [role=tablist] { grid-area:1/1; }
+.compact-hub > header { display:flex; justify-content:space-between; padding:0 14px 0 22px; }
+.compact-hub [role=tablist] { place-self:center; margin:0; padding:0; gap:4px; background:none; }
+.compact-hub [role=tab] { flex:none; padding:0 14px; min-height:30px; font-size:14px; }
+.compact-hub [role=tab]:hover { background:var(--hover); }
+.compact-hub [role=tab][aria-selected=true] {
+  color:light-dark(#5047ad,#cbc4ff); background:light-dark(#eeedfd,#343051);
+}
+.compact-hub [role=tabpanel] {
+  grid-area:2/1; max-height:100%; margin:0 18px; padding:10px 0;
+  box-shadow:inset 0 1px var(--line); overscroll-behavior:contain;
+}
+.compact-hub [role=tabpanel]:has(.chat-topics) { padding-block:0; }
+.compact-hub .chat-topics { padding-block:10px; }
+.compact-hub .sessions-empty:only-child { display:grid; place-items:center; height:100%; margin:0; }
+.compact-hub .all-session-row.selected { background:light-dark(#eef0f4,#2c2f39); }
+.compact-hub .all-session-row > .session-row { padding-left:12px; gap:11px; }
+.compact-hub .session-status-ring.complete-read { position:static; width:15px; height:15px; }
+.compact-hub .topic-actions {
+  display:flex; align-items:center; justify-content:space-between; flex:none;
+  height:55px; border-top:1px solid var(--line); padding-bottom:3px;
+}
+.topic-actions .archive-toggle { width:auto; color:var(--muted); }
+.topic-actions .new-topic { margin:0; align-self:center; font-weight:550; }
+.topic-actions .new-topic:hover { color:var(--accent-text); }
+@media (any-pointer:coarse) {
+  .compact-hub [role=tab] { min-height:44px; }
+}
+@media (max-width:420px) {
+  .compact-hub > header { padding:0 8px 0 14px; }
+  .compact-hub [role=tab] { padding-inline:6px; font-size:13px; }
+}
+
 .session-runtime { max-width:var(--reading-width); margin:auto; color:var(--ink-muted); font-size:12px; }
 .runtime-panel { background:var(--chat-panel); border-radius:10px; padding:2px 8px 2px 13px; max-height:min(26dvh,220px); overflow:auto; }
 .runtime-panel > div { display:flex; align-items:center; gap:8px; min-height:36px; padding:0; }

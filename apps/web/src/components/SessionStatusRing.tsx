@@ -2,9 +2,10 @@ import type { Session } from "../api/models";
 import { sidebarSessionStatus } from "../api/sessions";
 
 /** One compact status indicator, ordered by attention, activity and unread state. */
-export function SessionStatusRing({ session, hideRunning, lang = "zh" }: {
+export function SessionStatusRing({ session, hideRunning, compact, lang = "zh" }: {
   session: Pick<Session, "status" | "needs_you" | "unread_count" | "collaboration_needs_you" | "collaboration_unread" | "background_running" | "active_turn_id">;
   hideRunning?: boolean;
+  compact?: boolean;
   lang?: "zh" | "en";
 }) {
   const status = sidebarSessionStatus(session);
@@ -21,9 +22,12 @@ export function SessionStatusRing({ session, hideRunning, lang = "zh" }: {
       <title>{label}</title>
       {status==="running" && session.unread_count>0 && <>
         <desc>{lang==="zh"?"有未读消息":"Unread messages"}</desc>
-        <circle cx="8" cy="8" r="2" fill="var(--status-complete)"/>
+        {!compact && <circle cx="8" cy="8" r="2" fill="var(--status-complete)"/>}
       </>}
-      <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.7" pathLength="100" strokeDasharray={status === "running" ? "68 32" : status === "attention" ? "75 25" : undefined} strokeLinecap="round" transform="rotate(-90 8 8)" />
+      {compact && status==="complete-unread" ? <circle cx="8" cy="8" r="3.75" fill="currentColor"/> :
+       compact && status==="attention" ? <g fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+         <circle cx="8" cy="8" r="6.5"/><path d="M8 4.8v3.5M8 11h0"/>
+       </g> : <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.7" pathLength="100" strokeDasharray={status === "running" ? "68 32" : status === "attention" ? "75 25" : undefined} strokeLinecap="round" transform="rotate(-90 8 8)" />}
     </svg>
   );
 }

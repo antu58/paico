@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Monitor, Users, X } from "lucide-react";
-import type { Bot } from "../api/models";
+import type { Bot, Session } from "../api/models";
 import { DialogSurface, Modal } from "./overlays";
 import { ChatTasks } from "./Tasks";
 import { PaiMotion } from "./PaiMotion";
@@ -36,6 +36,7 @@ type Props = ComponentProps<typeof ChatTasks> & {
   author:string; portrait:ComponentProps<typeof PaiMotion>; items:Activity[]; disabled:boolean;
   scroll:RefObject<HTMLDivElement|null>;
   topics:(close:()=>void)=>ReactNode;
+  desktopSessions?:Session[];
 };
 
 function ActivityRow({item,zh,disabled,close}: {item:Activity;zh:boolean;disabled:boolean;close:()=>void}) {
@@ -113,7 +114,7 @@ function usePortraitGesture(scroll:Props["scroll"],session?:string){
   return {handlers,motion,skipClick,pending,cancel};
 }
 
-export function ChatActivity({author,portrait,scroll,items,topics,disabled,...tasks}:Props) {
+export function ChatActivity({author,portrait,scroll,items,topics,disabled,desktopSessions,...tasks}:Props) {
   const zh=tasks.lang==="zh";
   const labels=zh?["会话","进行中","任务"]:["Chats","In progress","Tasks"];
   const [tab,select]=useState<number|null>(null);
@@ -148,12 +149,16 @@ export function ChatActivity({author,portrait,scroll,items,topics,disabled,...ta
     if(tab===null)opener.current=null;
   },[tab]);
   const title=zh?"活动":"Activity";
+  // Keep the same content viewport when changing tabs, even on an empty page.
+  const panelHeight=tab!==null && desktopSessions ? Math.min(327,Math.max(
+    141, 20+58*items.length, 20+55+44*desktopSessions.filter(s=>s.topic_status==="active").length,
+  )) : undefined;
   return <>
     <button type="button" className="chat-avatar-entry" ref={avatar} {...handlers} aria-haspopup="dialog" aria-expanded={tab!==null}
       aria-label={author+" · "+labels[active?1:0]} onClick={launch}><PaiMotion {...portrait} control={motion}/><strong className="sr-only">{author}</strong></button>
     {active && <button type="button" className="chat-signal" {...handlers} aria-haspopup="dialog" aria-expanded={tab!==null}
       onClick={launch}><span>{labels[1]}<i aria-hidden/></span></button>}
-    {tab!==null && <DialogSurface className="chat-hub" label={title} close={close}>
+    {tab!==null && <DialogSurface className={panelHeight ? "chat-hub compact-hub" : "chat-hub"} label={title} close={close}>
       <header>
         <h2>{title}</h2>
         <button className="icon-button" aria-label={zh?"关闭":"Close"} onClick={close}><X size={18}/></button>
@@ -170,7 +175,7 @@ export function ChatActivity({author,portrait,scroll,items,topics,disabled,...ta
               select(next);
             }}>{label}</button>)}
       </div>
-      <div key={tab} role="tabpanel" id={id} aria-labelledby={id+tab} tabIndex={0}>
+      <div key={tab} style={{height:panelHeight}} role="tabpanel" id={id} aria-labelledby={id+tab} tabIndex={0}>
         {tab===0 ? topics(close) : tab===2 ? <ChatTasks {...tasks}
           openTask={tasks.openTask && (task=>{close();tasks.openTask?.(task);})}/> :
           !active ? <p className="sessions-empty muted">{zh?"暂无进行中的活动":"No work in progress"}</p> :
