@@ -397,7 +397,7 @@ internal fun SidebarIndicator(
             state == SessionRingState.NeedsYou -> Text(state.label(model.display.english()),
                 mark.padding(horizontal = if (compact) 0.dp else 8.dp).background(linear.dangerSurface, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
                 maxLines = 1, style = MaterialTheme.typography.labelSmall, color = linear.danger)
-            state != SessionRingState.CompletedRead -> SidebarStatusGlyph(model, state, if (compact) mark.padding(start = 6.dp) else mark, unread = session.unread)
+            state != SessionRingState.CompletedRead -> SidebarStatusGlyph(model, state, if (compact) mark.padding(start = 6.dp) else mark)
         }
     }
 }
