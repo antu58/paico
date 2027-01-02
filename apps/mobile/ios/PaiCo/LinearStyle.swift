@@ -130,6 +130,17 @@ struct LinearDivider: View {
 typealias SkiffHairlineDivider = LinearDivider
 
 extension View {
+    func locationHighlight(_ visible: Bool, padding: CGFloat = -4) -> some View {
+        overlay {
+            if visible {
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(SkiffTheme.accent, lineWidth: 1.5)
+                    .padding(padding)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
     func linearPanel(_ fill: Color = SkiffTheme.card, radius: CGFloat = SkiffTheme.radiusLG,
                      border: Color = SkiffTheme.line, width: CGFloat = SkiffTheme.hairline) -> some View {
         background(fill, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
@@ -147,6 +158,20 @@ extension View {
     func skiffCanvasBackground() -> some View {
         background(SkiffTheme.canvas.ignoresSafeArea())
             .foregroundStyle(SkiffTheme.ink)
+    }
+}
+
+struct LocationHighlightExpiry<Target: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var target: Target?
+
+    func body(content: Content) -> some View {
+        content.task(id: target) { [target] in
+            guard let target else { return }
+            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+            guard !Task.isCancelled, self.target == target else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { self.target = nil }
+        }
     }
 }
 

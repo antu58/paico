@@ -1665,6 +1665,7 @@ final class PaiCoUITests: XCTestCase {
             detail.tap()
             XCTAssertTrue(app.staticTexts["task-expanded-run"].waitForExistence(timeout: 5))
             XCTAssertFalse(app.staticTexts["task-expanded-receive"].exists)
+            screenshot("execution-" + lang + "-located")
             app.terminate()
         }
     }
@@ -1703,9 +1704,24 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertTrue(archived.waitForExistence(timeout: 4))
             let position = archived.frame.minY
             archived.tap()
-            XCTAssertTrue(app.staticTexts["task-expanded-receipt"].waitForExistence(timeout: 5))
+            let expanded = app.staticTexts["task-expanded-receipt"]
+            XCTAssertTrue(expanded.waitForExistence(timeout: 5))
+            screenshot("cards-" + theme + "-located")
             XCTAssertTrue(app.staticTexts["校对下载地址"].firstMatch.waitForExistence(timeout: 6))
+            Thread.sleep(forTimeInterval: 2)
+            XCTAssertTrue(expanded.isHittable)
             screenshot("cards-" + theme + "-past")
+            let toggle = app.buttons["task-toggle-receipt"]
+            toggle.tap()
+            XCTAssertTrue(expanded.waitForNonExistence(timeout: 3))
+            toggle.tap()
+            XCTAssertTrue(expanded.waitForExistence(timeout: 3))
+            screenshot("cards-" + theme + "-manual")
+            app.navigationBars.buttons["关闭"].firstMatch.tap()
+            XCTAssertTrue(archived.waitForExistence(timeout: 4))
+            archived.tap()
+            XCTAssertTrue(expanded.waitForExistence(timeout: 5))
+            screenshot("cards-" + theme + "-relocated")
             app.navigationBars.buttons["关闭"].firstMatch.tap()
             XCTAssertTrue(archived.waitForExistence(timeout: 4))
             XCTAssertEqual(archived.frame.minY, position, accuracy: 1)

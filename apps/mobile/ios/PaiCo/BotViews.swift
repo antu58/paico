@@ -483,7 +483,7 @@ struct BotChat: View {
     private struct ChatTask: Identifiable {
         let task: WorkspaceTask
         var activityID: String?
-        var id: String { task.id }
+        let id = UUID() // Each explicit open owns its expansion and highlight lifetime.
     }
     @State private var runningTask: ChatTask?
     @State private var messageTask: MessageTaskLink?
@@ -1204,14 +1204,7 @@ struct BotChat: View {
                                 .modifier(ChatTranscriptDefocus())
                         }
                     }
-                    .overlay {
-                        if searchHighlight?.messageID == message.id {
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .strokeBorder(SkiffTheme.accent, lineWidth: 1.5)
-                                .padding(message.user ? 0 : -4)
-                                .allowsHitTesting(false)
-                        }
-                    }
+                    .locationHighlight(searchHighlight?.messageID == message.id, padding: message.user ? 0 : -4)
                     .modifier(SendFailureIndicator(send: local))
                     .modifier(MessageTimestamp(message: message, today: today, sending: local?.failed == false || message.status == "queued",
                         canCopy: message.full_text_length == nil && text != nil && local == nil &&
@@ -1354,11 +1347,7 @@ struct BotChat: View {
                 }
                 state.searchMessageJump = nil
             }
-            .task(id: searchHighlight) {
-                guard searchHighlight != nil else { return }
-                do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
-                withAnimation(.easeOut(duration: 0.2)) { searchHighlight = nil }
-            }
+            .modifier(LocationHighlightExpiry(target: $searchHighlight))
             .onChange(of: scrollRequest) { _, _ in
                 guard isCurrent() else { return }
                 bottomScroll.resume(session.id)
