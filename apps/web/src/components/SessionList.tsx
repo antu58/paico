@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Archive, ChevronLeft, CircleCheck, MailOpen, MoreHorizontal, Plus, Trash2 } from "lucide-react";
 import { SessionChannel } from "./SessionChannel";
 import { type Bot, type Session } from "../api/models";
-import { sessionDisplayTitle } from "../api/sessions";
+import { sessionDisplayTitle, sessionStatusLabel, sidebarSessionStatus } from "../api/sessions";
 import type { Mutate } from "./BotView";
 
 import { SessionStatusRing } from "./SessionStatusRing";
@@ -159,13 +159,13 @@ export function AllSessions({
       <div className="all-sessions">
         {sessions.map((s) => {
           const title = sessionDisplayTitle(s,lang);
+          const status = sidebarSessionStatus(s);
           return <div className="all-session-entry" key={s.session_id}>
             <div className={"all-session-row" + (s.session_id === selected ? " selected" : "")}>
               <button
                 type="button"
-                className={
-                  "session-row " + (s.unread_count > 0 ? "unread" : "")
-                }
+                className="session-row"
+                aria-description={sessionStatusLabel(status, lang)}
                 aria-keyshortcuts={s.is_main ? undefined : "Shift+F10"}
                 onContextMenu={event=>{
                   if (s.is_main) return;
@@ -182,7 +182,7 @@ export function AllSessions({
                 aria-current={s.session_id === selected || undefined}
                 aria-label={s.is_main ? title : `${zh ? "打开话题" : "Open topic"} ${title}`}
               >
-                <SessionStatusRing compact={compact} session={s} lang={lang} />
+                <SessionStatusRing status={status} />
                 <span className="all-session-text">
                   <span className="history-title">
                     <strong title={title}>{title}</strong>

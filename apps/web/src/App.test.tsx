@@ -1665,7 +1665,7 @@ describe("workspace title bar", () => {
       ["Dev running", "running", "进行中"],
       ["Dev needs you", "attention", "需要你"],
       ["Dev unread", "complete-unread", "完成（未读）"],
-      ["Dev recent", "complete-read", "已完成"],
+      ["Dev recent", "complete-read", ""],
     ];
     await openHistory();
     const details = (title: string) => titleButton("打开话题 "+title);
@@ -1682,9 +1682,9 @@ describe("workspace title bar", () => {
       {
         const entry=details(title);
         const ring = entry.querySelector(".session-status-ring")!;
-        expect(ring.getAttribute("data-status")).toBe(state);
-        expect(ring.getAttribute("aria-label")).toBe(label);
-        expect(ring.querySelector("title")?.textContent).toBe(label);
+        expect(entry.getAttribute("aria-description")).toBe(label || null);
+        expect(ring.getAttribute("aria-hidden")).toBe("true");
+        expect(ring.getAttribute("data-status")).toBe(label ? state : null);
       }
     };
     for (const [title, state, label] of states) assertRing(title,state,label);
@@ -1694,7 +1694,7 @@ describe("workspace title bar", () => {
     await act(async () => vi.advanceTimersByTimeAsync(100));
     await openHistory();
     expect(details("Dev unread").getAttribute("aria-current")).toBe("true");
-    assertRing("Dev unread", "complete-read", "已完成");
+    assertRing("Dev unread", "complete-read", "");
     expect(titleButton("新建会话")).toBeNull();
     expect(findSession("开发派派","新会话")).toBeUndefined();
     expect(details("新会话")).toBeNull();
@@ -1894,7 +1894,6 @@ describe("workspace title bar", () => {
     expect(css).toContain("--status-complete-read: #8a8f98");
     expect(css.match(/--status-complete-read: #717782;/g)).toHaveLength(2); // explicit and system light
     expect(css).toContain(".session-status-ring.complete-unread { color: var(--status-complete); }");
-    expect(css).toContain(".session-status-ring.complete-read { color: var(--status-complete-read); }");
     expect(css).toContain(".session-status-ring.running { animation: none; }");
     expect(css).toContain("--floating-bg: #ffffff");
     expect(css).toContain("--floating-blur: blur(16px)");
@@ -3516,6 +3515,32 @@ describe("chat activity", () => {
   });
 });
 
+
+it.each([true, false])("shows and announces one live list status (compact=%s)", async compact => {
+  const base = emptySession("chat", "bot", "Planning");
+  const rows = [
+    ...(compact ? [] : [{...base, is_main:true}]),
+    {...base, session_id:"topic", is_main:false, topic_status:"active" as const},
+    {...base, session_id:"archive", is_main:false, topic_status:"archived" as const},
+  ];
+  const update = async (patch: Partial<Session>, label: string | null) => {
+    await act(async () => root.render(<AllSessions lang="en" compact={compact}
+      sessions={rows.map(row=>({...row,...patch}))} select={vi.fn()} mutate={vi.fn()}/>));
+    const buttons = host.querySelectorAll(".all-session-row .session-row");
+    expect(buttons).toHaveLength(rows.length);
+    for (const button of buttons) {
+      expect(button.getAttribute("aria-description")).toBe(label);
+      expect(button.querySelectorAll(".session-status-ring circle")).toHaveLength(label ? 1 : 0);
+      expect(button.querySelector("desc, [role=img]")).toBeNull();
+    }
+  };
+  const busy = {status:"running" as const, unread_count:2};
+  await update({...busy, needs_you:true}, "Needs you");
+  await update(busy, "Running");
+  await update({unread_count:2}, "Completed (unread)");
+  await update({status:"running"}, "Running");
+  await update({}, null);
+});
 
 it("protects populated and empty topics and translates the entire delete dialog", async () => {
   const mutate = vi.fn(async () => true);

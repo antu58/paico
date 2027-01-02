@@ -60,8 +60,7 @@ export function recentSessions<
     .map(({row}) => row);
 }
 
-// Sidebar priority is deliberately independent of the shared 15px history/tab
-// ring and of shortcut ordering. Status marks belong only to session rows.
+// Sidebar and activity rows share a single status, independent of shortcut ordering.
 export type SidebarSessionStatus = "attention" | "running" | "complete-unread" | "complete-read";
 type SidebarStatusSession = Pick<Session, "status" | "needs_you" | "unread_count" |
   "collaboration_needs_you" | "collaboration_unread" | "background_running" | "active_turn_id" | "replying">;
@@ -71,6 +70,15 @@ export function sidebarSessionStatus(session: SidebarStatusSession): SidebarSess
   if (session.active_turn_id || session.replying || session.status === "running" || session.background_running) return "running";
   if (session.unread_count > 0 || session.collaboration_unread) return "complete-unread";
   return "complete-read";
+}
+
+export function sessionStatusLabel(status: SidebarSessionStatus, lang: "zh" | "en") {
+  switch (status) {
+    case "attention": return lang === "zh" ? "需要你" : "Needs you";
+    case "running": return lang === "zh" ? "进行中" : "Running";
+    case "complete-unread": return lang === "zh" ? "完成（未读）" : "Completed (unread)";
+    case "complete-read": return undefined;
+  }
 }
 
 /** For one Pai, keep every priority chat and fill any remaining slots with history. */

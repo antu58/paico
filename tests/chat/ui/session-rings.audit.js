@@ -22,7 +22,7 @@ module.exports = async (page) => {
   const verify = async (entry, state, color) => {
     const svg = ring(entry);
     if (state === "complete-read") {
-      assert(await svg.evaluate(el=>el.classList.contains("complete-read") && getComputedStyle(el).clipPath==="inset(50%)"),"read ring must be visually hidden");
+      assert(await svg.evaluate(el=>el.getAttribute("aria-hidden")==="true" && !el.childElementCount && getComputedStyle(el).width==="15px"),"read ring must be visually hidden");
       return;
     }
     await svg.waitFor({ state: "visible" });

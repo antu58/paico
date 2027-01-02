@@ -38,6 +38,7 @@
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'workspace title bar|localizes notifications'` 核对主会话固定、已打开话题可切换、建派与详情入口，以及全局通知的本地化，不提供自由新建会话。
 - [自动] `npm --prefix apps/web test -- SessionTitle.test.tsx` 验证首尾空白、换行、组合表情按 Unicode 码点计 1–60、未变与超长禁保存、输入法选词不提交、取消与迟到回执、结构化错误和身份隔离。
 - [自动] `npm --prefix apps/web test -- App.test.tsx -t 'updates visible search titles'` 验证增量更新时搜索结果中的消息与会话标题一起刷新，不沿用旧标题的高亮位置。
+- [自动] #1202 `App.test.tsx`、`components.test.tsx` 和 `workspaceSync.test.ts` 覆盖宽窄会话及归档行。需要你、进行中、未读、空依次互斥，行按钮只读当前状态，运行环没有绿点。结束后按未读恢复，先读后结束和重连旧快照不回显。窄屏主会话保留，桌面弹窗仅列话题。
 - [自动] #1061 `App.test.tsx` 核对历史话题单行、选中与状态环、菜单分立。
 - [实拍复核] #1061 构建 Web 和桌面端后执行 `SKIFF_QA_CASE=chrome-1360-light-zh-history python3 tests/run.py tests/chat/ui/session-title.audit.cjs`，另选 `electron-1360-light-zh-history`、`electron-1040-dark-en-history` 和 `chrome-360-dark-en-history`。活动 → 会话及归档列表中长中文和无空格英文标题只占一行，按可用宽度省略，悬停及读屏保留全名。右上更多对齐标题，菜单开关不进话题。话题不显示日期、草稿或摘要，不占次行。核对选中、焦点和触屏进入目标。
 - [自动] `tests/chat/ui/session-title.audit.cjs` 在隔离回环服务核验行菜单（含右键与键盘），聊天顶栏不重复放菜单，主会话不可改。生成只发空对象，停止、手改、关闭中断生成 HTTP，重生成可撤销，只有显式保存提交标题。核对冲突保留草稿、标题同步更新、顺序与聊天内容不变。手机上滑到旧消息，切换话题、改变宽度、关面板后从列表重开，阅读位置和草稿均保留。模拟键盘压缩可视区后，编辑框和操作区仍可见。

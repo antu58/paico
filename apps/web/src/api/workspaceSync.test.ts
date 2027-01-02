@@ -1,9 +1,21 @@
 import {describe,it,expect} from "vitest";
-import {emptySession} from "./sessions";
+import {emptySession,sidebarSessionStatus} from "./sessions";
 
 import {previewSeed} from "./seed";
 import {reconcileWorkspace,sameSnapshot,mergeSessionDelta,mergeChatReceipt,mergeMessageChanges} from "./workspaceSync";
 describe("SSE snapshot reconciliation",()=>{
+ it("keeps a read during a run across stop and late reconnect snapshots",()=>{
+   const seed=previewSeed();
+   const busy={...seed.sessions[0],revision:5,status:"running" as const,unread_count:2,needs_you:false};
+   const read={...busy,revision:6,unread_count:0};
+   const stopped={...read,revision:7,status:"idle" as const};
+   const state={...seed,sessions:[stopped]};
+   for(const stale of [busy,read]){
+     const [row]=reconcileWorkspace(state,{...seed,sessions:[stale]}).sessions;
+     expect(sidebarSessionStatus(row)).toBe("complete-read");
+     expect(row.unread_count).toBe(0);
+   }
+ });
  it("drops both loaded windows and stale receipts across an offline history clear",()=>{
    const m={message_id:"deleted",position:1,role:"assistant" as const,created_at:"",content:"old"};
    const old={...emptySession("chat","pai"),revision:3,messages:[m],historyFocus:{messages:[m]},next_before_cursor:"past"};
