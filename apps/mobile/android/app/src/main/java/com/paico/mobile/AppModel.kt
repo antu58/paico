@@ -615,12 +615,12 @@ class AppModel internal constructor(application: Application, val gateway: Gatew
     }
     internal var topics by mutableStateOf(TopicDirectory(this))
         private set
-    internal fun activitySessions(bot: String): List<Conversation> {
+    internal fun activitySessions(bot: String, archived: Boolean = false): List<Conversation> {
         val current = selection.takeIf { it.bot == bot }
-        val draft = pendingNewChat(bot)
-        return activityRows(bot, workspaceAccount?.user_id, topics.main(bot), topics.rows(bot),
+        val draft = if (archived) null else pendingNewChat(bot)
+        return activityRows(bot, workspaceAccount?.user_id, topics.main(bot), topics.rows(bot, archived),
             current?.let { topics.session(it.conversation) ?: draftRow(it) },
-            draft?.let { topics.session(it.conversation) ?: draftRow(it) })
+            draft?.let { topics.session(it.conversation) ?: draftRow(it) }, archived)
     }
 
     internal fun mergeTopics(rows: List<Conversation>, mutation: Boolean = false) {

@@ -3,6 +3,7 @@ package com.paico.mobile
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -26,6 +27,7 @@ class SessionCacheUiTest {
         val model = compose.runOnUiThread { ViewModelProvider(compose.activity)[AppModel::class.java] }
         val preview = PreviewEndpoint(false)
         val topic = Conversation("plan", "bot-1", "冬季活动", userId = "preview", isMain = false, topicStatus = "active", beforeCursor = "")
+        val archived = topic.copy(id = "old-plan", title = "夏季活动总结和后续安排".repeat(4), topicStatus = "archived")
         val png = ByteArrayOutputStream().also { out ->
             val image = Bitmap.createBitmap(480, 208, Bitmap.Config.ARGB_8888)
             image.eraseColor(0xff4658ae.toInt())
@@ -59,8 +61,9 @@ class SessionCacheUiTest {
             override suspend fun request(path: String, method: String, body: JsonObject?): JsonElement {
                 if (path.contains("/topics?")) {
                     val bot = path.split('/')[4]
+                    val item = if (path.contains("status=active")) topic else archived
                     return json("main_session" to main().copy(id = if (bot == "bot-1") "main" else "other-$bot", botId = bot).wire(),
-                        "items" to if (bot == "bot-1" && path.contains("status=active")) listOf(topic.wire()) else emptyList<JsonObject>(),
+                        "items" to if (bot == "bot-1") listOf(item.wire()) else emptyList<JsonObject>(),
                         "has_more" to false)
                 }
                 if (path.substringBefore('?') == "/api/v1/sessions/main/history") {
@@ -112,6 +115,9 @@ class SessionCacheUiTest {
         tag("storage-clear").assertIsNotEnabled()
         tag("storage-member-bot-1").performScrollTo().performClick()
         await("storage-topic-main")
+        await("storage-topic-old-plan")
+        tag("storage-topic-main").assertHeightIsEqualTo(48.dp).assertTextContains("主会话")
+        tag("storage-topic-old-plan").assertHeightIsEqualTo(48.dp).assertTextContains(archived.title).assertTextContains("已归档")
         shot("topics")
         tag("storage-topic-main").performClick()
         await("storage-files")

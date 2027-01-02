@@ -1,6 +1,7 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package com.paico.mobile
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +23,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,11 +116,38 @@ private fun ChatPanel(
     section: ChatSection, change: (ChatSection) -> Unit, close: () -> Unit, select: (String) -> Unit
 ) {
     val list = rememberLazyListState()
-    val archive = rememberSaveable(bot) { mutableStateOf(chat?.topicStatus == "archived") }
+    val archiveList = rememberLazyListState()
+    val revealed = rememberSaveable(bot) { mutableStateOf<String?>(null) }
+    var archived by rememberSaveable(bot) { mutableStateOf(false) }
+    var restoring by rememberSaveable(bot, archived) { mutableStateOf<String?>(null) }
+    val topics = model.topics
+    restoring?.let { id ->
+        LaunchedEffect(id, id in topics.pending) {
+            if (id in topics.pending) return@LaunchedEffect
+            if (id !in topics.failures && topics.session(id)?.topicStatus == "active") archived = false
+            restoring = null
+        }
+    }
     var cleanup by remember(model.activeRepository) { mutableStateOf<SessionCleanup?>(null) }
+    val closeButton = @Composable {
+        LinearIconAction("×", model.t("关闭活动", "Close activity"), Modifier.testTag("chat-panel-close"), onClick = close)
+    }
     val content = @Composable {
         Column(Modifier.fillMaxSize().padding(horizontal = 12.dp).testTag("chat-panel")) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (archived || !wide) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (archived) {
+                    BackHandler { archived = false }
+                    LinearIconAction("‹", model.t("返回会话", "Back to chats"), Modifier.testTag("activity-archive-back")) {
+                        archived = false
+                    }
+                } else Spacer(Modifier.width(48.dp))
+                Text(if (archived) model.t("已归档", "Archived") else model.t("活动", "Activity"),
+                    Modifier.weight(1f).testTag("chat-panel-title").semantics { heading() },
+                    style = MaterialTheme.typography.titleMedium, color = linear.ink, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                closeButton()
+            }
+            if (!archived) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clip(LinearTokens.md).background(linear.composerControlBg)) {
                     ChatSection.entries.forEach { tab ->
                         val label = when (tab) {
@@ -135,10 +165,15 @@ private fun ChatPanel(
                         }
                     }
                 }
-                LinearIconAction("×", model.t("关闭活动", "Close activity"), Modifier.testTag("chat-panel-close"), onClick = close)
+                if (wide) closeButton()
             }
             when (section) {
-                ChatSection.Sessions -> TopicsPanel(model, bot, list, select, { cleanup = it }, close, archive)
+                ChatSection.Sessions -> TopicsPanel(model, bot, if (archived) archiveList else list,
+                    select, { cleanup = it }, close, archived, openArchive = { archived = true },
+                    changeStatus = { row ->
+                        if (archived) restoring = row.id
+                        topics.archive(row)
+                    }, revealed = revealed)
                 ChatSection.Running -> if (chat == null || work.isEmpty())
                     PanelHint(model.t("暂无进行中的活动", "No activity"))
                 else key(chat.id) { RunningPanel(model, chat, work, close) }

@@ -45,6 +45,19 @@ class TopicsTest {
         assertEquals(listOf(main), activityRows("b","u",main, emptyList(), main, null))
     }
 
+    @Test fun archivedActivityRows() {
+        val old = topic.copy(topicStatus = "archived")
+        val selected = old.copy(id = "selected")
+        val page = listOf(old, main, topic, old.copy(id = "foreign", userId = "other"),
+            old.copy(id = "peer", botId = "other"), old.copy(id = "removed", deletingAt = "now"))
+        fun rows(current: Conversation) = activityRows("b", "u", main, page, current,
+            NewSessionDraft(SessionDraftKey("account", "b")).render(), archived = true)
+        assertEquals(listOf(old), rows(old))
+        assertEquals(listOf(old), rows(selected.copy(userId = "other")))
+        assertEquals(listOf(old, selected), rows(selected))
+        assertEquals(listOf(old), rows(selected.copy(topicStatus = "active")))
+    }
+
     @Test fun emptyCollaborationTitle() {
         val old = topic.copy(id = "old", collaborationId = "c").wire()
         for (title in listOf("", " ", null)) {

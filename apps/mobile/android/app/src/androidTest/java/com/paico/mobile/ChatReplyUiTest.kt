@@ -1119,13 +1119,15 @@ class ChatReplyUiTest {
 
     private fun timestamps(dark: Boolean) {
         open(dark = dark, timestamps = true)
-        compose.runOnIdle { model.updateComposerText(Selection("bot-1", "s-2"), if (dark) "Confirm tomorrow" else "明天上午确认") }
+        val draftText = if (dark) "Confirm tomorrow" else "明天上午确认"
+        compose.runOnIdle { model.updateComposerText(Selection("bot-1", "s-2"), draftText) }
         val session = tag("conversation-row-s-1")
         if (session.isDisplayed()) {
             assertEquals("bot-2", model.book.sessions.single { it.id == "s-1" }.sourceBotId)
             session.assert(hasAnyDescendant(hasText(if (dark) "From " else "来自 ", substring = true)).not())
-            tag("conversation-row-s-2").assert(hasAnyDescendant(hasText(if (dark) "[Draft]" else "[草稿]", substring = true)))
         }
+        val draftRow = tag("conversation-row-s-2")
+        if (draftRow.isDisplayed()) draftRow.assert(hasText(draftText, substring = true).not())
         shot("timestamps")
         for (id in listOf("u", "p")) {
             tag("chat-history").performScrollToNode(hasTestTag("message-time-$id"))

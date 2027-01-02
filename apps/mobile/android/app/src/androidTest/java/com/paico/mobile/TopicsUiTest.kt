@@ -32,9 +32,10 @@ class TopicsUiTest {
         val fixture = PreviewEndpoint(false)
         val mains = (1..3).map { Conversation("m$it", "bot-$it", userId = "preview", isMain = true, beforeCursor = "") } +
             Conversation("sec", "secretary", userId = "preview", isMain = true, beforeCursor = "")
-        val rows = (1..5).map {
+        val rows = (1..25).map {
             Conversation("t$it", "bot-1", if (it <= 2) "日程" else "跨团队沟通与项目进度汇报及后续安排 $it",
                 userId = "preview", isMain = false, topicStatus = "active", beforeCursor = "",
+                preview = "交接摘要", handoffPreview = true, lastMessageAt = "2026-11-15T08:30:00Z",
                 unreadCount = if (it == 1) 0 else 1, needsYou = it == 4, status = if (it >= 3) "running" else "idle",
                 messages = if (it != 1) emptyList() else (1..40).map { n -> Message("assistant", "- 项目进展 $n\n- 评审记录 $n", "msg-$n") })
         } + Conversation("single", "bot-2", "行程", userId = "preview", isMain = false, topicStatus = "active", beforeCursor = "")
@@ -95,6 +96,7 @@ class TopicsUiTest {
         }
         await("conversation-row-t4")
         val wide = exists("rail-Bots")
+        tag("conversation-row-t3").assertHeightIsEqualTo(48.dp).assertTextEquals(rows[2].title)
         tag("conversation-row-t5").assertDoesNotExist()
         if (wide) {
             assertTrue(bounds("notification-bell").bottom <= bounds("tablet-user-menu-trigger").top + 1f)
@@ -120,6 +122,11 @@ class TopicsUiTest {
         compose.runOnIdle { model.updateComposerText(model.selection, "主行草稿") }
         tag("pai-header").performClick()
         tag("chat-panel-Sessions").assertIsSelected()
+        if (!wide) tag("chat-panel-title").assertTextEquals("活动")
+        val panel = bounds("chat-panel")
+        val add = bounds("topic-add")
+        assertEquals(panel.right, add.right, 1f)
+        assertEquals(panel.bottom, add.bottom, 1f)
         compose.activitySession("m1").assertIsSelected().assertTextEquals("主会话")
         assertEquals("主行草稿", model.composerText(model.selection))
         tag("session-actions-m1").assertDoesNotExist()
@@ -142,7 +149,7 @@ class TopicsUiTest {
         compose.runOnIdle { model.updateComposerText(model.selection, "草稿内容") }
         compose.chooseChat("m1")
         tag("composer-input").assertTextContains("主行草稿")
-        if (wide) tag("conversation-row-t1").assertTextContains("草稿")
+        if (wide) tag("conversation-row-t1").assertTextEquals("日程")
         compose.openChatHistory()
         compose.activitySession("t1").assertTextEquals("日程")
         assertEquals("草稿内容", model.composerText(Selection("bot-1", "t1")))
@@ -185,7 +192,20 @@ class TopicsUiTest {
         compose.openChatHistory()
         tag("activity-sessions").performScrollToNode(hasTestTag("topic-more"))
         tag("topic-more").performScrollTo().performClick()
-        compose.waitUntil(10_000) { model.topics.list("bot-1")?.ids?.lastOrNull() == "t5" }
+        compose.waitUntil(10_000) { model.topics.list("bot-1")?.ids?.lastOrNull() == "t25" }
+        tag("activity-sessions").performScrollToNode(hasTestTag("activity-archive"))
+        val archiveY = bounds("activity-archive").top
+        tag("activity-archive").performClick()
+        tag("chat-panel-title").assertTextEquals("已归档")
+        tag("chat-panel-Sessions").assertDoesNotExist()
+        tag("activity-session-t25").assertDoesNotExist()
+        tag("topic-add").assertDoesNotExist()
+        compose.waitUntil(10_000) { model.topics.list("bot-1", true)?.ids?.isEmpty() == true }
+        compose.onNodeWithText("暂无已归档话题").assertIsDisplayed()
+        tag("activity-archive-back").assertTouchTarget().performClick()
+        if (!wide) tag("chat-panel-title").assertTextEquals("活动")
+        tag("chat-panel-Sessions").assertIsSelected()
+        assertEquals(archiveY, bounds("activity-archive").top, 1f)
         compose.activitySession("t5").performClick()
         selected("t5")
         assertEquals(rows.take(4).map { it.id }, model.memberShortcuts("bot-1").map { it.id })
@@ -229,7 +249,7 @@ class TopicsUiTest {
         }
         tag("conversation-row-t1").performClick()
         tag("composer-input").assertTextContains("草稿内容")
-        assertEquals(listOf("m1", "t1", "t2", "t3", "t4", "t5"), ids())
+        assertEquals(listOf("m1") + rows.take(25).map { it.id }, ids())
         compose.runOnIdle { model.openChat("bot-2") }
         compose.waitUntil(5_000) { model.topics.list("bot-2") != null }
         assertEquals(listOf("m2", "single"), ids())
@@ -358,6 +378,7 @@ class TopicsUiTest {
         val gate = CompletableDeferred<Unit>()
         var calls = 0
         var offline = false
+        var denyRestore = true
         val topics = (1..5).map { Conversation("t$it", "bot-1", if (it < 3) "采购清单" else "本周进度 $it",
             userId = "preview", isMain = false, topicStatus = "active", unreadCount = if (it == 2) 1 else 0, beforeCursor = "") }.toMutableList()
         val summary = "整理需回访的客户和下次联系时间。"
@@ -405,6 +426,7 @@ class TopicsUiTest {
                     return json("topic_split" to proposal(), "session_id" to "new", "session" to created.wire())
                 }
                 if (path.endsWith("/topic")) {
+                    if (denyRestore && body?.str("status") == "active") throw ApiFailure(403)
                     val id = path.split('/')[4]
                     val index = topics.indexOfFirst { it.id == id }
                     topics[index] = topics[index].copy(topicStatus = checkNotNull(body).str("status"))
@@ -504,11 +526,33 @@ class TopicsUiTest {
         compose.waitUntil(10_000) { model.book.sessions.first { it.id == "new" }.topicStatus == "archived" }
         tag("activity-sessions").performScrollToNode(hasTestTag("activity-archive"))
         val history = tag("activity-archive")
-        history.assertIsNotSelected().assertHeightIsAtLeast(48.dp).performClick()
-        history.assertIsSelected()
         tag("topic-add").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        history.assertHeightIsAtLeast(48.dp).performClick()
+        history.assertDoesNotExist()
+        tag("chat-panel-Sessions").assertDoesNotExist()
+        tag("topic-add").assertDoesNotExist()
         compose.waitUntil(10_000) { model.topics.list("bot-1", archived = true)?.ids == listOf("new") }
         compose.runOnIdle { assertEquals("main-bot-1", model.selection.conversation) }
+        compose.activitySession("new").assertTextEquals(title)
+        tag("session-actions-new").performClick()
+        tag("session-title-edit-new").assertDoesNotExist()
+        compose.onNodeWithText("删除话题").assertDoesNotExist()
+        tag("topic-archive-new").performClick()
+        await("topic-error")
+        tag("activity-archive-back").assertIsDisplayed()
+        compose.runOnIdle { denyRestore = false }
+        tag("session-actions-new").performClick()
+        tag("topic-archive-new").performClick()
+        await("chat-panel-Sessions")
+        assertEquals("main-bot-1", model.selection.conversation)
+        compose.waitUntil(10_000) { model.topics.rows("bot-1").any { it.id == "new" } }
+        compose.activitySession("new").assertIsNotSelected()
+        tag("session-actions-new").performClick()
+        tag("topic-archive-new").performClick()
+        compose.waitUntil(10_000) { model.topics.session("new")?.topicStatus == "archived" }
+        tag("activity-sessions").performScrollToNode(hasTestTag("activity-archive"))
+        history.performClick()
+        compose.waitUntil(10_000) { model.topics.rows("bot-1", true).any { it.id == "new" } }
         compose.activitySession("new").performClick()
         tag("chat-panel").assertDoesNotExist()
         await("topic-reactivate")
