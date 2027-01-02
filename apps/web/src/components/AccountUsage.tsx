@@ -1,6 +1,7 @@
 import { recoverRead } from "../api/recoverRead";
 import { ChartColumn, ChevronRight } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { PhoneProfileGroup } from "./HostExtensions";
+import { useContext, useState, useSyncExternalStore } from "react";
 import type { Lang } from "../preferences";
 import { Modal } from "./overlays";
 import "./account-usage.css";
@@ -114,6 +115,7 @@ export function AccountUsage(props: Props) {
 }
 
 function UsageCard({ session, lang }: Props) {
+  const grouped = useContext(PhoneProfileGroup);
   const [open, setOpen] = useState(false);
   const summary = useSyncExternalStore(session.summary.subscribe, session.summary.snapshot);
   if (summary === "revoked") return null;
@@ -124,15 +126,15 @@ function UsageCard({ session, lang }: Props) {
     : summary === null ? (zh ? "暂无用量数据" : "No usage data")
     : <>{zh ? "累计已用 " : "All-time used "}{formatTokenUsage(summary.used, lang)}
       {summary.limit !== null && (zh ? " / 额度 " : " / Limit ") + summary.limit.toLocaleString(lang)}</>;
+  const entry = <button type="button" className="profile-item" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    <ChartColumn aria-hidden/>
+    <span>{title}{!grouped && <small aria-live="polite">{subtitle}</small>}</span>
+    <ChevronRight size={17} aria-hidden/>
+  </button>;
   return <>
-    <div className="profile-card usage-card">
-      <button type="button" className="profile-item" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        <ChartColumn aria-hidden/>
-        <span>{title}<small aria-live="polite">{subtitle}</small></span>
-        <ChevronRight size={17} aria-hidden/>
-      </button>
-    </div>
+    {grouped ? entry : <div className="profile-card usage-card">{entry}</div>}
     {open && <Modal title={title} className="usage-dialog" closeLabel={zh ? "关闭" : "Close"} close={() => setOpen(false)}>
+      {grouped && <p className="muted" aria-live="polite">{subtitle}</p>}
       <UsageDetails session={session} lang={lang}/>
     </Modal>}
   </>;

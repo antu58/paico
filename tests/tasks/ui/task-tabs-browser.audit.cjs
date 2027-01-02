@@ -95,11 +95,8 @@ async function audit(page, platform, theme) {
     assert.deepEqual(await row.evaluate(el=>Array.from(el.parentElement.children, item=>item.getAttribute("aria-label") || item.textContent)),["任务","技能","MCP 服务"]);
     await shot("me");
     assert.equal((await row.boundingBox()).height,48);
-    assert.match(await row.innerText(),/待你处理/);
-    assert(await row.evaluate(el=>{
-      const hint=el.querySelector("span").getBoundingClientRect(), arrow=el.lastElementChild.getBoundingClientRect();
-      return arrow.left-hint.right<=16 && arrow.left>=hint.right;
-    }));
+    assert.equal(await row.innerText(),"任务");
+    assert.equal(await row.getAttribute("aria-description"),"待你处理");
     await row.click();
     assert.equal(await nav.locator("[aria-current]").innerText(),"我的");
   } else {

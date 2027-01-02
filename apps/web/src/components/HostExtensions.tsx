@@ -1,11 +1,13 @@
 import {HostAcquisition,acquisitionLifetime} from "./useHostAcquisition";
 import { ChevronRight, type LucideIcon } from "lucide-react";
-import { useContext,useLayoutEffect,useMemo,useSyncExternalStore, isValidElement, type ReactElement, type ComponentType } from "react";
+import { createContext,useContext,useLayoutEffect,useMemo,useSyncExternalStore, isValidElement, type ReactElement, type ComponentType } from "react";
 import type { ExtensionKey } from "../api/hostSnapshot";
 import type { HostSync } from "../api/hostSync";
 import type { Lang } from "../preferences";
 import { desktop } from "../desktop";
 import "./host-devices.css";
+
+export const PhoneProfileGroup = createContext(false);
 
 export function HostActionRow({icon: Icon, title, subtitle, onClick, disabled}: {
   icon: ComponentType<{size: number}>; title: string; subtitle?: string; onClick: () => void; disabled?: boolean;

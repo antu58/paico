@@ -51,18 +51,16 @@ async function run() {
         const appearance = page.locator('.profile-page [data-detail="appearance"]');
         await appearance.scrollIntoViewIfNeeded();
         await page.evaluate(() => document.fonts.ready);
-        const layout = await appearance.evaluate(row => {
-          const title = row.querySelector("strong");
-          const summary = row.querySelector(".profile-summary");
-          const label = title.getBoundingClientRect(), box = summary.getBoundingClientRect();
-          const fits = [row,title,summary].every(el => el.scrollWidth <= el.clientWidth+1 && el.scrollHeight <= el.clientHeight+1);
-          return {fits, text:summary.innerText, stacked:box.top >= label.bottom && Math.abs(box.left-label.left) < 1,
-            single:box.height > 0 && box.height <= parseFloat(getComputedStyle(summary).lineHeight)+1};
-        });
-        assert.ok(layout.fits && layout.single && (lang !== "en" || layout.stacked), JSON.stringify(layout));
-        const current = theme==="light" ? t("浅色","Light") : t("深色","Dark");
-        assert.equal(layout.text, current + t(" · 标准"," · Standard"));
+        const home = page.locator(".profile-page");
+        assert.equal(await home.locator(".profile-summary").count(),0);
+        assert.deepEqual(await home.locator("[data-detail]").allTextContents(),
+          [t("语言","Language"),t("外观与字号","Appearance and text size"),t("派派协作","PaiCo"),t("隐私政策","Privacy Policy")]);
+        const large = theme === "dark" ? await page.addStyleTag({content:".profile-page .profile-item {font-size: 20px}"}) : null;
+        assert(await home.locator(".profile-item").evaluateAll(rows=>rows.length>=7 && rows.every(row=>
+          row.clientHeight>=48 && row.scrollWidth<=row.clientWidth+1 && row.scrollHeight<=row.clientHeight+1 &&
+          row.firstElementChild.matches("svg") && row.lastElementChild.matches("svg"))));
         await page.screenshot({path:join(out,key+"-320.png"),animations:"disabled"});
+        await large?.evaluate(style=>style.remove());
         await appearance.click();
         await settings.locator(".appearance-page").waitFor();
         await page.keyboard.press("Escape");
@@ -74,6 +72,7 @@ async function run() {
         await settings.waitFor();
         assert.doesNotMatch(await settings.innerText(), /应用图标|App Icon/i);
         assert.equal(await settings.locator(".message-sample").count(),0);
+        assert.equal(await settings.locator(".profile-summary").count(),3);
         await settings.locator('[data-detail="language"]').click();
         const query = settings.getByRole("searchbox");
         const choices = settings.locator(".language-page button");

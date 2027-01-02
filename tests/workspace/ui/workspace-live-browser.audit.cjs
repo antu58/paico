@@ -323,7 +323,8 @@ async function auditTasks(browser, origin) {
     const entry=detail.page.locator(".profile-page").getByRole("button",{name:"任务",exact:true});
     assert.equal(await entry.innerText(),"任务");
     change([{...running,status:"needs-you",version:3}],"task.updated","task");
-    await entry.getByText("待你处理").waitFor();
+    await eventually(async()=>await entry.getAttribute("aria-description")==="待你处理");
+    assert.equal(await entry.innerText(),"任务");
     await detail.page.screenshot({path:join(out,"needs-you.png")});
     await entry.click();
     await cards[1].locator(".structured-task-link").click();
@@ -334,6 +335,7 @@ async function auditTasks(browser, origin) {
     for(const view of [list,detail]) assert.equal(await view.page.locator(".structured-task").count(),0);
     await detail.page.getByRole("button",{name:"返回我的"}).click();
     assert.equal(await entry.innerText(),"任务");
+    assert.equal(await entry.getAttribute("aria-description"),null);
     await detail.page.screenshot({path:join(out,"removed.png")});
     assert.equal(reads.filter(r => r.kind === "full").length,initial);
     assert.deepEqual([...list.errors,...detail.errors],[]);

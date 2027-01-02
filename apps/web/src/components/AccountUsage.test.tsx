@@ -59,14 +59,14 @@ it("rounds only after sorting and totaling, and rejects unsafe totals", async ()
   expect(dialog()?.textContent).toContain("暂时无法加载");
 });
 
-it("places only a registered and granted row immediately after the identity card", async () => {
+it("groups only a granted usage row with the phone identity and moves totals to its detail", async () => {
   const sync = new HostSync(), input = source(), session = createUsageSession(input);
   const registered = {"account.extensions": () => <AccountUsage session={session} lang="en"/>};
   const render = async (grant: boolean, enabled: boolean) => act(async () => {
     const snapshot = decodeHosts(vectors.complete.body);
     snapshot.onboarding.extensions.account_extensions = grant;
     sync.begin().publish(snapshot);
-    root.render(<ProfileHero preview={false} lang="en" language="en" theme="system" close={vi.fn()}
+    root.render(<ProfileHero phoneHome preview={false} lang="en" language="en" theme="system" close={vi.fn()}
       setTheme={vi.fn()} setLanguage={vi.fn()} hostSlots={{sync, registered: enabled ? registered : undefined}}/>);
   });
   sync.connection(true);
@@ -76,8 +76,10 @@ it("places only a registered and granted row immediately after the identity card
   expect(host.childElementCount).toBe(1);
   expect(input.summary).not.toHaveBeenCalled();
   await render(true, true);
-  expect(host.querySelector(".profile-card + .usage-card")?.textContent).toContain("All-time used 0 / Limit 1,000,000");
-  await click(".usage-card button");
+  expect(host.querySelector(".profile-card > .profile-identity + .profile-item")?.textContent).toBe("Token usage");
+  expect(host.textContent).not.toContain("All-time used");
+  await click(".profile-item");
+  expect(dialog()?.textContent).toContain("All-time used 0 / Limit 1,000,000");
   await render(false, true);
   expect(dialog()).toBeNull();
   expect(host.childElementCount).toBe(1);

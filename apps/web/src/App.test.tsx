@@ -3778,6 +3778,8 @@ it("opens Updates from mobile Me without identifying the browser as an installed
   await click([...host.querySelectorAll<HTMLButtonElement>(".mobile-nav button")].find(b=>b.textContent==="Me")!);
   const links = [...host.querySelectorAll<HTMLButtonElement>(".profile-page button")].filter(b=>b.getAttribute("aria-label")==="PaiCo");
   expect(links).toHaveLength(1);
+  expect([...host.querySelectorAll(".profile-page [data-detail]")].map(row=>row.textContent))
+    .toEqual(["Language","Appearance and text size","PaiCo","Privacy Policy"]);
   await click(links[0]);
   const dialog = document.querySelector(".about-dialog")!;
   expect(dialog.querySelector(".updates")).toBeTruthy();
@@ -5243,7 +5245,8 @@ describe("tasks and workspace configuration",()=>{
     await render(390);
     const tabs=host.querySelector(".mobile-nav")!;
     await click(button(tabs,"我的"));
-    expect(titleButton("任务").textContent).toContain("待你处理");
+    expect(titleButton("任务").textContent).toBe("任务");
+    expect(titleButton("任务").getAttribute("aria-description")).toBe("待你处理");
     expect(sync).not.toHaveBeenCalled();
     await openTasks();
     expect(button(tabs,"我的").getAttribute("aria-current")).toBe("page");
@@ -5254,11 +5257,13 @@ describe("tasks and workspace configuration",()=>{
     expect(taskFilter().value).toBe("needs-you");
     expect(host.querySelector(".tasks-scroll")!.scrollTop).toBe(105);
     await click(titleButton("返回我的"));
-    expect(titleButton("任务").textContent).toContain("待你处理");
+    expect(titleButton("任务").textContent).toBe("任务");
+    expect(titleButton("任务").getAttribute("aria-description")).toBe("待你处理");
     state={...state,tasks:state.tasks.filter(task=>task.status==="doing")};
     await act(async()=>{emit();await vi.advanceTimersByTimeAsync(150);});
     expect(sync).toHaveBeenCalledOnce();
     expect(titleButton("任务").textContent).toBe("任务");
+    expect(titleButton("任务").hasAttribute("aria-description")).toBe(false);
     await openTasks();
     expect(taskFilter().value).toBe("needs-you");
   });

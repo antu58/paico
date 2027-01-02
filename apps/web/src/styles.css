@@ -5112,7 +5112,7 @@ button.timeline-row:is(:hover,:focus-visible) .timeline-action { color:var(--acc
   flex: none;
   margin-left: auto;
 }
-.profile-item + .profile-item::before, .account-contact-toggle::before, .account-token + .account-token::before {
+[data-phone-home] .profile-identity + .profile-item::before, .profile-item + .profile-item::before, .account-contact-toggle::before, .account-token + .account-token::before {
   content: "";
   position: absolute;
   inset: 0 0 auto 15px;
@@ -5120,6 +5120,12 @@ button.timeline-row:is(:hover,:focus-visible) .timeline-action { color:var(--acc
   background: var(--profile-separator);
 }
 .profile-item + .profile-item::before { left: 47px; }
+[data-phone-home] .profile-identity + .profile-item::before { right: 15px; }
+[data-phone-home] .profile-page-heading { justify-content: center; }
+[data-phone-home] .profile-detail-label strong { font-weight: 400; }
+[data-phone-home] .profile-identity { padding-block: 18px; }
+[data-phone-home] .profile-item { font-size: max(15px, 1rem); padding-block: 7px; overflow-wrap: anywhere; }
+[data-phone-home] .profile-label { margin: 20px 15px 8px; font-size: 13px; color: var(--muted); }
 .profile-canvas .profile-item select {
   min-height: 44px;
   width: auto;

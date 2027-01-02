@@ -1886,6 +1886,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
   }} lang={lang} notifications={state.notifications || []} deletingBots={new Set(state.bots.filter(b => b.deleting_at).map(b => b.bot_id))} action={notificationAction} />;
   const offlineNotice=page!=="nodes"&&state.offline&&<div className="offline-connection" role="status"><WifiOff size={14}/><span>{lang==="zh"?"网络暂不可用，正在等待连接…":"Network unavailable, waiting to reconnect…"}</span></div>;
   const sidebarTitle = pageName(page, lang);
+  const phoneHome = mobile && !desktop?.isDesktop;
   const attention = mobile && page==="profile" ? taskAttention(state.tasks,lang) : undefined;
   const showList = page !== "notifications" && page !== "profile";
   const chatList=mobile && page==="bots" && (drawer || !bot) && !settingUp;
@@ -2023,15 +2024,15 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
         }}
         back={() => switchPage("tasks")} api={api} />
     ) : (
-      <div className="profile-page profile-canvas">
+      <div className="profile-page profile-canvas" data-phone-home={phoneHome || undefined}>
         <div className="profile-page-heading"><h1>{lang === "zh" ? "我的" : "Me"}</h1></div>
-        <ProfileHero {...profileProps}/>
+        <ProfileHero {...profileProps} phoneHome={phoneHome}/>
         {mobile && <>
           <h2 className="profile-label">{lang==="zh"?"扩展":"Extensions"}</h2>
           <div className="profile-card">
             <button className="profile-item" aria-label={tasks[lang]} aria-description={attention} onClick={()=>switchPage(tasks.id)}>
               <NavTasks size={20}/>{tasks[lang]}
-              {attention && <span className="profile-task-attention">{attention}</span>}
+              {!phoneHome && attention && <span className="profile-task-attention">{attention}</span>}
               <ChevronRight size={17}/>
             </button>
             {nav
@@ -2052,7 +2053,7 @@ function WorkspaceApp({languagePreference}: {languagePreference: ReturnType<type
               ))}
           </div>
         </>}
-        <SettingsDialog {...profileProps} inline/>
+        <SettingsDialog {...profileProps} inline phoneHome={phoneHome}/>
         {(api.mode === "preview" || desktop?.isDesktop) && <button className="profile-item profile-card" onClick={()=>openSettings("device")}>
           <Settings2/>{lang==="zh"?"本机设备":"Local Device"}<ChevronRight size={17}/>
         </button>}

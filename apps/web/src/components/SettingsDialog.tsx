@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight, Globe, SunMoon, ShieldCheck, Info } from "lu
 import { desktop } from "../desktop";
 import { type useMessageSize, type Lang, type LanguagePreference, type Theme } from "../preferences";
 import type { Account } from "../api/models";
-import {HostExtension,type HostExtensions} from "./HostExtensions";
+import {HostExtension, PhoneProfileGroup, type HostExtensions} from "./HostExtensions";
 import { Modal } from "./ui";
 import { languageLabel } from "./LanguageOptions";
 import { version } from "../../package.json";
@@ -17,6 +17,7 @@ export type SettingsTab = "general" | "device" | "updates" | "about";
 export type SettingsProps = {
   lang: Lang;
   preview: boolean;
+  phoneHome?: boolean;
   initialTab?: SettingsTab;
   close: () => void;
   messageSize?: ReturnType<typeof useMessageSize>;
@@ -34,9 +35,10 @@ export type SettingsProps = {
   offline?: boolean;
 };
 
-export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl, openAccount, hostSlots}: SettingsProps) {
+export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl, openAccount, hostSlots, phoneHome}: SettingsProps) {
   const contact = accountEmail ?? account?.email ?? "";
   const name = (accountName ?? account?.name)?.trim() || contact.split("@")[0] || account?.user_id || "";
+  const extensions = hostSlots && <HostExtension extensions={hostSlots} slot="account.extensions" lang={lang}/>;
   return <>
     <div className="profile-card">
       <button className="profile-identity" onClick={openAccount} aria-label={lang === "zh" ? "账号中心" : "Account Center"}>
@@ -44,8 +46,9 @@ export function ProfileHero({lang, account, accountName, accountEmail, avatarUrl
         <span className="profile-name"><strong>{name}</strong>{contact && <small>{contact}</small>}</span>
         <ChevronRight size={16} />
       </button>
+      {phoneHome && <PhoneProfileGroup.Provider value>{extensions}</PhoneProfileGroup.Provider>}
     </div>
-    {hostSlots && <HostExtension extensions={hostSlots} slot="account.extensions" lang={lang}/>}
+    {!phoneHome && extensions}
   </>;
 }
 
@@ -68,7 +71,8 @@ export function SettingsDialog(props: SettingsProps & {inline?: boolean}) {
     language: t("语言", "Language"), appearance: t("外观与字号", "Appearance and text size"),
     updates: t("派派协作","PaiCo"), privacy: t("隐私政策","Privacy Policy")
   };
-  function row(key: Detail, Icon: typeof Info, summary?: string) {
+  function row(key: Detail, Icon: typeof Info, value?: string) {
+    const summary = props.phoneHome ? undefined : value;
     return <button className="profile-item" data-detail={key} aria-label={titles[key]} aria-description={summary}
       onClick={()=>setPage(key)}>
       <Icon/>
