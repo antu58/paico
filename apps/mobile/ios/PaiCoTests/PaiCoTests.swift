@@ -4710,13 +4710,46 @@ final class PaiCoTests: XCTestCase {
         XCTAssertFalse(app.sidebarConversations(for: origin.botID).contains { $0.id == origin.id })
     }
 
+    @MainActor func testSingleConversationStatus() {
+        let p = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
+        p.language = .en
+        for topic in [nil, "active", "archived"] {
+            var row = Conversation(botID: "bot", status: "running", unread: 2, needsYou: true)
+            row.is_main = topic == nil
+            row.topic_status = topic
+            row.revision = 4
+            func label() -> String {
+                SidebarSessionStatus.resolve(row, collaborations: []).accessibilityLabel(p)
+            }
+            XCTAssertEqual(label(), "Needs you")
+            row.needs_you = false
+            XCTAssertEqual(label(), "Running")
+            row.status = "idle"
+            XCTAssertEqual(label(), "Completed, unread")
+            var late = row
+            row.runtime_activity = RuntimeActivity(running: true, active_turn: false, running_workers: 0,
+                                                   active_collaborations: 1, pending_receipts: 0, queued_messages: 0)
+            XCTAssertEqual(label(), "Running")
+            row.markRead()
+            XCTAssertEqual(label(), "Running")
+            row.revision = 6
+            row.runtime_activity?.running = false
+            row.runtime_activity?.active_collaborations = 0
+            row.status = "running" // Older display state must not override a stopped activity snapshot.
+            XCTAssertEqual(label(), "")
+            late.applyMessageChanges(to: row)
+            XCTAssertFalse(late.unread)
+            XCTAssertEqual(SidebarSessionStatus.resolve(late, collaborations: []), .completedRead)
+        }
+    }
+
     @MainActor func testSessionStatusRingAccessibilityInBothLanguages() {
         let p = Preferences(defaults: SkiffStorage(mode: .isolatedFresh).defaults)
         let labels: [(SessionRingState, String, String)] = [
             (.running, "进行中", "Running"),
             (.needsYou, "需要你", "Needs you"),
             (.completedUnread, "已完成，未读", "Completed, unread"),
-            (.completedRead, "已完成，已读", "Completed, read"),
+            (.completedRead, "", ""),
         ]
         for (state, zh, en) in labels {
             p.language = .zh

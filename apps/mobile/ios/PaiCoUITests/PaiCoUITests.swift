@@ -485,6 +485,7 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertFalse(row.label.contains("[草稿]"))
         XCTAssertFalse(app.buttons["skiff-sidebar-session-pattern-unread"].label.contains("[草稿]"))
         XCTAssertTrue(app.buttons["skiff-sidebar-session-pattern-manager-read"].label.contains("[草稿]"))
+        XCTAssertEqual(app.buttons["skiff-sidebar-session-pattern-running"].value as? String, "进行中")
         screenshot("Topic-list")
         row.tap()
         let portrait = app.buttons["skiff-chat-portrait"]
@@ -503,6 +504,9 @@ final class PaiCoUITests: XCTestCase {
         XCTAssertFalse(app.buttons["skiff-topic-actions-preview-main-preview-bot"].exists)
         XCTAssertTrue(app.buttons["skiff-new-topic"].exists)
         XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertEqual(first.value as? String, "进行中")
+        XCTAssertEqual(app.buttons["skiff-history-session-pattern-attention"].value as? String, "需要你")
+        XCTAssertEqual(app.buttons["skiff-history-session-pattern-unread"].value as? String, "已完成，未读")
         XCTAssertLessThan(main.frame.maxY, first.frame.midY)
         first.tap()
         assertSession(app, "pattern-running")
@@ -523,6 +527,7 @@ final class PaiCoUITests: XCTestCase {
         showSessions(app)
         app.buttons["skiff-session-archive"].tap()
         XCTAssertTrue(last.waitForExistence(timeout: 5))
+        XCTAssertEqual(last.value as? String ?? "", "")
         last.tap()
         XCTAssertTrue(last.waitForNonExistence(timeout: 5))
         let reactivate = app.buttons["重新激活"].firstMatch
@@ -2632,8 +2637,8 @@ final class PaiCoUITests: XCTestCase {
             XCTAssertFalse(app.buttons["skiff-compose-preview-manager"].exists)
             XCTAssertTrue(hello.waitForExistence(timeout: 5))
             XCTAssertTrue(intro.waitForExistence(timeout: 5))
-            XCTAssertEqual(hello.value as? String, "已完成，已读")
-            XCTAssertEqual(intro.value as? String, "已完成，已读")
+            XCTAssertEqual(hello.value as? String ?? "", "")
+            XCTAssertEqual(intro.value as? String ?? "", "")
             XCTAssertTrue(title.exists)
             if !phone { XCTAssertLessThanOrEqual(app.buttons["skiff-toggle-sidebar"].frame.maxX, title.frame.minX) }
             XCTAssertEqual(hello.frame.minX - secretary.frame.minX, 0, accuracy: 1.5)
@@ -2707,7 +2712,7 @@ final class PaiCoUITests: XCTestCase {
                 ("running", zh ? "进行中" : "Running"),
                 ("attention", zh ? "需要你" : "Needs you"),
                 ("unread", zh ? "已完成，未读" : "Completed, unread"),
-                ("read", zh ? "已完成，已读" : "Completed, read")
+                ("read", "")
             ]
             XCTAssertTrue(secretary.waitForExistence(timeout: 10))
             XCTAssertTrue(plus.exists)
@@ -2723,7 +2728,7 @@ final class PaiCoUITests: XCTestCase {
             for (id, label) in statuses {
                 let session = thread(id)
                 XCTAssertTrue(session.exists, id)
-                XCTAssertEqual(session.value as? String, label, id)
+                XCTAssertEqual(session.value as? String ?? "", label, id)
                 XCTAssertGreaterThanOrEqual(session.frame.height, 44 - 0.001)
                 XCTAssertEqual(session.frame.minX - secretary.frame.minX, 0, accuracy: 1.5, id)
                 XCTAssertEqual(session.frame.maxX, manager.frame.maxX, accuracy: 1.5, id)

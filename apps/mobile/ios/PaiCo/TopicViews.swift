@@ -214,12 +214,14 @@ struct TopicList: View {
 
     private func sessionButton(_ row: Conversation) -> some View {
         let selected = selection == row.id
+        let status = SidebarSessionStatus.resolve(row, collaborations: state.workspace.collaborations)
         return Button { choose(row.id) } label: {
-            SessionLabel(conversation: row, selected: selected)
+            SessionLabel(conversation: row, status: status, selected: selected)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityValue(status.accessibilityLabel(p))
         .accessibilityIdentifier("skiff-history-session-" + row.id)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
