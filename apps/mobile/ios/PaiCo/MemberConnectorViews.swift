@@ -179,8 +179,9 @@ struct MemberConnectorSection: View {
                     .accessibilityIdentifier("skiff-connector-create-" + kind.rawValue)
             }
         } label: {
-            SectionAddIcon()
+            MemberNewLabel()
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(p.text("添加连接器", "Add connector"))
         .accessibilityIdentifier("skiff-add-connector")
     }

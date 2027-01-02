@@ -21,7 +21,7 @@
 - [实拍复核] 隔离模拟器用 `xcrun simctl push` 注入合成 APNs 消息，核对派派名称、摘要和系统隐藏预览，点击定位原会话。
 - [自动] `PaiCoTests/MobileExperienceTests/testNotificationClickCompletesOnMainAndRoutesAfterRestoreAndBusy` 验证通知点击抢先回前台 SSE ready 后仍准确定位原会话。
 - [自动] `PaiCoTests/PaiCoTests/testAppIconAssetsAndBundleMetadata` 与 `testBrandIconFollowsColorScheme` 验证应用图标元数据与主题切换。
-- [实拍复核] `PaiCoUITests/PaiCoUITests/testSoftAvatarPickerThemeMatrix`、`testSidebarAlwaysVisibleComposeAndStatusAlignment` 与 `testEmptyPaiBindings` 按需目检头像边缘。技能、连接器空绑定也用纯加号配同色「新建」，验证与移除各自独立的 44 pt 热区和读屏。旧版技能和连接器入口若只显示加号，另验两枚图标的中心距（iPhone 55 pt、iPad 并排栏 44 pt，整点误差 1 pt）。
+- [实拍复核] `PaiCoUITests/PaiCoUITests/testSoftAvatarPickerThemeMatrix`、`testSidebarAlwaysVisibleComposeAndStatusAlignment` 与 `testEmptyPaiBindings` 按需目检头像边缘。技能、连接器无论是否已绑定都用纯加号配同色「新建 / New」，无框、底或投影。默认字号空态下两按钮右齐，iPhone 和 iPad 并排栏的中心距分别为 55 和 44 pt。窄窗大字允许换行，文字完整。添加与移除各自保留至少 44 pt 热区和具体读屏名称，点添加分别打开技能选择和连接器菜单。
 - [实拍复核] `PaiCoUITests/GlobalSearchUITests/testJumpToMessageInMiddleOfHistory` 确认历史搜索结果定位到中间消息且滚动位置正确。
 - [人工必核] 在 iOS/iPadOS 最低支持系统（17.0）与当前系统分别核验首派创建、拍照编辑头像、取消保存与转屏重开无丢稿。
 - [实拍复核] `PaiCoUITests/PaiCoUITests/testNativeDeviceToolbar` 在 iPhone 浅色无提醒、深色有提醒时逐图核对设备和我的标题居中，两页顶栏均无通知。定稿设备列表空或非空均只留标题，我的右上无占位或读屏按钮。旧版设备列表非空且顶栏显示原生加号时，另验点加号打开添加设备并关闭返回。底栏第三项可进入通知，打开不清除绿点，无待处理时不显示绿点。`PaiCoUITests/PaiCoUITests/testNotificationDismissClearsBadgeWithoutDeletingMember` 核对忽略后回到对话，绿点消失、派派仍在。

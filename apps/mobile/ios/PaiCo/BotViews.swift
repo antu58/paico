@@ -4582,6 +4582,21 @@ struct MemberDeletionPrompt: ViewModifier {
     }
 }
 
+struct MemberNewLabel: View {
+    @EnvironmentObject private var p: Preferences
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "plus").font(.system(size: 14, weight: .medium))
+            Text(p.text("新建", "New")).font(.caption.weight(.medium))
+        }
+        .foregroundStyle(SkiffTheme.muted)
+        .fixedSize()
+        .frame(minWidth: 54, minHeight: 44, alignment: .trailing)
+        .contentShape(Rectangle())
+    }
+}
+
 struct MemberSettingRow<Content: View>: View {
     @Environment(\.inlinePaiDetails) private var inline
     let symbol: String
@@ -4590,18 +4605,34 @@ struct MemberSettingRow<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        HStack(spacing: 12) {
-            if !inline { Image(systemName: symbol).frame(width: 22) }
-            Text(title).layoutPriority(1)
-            Spacer(minLength: 0)
-            if let status {
-                Text(status).font(.subheadline).foregroundStyle(SkiffTheme.muted)
-            } else {
-                content()
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                heading
+                Spacer(minLength: 0)
+                action
+            }
+            VStack(alignment: .trailing, spacing: 0) {
+                heading.frame(maxWidth: .infinity, alignment: .leading)
+                action
             }
         }
         .font(inline ? .callout : .body).foregroundStyle(SkiffTheme.ink)
         .padding(.horizontal, 16).frame(minHeight: inline ? 44 : 55).contentShape(Rectangle())
+    }
+
+    private var heading: some View {
+        HStack(spacing: 12) {
+            if !inline { Image(systemName: symbol).frame(width: 22) }
+            Text(title).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var action: some View {
+        if let status {
+            Text(status).font(.subheadline).foregroundStyle(SkiffTheme.muted)
+        } else {
+            content()
+        }
     }
 }
 
@@ -4706,7 +4737,7 @@ struct MemberInformation: View {
         let selectedSkills = state.workspace.skills.filter { mounts.contains($0.id) }
         return Group {
             MemberSettingRow(symbol: "sparkles", title: p.text("技能", "Skills"), status: selectedSkills.isEmpty ? bindingStatus : nil) {
-                Button { addSkill = true } label: { SectionAddIcon() }
+                Button { addSkill = true } label: { MemberNewLabel() }
                     .buttonStyle(.plain)
                     .accessibilityLabel(p.text("添加技能", "Add skills"))
                     .accessibilityIdentifier("skiff-member-add-skills")

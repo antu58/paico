@@ -3653,11 +3653,14 @@ final class PaiCoUITests: XCTestCase {
             let skills = app.buttons["skiff-member-add-skills"]
             let connectors = app.buttons["skiff-add-connector"]
             XCTAssertTrue(skills.waitForExistence(timeout: 5))
+            XCTAssertTrue(connectors.waitForExistence(timeout: 5))
+            XCTAssertEqual(skills.label, en ? "Add skills" : "添加技能")
+            XCTAssertEqual(connectors.label, en ? "Add connector" : "添加连接器")
             screenshot(en ? "bindings-en-dark" : "bindings-zh-light")
             for button in [skills, connectors] {
                 XCTAssertTrue(button.isHittable)
                 XCTAssertGreaterThanOrEqual(button.frame.height, 44)
-                XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+                XCTAssertGreaterThanOrEqual(button.frame.width, 54)
             }
             XCTAssertEqual(skills.frame.maxX, connectors.frame.maxX, accuracy: 1)
             XCTAssertEqual((connectors.frame.midY - skills.frame.midY).rounded(), UIDevice.current.userInterfaceIdiom == .pad ? 44 : 55, accuracy: 1)
