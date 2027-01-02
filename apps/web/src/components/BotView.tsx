@@ -1229,7 +1229,10 @@ export function BotView({
           {(hasActivity || mentions.panel) && <ComposerOverlay scroll={scroll}>
             {hasActivity && <ActivityBar key={session.session_id}
               lang={lang} disabled={composerDisabled} queue={queued.map(m=>({
-                id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>, title:m.content.trim() || (zh?"附件":"Attachment"), quoted:!!m.quote, attachments:m.attachment_count ?? m.attachments?.length, pending:chatPending.has(m.message_id),
+                id:m.message_id, source:m.source && <MessageSource source={m.source} lang={lang}/>,
+                title:m.content.trim() || m.attachments?.[0]?.filename || m.local_files?.find(f=>!f.cleared)?.name || (zh?"附件":"Attachment"),
+                quoted:!!m.quote, attachments:Math.max(m.attachment_count??0,m.attachments?.length??0)+(m.local_files?.length??0),
+                pending:chatPending.has(m.message_id),
                 action:m.source?.kind==="collaboration"?undefined:type=>void runChatAction(m.message_id,{type,session_id:session.session_id,message_id:m.message_id,
                   ...(type==="session.queue.interrupt"?{turn_id:turn||session.active_turn_id||undefined}:{})})
               }))}>

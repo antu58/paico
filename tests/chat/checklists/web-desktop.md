@@ -139,5 +139,5 @@
 
 ## 入队与撤回
 
-- [自动] App.test.tsx 的 queued withdrawal、queues real rows 和 remote.test.ts 的队列回执用例。长文 Alpha 全文成功后才删，204 后刷新失败仍只在原草稿 Beta 前恢复一次，引用和组字保留。409、清理失败、全文失败不回填，不自动发送。
-- [实拍复核] chat-queue-browser.audit.cjs 在隔离浏览器核对单条直显、四条可滚动、折叠数量、逐条更多、轻引用、待答、附件与入队同尺寸及快捷键。
+- [自动] `npm --prefix apps/web test -- App.test.tsx remote.test.ts` 覆盖 queued withdrawal、queues real rows 和远端队列回执。长文 Alpha 全文成功后才删，204 后刷新失败仍只在原草稿 Beta 前恢复一次，引用和组字保留。409、清理失败、全文失败不回填，不自动发送。
+- [实拍复核] `SKIFF_QA_CASE=chrome-dark-zh-390 python3 tests/run.py tests/chat/ui/chat-queue-browser.audit.cjs withdraw` 在隔离浏览器核对单条直显、四条可滚动、折叠数量、逐条更多、轻引用和待答。再用同脚本无参数流程检查快捷键、附件与入队同尺寸及本机文件计数。

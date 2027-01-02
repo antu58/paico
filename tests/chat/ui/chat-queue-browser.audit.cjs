@@ -456,6 +456,7 @@ async function flow(page,theme,lang,prefix) {
   assert.equal((await current()).messages.find(m=>m.content===nextText).message_id,nextId);
   assert.equal(await page.locator(".user-message").count(),1);
   assert.equal(await input.inputValue(),"");
+  assert.equal(await queued(nextText).locator(".queue-files").textContent({timeout:1500}),"1");
   await queued(nextText).scrollIntoViewIfNeeded();
   await queued(nextText).locator(".queue-more").click();
   await inside(queued(nextText));await inside(queued(nextText).getByRole("button",{name:t("引导","Steer")}));
