@@ -668,6 +668,15 @@ internal fun LinearChevronRight(color: Color = linear.secondary, size: Dp = 14.d
 }
 
 @Composable
+internal fun LinearPlus(color: Color, iconSize: Dp) {
+    Canvas(Modifier.size(iconSize)) {
+        val stroke = 1.6.dp.toPx()
+        drawLine(color, Offset(size.width * 0.2f, center.y), Offset(size.width * 0.8f, center.y), stroke, StrokeCap.Round)
+        drawLine(color, Offset(center.x, size.height * 0.2f), Offset(center.x, size.height * 0.8f), stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
 internal fun LinearIconAction(glyph: String, description: String, onClick: () -> Unit) =
     LinearIconAction(glyph = glyph, description = description, modifier = Modifier, enabled = true, tint = linear.secondary, onClick = onClick)
 
@@ -685,11 +694,7 @@ internal fun LinearIconAction(
     ) {
         when (glyph) {
             "‹" -> Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_arrow_back), null, tint = color)
-            "+" -> Canvas(Modifier.size(22.dp)) {
-                val stroke = 1.6.dp.toPx()
-                drawLine(color, Offset(size.width * 0.2f, size.height / 2), Offset(size.width * 0.8f, size.height / 2), stroke, StrokeCap.Round)
-                drawLine(color, Offset(size.width / 2, size.height * 0.2f), Offset(size.width / 2, size.height * 0.8f), stroke, StrokeCap.Round)
-            }
+            "+" -> LinearPlus(color, 22.dp)
             "×" -> Canvas(Modifier.size(20.dp)) {
                 val stroke = 1.6.dp.toPx()
                 drawLine(color, Offset(size.width * 0.22f, size.height * 0.22f), Offset(size.width * 0.78f, size.height * 0.78f), stroke, StrokeCap.Round)

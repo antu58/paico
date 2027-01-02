@@ -13,7 +13,7 @@
 - [自动] `PushIntegrationTest` 验证通知点击后在 SSE ready 竞态下准确路由回原 `session_id` 并拉取最新回复。
 - [自动] `GatewayIntegrationTest` 在独立本机栈结合 `tests/fixtures/chat/chat-queue-device-fixture.go` 验证新账号 Host v1 绑定、首派创建与同意图重放。手机和每台模拟电脑分别登录，复用同一设备时才恢复原登录。普通派派带用途和幂等键创建，等初始化完成后编辑。删除技能后仍能上传并回读附件。撤销默认执行配置后，旧卡返回 409 并过期，不派发任务。重新发起再确认，按新设备配置执行。没有未完成任务时可删除最后一位派派。
 - [自动] `SoftAvatarCatalogTest.allRealAssetsAndMappingsAreComplete` 解码两种尺寸，旧名仍命中同一头像，停用款只读。
-- [实拍复核] `MemberProfileUiTest#rotateAvatarEditor`、`SidebarB2UiTest#busyLightAndDark` 与 `PaiInformationUiTest#phonePaiInformation` 采集手机和平板深浅截图，核对转屏头像编辑、侧栏对齐与派派信息页。
+- [实拍复核] `MemberProfileUiTest#rotateAvatarEditor`、`SidebarB2UiTest#busyLightAndDark` 与 `PaiInformationUiTest#phonePaiInformation` 采集手机和平板深浅截图，核对转屏头像编辑、侧栏对齐与派派信息页。手机、平板与折叠屏切换宽度时，技能和连接器空态与已有绑定均用无框同色「＋ 新建 / New」，窄屏大字完整。确认具体读屏名称、至少 48dp 热区、忙时技能禁用、技能选择和连接器菜单。
 - [实拍复核] `LauncherAssetsUiTest` 在手机和平板密度下核对三只彩色水母分离、单色伞盖空心与双眼实心。
 - [人工必核] 在 Android 最低支持版本与当前版本实机或隔离模拟器核验从首次接入到首聊、同号另端免刷新与跨端头像更新回读。
 - [实拍复核] `SessionTabsUiTest#primaryRailSelection` 与 `#widePaiDetailsToggleUsesLocalizedAccessibilityLabels` 在平板按搜索、对话、设备、任务、技能、MCP 服务依次核对位置与实际入口，通知在头像上方。逐图核对深浅中英、切页、居中详情弹窗、完成和系统返回。状态栏、左轨、对话同白或同深底，保留页内画布和会话选中，右栏默认收起，打开后只在左缘显示浅竖线，收起时不留线和空位。左轨仅当前项浅灰底加粗线框，无侧线，读屏选中且触区至少 48dp。

@@ -69,7 +69,7 @@ internal fun MemberConnectorRoutes.Rows(model: AppModel, member: Bot) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (phone) 0.dp else 8.dp)) {
         val addMenuAction: @Composable () -> Unit = {
             Box {
-                MemberAddButton(model.t("添加连接器", "Add connector"), "add-connector", status) { addMenu = true }
+                model.MemberAddButton(model.t("添加连接器", "Add connector"), "add-connector", status) { addMenu = true }
                 LinearDropdownMenu(addMenu && status == null, { addMenu = false }) {
                     connectorKinds.forEach { kind ->
                         LinearDropdownItem(

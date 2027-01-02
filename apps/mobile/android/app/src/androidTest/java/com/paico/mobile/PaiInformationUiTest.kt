@@ -34,7 +34,7 @@ class PaiInformationUiTest {
         compose.onNodeWithText("暂无技能").assertDoesNotExist()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("add-connector").fetchSemanticsNodes().isNotEmpty() }
         for (id in listOf("add-member-skills", "add-connector")) {
-            tag(id).assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+            tag(id).assertTextEquals("新建").assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         }
         tag("member-avatar").assertDoesNotExist()
         tag("member-more").performClick()
@@ -46,8 +46,8 @@ class PaiInformationUiTest {
             state.changeAppearance(Appearance.dark)
         }
         compose.waitForIdle()
-        tag("add-member-skills").assertContentDescriptionEquals("Add skills")
-        tag("add-connector").assertContentDescriptionEquals("Add connector")
+        tag("add-member-skills").assertTextEquals("New").assertContentDescriptionEquals("Add skills")
+        tag("add-connector").assertTextEquals("New").assertContentDescriptionEquals("Add connector")
         captureUxScreenshot("bindings-en-dark")
         compose.runOnIdle {
             state.changeLanguage(Language.zh)
@@ -75,6 +75,7 @@ class PaiInformationUiTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("member-skill-picker").fetchSemanticsNodes().isEmpty() }
         val remove = tag("unmount-skill-skill-1").performScrollTo().assertIsDisplayed()
         remove.assertHasClickAction().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        tag("add-member-skills").assertTextEquals("新建").assertContentDescriptionEquals("添加技能")
         captureUxScreenshot("info-mounted")
         remove.performClick()
         compose.waitUntil(5_000) { !state.busy && state.workspace.bots.single { it.id == "bot-2" }.skills.isEmpty() }

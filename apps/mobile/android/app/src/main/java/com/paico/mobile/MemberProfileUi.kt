@@ -23,6 +23,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -43,12 +45,20 @@ internal fun MemberAddRow(title: String, icon: @Composable () -> Unit, action: @
 }
 
 @Composable
-internal fun MemberAddButton(label: String, tag: String, status: String?, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun AppModel.MemberAddButton(label: String, tag: String, status: String?, enabled: Boolean = true, onClick: () -> Unit) {
     if (status != null) {
         Text(status, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = linear.secondary)
         return
     }
-    LinearIconAction("+", label, Modifier.testTag(tag), enabled = enabled, onClick = onClick)
+    LinearTextButton(
+        onClick = onClick, enabled = enabled,
+        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag(tag).semantics { contentDescription = label },
+        contentPadding = PaddingValues(horizontal = 8.dp)
+    ) {
+        LinearPlus(LocalContentColor.current, 16.dp)
+        Spacer(Modifier.width(4.dp))
+        Text(t("新建", "New"), fontSize = 12.sp)
+    }
 }
 
 internal fun AppModel.bindingStatus(member: Bot): String? = when {

@@ -1282,13 +1282,12 @@ private fun MemberSkillRows(model: AppModel, member: Bot, add: () -> Unit) {
     val rows = model.workspace.userSkills.filter { it.id in member.skills }
     val title = model.t("技能", "Skills")
     val label = model.t("添加技能", "Add skills")
-    if (phone || rows.isEmpty()) {
-        MemberAddRow(title, { PageGlyph(Page.Skills, 20.dp, linear.ink) }) {
-            MemberAddButton(label, "add-member-skills", if (rows.isEmpty()) model.bindingStatus(member) else null, !model.busy, add)
-        }
-    } else Heading(title) {
-        LinearIconAction(glyph = "+", description = label, onClick = add, enabled = !model.busy, modifier = Modifier.testTag("add-member-skills"))
+    val action: @Composable () -> Unit = {
+        model.MemberAddButton(label, "add-member-skills", if (rows.isEmpty()) model.bindingStatus(member) else null, !model.busy, add)
     }
+    if (phone || rows.isEmpty()) {
+        MemberAddRow(title, { PageGlyph(Page.Skills, 20.dp, linear.ink) }, action)
+    } else Heading(title, action = action)
     rows.forEach { skill ->
         if (phone) ProfileDivider(icon = true)
         Row(

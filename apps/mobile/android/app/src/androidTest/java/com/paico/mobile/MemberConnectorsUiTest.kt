@@ -98,7 +98,8 @@ class MemberConnectorsUiTest {
 
     @Test fun imFormsAndWebhookDirections() {
         begin()
-        show("add-connector").assertTouchTarget()
+        show("add-connector").assertTextEquals(t("新建", "New"))
+            .assertContentDescriptionEquals(t("添加连接器", "Add connector")).assertTouchTarget()
         show("connector-menu-c-2").assertTouchTarget()
         shot("member")
         for (kind in listOf("feishu", "wechat")) {
